@@ -276,6 +276,16 @@ gross. Resolving the tariff adds each step's network price as
 `ResolvedTariff.network_price_per_kwh`. The projection caps each household's
 credit at that year's eligible network charges.
 
+## Export from storage
+
+An {class}`~breos.tariffs.ExportSpec` is the App's
+[`[export]`](../getting-started/config-reference.md#export) table (ADR 0010):
+the price of energy a store exports to the grid. Its prices have the shape
+of `export_prices`, but need a price only for the periods a store exports
+in. Its `resolve` method gives the price of each step of a
+{class}`~breos.tariffs.ResolvedTariff`, 0 in a period without a price
+({func}`~breos.tariffs.resolve_export_prices`).
+
 ## Resolution
 
 ```{eval-rst}
@@ -291,6 +301,8 @@ credit at that year's eligible network charges.
    breos.tariffs.AnnualNetworkCredit
    breos.tariffs.TariffSpec
    breos.tariffs.ReferenceTariffSpec
+   breos.tariffs.ExportSpec
+   breos.tariffs.resolve_export_prices
    breos.tariffs.ResolvedTariff
    breos.tariffs.available_tariff_schedules
    breos.tariffs.get_tariff_schedule

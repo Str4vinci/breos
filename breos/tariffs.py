@@ -257,6 +257,10 @@ class TariffPrices:
             resolved[period] = _nonnegative_price(raw_price, f"prices.{name}.{period}")
         return MappingProxyType(resolved)
 
+    def import_price(self, period: str, season: str | None = None) -> float | None:
+        """The import price of ``period`` in month ``season``, or None when the list gives none."""
+        return _effective_price(self.import_prices, season, period)
+
     @property
     def is_seasonal(self) -> bool:
         """Whether a price list is given per month season rather than per period."""
@@ -1177,8 +1181,15 @@ def _classify_steps(
     return tuple(labels.tolist()), tuple(seasons.tolist())
 
 
-def validate_season_prices(definition: ScheduleDefinition, prices: Mapping[str, Mapping[str, Any]], where: str) -> None:
-    """Check prices given per month season: every season, each pricing exactly the periods it uses."""
+def validate_season_prices(
+    definition: ScheduleDefinition, prices: Mapping[str, Mapping[str, Any]], where: str, *, complete: bool = True
+) -> None:
+    """Check prices given per month season: every season, each pricing exactly the periods it uses.
+
+    ``complete=False`` checks a partial list, such as ``[export].prices``: a
+    season or a period may then go unpriced, but each price must still name a
+    season and a period the schedule uses.
+    """
     schedule = definition.schedule
     if definition.seasons is None:
         raise ValueError(
@@ -1193,12 +1204,14 @@ def validate_season_prices(definition: ScheduleDefinition, prices: Mapping[str, 
             f"Its seasons: {', '.join(seasons)}."
         )
     missing = [season for season in seasons if season not in prices]
-    if missing:
+    if missing and complete:
         raise ValueError(
             f"'{where}' has no prices for season(s) {', '.join(missing)}. Price every season of "
             f"{schedule.identifier!r}: {', '.join(seasons)}."
         )
     for season in seasons:
+        if season not in prices:
+            continue
         given = set(prices[season])
         used = definition.season_periods(season)
         not_periods = sorted(given - set(schedule.periods) - {"all"})
@@ -1214,7 +1227,7 @@ def validate_season_prices(definition: ScheduleDefinition, prices: Mapping[str, 
                 f"Its periods: {', '.join(sorted(used))}; 'all' prices every one."
             )
         uncovered = sorted(used - given) if "all" not in given else []
-        if uncovered:
+        if uncovered and complete:
             raise ValueError(
                 f"'{where}.{season}' has no price for {', '.join(uncovered)}. Price every period season "
                 f"{season!r} uses, or give 'all'."
@@ -1555,6 +1568,72 @@ class ReferenceTariffSpec:
             study_date=self.study_date,
             boundary_policy=self.boundary_policy,
         )
+
+
+@dataclass(frozen=True)
+class ExportSpec:
+    """The App's ``[export]`` table: the price of energy exported from storage (ADR 0010 G3).
+
+    ``prices`` has the shape of a tariff's export prices: per period, or per
+    month season and period, with ``all`` for every period it does not name.
+    It need not price every period, only those a store exports in. It prices
+    the vehicle's and the home battery's export of any origin; PV exported
+    directly keeps the tariff's export prices.
+    """
+
+    prices: PriceList
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "prices", TariffPrices._freeze_prices(self.prices, "export.prices"))
+
+    @property
+    def is_seasonal(self) -> bool:
+        """Whether the prices are given per month season rather than per period."""
+        return _is_seasonal(self.prices)
+
+    def price(self, period: str, season: str | None = None) -> float | None:
+        """The export price of ``period`` in month ``season``, or None when the list gives none."""
+        return _effective_price(self.prices, season, period)
+
+    def resolve(self, tariff: ResolvedTariff) -> np.ndarray:
+        """The export price of each step of ``tariff``'s index, per kWh, at year-1 prices (decision 11).
+
+        A step whose period has no export price gets 0: validation refuses an
+        export period without one, so no store exports in such a step.
+        """
+        return resolve_export_prices(self.prices, tariff)
+
+    def record(self) -> dict[str, Any]:
+        """A JSON-safe record of the prices, in their configured shape."""
+        return {"prices": thaw_prices(self.prices)}
+
+    def __reduce__(self) -> tuple[Any, tuple[Any, ...]]:
+        """Rebuild the immutable price map in worker processes."""
+        return type(self), (thaw_prices(self.prices),)
+
+
+def resolve_export_prices(prices: PriceList, tariff: ResolvedTariff) -> np.ndarray:
+    """Each step's price under ``prices``, a price list in a tariff's shape, on ``tariff``'s steps.
+
+    Prices by month season read each step's season. A step whose period the
+    list does not price gets 0. The array is read-only.
+    """
+    seasonal = _is_seasonal(prices)
+    if seasonal and tariff.season_labels is None:
+        raise ValueError("export prices are given by season, but the tariff's steps have no month seasons")
+    seasons: Sequence[str | None] = (
+        cast(tuple[str, ...], tariff.season_labels) if seasonal else (None,) * len(tariff.period_labels)
+    )
+    cache: dict[tuple[str | None, str], float] = {}
+    values = np.empty(len(tariff.period_labels), dtype=np.float64)
+    for position, (season, period) in enumerate(zip(seasons, tariff.period_labels, strict=True)):
+        key = (season, period)
+        if key not in cache:
+            price = _effective_price(prices, season, period)
+            cache[key] = 0.0 if price is None else price
+        values[position] = cache[key]
+    values.flags.writeable = False
+    return values
 
 
 def run_currency(configured: str | None, tariff_currency: str | None) -> str:
