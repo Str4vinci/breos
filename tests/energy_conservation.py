@@ -214,7 +214,7 @@ def assert_energy_conservation(results: pd.DataFrame, config, *, atol: float = 1
     # Vehicle home conversion, battery losses and home movement. The vehicle
     # helper additionally checks actual site movement and boundary bookings;
     # away operations never enter this site balance.
-    outputs = outputs + _column(results, "Vehicle_AC_To_Load")
+    outputs = outputs + _column(results, "Vehicle_AC_To_Load") + _column(results, "Vehicle_AC_Export")
     for name in (
         "Vehicle_Charge_Conversion_Loss",
         "Vehicle_Charge_Loss",
@@ -299,10 +299,11 @@ def assert_vehicle_conservation(
     initial_energy_wh: float | None = None,
     initial_pv_origin_wh: float = 0.0,
     initial_grid_origin_wh: float = 0.0,
+    initial_away_origin_wh: float = 0.0,
     initial_plugged: bool | None = None,
     atol: float = 1e-7,
 ) -> None:
-    """ADR 0005 identities 3–11, including home/away transitions.
+    """ADR 0005 identities 3–11, including home/away transitions, with ADR 0010's export.
 
     States are Wh and transfers average W. ``schedule`` additionally checks
     scheduled driving, leg order and the parked-time purchase limits.
@@ -319,6 +320,7 @@ def assert_vehicle_conservation(
         initial_energy_wh = initial_carry.energy_wh
         initial_pv_origin_wh = initial_carry.pv_origin_energy_wh
         initial_grid_origin_wh = initial_carry.grid_origin_energy_wh
+        initial_away_origin_wh = initial_carry.away_origin_energy_wh
         initial_plugged = initial_carry.plugged
     initial_soh = 1.0 if initial_carry is None else initial_carry.soh_fraction
     capacity_end = capacity * col("Vehicle_SOH")
@@ -362,9 +364,10 @@ def assert_vehicle_conservation(
     _assert_balanced(
         ac_in - col("Vehicle_Charge_Conversion_Loss"), col("Vehicle_Charge_Input"), atol, "vehicle charger in"
     )
+    # ADR 0010 closure 2: the charger's output is the load and the export.
     _assert_balanced(
         draw - col("Vehicle_Discharge_Loss") - col("Vehicle_Charger_Loss"),
-        col("Vehicle_AC_To_Load"),
+        col("Vehicle_AC_To_Load") + col("Vehicle_AC_Export"),
         atol,
         "vehicle charger out",
     )
@@ -404,6 +407,7 @@ def assert_vehicle_conservation(
         for name in (
             "Houseload",
             "PV_AC_Export",
+            "Vehicle_AC_Export",
             "PV_DC_Curtailed",
             "Inverter_Loss",
             "Inverter_Night_Consumption",
@@ -429,7 +433,13 @@ def assert_vehicle_conservation(
         raise AssertionError("vehicle charges and discharges in the same step")
     rating = vehicle_config.charger_ac_rating_kw * 1000.0
     assert (ac_in <= rating + atol).all(), "vehicle input exceeds charger rating"
-    assert (col("Vehicle_AC_To_Load") <= rating + atol).all(), "vehicle output exceeds charger rating"
+    assert (col("Vehicle_AC_To_Load") + col("Vehicle_AC_Export") <= rating + atol).all(), (
+        "vehicle output exceeds charger rating"
+    )
+    if vehicle_config.mode != "v2g":
+        _assert_balanced(col("Vehicle_AC_Export"), 0.0, 0.0, "vehicle export outside v2g")
+    if ((ac_in > 0.0) & (col("Vehicle_AC_Export") > 0.0)).any():
+        raise AssertionError("vehicle charges and exports in the same step")
     residual = (col("Houseload") - col("PV_AC_To_Load") - col("Battery_AC_To_Load")).clip(lower=0.0)
     assert (col("Vehicle_AC_To_Load") <= residual + atol).all(), "vehicle exports or supplies another store"
     assert (col("Import_From_Grid") >= -atol).all(), "vehicle exports to the grid"
@@ -444,6 +454,7 @@ def assert_vehicle_conservation(
         "Vehicle_Away_Charge_Loss",
         "PV_Origin_Vehicle_Drive_Energy",
         "Grid_Origin_Vehicle_Drive_Energy",
+        "Away_Origin_Vehicle_Drive_Energy",
     )
     boundaries = ("Vehicle_Departure_Energy", "Vehicle_Arrival_Energy", "Vehicle_Departure_Shortfall")
     for name in _VEHICLE_LEDGER_COLUMNS:
@@ -490,10 +501,23 @@ def assert_vehicle_conservation(
     initial_origins = {
         "PV": initial_pv_origin_wh,
         "Grid": initial_grid_origin_wh,
+        "Away": initial_away_origin_wh,
         "Unattributed": initial - initial_pv_origin_wh - initial_grid_origin_wh,
     }
-    ends = {origin: col(f"Vehicle_{origin}_Origin_Energy_End") for origin in ("PV", "Grid")}
+    # The away origin is a part of the grid origin (ADR 0010 G4), so the
+    # unattributed remainder is the energy less the PV and grid origins.
+    ends = {origin: col(f"Vehicle_{origin}_Origin_Energy_End") for origin in ("PV", "Grid", "Away")}
     ends["Unattributed"] = onboard - ends["PV"] - ends["Grid"]
+    assert (ends["Away"] <= ends["Grid"] + atol).all(), "away origin above the grid origin"
+    for part in (
+        "Vehicle_Discharge_DC",
+        "Vehicle_AC_To_Load",
+        "Vehicle_AC_Export",
+        "Vehicle_Drive_Energy",
+        "Vehicle_Capacity_Window_Loss",
+        "Vehicle_Replacement_Energy_Removed",
+    ):
+        assert (col(f"Away_Origin_{part}") <= col(f"Grid_Origin_{part}") + atol).all(), f"away origin above grid {part}"
     for origin, end in ends.items():
         start = end.shift(1, fill_value=initial_origins[origin])
         if origin == "Unattributed":
@@ -501,7 +525,8 @@ def assert_vehicle_conservation(
             discharged = draw - col("PV_Origin_Vehicle_Discharge_DC") - col("Grid_Origin_Vehicle_Discharge_DC")
             driven = drive - col("PV_Origin_Vehicle_Drive_Energy") - col("Grid_Origin_Vehicle_Drive_Energy")
         else:
-            charged = col(f"{origin}_Origin_Vehicle_Charge_Stored")
+            # Home charging adds nothing to the away origin.
+            charged = col(f"{origin}_Origin_Vehicle_Charge_Stored") if origin != "Away" else 0.0 * stored
             discharged = col(f"{origin}_Origin_Vehicle_Discharge_DC")
             driven = col(f"{origin}_Origin_Vehicle_Drive_Energy")
             fraction = (start / begin.replace(0.0, np.nan)).fillna(0.0)
@@ -512,16 +537,23 @@ def assert_vehicle_conservation(
                 atol,
                 f"vehicle {origin} AC share",
             )
-            ac_share = col("PV_AC_To_Vehicle" if origin == "PV" else "Grid_AC_To_Vehicle")
             _assert_balanced(
-                charged,
-                stored * (ac_share / ac_in.replace(0.0, np.nan)).fillna(0.0),
+                col(f"{origin}_Origin_Vehicle_AC_Export"),
+                col("Vehicle_AC_Export") * fraction,
                 atol,
-                f"vehicle {origin} charge share",
+                f"vehicle {origin} export share",
             )
+            if origin != "Away":
+                ac_share = col("PV_AC_To_Vehicle" if origin == "PV" else "Grid_AC_To_Vehicle")
+                _assert_balanced(
+                    charged,
+                    stored * (ac_share / ac_in.replace(0.0, np.nan)).fillna(0.0),
+                    atol,
+                    f"vehicle {origin} charge share",
+                )
             if expected_first is not None:
                 first_share = expected_first * fraction
-                origin_before_second = start - first_share + (expected_away if origin == "Grid" else 0.0)
+                origin_before_second = start - first_share + (expected_away if origin in ("Grid", "Away") else 0.0)
                 second_fraction = (origin_before_second / (after_first + expected_away).replace(0.0, np.nan)).fillna(
                     0.0
                 )
@@ -545,7 +577,9 @@ def assert_vehicle_conservation(
             removed = col(f"{origin}_Origin_Vehicle_Replacement_Energy_Removed")
             removal = window_loss + removed
             origin_preclose = (
-                start + (charged - discharged - driven + (away_stored if origin == "Grid" else 0.0)) * hours_per_step
+                start
+                + (charged - discharged - driven + (away_stored if origin in ("Grid", "Away") else 0.0))
+                * hours_per_step
             )
             energy_preclose = begin + (stored - draw - drive + away_stored) * hours_per_step
             share = (origin_preclose / energy_preclose.replace(0.0, np.nan)).fillna(0.0)
@@ -563,7 +597,7 @@ def assert_vehicle_conservation(
             )
         added = (
             away_stored
-            if origin == "Grid"
+            if origin in ("Grid", "Away")
             else (col("Vehicle_Replacement_Energy_Added") if origin == "Unattributed" else 0.0)
         )
         assert (end >= -atol).all(), f"negative vehicle {origin} origin"

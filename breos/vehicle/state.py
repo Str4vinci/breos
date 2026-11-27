@@ -32,3 +32,5 @@ class VehicleCarry:
     fec_all_packs: float = 0.0
     elapsed_steps: int = 0
     end_of_life_events: tuple[EndOfLifeEvent, ...] = ()
+    # The away-charged part of grid_origin_energy_wh (ADR 0010 G4).
+    away_origin_energy_wh: float = 0.0

@@ -29,6 +29,7 @@ from breos._dispatch import (  # noqa: F401  -- the dispatch step moved; its nam
     _restate_day,
     _run_packed_python,
     _vehicle_charge_ahead,
+    _vehicle_charge_steps_ahead,
     compute_cell_temperature,
 )
 from breos.constants import (
@@ -2559,6 +2560,16 @@ def _simulate_core(
             energy_v - pv_v,
             "vehicle energy less its PV origin",
         )
+        away_v = (
+            0.0
+            if vehicle_carry is None
+            else _carried_origin(
+                vehicle_carry.away_origin_energy_wh,
+                "vehicle_carry.away_origin_energy_wh",
+                grid_v,
+                "the carried vehicle grid origin",
+            )
+        )
         vehicle_lifecycle = VehicleLifecycle(
             vehicle_config,
             vehicle_carry,
@@ -2568,29 +2579,36 @@ def _simulate_core(
         )
         charge_v = np.zeros(n_steps, dtype=np.bool_)
         discharge_v = np.ones(n_steps, dtype=np.bool_)
-        if vehicle_config.charge_periods or vehicle_config.discharge_periods:
+        export_v = np.zeros(n_steps, dtype=np.bool_)
+        if vehicle_config.charge_periods or vehicle_config.discharge_periods or vehicle_config.export_periods:
             if vehicle_tariff is None or not vehicle_tariff.index.equals(rng):
-                raise ValueError("vehicle charge/discharge periods need a vehicle_tariff on the simulation index")
-            unknown = (set(vehicle_config.charge_periods) | set(vehicle_config.discharge_periods)) - set(
-                vehicle_tariff.schedule.periods
-            )
+                raise ValueError(
+                    "vehicle charge/discharge/export periods need a vehicle_tariff on the simulation index"
+                )
+            unknown = (
+                set(vehicle_config.charge_periods)
+                | set(vehicle_config.discharge_periods)
+                | set(vehicle_config.export_periods)
+            ) - set(vehicle_tariff.schedule.periods)
             if unknown:
                 raise ValueError(f"unknown vehicle tariff periods: {sorted(unknown)}")
             charge_v = np.isin(vehicle_tariff.period_labels, vehicle_config.charge_periods)
             if vehicle_config.discharge_periods:
                 discharge_v = np.isin(vehicle_tariff.period_labels, vehicle_config.discharge_periods)
-        ahead_v = _vehicle_charge_ahead(
-            vehicle_schedule.steps_to_departure, charge_v if vehicle_config.charge_periods else None
-        )
-        charge_v.setflags(write=False)
-        discharge_v.setflags(write=False)
-        ahead_v.setflags(write=False)
+            if vehicle_config.mode == "v2g":
+                export_v = np.isin(vehicle_tariff.period_labels, vehicle_config.export_periods)
+        charge_mask_v = charge_v if vehicle_config.charge_periods else None
+        ahead_v = _vehicle_charge_ahead(vehicle_schedule.steps_to_departure, charge_mask_v)
+        steps_v = _vehicle_charge_steps_ahead(vehicle_schedule.steps_to_departure, charge_mask_v)
+        for array in (charge_v, discharge_v, ahead_v, export_v, steps_v):
+            array.setflags(write=False)
         vehicle_state = dict(
             vehicle_config=vehicle_config,
             vehicle_schedule=vehicle_schedule,
             vehicle_energy_wh=energy_v,
             vehicle_pv_origin_wh=pv_v,
             vehicle_grid_origin_wh=grid_v,
+            vehicle_away_origin_wh=away_v,
             vehicle_soh_fraction=vehicle_lifecycle.soh,
             vehicle_retired=vehicle_lifecycle.retired,
             vehicle_was_plugged=bool(vehicle_schedule.plugged[0])
@@ -2599,6 +2617,8 @@ def _simulate_core(
             vehicle_charge_period=charge_v,
             vehicle_discharge_period=discharge_v,
             vehicle_charge_ahead=ahead_v,
+            vehicle_export_period=export_v,
+            vehicle_charge_steps=steps_v,
             grid_import_limit_w=grid_import_limit_w,
         )
 
@@ -2629,6 +2649,7 @@ def _simulate_core(
             vehicle_energy_wh=float(out.columns["Vehicle_Energy_Onboard"][last]),
             vehicle_pv_origin_wh=float(out.columns["Vehicle_PV_Origin_Energy_End"][last]),
             vehicle_grid_origin_wh=float(out.columns["Vehicle_Grid_Origin_Energy_End"][last]),
+            vehicle_away_origin_wh=float(out.columns["Vehicle_Away_Origin_Energy_End"][last]),
             vehicle_was_plugged=bool(out.columns["Vehicle_Plugged"][last]),
             vehicle_soh_fraction=vehicle_lifecycle.soh,
             vehicle_retired=vehicle_lifecycle.retired,
@@ -2856,6 +2877,9 @@ def _simulate_core(
                 vehicle_state["vehicle_pv_origin_wh"] = float(out.columns["Vehicle_PV_Origin_Energy_End"][segment_last])
                 vehicle_state["vehicle_grid_origin_wh"] = float(
                     out.columns["Vehicle_Grid_Origin_Energy_End"][segment_last]
+                )
+                vehicle_state["vehicle_away_origin_wh"] = float(
+                    out.columns["Vehicle_Away_Origin_Energy_End"][segment_last]
                 )
             Battery_Energy_Wh = float(out.columns["Battery_Energy"][segment_last])
             Battery_PV_Origin_Energy_Wh = float(out.columns["Battery_PV_Origin_Energy_End"][segment_last])

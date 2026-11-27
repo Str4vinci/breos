@@ -106,7 +106,7 @@ def test_ac_config_survives_the_controller_round_trip():
 def test_ledger_adds_the_pv_ac_charge_columns_after_the_grid_charge_columns():
     position = _LEDGER_COLUMNS.index("Grid_Charge_Conversion_Loss")
     assert _LEDGER_COLUMNS[position + 1 : position + 3] == AC_COLUMNS
-    assert LEDGER_SCHEMA_VERSION == "3.1"
+    assert LEDGER_SCHEMA_VERSION == "3.2"
 
 
 def test_ac_coupling_without_a_battery_is_the_pv_only_run():
