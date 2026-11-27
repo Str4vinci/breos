@@ -15,7 +15,7 @@ from breos.app_config import merge_defaults, resolve_app_config, resolve_app_rev
 from breos.community.config import _site_payload
 from breos.optimization_config import resolve_optimization_config
 from breos.projection import tariff_records
-from breos.tariffs import ExportSpec
+from breos.tariffs import ExportSpec, resolve_export_prices
 from breos.vehicle import VehicleConfig
 from breos.vehicle.economics import require_vehicle_prices
 from breos.vehicle.export import EXPORT_CAP_NOTE, vehicle_export_record, vehicle_round_trip_efficiency
@@ -421,3 +421,36 @@ def test_v2g_validates_but_simulate_and_montecarlo_refuse_before_any_input(monke
     settings = breos.MonteCarloSettings(weather_file="nonexistent.csv", n_runs=1)
     with pytest.raises(NotImplementedError, match="dispatch is not built yet"):
         breos.run_montecarlo(config(), settings)
+
+
+# --- review fixes --------------------------------------------------------------
+
+
+def test_new_vehicle_fields_follow_the_released_ones():
+    from dataclasses import fields
+
+    names = [field.name for field in fields(VehicleConfig)]
+    assert names[-3:] == ["v2g_min_soc", "export_periods", "v2g_cost"]
+    assert names.index("charge_efficiency") == names.index("v2h_min_soc") + 1
+
+
+def test_a_seasonal_pv_export_list_leaves_the_margin_table_flat():
+    resolved = checked(
+        {**V2G, "charge_periods": ["low"], "export_periods": ["high"]},
+        resolution="h",
+        tariff={
+            "custom_schedule": _quarterly("Europe/Lisbon"),
+            "currency": "EUR",
+            "import_prices": {"all": 0.1},
+            "export_prices": {"q1": {"all": 0.08}, "q2": {"all": 0.07}, "q3": {"all": 0.07}, "q4": {"all": 0.08}},
+        },
+        export={"prices": {"all": 0.3}},
+    )
+    table = vehicle_export_record(resolved.vehicle, resolved.tariff, resolved.export)["margin_table"]
+    assert [(row["season"], row["export_period"], row["charge_period"]) for row in table] == [(None, "high", "low")]
+
+
+@pytest.mark.parametrize("price", [-0.15, float("nan"), float("inf")])
+def test_the_export_price_resolver_refuses_negative_and_non_finite_prices(price):
+    with pytest.raises(ValueError, match="finite number at or above 0"):
+        resolve_export_prices({"peak": price, "all": 0.05}, _tri_steps())

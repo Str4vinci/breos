@@ -241,15 +241,12 @@ class VehicleConfig:
     min_soc: float = DEFAULT_MIN_SOC
     max_soc: float = 1.0
     v2h_min_soc: float | None = None
-    v2g_min_soc: float | None = None
     charge_efficiency: float = DEFAULT_CHARGE_EFFICIENCY
     discharge_efficiency: float = DEFAULT_DISCHARGE_EFFICIENCY
     charge_periods: tuple[str, ...] = ()
     discharge_periods: tuple[str, ...] = ()
-    export_periods: tuple[str, ...] = ()
     reference_mode: str | None = None
     charger_cost: float | None = None
-    v2g_cost: float | None = None
     outside_charging_price: float | None = None
     eol_percentage: float = DEFAULT_EOL_PERCENTAGE
     enable_replacement: bool = True
@@ -262,6 +259,10 @@ class VehicleConfig:
     calendar_model: str = "naumann_lam_field_calibrated"
     battery_temperature: float | str = "weather"
     away_charging: AwayChargingConfig | Mapping[str, Any] | None = None
+    # Appended after the released fields, so positional calls keep their meaning.
+    v2g_min_soc: float | None = None
+    export_periods: tuple[str, ...] = ()
+    v2g_cost: float | None = None
 
     def __post_init__(self) -> None:
         optional_keys = {

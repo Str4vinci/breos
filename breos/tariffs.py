@@ -1619,6 +1619,10 @@ def resolve_export_prices(prices: PriceList, tariff: ResolvedTariff) -> np.ndarr
     list does not price gets 0. The array is read-only.
     """
     seasonal = _is_seasonal(prices)
+    for name, entry in prices.items():
+        for label, amount in (entry if isinstance(entry, Mapping) else {name: entry}).items():
+            if not (isinstance(amount, (int, float)) and math.isfinite(amount) and amount >= 0):
+                raise ValueError(f"export price for {label!r} must be a finite number at or above 0, not {amount!r}")
     if seasonal and tariff.season_labels is None:
         raise ValueError("export prices are given by season, but the tariff's steps have no month seasons")
     seasons: Sequence[str | None] = (

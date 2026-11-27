@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from typing import Any, Mapping, cast
 
-from breos.tariffs import ExportSpec, TariffSpec
+from breos.tariffs import ExportSpec, TariffSpec, _is_seasonal
 from breos.vehicle.config import AwayChargingConfig, VehicleConfig
 
 # What provenance.vehicle records for a "v2g" vehicle without charge_periods.
@@ -34,7 +34,8 @@ def vehicle_margin_table(config: VehicleConfig, tariff: TariffSpec, export: Expo
         return None
     definition = tariff.definition
     efficiency = vehicle_round_trip_efficiency(config)
-    by_season = definition.seasons is not None and (tariff.prices.is_seasonal or export.is_seasonal)
+    # Only the two lists in the formula decide; the PV export list is not one of them.
+    by_season = definition.seasons is not None and (_is_seasonal(tariff.prices.import_prices) or export.is_seasonal)
     seasons: tuple[str | None, ...] = definition.season_names if by_season else (None,)
     rows = []
     for season in seasons:
@@ -90,7 +91,7 @@ def vehicle_export_warnings(
             "vehicle.mode = 'v2g' without vehicle.charge_periods: export takes only the energy above the "
             "departure target, since no charge period buys exported energy back (ADR 0010 decision 3)"
         )
-    elif not any(row["margin"] > 0.0 for row in table):
+    elif table and not any(row["margin"] > 0.0 for row in table):
         efficiency = vehicle_round_trip_efficiency(config)
         messages.append(
             "No pair of vehicle.export_periods and vehicle.charge_periods has a positive margin: "
@@ -110,7 +111,7 @@ def vehicle_export_warnings(
         if away.price < lowest:
             messages.append(
                 f"vehicle.away_charging.price ({away.price:g}) is below the lowest [export].prices value "
-                f"({lowest:g}): energy charged away and exported at home earns more than it cost (ADR 0010 "
-                "decision 7)"
+                f"({lowest:g}): energy charged away can be exported at home at a higher price than it was "
+                "bought at, before conversion losses (ADR 0010 decision 7)"
             )
     return messages
