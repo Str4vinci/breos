@@ -59,6 +59,7 @@ from breos.solar import PVProductionBreakdown
 from breos.tariffs import ResolvedTariff
 from breos.utils import get_hours_per_step
 from breos.vehicle import resolve_vehicle_schedule
+from breos.vehicle.config import refuse_v2g_dispatch
 from breos.vehicle.households import (
     VehicleHouseholds,
     household_configs,
@@ -686,6 +687,7 @@ def run_app_simulation(
     not produce them. App never passes them.
     """
     cfg = resolved.cfg
+    refuse_v2g_dispatch(resolved.vehicle)
     # Resolve the backend before anything is fetched or computed. Input
     # preparation can hit the network for weather, so a missing optional
     # dependency should be reported now rather than after a download.

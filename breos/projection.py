@@ -1529,6 +1529,9 @@ def tariff_records(
     records = {}
     if tariff is not None:
         records["tariff"] = tariff_provenance(tariff, calendar_year=calendar_year)
+        if resolved.export is not None:
+            # [export].prices, the price of export from storage (ADR 0010 G3), beside the tariff's own.
+            records["tariff"]["storage_export_prices"] = resolved.export.record()["prices"]
     if reference_tariff is not None:
         records["reference_tariff"] = reference_tariff_provenance(
             reference_tariff,

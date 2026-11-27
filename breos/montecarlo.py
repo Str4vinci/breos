@@ -90,6 +90,7 @@ from breos.smart_charging import PLANNER_MODES, resolve_instructions, smart_char
 from breos.tariffs import ResolvedTariff
 from breos.utils import find_irradiance_column, irradiance_component, package_version
 from breos.vehicle import VehicleConfig, VehicleSchedule, resolve_vehicle_schedule
+from breos.vehicle.config import refuse_v2g_dispatch
 from breos.vehicle.households import (
     VehicleHouseholds,
     household_configs,
@@ -1242,6 +1243,7 @@ def run_montecarlo(
     """
     resolved = resolve_app_config(config)
     _reject_vehicle_blast(resolved)
+    refuse_v2g_dispatch(resolved.vehicle)
     cfg = resolved.cfg
     _reject_planned_smart_charging(resolved)
     _reject_several_string_inverters(resolved)
@@ -1428,7 +1430,9 @@ def run_montecarlo(
             **(
                 {
                     "vehicle": {
-                        **vehicle_provenance(resolved.vehicle, vehicle_schedule),
+                        **vehicle_provenance(
+                            resolved.vehicle, vehicle_schedule, tariff=resolved.tariff, export=resolved.export
+                        ),
                         "pairing": "weather/load drawn once per project year; persistent trajectory PV factor; shared by R0/R1/R2",
                         "load_scale_applies_to": "house load only",
                     }
