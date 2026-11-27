@@ -90,7 +90,6 @@ from breos.smart_charging import PLANNER_MODES, resolve_instructions, smart_char
 from breos.tariffs import ResolvedTariff
 from breos.utils import find_irradiance_column, irradiance_component, package_version
 from breos.vehicle import VehicleConfig, VehicleSchedule, resolve_vehicle_schedule
-from breos.vehicle.config import refuse_v2g_dispatch
 from breos.vehicle.households import (
     VehicleHouseholds,
     household_configs,
@@ -1243,7 +1242,6 @@ def run_montecarlo(
     """
     resolved = resolve_app_config(config)
     _reject_vehicle_blast(resolved)
-    refuse_v2g_dispatch(resolved.vehicle)
     cfg = resolved.cfg
     _reject_planned_smart_charging(resolved)
     _reject_several_string_inverters(resolved)

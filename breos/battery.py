@@ -71,7 +71,6 @@ from breos.inverter import (
 )
 from breos.utils import _datetime_index_ticks, get_hours_per_step, remap_datetime_index_years
 from breos.vehicle import VehicleCarry, VehicleConfig, VehicleSchedule
-from breos.vehicle.config import refuse_v2g_dispatch
 
 if TYPE_CHECKING:
     from breos.vehicle.lifecycle import VehicleLifecycle
@@ -2225,7 +2224,6 @@ def _simulate_core(
     """
     if (vehicle_config is None) != (vehicle_schedule is None):
         raise ValueError("pass vehicle_config and its resolved vehicle_schedule together")
-    refuse_v2g_dispatch(vehicle_config)
     if vehicle_carry is not None:
         if vehicle_config is None:
             raise ValueError("vehicle_carry needs a vehicle_config and resolved vehicle_schedule")

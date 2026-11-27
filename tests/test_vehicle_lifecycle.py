@@ -142,13 +142,15 @@ def test_vh6_same_soc_swap_at_home_or_away_and_q7(scripted, backend, freq, plugg
 def test_capacity_window_is_booked_at_day_close_with_proportional_origins(scripted, backend, freq, plugged):
     idx = pd.date_range("2025-01-01", periods=1, freq=freq, tz="UTC")
     cfg = vehicle(enable_replacement=False)
-    carry = VehicleCarry(40000.0, 20000.0, 10000.0, plugged=plugged)
+    carry = VehicleCarry(40000.0, 20000.0, 10000.0, plugged=plugged, away_origin_energy_wh=4000.0)
     core, frame = run(cfg, timeline(idx, [plugged]), backend, carry=carry)
     hours = 1.0 if freq == "h" else 0.25
     row = frame.iloc[0]
     assert row["Vehicle_Capacity_Window_Loss"] * hours == 12000.0
     assert row["PV_Origin_Vehicle_Capacity_Window_Loss"] * hours == 6000.0
     assert row["Grid_Origin_Vehicle_Capacity_Window_Loss"] * hours == 3000.0
+    assert row["Away_Origin_Vehicle_Capacity_Window_Loss"] * hours == 1200.0
+    assert row["Vehicle_Away_Origin_Energy_End"] == 2800.0
     assert row["Vehicle_Energy_Onboard"] == 28000.0
     assert core.vehicle_carry.soh_fraction == 0.7
     assert row["Vehicle_SOC_Absolute"] == 1.0
@@ -496,3 +498,59 @@ def test_project_years_preserves_real_lifecycle_in_frame_and_summary_paths(backe
     assert actual.fec_all_packs == expected.fec_all_packs
     assert actual.end_of_life_events == expected.end_of_life_events
     np.testing.assert_equal(actual.degradation_state, expected.degradation_state)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("freq", ["h", "15min"])
+@pytest.mark.parametrize("coupling", ["dc", "ac"])
+def test_v2g_closure_with_driving_away_charging_and_a_swap(scripted, backend, freq, coupling):
+    # ADR 0010 G8: the closure of a vehicle that exports, drives, charges away
+    # and is swapped, beside an exporting site with a stationary battery.
+    from breos.tariffs import TariffPrices, TariffSchedule, resolve_tariff
+
+    scripted[0][:] = [0.9, 0.65, 0.95]
+    pv, load, temp = inputs(freq)
+    hour = pv.index.hour.to_numpy()
+    labels = np.where((hour >= 18) & (hour < 22), "peak", np.where(hour < 7, "off_peak", "standard"))
+    tariff = resolve_tariff(
+        pv.index,
+        list(labels),
+        TariffSchedule("test", "1", "UTC", "daily", ("peak", "off_peak", "standard")),
+        TariffPrices("EUR", {"peak": 0.3, "off_peak": 0.1, "standard": 0.2}, {"all": 0.0}),
+        timezone="UTC",
+    )
+    cfg = vehicle(
+        mode="v2g",
+        v2h_min_soc=0.3,
+        v2g_min_soc=0.5,
+        v2g_cost=0.0,
+        charge_periods=("off_peak",),
+        discharge_periods=("peak",),
+        export_periods=("peak",),
+        enable_replacement=True,
+        away_charging=AWAY,
+    )
+    battery = (
+        BatteryConfig(nominal_energy_wh=5000.0)
+        if coupling == "dc"
+        else BatteryConfig(
+            nominal_energy_wh=5000.0,
+            coupling="ac",
+            battery_inverter_efficiency=0.96,
+            battery_inverter_ac_capacity_w=3000.0,
+        )
+    )
+    resolved = resolve_vehicle_schedule(cfg, pv.index, timezone="UTC", reference_year=2025)
+    carry = VehicleCarry(30000.0, 6000.0, 12000.0, away_origin_energy_wh=8000.0)
+    kwargs = dict(carry=carry, battery=battery, pv=pv, load=load, temp=temp, vehicle_tariff=tariff)
+    core, frame = run(cfg, resolved, backend, **kwargs)
+    assert frame["Vehicle_AC_Export"].sum() > 0.0
+    assert frame["Away_Origin_Vehicle_AC_Export"].sum() > 0.0
+    assert frame["Away_Origin_Vehicle_Drive_Energy"].sum() > 0.0
+    assert frame["Vehicle_Away_Charge_Purchased"].sum() > 0.0
+    assert [event.action for event in core.vehicle_end_of_life_events] == ["replaced"]
+    assert frame["Away_Origin_Vehicle_Replacement_Energy_Removed"].sum() > 0.0
+    assert core.vehicle_carry.away_origin_energy_wh == frame["Vehicle_Away_Origin_Energy_End"].iloc[-1]
+    if backend == "numba":
+        _, python = run(cfg, resolved, "python", **kwargs)
+        assert_frames_bit_equal(python, frame, "v2g lifecycle: ")
