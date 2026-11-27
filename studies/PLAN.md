@@ -7,7 +7,7 @@ pickles from ../breos-long-studies-2; study 22 copies study 14's exact lookup ta
 
 | # | Study | Runner | Status | Headline |
 |---|---|---|---|---|
-| 17 | Studies 11 and 13 with the economic decision | 17_economic_at_scale/{run_policy,run_grid}.py | queued | |
+| 17 | Studies 11 and 13 with the economic decision | 17_economic_at_scale/{run_policy,run_grid}.py | done | economic(0.70) = brute-force best in 126/126 cases; >1 k€ sizing regrets 5.0 % → 0.8 % (rest: Stockholm grid edge, not replacement) |
 | 18 | Any-time replacement vs crossing-only decision | 18_any_time_replacement/run_anytime.py | queued | |
 | 19 | Property fuzz of the economic decision (App, MC, optimizer) | 19_economic_fuzz/fuzz.py | queued | |
 | 20 | Wall time of the 2n branches, prefix reuse potential | 20_branch_runtime/run_runtime.py | queued | |
