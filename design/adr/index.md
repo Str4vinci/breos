@@ -17,3 +17,4 @@ or that the implementation does differently.
 | [0007: String topology and electrical checks](0007-string-topology-and-electrical-checks.md) | Accepted; D1–D10 implemented for 0.8.0, including multiple PV inverters with an AC-coupled battery |
 | [0008: Shading as an input](0008-shading-input.md) | Accepted 2026-10-12; levels 1 and 2 implemented for 0.8.0; series input deferred |
 | [0009: Module electrical layout](0009-module-electrical-layout.md) | Accepted 2026-10-13; M1, M2, M3 and M6 implemented for 0.8.0 |
+| [0010: Export to the grid from the vehicle and the home battery](0010-vehicle-to-grid.md) | Accepted 2026-11-27; being implemented for 0.9.0 |
