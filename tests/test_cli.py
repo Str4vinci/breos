@@ -729,7 +729,8 @@ def test_sweep_resolves_a_season_price_that_the_season_never_uses(tmp_path, caps
         (
             "location.foo",
             r"Unknown sweep key 'location\.foo'.*Dotted keys are supported only under 'ac_cable', "
-            r"'battery_indoor_model', 'costs', 'electrical_environment', 'period', 'reference_tariff', "
+            r"'battery_indoor_model', 'costs', 'electrical_environment', 'export', 'period', "
+            r"'reference_tariff', "
             r"'smart_charging', 'tariff'",
         ),
     ],

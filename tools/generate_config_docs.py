@@ -142,6 +142,14 @@ TABLES: tuple[tuple[str, TableSpec, str], ...] = (
         "and are never added to the bill.",
     ),
     (
+        "export",
+        app_config.EXPORT_TABLE,
+        "Prices of energy exported from storage, as `[export]` in TOML (ADR 0010). It needs a `[tariff]` and is "
+        'required when a store names `export_periods`: so far the vehicle, in `mode = "v2g"`. PV exported directly '
+        "keeps `tariff.export_prices`. The prices have the shape of `tariff.export_prices`, but only the export "
+        "periods need one.",
+    ),
+    (
         "terminal_value",
         TERMINAL_VALUE_TABLE,
         "Optional estimated residual value of the final battery pack, as `[terminal_value]` in TOML. `basis` "
@@ -214,7 +222,11 @@ TABLES: tuple[tuple[str, TableSpec, str], ...] = (
 # ``required`` would change the error a missing key raises.
 _ALSO_REQUIRED = {"pv_arrays": frozenset({"modules"})}
 _CONDITIONALLY_REQUIRED = {
-    "vehicle": {"charger_cost": '`mode = "v2h"`'},
+    "vehicle": {
+        "charger_cost": '`mode = "v2h"`, `"v2g"`',
+        "export_periods": '`mode = "v2g"`',
+        "v2g_cost": '`mode = "v2g"`',
+    },
     "vehicle.schedule": {"weekday": "unless file is set", "weekend": "unless file is set"},
     "tariff": {
         "schedule": "exactly one of these",
