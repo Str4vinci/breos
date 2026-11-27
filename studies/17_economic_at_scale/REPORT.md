@@ -29,9 +29,8 @@ Share of (site, target, year) decisions whose TMY pick loses > 1 k EUR against t
 - For target-constrained sizing the picked design is worth far more: median TMY NPV of the 70 %
   target pick 1.7 k EUR (default) -> 4.4 k EUR (economic), 80 %: 0.36 -> 4.2 k, 90 %: -2.2 -> 2.8 k.
   The picks buy no replacement (median 0 vs 2).
-- Target misses fall at low targets (50 %: 33 % -> 13 % of years; 60 %: 37 % -> 15 %) because the
-  kept pack no longer resets to full capacity mid-horizon, which flattens year-to-year grid
-  independence... but at 80-90 % targets misses stay at 45-50 %: weather alone (see study 21).
+- Target misses fall at low targets (50 %: 33 % -> 13 % of years; 60 %: 37 % -> 15 %; cause not
+  isolated here: the picks differ). At 80-90 % targets misses stay at 45-50 %, set by weather (study 21).
 
 ## Takeaways for #522
 
