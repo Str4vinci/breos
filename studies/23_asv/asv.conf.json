@@ -1,0 +1,41 @@
+{
+    "version": 1,
+    "project": "breos",
+    "project_url": "https://github.com/Str4vinci/breos",
+    "repo": "../..",
+    "branches": [
+        "develop"
+    ],
+    "dvcs": "git",
+    "environment_type": "virtualenv",
+    "pythons": [
+        "3.12"
+    ],
+    "install_timeout": 1800,
+    "benchmark_dir": "benchmarks",
+    "env_dir": "data/env",
+    "results_dir": "data/results",
+    "html_dir": "output/html",
+    "build_cache_size": 4,
+    "build_command": [
+        "python -m pip wheel --no-deps --no-build-isolation -w {build_cache_dir} {build_dir}"
+    ],
+    "install_command": [
+        "in-dir={env_dir} python -mpip install --no-deps {wheel_file}"
+    ],
+    "matrix": {
+        "req": {
+            "numpy": "2.4.6",
+            "pandas": "3.0.5",
+            "pvlib": "0.15.2",
+            "scipy": "1.17.1",
+            "numba": "0.66.0",
+            "rainflow": "3.2.0",
+            "h5py": "3.16.0",
+            "requests": "2.33.1",
+            "hatchling": "",
+            "pip": "",
+            "threadpoolctl": "3.7.0"
+        }
+    }
+}
