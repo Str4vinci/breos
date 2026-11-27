@@ -502,6 +502,7 @@
   "provenance.resolved_config.temperature_model": "faiman",
   "provenance.resolved_config.terminal_value": null,
   "provenance.resolved_config.tilt": 34.380004,
+  "provenance.resolved_config.timeseries_pv_stages": false,
   "provenance.resolved_config.tracking": "fixed",
   "provenance.resolved_config.transposition_model": "perez",
   "provenance.resolved_config.weather_file": null,

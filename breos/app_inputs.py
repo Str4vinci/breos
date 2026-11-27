@@ -679,7 +679,14 @@ def _build_pv_production_breakdown(
     arrays = []
     for index, model in enumerate(models):
         with _solver.solver_scope(array=index):
-            arrays.append(_array_breakdown(grid, model, loss_overrides=cfg["pv_loss_overrides"]))
+            arrays.append(
+                _array_breakdown(
+                    grid,
+                    model,
+                    loss_overrides=cfg["pv_loss_overrides"],
+                    record_inputs=cfg.get("timeseries_pv_stages", False),
+                )
+            )
     total = _sum_pv_breakdowns(arrays) if len(arrays) > 1 else arrays[0]
 
     electrical = resolved.electrical
