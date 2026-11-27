@@ -90,6 +90,7 @@ from breos.smart_charging import PLANNER_MODES, resolve_instructions, smart_char
 from breos.tariffs import ResolvedTariff
 from breos.utils import find_irradiance_column, irradiance_component, package_version
 from breos.vehicle import VehicleConfig, VehicleSchedule, resolve_vehicle_schedule
+from breos.vehicle.config import V2G_MONTECARLO as _V2G_MONTECARLO
 from breos.vehicle.households import (
     VehicleHouseholds,
     household_configs,
@@ -633,9 +634,11 @@ def _reject_planned_smart_charging(resolved: ResolvedAppConfig) -> None:
         )
 
 
-def _reject_vehicle_blast(resolved: ResolvedAppConfig) -> None:
+def _reject_unsupported_vehicle(resolved: ResolvedAppConfig) -> None:
     if resolved.vehicle is not None and resolved.vehicle.degradation_engine == "blast":
         raise ValueError("vehicle.degradation_engine=blast is not supported with Monte Carlo yet")
+    if resolved.vehicle is not None and resolved.vehicle.mode == "v2g":
+        raise ValueError(_V2G_MONTECARLO)
 
 
 def build_year_cache(config: dict[str, Any], settings: MonteCarloSettings) -> MonteCarloYearCache:
@@ -654,7 +657,7 @@ def build_year_cache(config: dict[str, Any], settings: MonteCarloSettings) -> Mo
         run without it.
     """
     resolved = resolve_app_config(config)
-    _reject_vehicle_blast(resolved)
+    _reject_unsupported_vehicle(resolved)
     cfg = resolved.cfg
     _reject_period(cfg)
     _reject_weather_file(cfg)
@@ -1241,7 +1244,7 @@ def run_montecarlo(
         A :class:`MonteCarloResult` with one row per run and summary statistics.
     """
     resolved = resolve_app_config(config)
-    _reject_vehicle_blast(resolved)
+    _reject_unsupported_vehicle(resolved)
     cfg = resolved.cfg
     _reject_planned_smart_charging(resolved)
     _reject_several_string_inverters(resolved)
