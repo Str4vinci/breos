@@ -100,18 +100,18 @@ jobs:
 
       - name: Install dependencies
         if: env.RUN_SUITE == 'true'
-        run: uv sync --extra dev
+        run: uv sync --locked --extra dev
 
       - name: Run tests
         if: env.RUN_SUITE == 'true'
         # Slow tests are deselected by default (pyproject addopts: -m "not slow").
         # Keep explicitly grouped shared-fixture tests on the same worker;
         # unmarked tests still spread over the runner's cores.
-        run: uv run pytest tests/ -v -n auto --dist loadgroup --durations=20
+        run: uv run --no-sync pytest tests/ -v -n auto --dist loadgroup --durations=20
 
       - name: Verify release artifacts
         if: env.PRIMARY == 'true'
-        run: uv run python tools/verify_release_artifacts.py
+        run: uv run --no-sync python tools/verify_release_artifacts.py
 
   quality-docs:
     # A stable check name for branch protection, independent of the version
@@ -133,21 +133,21 @@ jobs:
         run: uv python install 3.12
 
       - name: Install dependencies
-        run: uv sync --extra dev --extra docs
+        run: uv sync --locked --extra dev --extra docs
 
       - name: Lint
-        run: uv run ruff check breos/ tests/ tools/
+        run: uv run --no-sync ruff check breos/ tests/ tools/
 
       - name: Check formatting
-        run: uv run ruff format --check breos/ tests/ tools/
+        run: uv run --no-sync ruff format --check breos/ tests/ tools/
 
       - name: Type check
-        run: uv run mypy breos
+        run: uv run --no-sync mypy breos
 
       - name: Build docs
         env:
           BREOS_DOCS_OFFLINE: "1"
-        run: uv run --extra docs sphinx-build -W -b html docs docs/_build/html
+        run: uv run --no-sync sphinx-build -W -b html docs docs/_build/html
 
   platform-smoke:
     # Keep non-Linux coverage focused on installation and public entrypoints;
@@ -182,11 +182,11 @@ jobs:
         run: uv python install 3.12
 
       - name: Install dependencies
-        run: uv sync --extra dev
+        run: uv sync --locked --extra dev
 
       - name: Smoke-test public entrypoints
         run: >-
-          uv run pytest
+          uv run --no-sync pytest
           tests/test_public_api.py
           tests/test_cli.py::test_run_from_flags_outputs_json tests/test_cli.py::test_run_dry_run_outputs_resolved_config_without_simulating
           tests/test_release_smoke.py::test_readme_quickstart_smoke
@@ -195,7 +195,7 @@ jobs:
       - name: Check backend bit identity on this platform
         # Bit identity between the Python and Numba backends depends on the
         # platform's libm (see the zeta-pow test), so check it off Linux too.
-        run: uv run pytest tests/test_numba_dispatch_parity.py -q
+        run: uv run --no-sync pytest tests/test_numba_dispatch_parity.py -q
 
   floors:
     # The declared dependency floors (numpy 2.0, pandas 2.3.3, pvlib 0.14,
@@ -255,12 +255,41 @@ jobs:
 
       - name: Install dependencies without Numba
         run: |
-          uv sync --extra dev
+          uv sync --locked --extra dev
           uv pip uninstall numba llvmlite
           uv run --no-sync python -c "import importlib.util, sys; sys.exit(importlib.util.find_spec('numba') is not None)"
 
       - name: Run tests
         run: uv run --no-sync pytest tests/ -q -n auto --dist loadgroup --durations=20
+
+  core-only:
+    # The core dependencies alone, no extras: every module imports except
+    # those that name their extra, and App runs at both resolutions with both
+    # degradation engines. Catches a runtime import of an optional package.
+    # Documentation-only PRs skip it.
+    needs: changes
+    if: >-
+      (github.event_name == 'push' || github.event_name == 'pull_request') &&
+      needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+
+    env:
+      UV_PYTHON: "3.12"
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
+
+      - name: Set up Python
+        run: uv python install 3.12
+
+      - name: Install the core dependencies only
+        run: uv sync --locked
+
+      - name: Check the core install
+        run: uv run --no-sync python tools/check_core_install.py
 
   slow-tests:
     # Long-running endurance tests on Python 3.12. Release pushes and PRs run
@@ -286,10 +315,10 @@ jobs:
         run: uv python install 3.12
 
       - name: Install dependencies
-        run: uv sync --extra dev
+        run: uv sync --locked --extra dev
 
       - name: Run slow tests
-        run: uv run pytest tests/ -m slow -v --durations=20
+        run: uv run --no-sync pytest tests/ -m slow -v --durations=20
 
   coverage-report:
     # Publishes a branch-aware core-coverage snapshot; it is a report, not a
@@ -319,12 +348,12 @@ jobs:
         run: uv python install 3.12
 
       - name: Install dependencies
-        run: uv sync --extra dev
+        run: uv sync --locked --extra dev
 
       - name: Run tests with core coverage
         # Vendored BLAST-Lite is excluded by the coverage configuration.
         # pytest-cov combines the xdist workers' data into one report.
-        run: uv run pytest tests/ -v -n auto --dist loadgroup --durations=20 --cov=breos --cov-report=term-missing --cov-report=xml
+        run: uv run --no-sync pytest tests/ -v -n auto --dist loadgroup --durations=20 --cov=breos --cov-report=term-missing --cov-report=xml
 
       - name: Upload core coverage report
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

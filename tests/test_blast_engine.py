@@ -167,7 +167,8 @@ def test_warning_records_have_stable_json_shape_and_order():
     engine = BlastEngine("nmc811_grsi_lgmj1_4ah")
 
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
+        warnings.simplefilter("ignore", BlastExperimentalRangeWarning)
+        warnings.simplefilter("ignore", BlastAgingHorizonWarning)
         engine.step(
             np.array([0.0, 900.0, 1800.0]),
             np.array([0.0, 1.0, 0.0]),
@@ -266,7 +267,8 @@ def test_all_models_stay_finite_when_daily_stressors_soften():
     for key in BLAST_MODEL_CLASSES:
         engine = BlastEngine(key)
         with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
+            warnings.simplefilter("ignore", BlastExperimentalRangeWarning)
+            warnings.simplefilter("ignore", BlastAgingHorizonWarning)
             for soc in (deep, deep, light, light):
                 soh = engine.step(t_secs, soc, temperature_c)
         assert np.isfinite(soh), key
@@ -373,7 +375,8 @@ def test_power_state_real_lto_reproducer_stays_finite():
 
     engine = BlastEngine("nmc_lto_10ah")
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
+        warnings.simplefilter("ignore", BlastExperimentalRangeWarning)
+        warnings.simplefilter("ignore", BlastAgingHorizonWarning)
         for soc in (deep, deep, light, light, deep, light):
             soh = engine.step(t_secs, soc, temperature_c)
             assert np.isfinite(soh)
@@ -393,7 +396,8 @@ def test_step_raises_on_non_finite_capacity_output():
 
     engine.model.update_battery_state = corrupting_update
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
+        warnings.simplefilter("ignore", BlastExperimentalRangeWarning)
+        warnings.simplefilter("ignore", BlastAgingHorizonWarning)
         with pytest.raises(BlastNumericalError, match=r"outputs\.q") as excinfo:
             engine.step(t_secs, soc, temperature_c)
 
@@ -418,7 +422,8 @@ def test_step_raises_on_non_finite_internal_state():
     engine.model.update_battery_state = corrupting_update
     assert np.isfinite(engine.soh())
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
+        warnings.simplefilter("ignore", BlastExperimentalRangeWarning)
+        warnings.simplefilter("ignore", BlastAgingHorizonWarning)
         with pytest.raises(BlastNumericalError, match=r"states\.qLoss_t") as excinfo:
             engine.step(t_secs, soc, temperature_c)
 
