@@ -436,7 +436,7 @@ def load_profile(
     return df
 
 
-def _step_timedelta(freq: Any) -> pd.Timedelta:
+def _step_timedelta(freq: str) -> pd.Timedelta:
     """The fixed step of the pandas frequency ``freq``."""
     return pd.Timedelta(cast(pd.offsets.Tick, pd.tseries.frequencies.to_offset(freq)))
 

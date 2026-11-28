@@ -38,7 +38,8 @@ def main() -> int:
         try:
             importlib.import_module(module.name)
         except ImportError as error:
-            if EXTRA_ONLY.get(module.name) not in str(error):
+            extra = EXTRA_ONLY.get(module.name)
+            if extra is None or extra not in str(error):
                 failures.append(f"{module.name}: {error}")
     for failure in failures:
         print(f"import failed without extras: {failure}", file=sys.stderr)

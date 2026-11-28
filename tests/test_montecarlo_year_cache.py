@@ -78,6 +78,9 @@ def _frame_bits(frame):
 
 
 def _result_bits(result):
+    # JIT cache state can change between runs with identical results.
+    provenance = {**result.provenance, "execution": dict(result.provenance["execution"])}
+    provenance["execution"].pop("jit_cache", None)
     return (
         _frame_bits(result.runs),
         _frame_bits(result.yearly),
@@ -86,7 +89,7 @@ def _result_bits(result):
             sort_keys=True,
         ),
         result.available_years,
-        json.dumps(result.provenance, sort_keys=True, default=str),
+        json.dumps(provenance, sort_keys=True, default=str),
     )
 
 
