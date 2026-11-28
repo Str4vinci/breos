@@ -199,8 +199,6 @@ ignore_errors = true
 module = [
     "breos.battery",
     "breos.load_profiles",
-    "breos.montecarlo",
-    "breos.optimization",
     "breos.plotting",
     "breos.weather",
 ]
