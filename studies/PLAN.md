@@ -8,7 +8,7 @@ pickles from ../breos-long-studies-2; study 22 copies study 14's exact lookup ta
 | # | Study | Runner | Status | Headline |
 |---|---|---|---|---|
 | 17 | Studies 11 and 13 with the economic decision | 17_economic_at_scale/{run_policy,run_grid}.py | done | economic(0.70) = brute-force best in 126/126 cases; >1 k€ sizing regrets 5.0 % → 0.8 % (rest: Stockholm grid edge, not replacement) |
-| 18 | Any-time replacement vs crossing-only decision | 18_any_time_replacement/run_anytime.py | queued | |
+| 18 | Any-time replacement vs crossing-only decision | 18_any_time_replacement/run_anytime{,_b}.py | 18 done, 18b queued | 18: no gap in 126/126, but every best schedule there is never-replace; 18b (cheap storage, 25-30 y, learning: 1-3 swaps pay) runs after the queue as breos-s18b |
 | 19 | Property fuzz of the economic decision (App, MC, optimizer) | 19_economic_fuzz/fuzz.py | queued | |
 | 20 | Wall time of the 2n branches, prefix reuse potential | 20_branch_runtime/run_runtime.py | queued | |
 | 21 | Grid-independence margin on the TMY | 21_ss_margin/run_grid.py | queued | |
@@ -28,3 +28,5 @@ Check: `systemctl --user status breos-s17-23-queue`; `tail studies/queue.log`.
   applies at Porto/Lisbon (Lisbon civil time).
 - Study 23: asv 0.6.6 (uv tool), py3.12 virtualenv with dependencies pinned to the lock (identical at v0.7.0 and
   v0.8.1), project installed --no-deps. v0.7.0 is the first tag with weather_file, so history starts there.
+- 2026-11-28: study 18 is uninformative on its own (all 126 bests keep the first pack). 18b added: queue_b.sh as service
+  breos-s18b waits for the main queue, so the timing studies stay alone.
