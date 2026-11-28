@@ -67,7 +67,7 @@ for _helper in (
 
 _dispatch_day_kernel = njit(cache=True, fastmath=False, nogil=True)(_dispatch._dispatch_day)
 _dispatch_day_candidates_kernel = njit(cache=True, fastmath=False, nogil=True)(_dispatch._dispatch_day_candidates)
-_dc_ac_steps_kernel = njit(cache=True, fastmath=False, nogil=True)(_dispatch._dc_ac_steps)
+_dc_ac_steps_kernel = njit(cache=True, fastmath=False, nogil=True, error_model="numpy")(_dispatch._dc_ac_steps)
 
 for _rainflow_helper in (_rainflow_kernel._emit_cycle, _rainflow_kernel._push_reversal):
     register_jitable(fastmath=False)(_rainflow_helper)

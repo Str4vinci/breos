@@ -239,6 +239,8 @@ def _dc_ac_steps(
 ) -> None:
     """:func:`_dc_ac` at every step, into the three output arrays; compiled as-is by the Numba backend.
 
+    The compiled loop uses NumPy division semantics when curve points round to the same power.
+
     ``pow_two`` is a parameter here too, so the compiled loop cannot fold it
     into a constant after inlining :func:`_dc_ac`.
     """

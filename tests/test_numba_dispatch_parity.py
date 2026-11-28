@@ -507,6 +507,20 @@ def test_compiled_conversion_steps_match_python_exactly(curve):
         assert compiled.tobytes() == interpreted.tobytes()
 
 
+def test_compiled_conversion_matches_python_when_curve_points_round_to_the_same_watts():
+    from breos.inverter import InverterConversion, _calculate_dc_ac_power_arrays
+
+    conversion = InverterConversion(np.array([0.49, 0.49000000000000005]), np.array([[0.96, 0.90]]))
+    dc = np.array([630.0, 800.0])
+    with np.errstate(divide="ignore", invalid="ignore"):
+        python = _calculate_dc_ac_power_arrays(dc, 1200.0, conversion=conversion, execution_backend="python")
+    compiled = _calculate_dc_ac_power_arrays(dc, 1200.0, conversion=conversion, execution_backend="numba")
+
+    np.testing.assert_array_equal(python[0], [630.0, 720.0])
+    for expected, actual in zip(python, compiled, strict=True):
+        assert expected.tobytes() == actual.tobytes()
+
+
 def test_compiled_kernel_does_not_start_its_own_threads():
     # Parallelism comes only from the n_procs worker processes; a parallel
     # kernel inside each worker would oversubscribe the machine.

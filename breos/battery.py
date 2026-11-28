@@ -643,7 +643,7 @@ class AlignedSimulationInputs:
         )
 
     def with_pv_only_chain(
-        self, battery_config: "BatteryConfig", *, freq: Optional[str] = None
+        self, battery_config: "BatteryConfig", *, freq: Optional[str] = None, execution_backend: str = "auto"
     ) -> "AlignedSimulationInputs":
         """Return the same inputs with the DC-to-AC conversion memoized.
 
@@ -678,6 +678,7 @@ class AlignedSimulationInputs:
             ac_derate=self.inverter_ac_derate,
             curve_rows=self.inverter_curve_row,
             hours_per_step=hours_per_step,
+            execution_backend=execution_backend,
         )
         for values in chain:
             values.setflags(write=False)
@@ -1386,6 +1387,7 @@ def _pv_inverter_conversion(
     ac_derate: Optional[np.ndarray] = None,
     curve_rows: Optional[np.ndarray] = None,
     units: Optional[InverterUnits] = None,
+    execution_backend: str = "auto",
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, Optional[np.ndarray]]:
     """The PV inverters' conversion of ``pv_dc_wh`` on its own: ``(ac, conversion_loss, clipping, night)``.
 
@@ -1404,6 +1406,7 @@ def _pv_inverter_conversion(
             inverter_efficiency=battery_config.inverter_efficiency,
             ac_output_scale=battery_config.ac_output_scale,
             hours_per_step=hours_per_step,
+            execution_backend=execution_backend,
         )
         # With several inverters, each one draws on the steps it receives no DC.
         night = converted.night if converted.night.any() else None
@@ -1418,6 +1421,7 @@ def _pv_inverter_conversion(
             ac_derate=ac_derate,
             curve_rows=curve_rows,
             hours_per_step=hours_per_step,
+            execution_backend=execution_backend,
         )
     else:
         # Memoized by the caller for these exact inputs. Same values, same
@@ -1444,6 +1448,7 @@ def _dispatch_no_battery_vectorized(
     curve_rows: Optional[np.ndarray] = None,
     units: Optional[InverterUnits] = None,
     span_chain: Optional[Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = None,
+    execution_backend: str = "auto",
 ) -> None:
     """Fill a PV-only result buffer without entering the timestep loop.
 
@@ -1482,6 +1487,7 @@ def _dispatch_no_battery_vectorized(
             ac_derate=None if ac_derate is None else ac_derate[steps],
             curve_rows=None if curve_rows is None else curve_rows[steps],
             units=units,
+            execution_backend=execution_backend,
         )
     pv_ac_to_load_wh = np.minimum(ac_wh, load_wh)
     grid_export_wh = ac_wh - pv_ac_to_load_wh
@@ -2160,10 +2166,9 @@ def _simulate_core(
             the battery dispatch, one entry per simulation step. None is
             greedy self-consumption. PV-only runs ignore them.
         execution_backend: Which implementation runs the within-day dispatch
-            arithmetic. ``"python"`` is the default and the numerical
-            reference; ``"numba"`` selects the optional compiled kernel and
-            requires ``breos[fast]``. Everything outside the day window runs
-            in Python either way.
+            and per-step inverter conversion. ``"python"`` is the default and
+            the numerical reference. ``"numba"`` selects the optional compiled
+            kernels and requires ``breos[fast]``.
         day_controller: Optional private daily controller (ADR 0002 A11),
             asked for each configured-zone civil day's instructions instead of
             ``dispatch_instructions``. It needs a battery and
@@ -2706,6 +2711,7 @@ def _simulate_core(
             ac_derate=_derate_vals,
             curve_rows=_curve_rows,
             units=_units,
+            execution_backend=execution_backend,
         )
         if vehicle_config is not None:
             for lo in range(0, n_steps, steps_per_day):
@@ -2738,6 +2744,7 @@ def _simulate_core(
             ac_derate=_derate_vals,
             curve_rows=_curve_rows,
             units=_units,
+            execution_backend=execution_backend,
         )
         ac_pv_chain = (chain_ac, chain_loss, chain_clip, np.zeros(n_steps) if chain_night is None else chain_night)
 
@@ -2807,6 +2814,7 @@ def _simulate_core(
                     ac_derate=_derate_vals,
                     curve_rows=_curve_rows,
                     span_chain=ac_pv_chain,
+                    execution_backend=execution_backend,
                 )
                 out.columns["Battery_SOH"][segment_start:segment_end] = aging.soh_percent
                 if vehicle_config is not None:

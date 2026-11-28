@@ -300,6 +300,30 @@ def test_optimizer_workers_start_with_one_native_thread(tariff_case, monkeypatch
     assert limited == [True] and optimization._WORKER_PROBLEM is problem
 
 
+def test_optimizer_worker_reuses_cached_pv_dc_across_designs(tariff_case, monkeypatch):
+    pytest.importorskip("pymoo")
+    problem = optimization.SolarDesignProblem(*tariff_case)
+    get = optimization._ArrayDcCache.get
+    hits = []
+
+    def count_hits(cache, key, compute):
+        series = cache.entries.get(key)
+        result = get(cache, key, compute)
+        hits.append(series is not None and result is series)
+        return result
+
+    monkeypatch.setattr(optimization._ArrayDcCache, "get", count_hits)
+    monkeypatch.setattr(optimization, "limit_worker_threads", lambda: None)
+    monkeypatch.setattr(optimization, "_WORKER_PROBLEM", None)
+    optimization._initialize_search_worker(problem)
+
+    first = optimization._score_in_worker((np.array([4, 0.0, 30.0]), (), {}))
+    second = optimization._score_in_worker((np.array([4, 5.0, 30.0]), (), {}))
+
+    assert first["Projected_Initial_Cost"] != second["Projected_Initial_Cost"]
+    assert hits == [False, True]
+
+
 @pytest.mark.parametrize(
     "smart_charging",
     [None, {**FIXED_TARGET, "target_usable_fraction": 1.0}, {"mode": "discharge_only", "discharge_periods": ["peak"]}],

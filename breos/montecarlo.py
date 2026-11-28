@@ -794,7 +794,7 @@ def _prepare_pv_chains(
     freq = cfg["resolution"]
     return {
         (year, year_idx): aligned.scaled(pv_factor=(1 - degradation_rate) ** year_idx).with_pv_only_chain(
-            batt_cfg, freq=freq
+            batt_cfg, freq=freq, execution_backend=cast(str, settings.execution_backend)
         )
         for year, aligned in aligned_by_year.items()
         for year_idx in range(years_per_run)
