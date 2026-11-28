@@ -929,7 +929,7 @@ class _DesignStudy:
         frames = None
         if weather_by_year is not None:
             frames = tuple(_prepare_study_weather(frame, config, location) for frame in weather_by_year)
-        grid = frames[0].index if frames else weather.index
+        grid = cast(pd.DatetimeIndex, frames[0].index if frames else weather.index)
         houseload = houseload.to_frame(name="Load") if isinstance(houseload, pd.Series) else houseload
         _require_load_on_weather_steps(tmy_data, grid, houseload, config)
         pricing = _resolve_optimization_tariff(config, grid, battery_kwh, battery_key)
@@ -1574,7 +1574,7 @@ def _evaluated_designs(problem: Any) -> pd.DataFrame:
     constraints = np.array([record["G"] for record in records], dtype=float).reshape(len(keys), problem.n_ieq_constr)
     for column, values in zip(_CONSTRAINT_COLUMNS[: problem.n_ieq_constr], constraints.T, strict=True):
         table[column] = values
-    table["Feasible"] = (constraints <= 0.0).all(axis=1)
+    table["Feasible"] = np.asarray((constraints <= 0.0).all(axis=1))
     table["Evaluations"] = np.array([problem.score_requests[key] for key in keys], dtype=int)
     return table
 
