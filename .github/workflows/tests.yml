@@ -100,7 +100,7 @@ jobs:
 
       - name: Install dependencies
         if: env.RUN_SUITE == 'true'
-        run: uv sync --extra dev
+        run: uv sync --locked --extra dev
 
       - name: Run tests
         if: env.RUN_SUITE == 'true'
@@ -133,7 +133,7 @@ jobs:
         run: uv python install 3.12
 
       - name: Install dependencies
-        run: uv sync --extra dev --extra docs
+        run: uv sync --locked --extra dev --extra docs
 
       - name: Lint
         run: uv run ruff check breos/ tests/ tools/
@@ -182,7 +182,7 @@ jobs:
         run: uv python install 3.12
 
       - name: Install dependencies
-        run: uv sync --extra dev
+        run: uv sync --locked --extra dev
 
       - name: Smoke-test public entrypoints
         run: >-
@@ -255,7 +255,7 @@ jobs:
 
       - name: Install dependencies without Numba
         run: |
-          uv sync --extra dev
+          uv sync --locked --extra dev
           uv pip uninstall numba llvmlite
           uv run --no-sync python -c "import importlib.util, sys; sys.exit(importlib.util.find_spec('numba') is not None)"
 
@@ -286,7 +286,7 @@ jobs:
         run: uv python install 3.12
 
       - name: Install dependencies
-        run: uv sync --extra dev
+        run: uv sync --locked --extra dev
 
       - name: Run slow tests
         run: uv run pytest tests/ -m slow -v --durations=20
@@ -319,7 +319,7 @@ jobs:
         run: uv python install 3.12
 
       - name: Install dependencies
-        run: uv sync --extra dev
+        run: uv sync --locked --extra dev
 
       - name: Run tests with core coverage
         # Vendored BLAST-Lite is excluded by the coverage configuration.
