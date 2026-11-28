@@ -222,6 +222,41 @@ def _dc_ac(
     return ac_power, conversion_loss, clipping_loss_dc
 
 
+def _dc_ac_steps(
+    pv_dc_power: np.ndarray,
+    inverter_ac_power: float,
+    inverter_efficiency: float,
+    ac_output_scale: float,
+    pow_two: float,
+    curve_ac: np.ndarray,
+    curve_eff: np.ndarray,
+    curve_rows: np.ndarray,
+    cable_k: float,
+    ac_derate: np.ndarray,
+    ac_power: np.ndarray,
+    conversion_loss: np.ndarray,
+    clipping_loss_dc: np.ndarray,
+) -> None:
+    """:func:`_dc_ac` at every step, into the three output arrays; compiled as-is by the Numba backend.
+
+    ``pow_two`` is a parameter here too, so the compiled loop cannot fold it
+    into a constant after inlining :func:`_dc_ac`.
+    """
+    for i in range(ac_power.shape[0]):
+        ac_power[i], conversion_loss[i], clipping_loss_dc[i] = _dc_ac(
+            pv_dc_power[i],
+            inverter_ac_power,
+            inverter_efficiency,
+            ac_output_scale,
+            pow_two,
+            curve_ac,
+            curve_eff,
+            curve_rows[i],
+            cable_k,
+            inverter_ac_power * ac_derate[i],
+        )
+
+
 def _dc_for_ac(
     ac_power_w: float,
     inverter_ac_power: float,

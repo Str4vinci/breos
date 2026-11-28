@@ -12,7 +12,7 @@ This module handles:
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 import numpy as np
 import pandas as pd
@@ -23,6 +23,7 @@ from breos._dispatch import (
     PVWATTS_CURVE_QUADRATIC,
     PVWATTS_REFERENCE_EFFICIENCY,
     _dc_ac,
+    _dc_ac_steps,
     _dc_for_ac,
 )
 from breos.electrical import (
@@ -236,6 +237,62 @@ def _clamped_ac_output_scale(value: float) -> float:
     return min(1.0, max(0.0, float(value)))
 
 
+_DC_AC_STEPS: Optional[Callable[..., None]] = None
+
+
+def _dc_ac_steps_python(
+    pv_dc_power: np.ndarray,
+    inverter_ac_power: float,
+    inverter_efficiency: float,
+    ac_output_scale: float,
+    pow_two: float,
+    curve_ac: np.ndarray,
+    curve_eff: np.ndarray,
+    curve_rows: np.ndarray,
+    cable_k: float,
+    ac_derate: np.ndarray,
+    ac_power: np.ndarray,
+    conversion_loss: np.ndarray,
+    clipping_loss_dc: np.ndarray,
+) -> None:
+    """:func:`breos._dispatch._dc_ac_steps` on Python floats: the same IEEE arithmetic, faster than numpy scalars."""
+    _dc_ac_steps(
+        pv_dc_power.tolist(),
+        inverter_ac_power,
+        inverter_efficiency,
+        ac_output_scale,
+        pow_two,
+        curve_ac,
+        curve_eff,
+        curve_rows.tolist(),
+        cable_k,
+        ac_derate.tolist(),
+        ac_power,
+        conversion_loss,
+        clipping_loss_dc,
+    )
+
+
+def _dc_ac_steps_backend() -> Callable[..., None]:
+    """:func:`breos._dispatch._dc_ac_steps`, compiled when ``execution_backend="auto"`` would pick Numba.
+
+    The compiled and interpreted loops give the same numbers bit for bit
+    (``fastmath=False`` and the opaque ``pow_two``), so the choice is speed
+    only. Resolved once per process.
+    """
+    global _DC_AC_STEPS
+    if _DC_AC_STEPS is None:
+        from breos.execution import resolve_execution_backend
+
+        if resolve_execution_backend("auto") == "numba":
+            from breos._numba_dispatch_kernels import _dc_ac_steps_kernel
+
+            _DC_AC_STEPS = _dc_ac_steps_kernel
+        else:
+            _DC_AC_STEPS = _dc_ac_steps_python
+    return _DC_AC_STEPS
+
+
 def calculate_dc_ac_power(
     pv_dc_power: float,
     inverter_ac_power: float,
@@ -349,19 +406,21 @@ def _calculate_dc_ac_power_arrays(
         ac_power = np.empty_like(pv_dc_power)
         conversion_loss = np.empty_like(pv_dc_power)
         clipping_loss_dc = np.empty_like(pv_dc_power)
-        for i in range(pv_dc_power.shape[0]):
-            ac_power[i], conversion_loss[i], clipping_loss_dc[i] = _dc_ac(
-                float(pv_dc_power[i]),
-                inverter_ac_power,
-                inverter_efficiency,
-                ac_output_scale,
-                2.0,
-                curve_ac,
-                curve_eff,
-                float(rows[i]),
-                cable_k,
-                inverter_ac_power * float(derate[i]),
-            )
+        _dc_ac_steps_backend()(
+            pv_dc_power,
+            inverter_ac_power,
+            inverter_efficiency,
+            ac_output_scale,
+            2.0,
+            curve_ac,
+            curve_eff,
+            np.ascontiguousarray(rows, dtype=np.float64),
+            cable_k,
+            np.ascontiguousarray(derate, dtype=np.float64),
+            ac_power,
+            conversion_loss,
+            clipping_loss_dc,
+        )
         return ac_power, conversion_loss, clipping_loss_dc
 
     if inverter_efficiency <= 0.0 or inverter_ac_power <= 0.0:

@@ -469,6 +469,44 @@ def test_zeta_squared_must_use_libm_pow_not_the_folded_square():
     )
 
 
+@pytest.mark.parametrize("curve", [False, True], ids=["pvwatts", "curve+cable"])
+def test_compiled_conversion_steps_match_python_exactly(curve):
+    """The span conversion (#527) compiles :func:`breos._dispatch._dc_ac_steps`; both backends agree by bits.
+
+    The PVWatts case includes an input where libm ``pow`` and the folded
+    square differ, so a ``pow_two`` folded inside the compiled loop shows up.
+    """
+    from breos._numba_dispatch_kernels import _dc_ac_steps_kernel
+    from breos.inverter import InverterConversion, _dc_ac_steps_python
+
+    ac_rating, efficiency = 5400.0, 0.96
+    rng = np.random.default_rng(527)
+    pv = rng.uniform(-100.0, 7000.0, 4000)
+    discriminator = _find_folded_square_discriminator(ac_rating, efficiency)
+    if discriminator is not None:
+        pv[0] = discriminator
+    derate = np.where(rng.uniform(size=pv.size) < 0.2, rng.uniform(0.0, 1.0, pv.size), 1.0)
+    derate[0] = 1.0
+    rows = rng.uniform(0.0, 1.0, pv.size)
+    conversion = InverterConversion()
+    if curve:
+        conversion = InverterConversion(
+            curve_ac=np.array([0.1, 0.3, 0.5, 1.0]),
+            curve_eff=np.array([[0.90, 0.95, 0.97, 0.96], [0.92, 0.96, 0.975, 0.965]]),
+            curve_row=0.5,
+            ac_cable_k_per_w=2e-5,
+        )
+    curve_ac, curve_eff, _, cable_k = conversion.kernel_arguments(0.25)
+
+    def run(steps):
+        outputs = [np.empty_like(pv) for _ in range(3)]
+        steps(pv, ac_rating, efficiency, 0.98, 2.0, curve_ac, curve_eff, rows, cable_k, derate, *outputs)
+        return outputs
+
+    for compiled, interpreted in zip(run(_dc_ac_steps_kernel), run(_dc_ac_steps_python)):
+        assert compiled.tobytes() == interpreted.tobytes()
+
+
 def test_compiled_kernel_does_not_start_its_own_threads():
     # Parallelism comes only from the n_procs worker processes; a parallel
     # kernel inside each worker would oversubscribe the machine.
