@@ -32,6 +32,7 @@ import numpy as np
 import pytest
 
 from breos.degradation.engine import BLAST_MODEL_CLASSES, BlastEngine
+from breos.degradation.validation import BlastAgingHorizonWarning, BlastExperimentalRangeWarning
 
 FIXTURE_PATH = Path(__file__).parent / "fixtures" / "blast" / "synthetic_field_year.json"
 REPEAT_YEARS = 20
@@ -84,7 +85,10 @@ def test_all_blast_models_endure_twenty_field_years():
         soh_history = np.empty(days * REPEAT_YEARS)
         step = 0
         with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
+            warnings.simplefilter("ignore", BlastExperimentalRangeWarning)
+            warnings.simplefilter("ignore", BlastAgingHorizonWarning)
+            # The vendored BLAST curve fit divides by a zero rate on its guarded path.
+            warnings.filterwarnings("ignore", "divide by zero", RuntimeWarning, r"breos\.degradation\.blast\.")
             for _year in range(REPEAT_YEARS):
                 for day in range(days):
                     soh = engine.step(t_secs, soc_days[day], temperature_days[day])
@@ -121,7 +125,10 @@ def test_nca_grsi_soh_and_sigmoid_states_never_recover():
     q_loss_t: list[float] = []
     q_loss_efc: list[float] = []
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
+        warnings.simplefilter("ignore", BlastExperimentalRangeWarning)
+        warnings.simplefilter("ignore", BlastAgingHorizonWarning)
+        # The vendored BLAST curve fit divides by a zero rate on its guarded path.
+        warnings.filterwarnings("ignore", "divide by zero", RuntimeWarning, r"breos\.degradation\.blast\.")
         for _year in range(REPEAT_YEARS):
             for day in range(days):
                 soh_history.append(engine.step(t_secs, soc_days[day], temperature_days[day]))
