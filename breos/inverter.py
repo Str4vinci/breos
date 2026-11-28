@@ -24,6 +24,7 @@ from breos._dispatch import (
     PVWATTS_REFERENCE_EFFICIENCY,
     _dc_ac,
     _dc_for_ac,
+    _derated_cap,
 )
 from breos.electrical import (
     CONDUCTOR_RESISTIVITY_20C_OHM_M,
@@ -360,7 +361,7 @@ def _calculate_dc_ac_power_arrays(
                 curve_eff,
                 float(rows[i]),
                 cable_k,
-                inverter_ac_power * float(derate[i]),
+                _derated_cap(inverter_ac_power, float(derate[i])),
             )
         return ac_power, conversion_loss, clipping_loss_dc
 

@@ -222,6 +222,13 @@ def _dc_ac(
     return ac_power, conversion_loss, clipping_loss_dc
 
 
+def _derated_cap(cap: float, derate: float) -> float:
+    """``cap`` scaled by the step's derate; a derate of 0 is 0 even for an unbounded ``cap``, never ``inf * 0``."""
+    if derate == 0.0:
+        return 0.0
+    return cap * derate
+
+
 def _dc_for_ac(
     ac_power_w: float,
     inverter_ac_power: float,
@@ -1708,7 +1715,7 @@ def _dispatch_day(
                     inv_eff,
                     cap_charge_in_wh,
                     cap_discharge_ac_wh,
-                    inv_cap_ac_wh * ac_derate[i],
+                    _derated_cap(inv_cap_ac_wh, ac_derate[i]),
                     ac_output_scale,
                     cap_stored_wh,
                     pow_two,

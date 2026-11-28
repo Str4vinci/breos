@@ -47,6 +47,7 @@ for _helper in (
     _dispatch._curve_dc,
     _dispatch._cable_gross,
     _dispatch._dc_ac,
+    _dispatch._derated_cap,
     _dispatch._dc_for_ac,
     _dispatch.lfp_capacity_factor,
     _dispatch.compute_cell_temperature,

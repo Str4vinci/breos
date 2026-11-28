@@ -189,6 +189,8 @@ def test_a_module_count_sweep_rebuilds_the_pv_layer_from_the_cached_weather(weat
         ({"target_year": 2024}, {}, "target_year"),
         ({}, {"resolution": "15min"}, "resolution"),
         ({}, {"location": "lisbon"}, "latitude, longitude"),
+        # Porto's coordinates in another zone (#528).
+        ({}, {"location": {"latitude": 41.1579, "longitude": -8.6291, "timezone": "UTC"}}, "timezone"),
         ({}, {"solar_position": "mid-interval"}, "solar_position"),
         ({}, {"irradiance_resampling": "clear_sky"}, "irradiance_resampling"),
     ],
