@@ -2,6 +2,7 @@
 
 import math
 import sys
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -464,3 +465,35 @@ def test_monte_carlo_years_carry_their_own_curve_rows(curved_inverter_config, sy
     assert rows[dc[2023] > 0].nunique() > 1
     plain = resolve_app_config(curved_inverter_config)
     assert _build_pv_years(plain.cfg, plain, {2023: synthetic_weather})[2][2023].curve_row is None
+
+
+@pytest.mark.parametrize("backend", ["python", "numba"])
+def test_a_zero_derate_on_an_unbounded_inverter_stops_its_output_without_nan(backend):
+    """``inf * 0`` is NaN; a zero derate caps an unbounded inverter at 0 instead (#528)."""
+    if backend == "numba":
+        pytest.importorskip("numba", reason="the compiled backend needs the breos[fast] extra")
+    pv, load, temp, cfg, _ = build("discharge_limited", "h")
+    hour = pv.index.hour.to_numpy()
+    derating = pd.Series(np.where((hour >= 11) & (hour <= 13), 0.0, 1.0), index=pv.index)
+    config = BatteryConfig(**{**cfg, "inverter_ac_capacity_w": None})
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        frame = simulate_energy_balance(
+            pv_dc=pv,
+            houseload=load,
+            battery_config=config,
+            freq="h",
+            temperature_series=temp,
+            execution_backend=backend,
+            inverter_ac_derate=derating,
+        )[0]
+    off = derating.to_numpy() == 0.0
+    assert not frame.select_dtypes("number").isna().any().any()
+    assert (frame["PV_DC_To_Inverter"].to_numpy()[off] == 0.0).all()
+    assert (frame["PV_AC_To_Load"].to_numpy()[off] == 0.0).all()
+
+    _, conversion_loss, clipping = _calculate_dc_ac_power_arrays(
+        pv.to_numpy(), math.inf, 0.96, ac_derate=derating.to_numpy()
+    )
+    np.testing.assert_array_equal(clipping[off], np.maximum(0.0, pv.to_numpy()[off]))
+    assert not np.isnan(conversion_loss).any()
