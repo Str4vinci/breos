@@ -13,7 +13,7 @@ pickles from ../breos-long-studies-2; study 22 copies study 14's exact lookup ta
 | 20 | Wall time of the 2n branches, prefix reuse potential | 20_branch_runtime/run_runtime.py | done | each branch ≈ one threshold run (median 0.96); defaults: +0.75 s native, +14 s BLAST; 68 swaps → 639 s; prefix reuse would save ~50 % |
 | 21 | Grid-independence margin on the TMY | 21_ss_margin/run_grid.py | done | 0 pp margin meets target in 90 % of years in 24 % of cells; 2.5 pp → 93 % of cells, ~360 € NPV median; needed 1.0 pp median, 4.25 max |
 | 22 | NSGA-II population/generation scaling with 3 objectives | 22_nsga_pop_scaling/run_scaling.py | done | final front capped by pop (pop 40: 0.985 at any generation count); pop 80-120 + early stop → 0.998-0.9997 at ~2× sims; all_evaluated at shipped budget 0.998 |
-| 23 | asv benchmarks over v0.7.0..#522 (31 commits) | 23_asv/ | queued | |
+| 23 | asv benchmarks over v0.7.0..#522 (31 commits) | 23_asv/ | run done; follow-up 23c queued | App 20y 3.8 s → 0.42 s, MC 19.5 → 2.5 s, cold start 1 → 6.3 s at the 0.8.0 step (#460/#466/#467); #522 head MC +9 %, cold +1 s in the single pass → A/B via asv continuous (breos-s23c, after 18b) |
 
 Queue: studies/queue.sh as systemd user service breos-s17-23-queue (MemoryMax=16G), log studies/queue.log.
 Order: 17b, 17a, 18, 19, 21, 22, then the timing studies 20 and 23 alone.
@@ -30,3 +30,5 @@ Check: `systemctl --user status breos-s17-23-queue`; `tail studies/queue.log`.
   v0.8.1), project installed --no-deps. v0.7.0 is the first tag with weather_file, so history starts there.
 - 2026-11-28: study 18 is uninformative on its own (all 126 bests keep the first pack). 18b added: queue_b.sh as service
   breos-s18b waits for the main queue, so the timing studies stay alone.
+- 2026-11-28: asv App benchmarks are n/a on 6 early 0.7.x commits (config refused; v0.7.0 itself); cold-start
+  track failed there too. queue_c.sh (service breos-s23c) pins the step and A/Bs #522 after 18b.
