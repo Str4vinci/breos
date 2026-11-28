@@ -41,7 +41,7 @@ def main() -> None:
             ok = g[(g[f"{col}_med"] >= 0.995) & (g[f"{col}_p10"] >= 0.99)]
             best = ok.iloc[0] if len(ok) else None
             lines.append(f"- cheapest budget reaching median 0.995 / p10 0.99 ({lab}): "
-                         + (f"{best.budget} ({best.unique:.0f} unique sims)" if best is not None else "none") )
+                         + (f"{best['budget']} ({best['unique']:.0f} unique sims)" if best is not None else "none") )
         lines.append("")
     (OUT / "scaling_summary.md").write_text("\n".join(lines))
     print("\n".join(lines))

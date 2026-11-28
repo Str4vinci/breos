@@ -12,7 +12,7 @@ pickles from ../breos-long-studies-2; study 22 copies study 14's exact lookup ta
 | 19 | Property fuzz of the economic decision (App, MC, optimizer) | 19_economic_fuzz/fuzz.py | done | 5,300 cases (App 3000, MC 300, opt 2000): 0 violations, 0 errors; economic 9.0 h vs threshold 1.6 h summed, worst 655 s at 78 swaps |
 | 20 | Wall time of the 2n branches, prefix reuse potential | 20_branch_runtime/run_runtime.py | queued | |
 | 21 | Grid-independence margin on the TMY | 21_ss_margin/run_grid.py | done | 0 pp margin meets target in 90 % of years in 24 % of cells; 2.5 pp → 93 % of cells, ~360 € NPV median; needed 1.0 pp median, 4.25 max |
-| 22 | NSGA-II population/generation scaling with 3 objectives | 22_nsga_pop_scaling/run_scaling.py | queued | |
+| 22 | NSGA-II population/generation scaling with 3 objectives | 22_nsga_pop_scaling/run_scaling.py | done | final front capped by pop (pop 40: 0.985 at any generation count); pop 80-120 + early stop → 0.998-0.9997 at ~2× sims; all_evaluated at shipped budget 0.998 |
 | 23 | asv benchmarks over v0.7.0..#522 (31 commits) | 23_asv/ | queued | |
 
 Queue: studies/queue.sh as systemd user service breos-s17-23-queue (MemoryMax=16G), log studies/queue.log.
