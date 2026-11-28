@@ -57,6 +57,14 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 
 ### Fixed
 
+- Three rare edge cases (#528). `read_epw_file` at 15 minutes passes the
+  EPW header's elevation to the clear-sky resampler when the file's own
+  coordinates are used; it used pvlib's elevation lookup. A Monte Carlo
+  `year_cache` built for one timezone is refused for a custom location
+  with the same coordinates in another. An unbounded inverter at a derate
+  of 0 now has an AC cap of 0. This avoids a RuntimeWarning from `inf * 0`
+  (NaN). It also blocks grid charging through a DC-coupled inverter as a
+  bounded inverter already did. PV output was already 0.
 - An annual run now cuts its monthly table on the clock its weather covers
   the year on. It used the weather index's own clock, which can differ: local
   weather saved with two UTC offsets (across DST) is read as UTC but covers
@@ -78,6 +86,11 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   regular index". Any other gap in right-labelled weather is still refused,
   and the message now names the rows around it and how many steps are
   missing (#516).
+
+- When two efficiency curve points round to the same AC power, the
+  inverter now holds that output over the corresponding DC input range.
+  Python could overstate AC output and Numba could stop battery dispatch
+  with a division by zero. Rerun studies that used such a curve.
 
 ## [0.8.1] - 2026-11-25
 

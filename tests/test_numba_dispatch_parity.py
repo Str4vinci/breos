@@ -512,13 +512,23 @@ def test_compiled_conversion_matches_python_when_curve_points_round_to_the_same_
 
     conversion = InverterConversion(np.array([0.49, 0.49000000000000005]), np.array([[0.96, 0.90]]))
     dc = np.array([630.0, 800.0])
-    with np.errstate(divide="ignore", invalid="ignore"):
-        python = _calculate_dc_ac_power_arrays(dc, 1200.0, conversion=conversion, execution_backend="python")
+    python = _calculate_dc_ac_power_arrays(dc, 1200.0, conversion=conversion, execution_backend="python")
     compiled = _calculate_dc_ac_power_arrays(dc, 1200.0, conversion=conversion, execution_backend="numba")
 
-    np.testing.assert_array_equal(python[0], [630.0, 720.0])
+    np.testing.assert_array_equal(python[0], [588.0, 720.0])
     for expected, actual in zip(python, compiled, strict=True):
         assert expected.tobytes() == actual.tobytes()
+
+
+def test_compiled_conversion_applies_zero_derate_to_unbounded_inverter():
+    from breos.inverter import _calculate_dc_ac_power_arrays
+
+    dc = np.array([1000.0, 1000.0])
+    derate = np.array([0.0, 0.5])
+    ac, loss, clip = _calculate_dc_ac_power_arrays(dc, math.inf, ac_derate=derate, execution_backend="numba")
+    np.testing.assert_array_equal(ac, [0.0, 960.0])
+    np.testing.assert_array_equal(loss, [0.0, 40.0])
+    np.testing.assert_array_equal(clip, [1000.0, 0.0])
 
 
 def test_compiled_kernel_does_not_start_its_own_threads():
