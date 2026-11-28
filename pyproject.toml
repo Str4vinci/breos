@@ -198,7 +198,6 @@ ignore_errors = true
 [[tool.mypy.overrides]]
 module = [
     "breos.battery",
-    "breos.load_profiles",
     "breos.plotting",
     "breos.weather",
 ]

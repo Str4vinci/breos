@@ -14,7 +14,7 @@ from contextlib import nullcontext
 from dataclasses import dataclass
 from importlib.resources import as_file
 from pathlib import Path
-from typing import Any, Callable, Mapping, Optional
+from typing import Any, Callable, Mapping, Optional, cast
 
 import numpy as np
 import pandas as pd
@@ -346,7 +346,8 @@ def load_profile(
     source = resolve_profile_file(profile_type, freq, rlp_directory, profile_file)
     spec = PROFILES[source.key]
     if source.key == CUSTOM_PROFILE:
-        columns = ((profile_column, profile_unit),) if profile_column else ()
+        # validate_profile_options requires a unit for a custom profile.
+        columns: tuple[tuple[str, str], ...] = ((profile_column, cast(str, profile_unit)),) if profile_column else ()
         default_unit = str(profile_unit)
     else:
         columns, default_unit = spec.columns, spec.unit
@@ -435,6 +436,11 @@ def load_profile(
     return df
 
 
+def _step_timedelta(freq: Any) -> pd.Timedelta:
+    """The fixed step of the pandas frequency ``freq``."""
+    return pd.Timedelta(cast(pd.offsets.Tick, pd.tseries.frequencies.to_offset(freq)))
+
+
 def _localize_wall_clock_index(df: pd.DataFrame, timezone: Optional[str], freq: str) -> pd.DataFrame:
     """Pin naive wall-clock profile rows to a timezone's legal time.
 
@@ -446,7 +452,7 @@ def _localize_wall_clock_index(df: pd.DataFrame, timezone: Optional[str], freq: 
     """
     if timezone is None or timezone == "UTC":
         localized = df.copy()
-        localized.index = localized.index.tz_localize("UTC")
+        localized.index = cast(pd.DatetimeIndex, localized.index).tz_localize("UTC")
         return localized
 
     # A clock change that is not a whole number of steps (Lord Howe moves its
@@ -454,8 +460,8 @@ def _localize_wall_clock_index(df: pd.DataFrame, timezone: Optional[str], freq: 
     # the absolute steps of the other. The rows are then split into the
     # largest sub-step that divides both, pinned at that resolution, and
     # averaged back onto absolute steps from the first instant.
-    step = pd.Timedelta(pd.tseries.frequencies.to_offset(freq))
-    instants = df.index.tz_localize(timezone, nonexistent="shift_forward", ambiguous=False)
+    step = _step_timedelta(freq)
+    instants = cast(pd.DatetimeIndex, df.index).tz_localize(timezone, nonexistent="shift_forward", ambiguous=False)
     offsets = (instants.tz_localize(None) - instants.tz_convert("UTC").tz_localize(None)).unique()
     sub_seconds = math.gcd(
         int(step.total_seconds()), *(int((offset - offsets[0]).total_seconds()) for offset in offsets)
@@ -479,7 +485,7 @@ def _localize_rows(df: pd.DataFrame, timezone: str, freq: Any) -> pd.DataFrame:
     """Pin evenly spaced wall-clock rows to ``timezone`` at their own step."""
     localized = df.copy()
     target_totals = localized.sum()
-    idx = localized.index.tz_localize(timezone, nonexistent="shift_forward", ambiguous=False)
+    idx = cast(pd.DatetimeIndex, localized.index).tz_localize(timezone, nonexistent="shift_forward", ambiguous=False)
     localized.index = idx
     localized = localized[~localized.index.duplicated(keep="last")]
     full = pd.date_range(localized.index[0], localized.index[-1], freq=freq)
@@ -680,7 +686,7 @@ def _load_profile_csv(
         df[LOAD_COLUMN] *= _UNIT_TO_W[unit]
     if stamps is None:
         return df, native_freq, column, unit, None, None
-    instants = pd.DatetimeIndex(stamps) if _has_utc_offsets(timestamps) else None
+    instants = pd.DatetimeIndex(stamps) if timestamps is not None and _has_utc_offsets(timestamps) else None
     return df, native_freq, column, unit, stamps.iloc[0], instants
 
 
@@ -732,7 +738,7 @@ def _validate_profile_rows(
     stamps = _parse_profile_timestamps(timestamps, csv_file, naive_timestamps=naive_timestamps)
     if stamps is None:
         return None
-    step = pd.Timedelta(pd.tseries.frequencies.to_offset(native_freq))
+    step = _step_timedelta(native_freq)
     irregular = np.flatnonzero(stamps.diff().iloc[1:].to_numpy() != step.to_timedelta64())
     if irregular.size:
         row = int(irregular[0]) + 1
@@ -788,7 +794,7 @@ def _instants_to_wall_clock(
     rows it adds; the second occurrence keeps its quarters.
     """
     tz = timezone or "UTC"
-    step = pd.Timedelta(pd.tseries.frequencies.to_offset(freq))
+    step = _step_timedelta(freq)
     # One-minute pieces weight a reading by its overlap with each local row,
     # whatever minute it is stamped on.
     sub = pd.Timedelta(minutes=1)
@@ -801,7 +807,7 @@ def _instants_to_wall_clock(
     year = pd.DateOffset(years=1)
     wrapped = pd.DatetimeIndex(np.where(wall >= end, wall - year, np.where(wall < start, wall + year, wall)))
     repeated_times = wrapped[wrapped.duplicated(keep=False)]
-    clash = repeated_times[~repeated_times.tz_localize(tz, ambiguous="NaT", nonexistent="NaT").isna()]
+    clash = repeated_times[~np.asarray(repeated_times.tz_localize(tz, ambiguous="NaT", nonexistent="NaT").isna())]
     if len(clash):
         raise ValueError(
             f"Load profile {source} has two readings for {clash[0]} on the {tz} clock, which is not a "
@@ -812,7 +818,7 @@ def _instants_to_wall_clock(
     grid = pd.date_range(start=start, end=end, freq=freq, inclusive="left")
     means = grouped.mean().reindex(grid)
     counts = grouped.size().reindex(grid, fill_value=0).to_numpy()
-    skipped = grid.tz_localize(tz, nonexistent="NaT", ambiguous=True).isna()
+    skipped = np.asarray(grid.tz_localize(tz, nonexistent="NaT", ambiguous=True).isna())
     missing = np.flatnonzero((counts == 0) & ~skipped)
     if missing.size:
         raise ValueError(
@@ -920,7 +926,7 @@ def _resample_load_to_15min(df: pd.DataFrame) -> pd.DataFrame:
     if len(df.index) > 1 and not np.all(df.index[1:] - df.index[:-1] == pd.Timedelta(hours=1)):
         raise ValueError("Hourly load must have a regular hourly index to resample to 15 minutes")
     target_index = pd.date_range(start=df.index[0], periods=4 * len(df.index), freq="15min", name=df.index.name)
-    x_source = _datetime_index_seconds(df.index) + 1800.0
+    x_source = _datetime_index_seconds(cast(pd.DatetimeIndex, df.index)) + 1800.0
     x_target = _datetime_index_seconds(target_index) + 450.0
     # Makima does not extrapolate: the first and last quarter-hours outside
     # the span of hour midpoints hold the edge hour's value.
