@@ -76,6 +76,11 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   and the message now names the rows around it and how many steps are
   missing (#516).
 
+- When two efficiency curve points round to the same AC power, the
+  inverter now holds that output over the corresponding DC input range.
+  Python could overstate AC output and Numba could stop battery dispatch
+  with a division by zero. Rerun studies that used such a curve.
+
 ## [0.8.1] - 2026-11-25
 
 BREOS 0.8.1 fixes wrong results and crashes found after 0.8.0, mostly in

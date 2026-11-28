@@ -64,6 +64,40 @@ def test_the_curve_passes_through_its_points_and_inverts_exactly(row):
         assert _inverse(ac, conversion) == pytest.approx(dc, rel=1e-12)
 
 
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+@pytest.mark.parametrize("backend", ["python", "numba"])
+@pytest.mark.parametrize("capacity_wh", [0.0, 1000.0], ids=["pv-only", "dc-battery"])
+def test_dispatch_through_curve_points_that_round_to_the_same_power(backend, capacity_wh):
+    if backend == "numba":
+        pytest.importorskip("numba", reason="the compiled backend needs the breos[fast] extra")
+    curve = EfficiencyCurve((0.49, 0.49000000000000005), ((0.96, 0.90),))
+    config = BatteryConfig(
+        nominal_energy_wh=capacity_wh,
+        inverter_ac_capacity_w=1200.0,
+        inverter_conversion=InverterConversion.build(curve),
+    )
+    index = pd.date_range("2025-06-01", periods=1, freq="h")
+    results = simulate_energy_balance(
+        pv_dc=pd.Series(630.0, index=index),
+        houseload=pd.DataFrame({"load": [1000.0]}, index=index),
+        temperature_series=pd.Series(20.0, index=index),
+        battery_config=config,
+        initial_energy_wh=0.0,
+        execution_backend=backend,
+        freq="h",
+    )[0]
+    assert results["PV_AC_To_Load"].iloc[0] == 588.0
+    assert results["PV_Direct_Inverter_Loss"].iloc[0] == 42.0
+    assert results["Import_From_Grid"].iloc[0] == 412.0
+    assert_energy_conservation(results, config)
+
+
+def test_inverse_uses_the_least_dc_input_at_a_rounded_curve_knot():
+    curve = EfficiencyCurve((0.1, 0.49, 0.49000000000000005, 0.8), ((0.92, 0.96, 0.90, 0.95),))
+    conversion = InverterConversion.build(curve)
+    assert _inverse(588.0, conversion, nameplate=1200.0) == 612.5
+
+
 def test_self_consumption_below_the_first_point_and_clipping_above_the_nameplate():
     conversion = _conversion(1.0)
     first_dc = 0.1 * NAMEPLATE / 0.955

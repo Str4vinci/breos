@@ -88,6 +88,9 @@ def _curve_ac(
         eta_hi = _curve_efficiency(curve_eff, curve_row, j + 1)
         d_hi = a_hi / eta_hi
         if dc < d_hi:
+            # Scaling distinct curve fractions can round both endpoints to the same AC output.
+            if a_hi == a_lo:
+                return a_lo
             slope = (eta_hi - eta_lo) / (a_hi - a_lo)
             return (eta_lo - slope * a_lo) * dc / (1.0 - slope * dc)
         a_lo, eta_lo, d_lo = a_hi, eta_hi, d_hi
@@ -97,7 +100,7 @@ def _curve_ac(
 def _curve_dc(
     ac: float, inverter_ac_power: float, curve_ac: np.ndarray, curve_eff: np.ndarray, curve_row: float
 ) -> float:
-    """The DC input :func:`_curve_ac` needs for AC output ``ac``: its exact inverse."""
+    """The least DC input :func:`_curve_ac` needs for AC output ``ac``."""
     last = curve_ac.shape[0] - 1
     a_lo = curve_ac[0] * inverter_ac_power
     eta_lo = _curve_efficiency(curve_eff, curve_row, 0)
@@ -108,6 +111,8 @@ def _curve_dc(
         eta_hi = _curve_efficiency(curve_eff, curve_row, j + 1)
         if ac < a_hi:
             return ac / (eta_lo + (eta_hi - eta_lo) * (ac - a_lo) / (a_hi - a_lo))
+        if ac == a_lo == a_hi:
+            return ac / eta_lo
         a_lo, eta_lo = a_hi, eta_hi
     return ac / eta_lo
 
