@@ -37,6 +37,17 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   result value is unchanged; `provenance.resolved_config` records the key as
   `null`, like other unset keys.
 
+### Changed
+
+- Less repeated work, with unchanged results (#527). A measured
+  efficiency curve, an AC cable or temperature derating no longer converts
+  DC to AC in a Python loop: with Numba it takes about 1 ms per 15-minute
+  year instead of about 0.1 s. Optimizer workers (`n_procs` above 1)
+  receive the study once and keep their PV DC cache across designs,
+  instead of a fresh copy of the study with every design. The `perfect`
+  planner forecast no longer builds a persistence forecast it then
+  discards, about 10–15 % off a smart-charging run.
+
 ### Removed
 
 - `fetch_weather_data` no longer takes `tilt` and `azimuth`. They only set
