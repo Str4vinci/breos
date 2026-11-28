@@ -456,6 +456,8 @@ def _weather_cache_key(
         "resolution": cfg["resolution"],
         "latitude": resolved.lat,
         "longitude": resolved.lon,
+        # The hourly weather is checked against local hours in this zone.
+        "timezone": resolved.timezone,
         "irradiance_resampling": cfg.get("irradiance_resampling", "auto"),
         "irradiance_decomposition": cfg.get("irradiance_decomposition"),
         "solar_position": resolve_solar_position_method(cfg.get("solar_position", DEFAULT_SOLAR_POSITION)),
