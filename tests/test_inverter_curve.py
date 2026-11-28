@@ -4,11 +4,13 @@ import math
 import sys
 import warnings
 from pathlib import Path
+from unittest.mock import Mock
 
 import numpy as np
 import pandas as pd
 import pytest
 
+from breos import inverter
 from breos._dispatch import _dc_ac, _dc_for_ac
 from breos.app_config import resolve_app_config
 from breos.battery import BatteryConfig, simulate_energy_balance
@@ -180,6 +182,28 @@ def test_the_pv_only_path_runs_the_kernels_conversion():
     np.testing.assert_array_equal(
         _calculate_dc_ac_power_arrays(dc, NAMEPLATE, 0.96, conversion=NO_CONVERSION)[0], plain[0]
     )
+
+
+@pytest.mark.parametrize("name", ["ac_derate", "curve_rows"])
+@pytest.mark.parametrize("shape", [(1,), (2, 1), (3,)])
+def test_per_step_conversion_arrays_must_match_pv_shape(name, shape):
+    with pytest.raises(ValueError, match=rf"{name}.*shape.*pv_dc_power"):
+        _calculate_dc_ac_power_arrays(np.array([500.0, 1000.0]), NAMEPLATE, **{name: np.ones(shape)})
+
+
+def test_python_pv_only_run_uses_the_python_conversion(monkeypatch):
+    steps = Mock(wraps=inverter._dc_ac_steps_python)
+    monkeypatch.setattr(inverter, "_dc_ac_steps_python", steps)
+    pv, load, temp, cfg, _ = build("no_battery", "h")
+    simulate_energy_balance(
+        pv_dc=pv,
+        houseload=load,
+        temperature_series=temp,
+        battery_config=BatteryConfig(**cfg, inverter_conversion=_conversion()),
+        freq="h",
+        execution_backend="python",
+    )
+    steps.assert_called_once()
 
 
 _MODELS = {"curve": _conversion(1.0), "pvwatts": NO_CONVERSION}
