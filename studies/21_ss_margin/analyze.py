@@ -6,8 +6,6 @@ design with GI_tmy >= T + m, for margins m = 0..10 pp. Score that design in each
 margin costs (TMY NPV of the m = 0 pick minus that of the margin pick). The needed margin
 is the smallest m whose pick meets T in >= 90 % (also 75 %, 95 %) of years.
 
-A relative rule is also checked: GI_tmy >= T * (1 + r).
-
 Usage: uv run --with tabulate --with matplotlib python analyze.py -> output/*.csv, output/summary.md, output/*.png
 """
 

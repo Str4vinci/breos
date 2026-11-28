@@ -11,7 +11,7 @@ pickles from ../breos-long-studies-2; study 22 copies study 14's exact lookup ta
 | 18 | Any-time replacement vs crossing-only decision | 18_any_time_replacement/run_anytime{,_b}.py | 18 done, 18b queued | 18: no gap in 126/126, but every best schedule there is never-replace; 18b (cheap storage, 25-30 y, learning: 1-3 swaps pay) runs after the queue as breos-s18b |
 | 19 | Property fuzz of the economic decision (App, MC, optimizer) | 19_economic_fuzz/fuzz.py | done | 5,300 cases (App 3000, MC 300, opt 2000): 0 violations, 0 errors; economic 9.0 h vs threshold 1.6 h summed, worst 655 s at 78 swaps |
 | 20 | Wall time of the 2n branches, prefix reuse potential | 20_branch_runtime/run_runtime.py | queued | |
-| 21 | Grid-independence margin on the TMY | 21_ss_margin/run_grid.py | queued | |
+| 21 | Grid-independence margin on the TMY | 21_ss_margin/run_grid.py | done | 0 pp margin meets target in 90 % of years in 24 % of cells; 2.5 pp → 93 % of cells, ~360 € NPV median; needed 1.0 pp median, 4.25 max |
 | 22 | NSGA-II population/generation scaling with 3 objectives | 22_nsga_pop_scaling/run_scaling.py | queued | |
 | 23 | asv benchmarks over v0.7.0..#522 (31 commits) | 23_asv/ | queued | |
 
