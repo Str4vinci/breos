@@ -262,6 +262,35 @@ jobs:
       - name: Run tests
         run: uv run --no-sync pytest tests/ -q -n auto --dist loadgroup --durations=20
 
+  core-only:
+    # The core dependencies alone, no extras: every module imports except
+    # those that name their extra, and App runs at both resolutions with both
+    # degradation engines. Catches a runtime import of an optional package.
+    # Documentation-only PRs skip it.
+    needs: changes
+    if: >-
+      (github.event_name == 'push' || github.event_name == 'pull_request') &&
+      needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+
+    env:
+      UV_PYTHON: "3.12"
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
+
+      - name: Set up Python
+        run: uv python install 3.12
+
+      - name: Install the core dependencies only
+        run: uv sync --locked
+
+      - name: Check the core install
+        run: uv run --no-sync python tools/check_core_install.py
+
   slow-tests:
     # Long-running endurance tests on Python 3.12. Release pushes and PRs run
     # this gate automatically; other branches use manual runs.
