@@ -46,6 +46,13 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 
 ### Fixed
 
+- Three rare edge cases (#528). `read_epw_file` at 15 minutes passes the
+  EPW header's elevation to the clear-sky resampler when the file's own
+  coordinates are used; it used pvlib's elevation lookup. A Monte Carlo
+  `year_cache` built for one timezone is refused for a custom location
+  with the same coordinates in another. An inverter with no AC capacity
+  and a derate of 0 now has an AC cap of 0 instead of `inf * 0` (NaN),
+  which raised a RuntimeWarning; results are unchanged.
 - An annual run now cuts its monthly table on the clock its weather covers
   the year on. It used the weather index's own clock, which can differ: local
   weather saved with two UTC offsets (across DST) is read as UTC but covers
