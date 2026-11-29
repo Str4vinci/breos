@@ -94,7 +94,8 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 
 - Smart charging with `forecast = "perfect"` plans from its first decision,
   including on the first simulated day. Grid charging and battery dispatch
-  can change from that day onward (#527).
+  can change from that day onward (#527). A standalone period uses the tariff
+  immediately before its start to identify an opening charge window.
 
 ## [0.8.1] - 2026-11-25
 

@@ -58,6 +58,7 @@ from dataclasses import dataclass
 from typing import Any, Sequence, cast
 
 import numpy as np
+import pandas as pd
 
 from breos._controller import (
     ControllerDayDecision,
@@ -80,7 +81,7 @@ from breos._planner_forecast import PlannerForecast
 from breos.battery import BatteryConfig
 from breos.dispatch_instructions import DispatchInstructions
 from breos.smart_charging import TERMINAL_CONVENTION, SmartChargingSpec, check_tariff_periods, period_layout
-from breos.tariffs import ResolvedTariff
+from breos.tariffs import ResolvedTariff, TariffSpec, classify_tariff_periods
 from breos.utils import get_hours_per_step
 
 # Version identifiers of the policy and of the planner it solves, recorded in
@@ -182,6 +183,8 @@ class DailyPersistenceController:
     # The planner's forecast in place of persistence (ADR 0002 A20); None is
     # persistence.
     forecast: PlannerForecast | None = None
+    # None for a repeated calendar, whose final step precedes its first.
+    preceding_period: str | None = None
 
     def __post_init__(self) -> None:
         if self.spec.mode != "daily_persistence":
@@ -199,10 +202,25 @@ class DailyPersistenceController:
         freq: str,
         execution_backend: str,
         forecast: PlannerForecast | None = None,
+        standalone_tariff: TariffSpec | None = None,
     ) -> DailyPersistenceController:
         """The controller for a run on ``tariff``'s calendar at resolution ``freq``."""
         check_tariff_periods(spec, tariff)
-        return cls(spec, get_hours_per_step(freq), execution_backend, forecast)
+        hours = get_hours_per_step(freq)
+        preceding = None
+        if standalone_tariff is not None and spec.decision_boundary == "charge_window_start" and len(tariff.index):
+            start = tariff.index[0]
+            # Classify the preceding instant using the same calendar, holiday
+            # rules and study date, even when the period begins on New Year's Day.
+            boundary = pd.DatetimeIndex([start - pd.Timedelta(hours=hours), start])
+            preceding = classify_tariff_periods(
+                boundary,
+                standalone_tariff.schedule,
+                timezone=tariff.timezone,
+                study_date=standalone_tariff.study_date or start.tz_convert(tariff.timezone).date(),
+                boundary_policy=standalone_tariff.boundary_policy,
+            )[0]
+        return cls(spec, hours, execution_backend, forecast, preceding)
 
     def _forecast(
         self, day: ControllerDayInput, observed: ObservedCivilDay | None, slot_keys: Sequence[SlotKey]
@@ -240,13 +258,18 @@ class DailyPersistenceController:
     def decision_starts(self, tariff: ResolvedTariff) -> np.ndarray | None:
         """The charge-window starts of ``tariff``'s calendar, or None when deciding civil days.
 
-        The first step follows the calendar's last, as the next project year's
-        replay of the calendar continues it (ADR 0002 A2).
+        A standalone period follows its preceding tariff step. Replayed project
+        years follow the calendar's last step (ADR 0002 A2).
         """
         if not self.windowed:
             return None
         charge = np.isin(np.asarray(tariff.period_labels, dtype=object), self.spec.charge_periods)
-        return charge_window_starts(charge, previous_charge=bool(len(charge) and charge[-1]))
+        previous_charge = (
+            self.preceding_period in self.spec.charge_periods
+            if self.preceding_period is not None
+            else bool(len(charge) and charge[-1])
+        )
+        return charge_window_starts(charge, previous_charge=previous_charge)
 
     def decide_day(self, day: ControllerDayInput, policy_state: object | None) -> ControllerDayDecision:
         if self.windowed:

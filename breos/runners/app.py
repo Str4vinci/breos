@@ -792,7 +792,12 @@ def run_app_simulation(
             cfg, resolved, deps, inputs, pd.DatetimeIndex(inputs.dc_system_base.index)
         )
         day_controller = DailyPersistenceController.for_run(
-            spec, tariff, freq=cfg["resolution"], execution_backend=execution_backend, forecast=planner_forecast
+            spec,
+            tariff,
+            freq=cfg["resolution"],
+            execution_backend=execution_backend,
+            forecast=planner_forecast,
+            standalone_tariff=resolved.tariff if resolved.period is not None else None,
         )
     elif from_spec:
         instructions = resolve_instructions(spec, tariff) if spec is not None and has_battery else None
