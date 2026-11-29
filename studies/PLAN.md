@@ -8,12 +8,12 @@ pickles from ../breos-long-studies-2; study 22 copies study 14's exact lookup ta
 | # | Study | Runner | Status | Headline |
 |---|---|---|---|---|
 | 17 | Studies 11 and 13 with the economic decision | 17_economic_at_scale/{run_policy,run_grid}.py | done | economic(0.70) = brute-force best in 126/126 cases; >1 k€ sizing regrets 5.0 % → 0.8 % (rest: Stockholm grid edge, not replacement) |
-| 18 | Any-time replacement vs crossing-only decision | 18_any_time_replacement/run_anytime{,_b}.py | 18 done, 18b queued | 18: no gap in 126/126, but every best schedule there is never-replace; 18b (cheap storage, 25-30 y, learning: 1-3 swaps pay) runs after the queue as breos-s18b |
+| 18 | Any-time replacement vs crossing-only decision | 18_any_time_replacement/run_anytime{,_b}.py | done | 18: no gap (all bests keep); 18b (replacement pays): economic(0.70) within 134 € (median 42) of any-time best, never above; later swaps at 0.55-0.60 are what it misses; no fixed lower eol fixes it |
 | 19 | Property fuzz of the economic decision (App, MC, optimizer) | 19_economic_fuzz/fuzz.py | done | 5,300 cases (App 3000, MC 300, opt 2000): 0 violations, 0 errors; economic 9.0 h vs threshold 1.6 h summed, worst 655 s at 78 swaps |
 | 20 | Wall time of the 2n branches, prefix reuse potential | 20_branch_runtime/run_runtime.py | done | each branch ≈ one threshold run (median 0.96); defaults: +0.75 s native, +14 s BLAST; 68 swaps → 639 s; prefix reuse would save ~50 % |
 | 21 | Grid-independence margin on the TMY | 21_ss_margin/run_grid.py | done | 0 pp margin meets target in 90 % of years in 24 % of cells; 2.5 pp → 93 % of cells, ~360 € NPV median; needed 1.0 pp median, 4.25 max |
 | 22 | NSGA-II population/generation scaling with 3 objectives | 22_nsga_pop_scaling/run_scaling.py | done | final front capped by pop (pop 40: 0.985 at any generation count); pop 80-120 + early stop → 0.998-0.9997 at ~2× sims; all_evaluated at shipped budget 0.998 |
-| 23 | asv benchmarks over v0.7.0..#522 (31 commits) | 23_asv/ | run done; follow-up 23c queued | App 20y 3.8 s → 0.42 s, MC 19.5 → 2.5 s, cold start 1 → 6.3 s at the 0.8.0 step (#460/#466/#467); #522 head MC +9 %, cold +1 s in the single pass → A/B via asv continuous (breos-s23c, after 18b) |
+| 23 | asv benchmarks over v0.7.0..#522 (31 commits) | 23_asv/ | done | #466 = the step: App 20 y 9.9× faster, MC 8.3×, cold start +5 s, +140 MB; #522 vs parent: no change (MC 2.62 s both) |
 
 Queue: studies/queue.sh as systemd user service breos-s17-23-queue (MemoryMax=16G), log studies/queue.log.
 Order: 17b, 17a, 18, 19, 21, 22, then the timing studies 20 and 23 alone.
