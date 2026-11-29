@@ -238,6 +238,15 @@ class TestResistanceToEfficiency:
     def test_non_positive_growth_preserves_base_efficiencies(self, resistance_growth):
         assert resistance_to_efficiency(resistance_growth, 0.98, 0.91) == (0.98, 0.91)
 
+    @pytest.mark.parametrize("base", [(0.005, 0.95), (0.95, 0.005)])
+    def test_growth_cannot_raise_a_configured_efficiency_below_the_floor(self, base):
+        pack = BatteryConfig(nominal_energy_wh=5000, charge_efficiency=base[0], discharge_efficiency=base[1])
+        previous = base
+        for growth in (1e-18, 0.0001, 1.0, 9999.0):
+            current = resistance_to_efficiency(growth, pack.charge_efficiency, pack.discharge_efficiency)
+            assert all(0.0 < new <= old for new, old in zip(current, previous, strict=True))
+            previous = current
+
     def test_each_loss_grows_with_resistance(self):
         # 44 % more resistance: 1 % and 19 % losses become 1.44 % and 27.36 %.
         eff_charge, eff_discharge = resistance_to_efficiency(0.44, 0.99, 0.81)

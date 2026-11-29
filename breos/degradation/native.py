@@ -267,9 +267,8 @@ def resistance_to_efficiency(
 
     The whole baseline loss is treated as ohmic. Part of it is conversion
     loss that does not grow with the cell's resistance, so this is an upper
-    bound on the efficiency loss. Each efficiency stays at or above
-    ``RESISTANCE_FADE_MIN_EFFICIENCY``, which only very large growth
-    reaches, because the dispatch divides by it.
+    bound on the efficiency loss. The positive floor for each direction is
+    the smaller of its baseline efficiency and ``RESISTANCE_FADE_MIN_EFFICIENCY``.
 
     Args:
         resistance_growth: Relative resistance growth (fraction, 0=new cell)
@@ -284,8 +283,8 @@ def resistance_to_efficiency(
 
     scale = 1.0 + resistance_growth
     return (
-        max(RESISTANCE_FADE_MIN_EFFICIENCY, 1.0 - (1.0 - base_charge_eff) * scale),
-        max(RESISTANCE_FADE_MIN_EFFICIENCY, 1.0 - (1.0 - base_discharge_eff) * scale),
+        min(base_charge_eff, max(RESISTANCE_FADE_MIN_EFFICIENCY, 1.0 - (1.0 - base_charge_eff) * scale)),
+        min(base_discharge_eff, max(RESISTANCE_FADE_MIN_EFFICIENCY, 1.0 - (1.0 - base_discharge_eff) * scale)),
     )
 
 
