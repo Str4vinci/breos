@@ -103,6 +103,9 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   runs on local-time weather in a zone with DST, or on weather given in a
   zone other than the one its year is cut on (#514, #180).
 
+- Inverter curves whose distinct AC outputs require nearly identical DC inputs
+  now produce the interpolated output on both Python and Numba.
+
 - Open-Meteo requests now time out after 120 s without a response, as the
   PVGIS request does. A server that accepted the connection and never
   answered used to hang `fetch_weather_data`, `fetch_forecast_archive` and

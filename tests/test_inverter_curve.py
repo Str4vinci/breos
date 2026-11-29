@@ -94,6 +94,26 @@ def test_dispatch_through_curve_points_that_round_to_the_same_power(backend, cap
     assert_energy_conservation(results, config)
 
 
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+@pytest.mark.parametrize("backend", ["python", "numba"])
+def test_dispatch_through_nearly_coincident_dc_inputs(backend):
+    from fractions import Fraction
+
+    if backend == "numba":
+        pytest.importorskip("numba")
+    curve = EfficiencyCurve((0.25, 1.0), ((0.2, 0.7999999999999998),))
+    dc = 3750.0000000000005
+    # Independent exact solution of AC = DC * efficiency(AC) for these binary inputs.
+    low, high = map(Fraction, curve.efficiency[0])
+    slope = (high - low) / (3000 - 750)
+    expected = float(Fraction(dc) * (low - slope * 750) / (1 - slope * Fraction(dc)))
+    ac, loss, clip = _calculate_dc_ac_power_arrays(
+        np.array([dc]), 3000.0, 0.96, conversion=InverterConversion.build(curve), execution_backend=backend
+    )
+    assert ac[0] == pytest.approx(expected, abs=1e-10, rel=0)
+    assert ac[0] + loss[0] + clip[0] == dc
+
+
 def test_inverse_uses_the_least_dc_input_at_a_rounded_curve_knot():
     curve = EfficiencyCurve((0.1, 0.49, 0.49000000000000005, 0.8), ((0.92, 0.96, 0.90, 0.95),))
     conversion = InverterConversion.build(curve)

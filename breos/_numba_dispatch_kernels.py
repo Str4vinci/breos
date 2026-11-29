@@ -43,6 +43,7 @@ from breos.degradation import _rainflow_kernel
 
 for _helper in (
     _dispatch._curve_efficiency,
+    _dispatch._product_residual,
     _dispatch._curve_ac,
     _dispatch._curve_dc,
     _dispatch._cable_gross,
