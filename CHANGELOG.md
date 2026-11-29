@@ -39,6 +39,18 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 
 ### Changed
 
+- Inputs that ran while being ignored or cut are now refused (#525):
+  - `n_modules` that differs from the module count of `pv_arrays`. The
+    arrays set the count; drop `n_modules` or make it match.
+  - `export_emissions_factor_gco2_kwh` without `emissions_country`, which
+    left emissions off. Set the country or drop the factor.
+  - An empty CLI value such as `--location ""`, which kept the config
+    file's value. Leave the flag out instead.
+  - `constraints.max_battery_kwh` above 0 and below 1. The search steps in
+    whole kWh, so such a bound searched no battery. A bound of 1 or more is
+    still searched up to its whole kWh (13.5 searches up to 13), as now
+    documented.
+
 - Less repeated work, with unchanged results (#527). A measured
   efficiency curve, an AC cable or temperature derating no longer converts
   DC to AC in a Python loop: with Numba it takes about 1 ms per 15-minute
@@ -56,6 +68,11 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   arguments from calls; saved files lose the unused column (#515).
 
 ### Fixed
+
+- A direct `breos.solar` call with a near-shading table no longer also
+  applies the default 3 % flat shading loss, which counted the shading
+  twice. The App already set it to 0. A `"shading"` entry in
+  `loss_overrides` still applies on top of the table (#526).
 
 - Resistance fade (`enable_resistance_fade`, off by default) now grows each
   one-way loss in proportion to the resistance:
