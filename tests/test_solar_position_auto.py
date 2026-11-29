@@ -424,7 +424,7 @@ def _simulated(config):
 def test_reused_inputs_are_prepared_again_when_the_weather_sidecar_changes(tmp_path):
     config, path = _weather_file_config(tmp_path, {"source": "user_csv"})
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
+        warnings.filterwarnings("ignore", "solar_position = 'auto'", UserWarning)
         with reuse_prepared_inputs():
             before = _simulated(config)
             _set_sidecar_metadata(path, radiation_time_basis="interval_mean", timestamp_label_basis="left")
@@ -499,7 +499,9 @@ def _two_scoped_fallbacks(_=None):
 @pytest.mark.skipif("fork" not in multiprocessing.get_all_start_methods(), reason="needs the fork start method")
 def test_a_process_forked_inside_a_scope_warns_in_its_own_scopes():
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
+        warnings.filterwarnings("ignore", "solar_position = 'auto'", UserWarning)
+        # Forking from a threaded test process; the child runs one function and exits.
+        warnings.filterwarnings("ignore", "This process .* is multi-threaded, use of fork", DeprecationWarning)
         with solar_position_warning_scope():
             warn_solar_position_fallback("auto", "interval-start")
             with multiprocessing.get_context("fork").Pool(1) as pool:
