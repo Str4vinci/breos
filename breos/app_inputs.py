@@ -25,7 +25,7 @@ from breos.app_config import (
 from breos.electrical import string_cable_loss, string_limited_dc
 from breos.inverter import AcCable, InverterConversion, InverterUnits, ac_derate
 from breos.pv import _solver
-from breos.pv.decomposition import decompose_ghi
+from breos.pv.decomposition import decompose_ghi, needs_decomposition, weather_step
 from breos.pv.horizon import apply_terrain_horizon_profile
 from breos.pv.model_options import DEFAULT_SOLAR_POSITION, configured_pv_model_kwargs, solar_position_warning_scope
 from breos.pv.shading import ModuleMeanShading
@@ -899,6 +899,7 @@ def prepare_planner_forecast(
     PV, load and temperature are the forecast.
     """
     from breos._planner_forecast import (
+        LeadTiming,
         PlannerForecast,
         epoch_seconds,
         resampling_reach_seconds,
@@ -936,6 +937,8 @@ def prepare_planner_forecast(
     leads: list[np.ndarray] = []
     files: list[dict[str, Any]] = []
     source_year: int | None = None
+    resampling_reach = resampling_reach_seconds(freq)
+    timings = []
     for path in spec.forecast_weather_files:
         raw = read_weather_csv(path)
         years = pd.Series(pd.DatetimeIndex(raw.index).year)
@@ -961,34 +964,40 @@ def prepare_planner_forecast(
         )
         leads.append(np.asarray(aligned(build_pv_production_breakdown(cfg, resolved, weather).dc_after_losses).pv_dc_w))
         metadata = weather.attrs.get(WEATHER_METADATA_KEY, {})
-        files.append({"lead_day": len(files) + 1, "path": metadata.get("path"), "sha256": metadata.get("sha256")})
-    assert source_year is not None and spec.forecast_publication_delay_hours is not None
-    # Every raw row's label in the weather's own time, carried through the
-    # App's own restamping onto the simulated year (dropped or filled days
-    # included), so forecast ages count real time.
-    raw_index = pd.DatetimeIndex(read_weather_csv(spec.forecast_weather_files[0]).index)
-    if raw_index.tz is None:
-        raw_index = raw_index.tz_localize("UTC")
-    labels = pd.DataFrame({"source_s": epoch_seconds(raw_index)}, index=raw_index)
-    restamped = remap_tmy_year(labels, start_year)
-    reach_s = resampling_reach_seconds(freq)
-    support, decision = source_times(
-        epoch_seconds(pd.DatetimeIndex(restamped.index)),
-        restamped["source_s"].to_numpy(dtype=np.int64),
-        epoch,
-        step_s,
-        reach_s,
-    )
+        raw_index = pd.DatetimeIndex(raw.index)
+        if raw_index.tz is None:
+            raw_index = raw_index.tz_localize("UTC")
+        reach = resampling_reach
+        if cfg["irradiance_decomposition"] in ("dirint", "dirindex") and needs_decomposition(raw):
+            interval = weather_step(raw_index)
+            if interval is not None:
+                reach += int(interval.total_seconds())
+        # Preserve the source label of each raw row through calendar restamping,
+        # including dropped or filled leap days. Each lead can use a different split.
+        labels = pd.DataFrame({"source_s": epoch_seconds(raw_index)}, index=raw_index)
+        restamped = remap_tmy_year(labels, start_year)
+        support, decision = source_times(
+            epoch_seconds(pd.DatetimeIndex(restamped.index)),
+            restamped["source_s"].to_numpy(dtype=np.int64),
+            epoch,
+            step_s,
+            reach,
+        )
+        timings.append(LeadTiming(reach, support, decision))
+        record = {"lead_day": len(files) + 1, "path": metadata.get("path"), "sha256": metadata.get("sha256")}
+        if reach > resampling_reach:
+            record["decomposition_reach_hours"] = (reach - resampling_reach) / 3600
+        files.append(record)
+    assert spec.forecast_publication_delay_hours is not None
     return PlannerForecast(
         "weather",
         epoch,
         step_s,
         pv_degradation_rate=rate,
-        support_source_s=support,
-        decision_source_s=decision,
+        timing_by_lead=tuple(timings),
         pv_dc_by_lead_w=np.vstack(leads),
         publication_delay_s=int(round(spec.forecast_publication_delay_hours * 3600)),
-        resampling_reach_s=reach_s,
+        resampling_reach_s=resampling_reach,
         files=tuple(files),
     )
 

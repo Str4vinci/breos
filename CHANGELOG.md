@@ -69,6 +69,9 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 
 ### Fixed
 
+- The weather planner waits for the neighbouring GHI reading used by DIRINT
+  and DIRINDEX before using a lead file at a smart-charging decision.
+
 - A direct `breos.solar` call with a near-shading table no longer also
   applies the default 3 % flat shading loss, which counted the shading
   twice. The App already set it to 0. A `"shading"` entry in

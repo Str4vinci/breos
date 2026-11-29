@@ -15,12 +15,11 @@ the hour labelled ``h`` at lead ``k`` is issued at ``h - k days`` and
 published ``forecast_publication_delay_hours`` later. The raw hours that
 shape a step are those labelled within ``resampling_reach`` of it, on either
 side (the hourly-to-15-minute resampling interpolates across neighbouring
-hours). Times are the weather's own: :func:`source_times` maps every raw
-hour through the App's own restamping onto the simulated year, so a day the
+hours). A GHI-only lead using DIRINT or DIRINDEX adds one raw input interval
+to that reach for the neighbouring reading. :func:`source_times` maps every raw hour through the App's own restamping onto the simulated year, so a day the
 calendar drops (29 February of a leap year on a common calendar) or repeats
-(a filled 29 February) is counted where it really falls. A step takes lead
-``ceil(max(source age, calendar age) / 1 day)``; one that would need a lead
-beyond the last file keeps the persistence value. Load and temperature stay
+(a filled 29 February) is counted where it really falls. A step takes the youngest lead covering
+both its source age and calendar age, or keeps persistence if none qualifies. Load and temperature stay
 persistence.
 
 ``forecast = "perfect"`` plans on the run's own future PV, load and
@@ -102,6 +101,15 @@ def source_times(
     return latest, decision
 
 
+@dataclass(frozen=True)
+class LeadTiming:
+    """Raw input times for one weather lead, including any neighbouring GHI reading used."""
+
+    reach_s: int
+    support_source_s: np.ndarray
+    decision_source_s: np.ndarray
+
+
 @dataclass
 class PlannerForecast:
     """What the planner forecasts with in place of persistence, on the run's calendar.
@@ -109,8 +117,7 @@ class PlannerForecast:
     ``kind`` is ``weather`` (PV from ``pv_dc_by_lead_w``, one row per lead
     day, undegraded) or ``perfect`` (the run's PV, load and temperature).
     ``calendar_epoch_s`` holds each step's start in seconds since the epoch,
-    UTC. Under ``weather``, ``support_source_s`` and ``decision_source_s``
-    come from :func:`source_times`. PV of project year ``y`` (from 0) is
+    UTC. Under ``weather``, each file has its own timing from :func:`source_times`. PV of project year ``y`` (from 0) is
     degraded by ``(1 - rate) ** y``, as the runner degrades the true PV; a
     planned step past the calendar's end is in the next project year.
     """
@@ -119,8 +126,7 @@ class PlannerForecast:
     calendar_epoch_s: np.ndarray
     step_s: int
     pv_degradation_rate: float
-    support_source_s: np.ndarray | None = None
-    decision_source_s: np.ndarray | None = None
+    timing_by_lead: tuple[LeadTiming, ...] = ()
     pv_dc_by_lead_w: np.ndarray | None = None
     true_pv_dc_w: np.ndarray | None = None
     true_load_w: np.ndarray | None = None
@@ -136,13 +142,10 @@ class PlannerForecast:
         if self.kind == "weather":
             if self.pv_dc_by_lead_w is None or self.pv_dc_by_lead_w.ndim != 2 or self.pv_dc_by_lead_w.shape[1] != n:
                 raise ValueError("a weather forecast needs PV of shape (leads, steps)")
-            if self.support_source_s is None or self.decision_source_s is None:
-                # The weather's own time is the calendar's.
-                self.support_source_s, self.decision_source_s = source_times(
-                    self.calendar_epoch_s, self.calendar_epoch_s, self.calendar_epoch_s, self.step_s, 0
-                )
-            if len(self.support_source_s) != n or len(self.decision_source_s) != n:
-                raise ValueError("support_source_s and decision_source_s need one value per step")
+            if len(self.timing_by_lead) != len(self.pv_dc_by_lead_w) or any(
+                t.support_source_s.shape != (n,) or t.decision_source_s.shape != (n,) for t in self.timing_by_lead
+            ):
+                raise ValueError("a weather forecast needs source times for every lead and step")
         elif self.kind == "perfect":
             for name in ("true_pv_dc_w", "true_load_w", "true_temperature_c"):
                 value = getattr(self, name)
@@ -161,17 +164,17 @@ class PlannerForecast:
         A step past the calendar's end replays the calendar's start (ADR 0002
         A2): its weather is older in source time, so its calendar age decides.
         """
-        assert self.pv_dc_by_lead_w is not None
-        assert self.support_source_s is not None and self.decision_source_s is not None
-        n = self.steps
-        j = np.arange(count, dtype=np.int64)
-        steps = start + j
-        delay = self.publication_delay_s
-        calendar_age = (j + 1) * self.step_s + self.resampling_reach_s + delay
-        source_age = self.support_source_s[steps % n] + delay - self.decision_source_s[start]
-        age = np.where(steps < n, np.maximum(calendar_age, source_age), calendar_age)
-        lead = np.maximum(-((-age) // _DAY_S), 1)
-        return np.where(lead > len(self.pv_dc_by_lead_w), PERSISTENCE_LEAD, lead).astype(np.int64)
+        offsets = np.arange(count, dtype=np.int64)
+        steps = start + offsets
+        elapsed = (offsets + 1) * self.step_s + self.publication_delay_s
+        positions = steps % self.steps
+        selected = np.full(count, PERSISTENCE_LEAD, dtype=np.int64)
+        for lead, timing in enumerate(self.timing_by_lead, start=1):
+            calendar_age = elapsed + timing.reach_s
+            source_age = timing.support_source_s[positions] + self.publication_delay_s - timing.decision_source_s[start]
+            age = np.where(steps < self.steps, np.maximum(calendar_age, source_age), calendar_age)
+            selected[(selected == PERSISTENCE_LEAD) & (age <= lead * _DAY_S)] = lead
+        return selected
 
     def series(
         self,
