@@ -982,8 +982,13 @@ oracle.
 - **Both decision boundaries.** A civil-day decision is made at its day's
   first step, a window decision (A19) at the window's start; the forecast
   covers the steps the decision plans, from that step.
-- **Warm start and terminal value.** Unchanged (A12, A19): the warm start
-  waits for the observed day that load and temperature persistence need.
+- **Warm start and terminal value.** Persistence and weather forecasts wait
+  for the observed day that load and temperature persistence need (A12, A19).
+  Since a perfect forecast has all three inputs from the start, it plans at
+  the first civil-day decision or first charge-window start. If a run starts
+  inside a charge window, it waits for the next window start. All forecasts
+  use the existing terminal value. Perfect forecasts record controller
+  version `"3"` and warm-start policy `"plan_at_first_decision"`.
 - **Provenance.** Runs with a forecast other than persistence record
   `forecast_policy` (`weather_forecast_pv_by_published_lead_load_temperature_persistence`
   or `perfect_information_reference`) and `planner_forecast`: the forecast,

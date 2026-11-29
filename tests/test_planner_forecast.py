@@ -349,6 +349,23 @@ def test_a_perfect_forecast_plans_on_the_run_itself(site, monkeypatch):
     assert calls
 
 
+@pytest.mark.parametrize(("boundary", "first_step"), [("civil_day", 0), ("charge_window_start", 22)])
+def test_a_perfect_forecast_plans_before_the_first_complete_day_is_observed(site, monkeypatch, boundary, first_step):
+    calls = []
+    series = PlannerForecast.series
+
+    def record(forecast, day, *args):
+        calls.append((day.project_step_ordinal, day.last_complete_observed_day))
+        return series(forecast, day, *args)
+
+    monkeypatch.setattr(PlannerForecast, "series", record)
+    result = _run({"forecast": "perfect", "decision_boundary": boundary})
+    assert calls[0] == (first_step, None)
+    provenance = result["provenance"]["smart_charging"]
+    assert provenance["controller_version"] == "3"
+    assert provenance["warm_start_policy"] == "plan_at_first_decision"
+
+
 def test_a_weather_forecast_records_its_files_and_leads(site):
     result = _run({"forecast": "weather", "forecast_weather_files": _leads(3)})
     record = result["provenance"]["smart_charging"]["planner_forecast"]
