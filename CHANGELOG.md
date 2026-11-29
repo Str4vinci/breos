@@ -51,6 +51,15 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
     still searched up to its whole kWh (13.5 searches up to 13), as now
     documented.
 
+- Less repeated work, with unchanged results (#527). A measured
+  efficiency curve, an AC cable or temperature derating no longer converts
+  DC to AC in a Python loop: with Numba it takes about 1 ms per 15-minute
+  year instead of about 0.1 s. Optimizer workers (`n_procs` above 1)
+  receive the study once and keep their PV DC cache across designs,
+  instead of a fresh copy of the study with every design. The `perfect`
+  planner forecast no longer builds a persistence forecast it then
+  discards, about 10–15 % off a smart-charging run.
+
 ### Removed
 
 - `fetch_weather_data` no longer takes `tilt` and `azimuth`. They only set
@@ -64,6 +73,26 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   applies the default 3 % flat shading loss, which counted the shading
   twice. The App already set it to 0. A `"shading"` entry in
   `loss_overrides` still applies on top of the table (#526).
+
+- Resistance fade (`enable_resistance_fade`, off by default) now grows each
+  one-way loss in proportion to the resistance:
+  `efficiency = 1 - (1 - base) × (1 + growth)`. It divided each efficiency by
+  `sqrt(1 + growth)`, which overstated the loss several times over: at 18 %
+  growth a 95 % round trip fell to 80.5 % instead of about 94.1 %. The extra
+  loss also heated the cells, which sped up calendar ageing. Runs with
+  resistance fade on now keep a higher efficiency, age more slowly and
+  report a higher NPV. Each efficiency is kept at or above 1 %, which only
+  very large growth reaches (#524).
+
+- Three rare edge cases (#528). `read_epw_file` at 15 minutes passes the
+  EPW header's elevation to the clear-sky resampler when the file's own
+  coordinates are used; it used pvlib's elevation lookup. A Monte Carlo
+  `year_cache` built for one timezone is refused for a custom location
+  with the same coordinates in another. An unbounded inverter at a derate
+  of 0 now has an AC cap of 0. This avoids a RuntimeWarning from `inf * 0`
+  (NaN). It also blocks grid charging through a DC-coupled inverter as a
+  bounded inverter already did. PV output was already 0.
+
 - An annual run now cuts its monthly table on the clock its weather covers
   the year on. It used the weather index's own clock, which can differ: local
   weather saved with two UTC offsets (across DST) is read as UTC but covers
@@ -85,6 +114,11 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   regular index". Any other gap in right-labelled weather is still refused,
   and the message now names the rows around it and how many steps are
   missing (#516).
+
+- When two efficiency curve points round to the same AC power, the
+  inverter now holds that output over the corresponding DC input range.
+  Python could overstate AC output and Numba could stop battery dispatch
+  with a division by zero. Rerun studies that used such a curve.
 
 ## [0.8.1] - 2026-11-25
 

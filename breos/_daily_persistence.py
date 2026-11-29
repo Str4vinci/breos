@@ -211,9 +211,12 @@ class DailyPersistenceController:
         Persistence, with the PV (or, under ``perfect``, every series) of the
         configured forecast in its place (ADR 0002 A20).
         """
-        pv, load, temperature = persistence_forecast(observed, slot_keys)
         if self.forecast is None:
-            return pv, load, temperature
+            return persistence_forecast(observed, slot_keys)
+        if self.forecast.kind == "perfect":
+            # Every series is replaced, so the persistence forecast is not built.
+            return self.forecast.series(day, len(slot_keys))
+        pv, load, temperature = persistence_forecast(observed, slot_keys)
         return self.forecast.series(day, len(slot_keys), pv, load, temperature)
 
     @property

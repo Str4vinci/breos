@@ -12,7 +12,7 @@ This module handles:
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 import numpy as np
 import pandas as pd
@@ -23,6 +23,7 @@ from breos._dispatch import (
     PVWATTS_CURVE_QUADRATIC,
     PVWATTS_REFERENCE_EFFICIENCY,
     _dc_ac,
+    _dc_ac_steps,
     _dc_for_ac,
 )
 from breos.electrical import (
@@ -31,6 +32,7 @@ from breos.electrical import (
     DEFAULT_CONDUCTOR_TEMP_C,
 )
 from breos.equipment import EfficiencyCurve, TemperatureDerating
+from breos.execution import resolve_execution_backend
 
 _NO_CURVE_AC = np.zeros(0)
 _NO_CURVE_EFF = np.zeros((0, 0))
@@ -236,6 +238,47 @@ def _clamped_ac_output_scale(value: float) -> float:
     return min(1.0, max(0.0, float(value)))
 
 
+def _dc_ac_steps_python(
+    pv_dc_power: np.ndarray,
+    inverter_ac_power: float,
+    inverter_efficiency: float,
+    ac_output_scale: float,
+    pow_two: float,
+    curve_ac: np.ndarray,
+    curve_eff: np.ndarray,
+    curve_rows: np.ndarray,
+    cable_k: float,
+    ac_derate: np.ndarray,
+    ac_power: np.ndarray,
+    conversion_loss: np.ndarray,
+    clipping_loss_dc: np.ndarray,
+) -> None:
+    """:func:`breos._dispatch._dc_ac_steps` on Python floats: the same IEEE arithmetic, faster than numpy scalars."""
+    _dc_ac_steps(
+        pv_dc_power.tolist(),
+        inverter_ac_power,
+        inverter_efficiency,
+        ac_output_scale,
+        pow_two,
+        curve_ac,
+        curve_eff,
+        curve_rows.tolist(),
+        cable_k,
+        ac_derate.tolist(),
+        ac_power,
+        conversion_loss,
+        clipping_loss_dc,
+    )
+
+
+def _dc_ac_steps_backend(execution_backend: str) -> Callable[..., None]:
+    if resolve_execution_backend(execution_backend) == "numba":
+        from breos._numba_dispatch_kernels import _dc_ac_steps_kernel
+
+        return _dc_ac_steps_kernel
+    return _dc_ac_steps_python
+
+
 def calculate_dc_ac_power(
     pv_dc_power: float,
     inverter_ac_power: float,
@@ -323,6 +366,7 @@ def _calculate_dc_ac_power_arrays(
     ac_derate: Optional[np.ndarray] = None,
     curve_rows: Optional[np.ndarray] = None,
     hours_per_step: float = 1.0,
+    execution_backend: str = "auto",
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Vectorized counterpart of :func:`calculate_dc_ac_power`.
 
@@ -346,22 +390,28 @@ def _calculate_dc_ac_power_arrays(
         curve_ac, curve_eff, curve_row, cable_k = conversion.kernel_arguments(hours_per_step)
         derate = np.ones(pv_dc_power.shape) if ac_derate is None else np.asarray(ac_derate, dtype=np.float64)
         rows = np.full(pv_dc_power.shape, curve_row) if curve_rows is None else np.asarray(curve_rows, np.float64)
+        if derate.shape != pv_dc_power.shape:
+            raise ValueError(f"ac_derate shape {derate.shape} must match pv_dc_power shape {pv_dc_power.shape}")
+        if rows.shape != pv_dc_power.shape:
+            raise ValueError(f"curve_rows shape {rows.shape} must match pv_dc_power shape {pv_dc_power.shape}")
         ac_power = np.empty_like(pv_dc_power)
         conversion_loss = np.empty_like(pv_dc_power)
         clipping_loss_dc = np.empty_like(pv_dc_power)
-        for i in range(pv_dc_power.shape[0]):
-            ac_power[i], conversion_loss[i], clipping_loss_dc[i] = _dc_ac(
-                float(pv_dc_power[i]),
-                inverter_ac_power,
-                inverter_efficiency,
-                ac_output_scale,
-                2.0,
-                curve_ac,
-                curve_eff,
-                float(rows[i]),
-                cable_k,
-                inverter_ac_power * float(derate[i]),
-            )
+        _dc_ac_steps_backend(execution_backend)(
+            pv_dc_power,
+            inverter_ac_power,
+            inverter_efficiency,
+            ac_output_scale,
+            2.0,
+            curve_ac,
+            curve_eff,
+            np.ascontiguousarray(rows, dtype=np.float64),
+            cable_k,
+            np.ascontiguousarray(derate, dtype=np.float64),
+            ac_power,
+            conversion_loss,
+            clipping_loss_dc,
+        )
         return ac_power, conversion_loss, clipping_loss_dc
 
     if inverter_efficiency <= 0.0 or inverter_ac_power <= 0.0:
@@ -473,6 +523,7 @@ def convert_units(
     inverter_efficiency: float = 0.96,
     ac_output_scale: float = 1.0,
     hours_per_step: float = 1.0,
+    execution_backend: str = "auto",
 ) -> UnitsConversion:
     """Convert the system DC ``pv_dc`` (energy per step) through each inverter of ``units`` on its own.
 
@@ -506,6 +557,7 @@ def convert_units(
             ac_derate=None if (derate == 1.0).all() else derate,
             curve_rows=rows[:, i] if reads_rows else None,
             hours_per_step=hours_per_step,
+            execution_backend=execution_backend,
         )
         draw = np.where(dc <= 0.0, conversion.night_consumption_w * hours_per_step, 0.0)
         cable_k = conversion.ac_cable_k_per_w / hours_per_step

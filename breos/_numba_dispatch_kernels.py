@@ -47,6 +47,7 @@ for _helper in (
     _dispatch._curve_dc,
     _dispatch._cable_gross,
     _dispatch._dc_ac,
+    _dispatch._derated_cap,
     _dispatch._dc_for_ac,
     _dispatch.lfp_capacity_factor,
     _dispatch.compute_cell_temperature,
@@ -67,6 +68,7 @@ for _helper in (
 
 _dispatch_day_kernel = njit(cache=True, fastmath=False, nogil=True)(_dispatch._dispatch_day)
 _dispatch_day_candidates_kernel = njit(cache=True, fastmath=False, nogil=True)(_dispatch._dispatch_day_candidates)
+_dc_ac_steps_kernel = njit(cache=True, fastmath=False, nogil=True)(_dispatch._dc_ac_steps)
 
 for _rainflow_helper in (_rainflow_kernel._emit_cycle, _rainflow_kernel._push_reversal):
     register_jitable(fastmath=False)(_rainflow_helper)

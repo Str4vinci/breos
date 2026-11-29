@@ -366,6 +366,7 @@ def _inverter_units_summary(
         inverter_efficiency=battery_config.inverter_efficiency,
         ac_output_scale=battery_config.ac_output_scale,
         hours_per_step=hours,
+        execution_backend=resolved.cfg["execution_backend"],
     )
     efficiencies = units.efficiencies(battery_config.inverter_efficiency)
     rows = []
