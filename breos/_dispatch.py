@@ -181,6 +181,14 @@ def _dc_ac(
     # so retain the historical unbounded flat-efficiency behavior. App always
     # supplies its sized finite AC rating.
     if not math.isfinite(inverter_ac_power):
+        if cable_k > 0.0:
+            # Net AC is gross - k*gross**2. Beyond gross = 1/(2*k)
+            # more DC would heat the cable and deliver less power.
+            gross_limit = min(ac_limit, 0.5 / cable_k)
+            used = min(pv_dc_power, gross_limit / inverter_efficiency)
+            gross = min(used * inverter_efficiency, gross_limit)
+            ac_power = (gross - cable_k * gross * gross) * ac_output_scale
+            return ac_power, used - ac_power, pv_dc_power - used
         ac_power = pv_dc_power * inverter_efficiency * ac_output_scale
         return ac_power, pv_dc_power - ac_power, 0.0
 
@@ -297,6 +305,8 @@ def _dc_for_ac(
     if ac_target <= 0.0 or inverter_ac_power <= 0.0 or inverter_efficiency <= 0.0:
         return 0.0
     if not math.isfinite(inverter_ac_power):
+        if cable_k > 0.0:
+            ac_target = min(ac_target, 0.5 / cable_k)
         return ac_target / inverter_efficiency
 
     if curve_ac.shape[0] > 0:
@@ -954,7 +964,10 @@ def _dispatch_dc_step(
             # what an AC cable takes at it.
             ceiling_ac = inv_cap_ac_wh
             if cable_k > 0.0:
-                ceiling_ac = max(0.0, ceiling_ac - cable_k * ceiling_ac * ceiling_ac)
+                if math.isinf(ceiling_ac):
+                    ceiling_ac = 0.25 / cable_k  # peak of gross - k*gross**2
+                else:
+                    ceiling_ac = max(0.0, ceiling_ac - cable_k * ceiling_ac * ceiling_ac)
             target_total_ac = min(load, ceiling_ac * ac_output_scale)
             if discharge_allowed and available > 0.0 and eff_discharge > 0.0 and target_total_ac > pv_ac_max:
                 total_dc_target = _dc_for_ac(
