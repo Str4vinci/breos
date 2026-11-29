@@ -5,10 +5,10 @@ third first-parent commit + #522 head), then #466's parent and an `asv continuou
 
 | commit | App 1 y battery | App 20 y battery | App 1 y 15-min | MC 10 x 10 y | cold first run | peak mem 20 y |
 |---|---|---|---|---|---|---|
-| v0.7.1 (f0d09efd) | 0.32 s | 3.84 s | 1.15 s | 19.5 s | 1.1 s | ~235 MB |
+| v0.7.1 (f0d09efd) | 0.32 s | 3.84 s | 1.15 s | 19.5 s | 1.1 s | 203 MB |
 | before #466 (2c47b2ac) | 0.30 s | 4.34 s | 1.12 s | 21.3 s | 1.2 s | 235 MB |
 | #466 exact speedups (4482c889) | 0.12 s | 0.44 s | 0.24 s | 2.55 s | 6.2 s | 373 MB |
-| v0.8.1 (6e6e5abc) | 0.12 s | 0.43 s | 0.27 s | 2.55 s | 6.5 s | ~373 MB |
+| v0.8.1 (6e6e5abc) | 0.12 s | 0.43 s | 0.27 s | 2.55 s | 6.5 s | 373 MB |
 | develop bd6c74b1 | 0.13 s | 0.44 s | 0.28 s | 2.62 s | 6.8 s | 373 MB |
 | #522 571dd0c1 | 0.13 s | 0.44 s | 0.29 s | 2.62 s | 7.1 s | 372-377 MB |
 
