@@ -464,9 +464,9 @@ def _align_input_arrays(
     The loop indexes these positionally, so everything the simulation reads
     per step is settled here. PV and load must cover every step with a finite
     value, and load must not be negative. A temperature series must cover
-    every step too; only an omitted one defaults to 25C. The load profile is year-shifted when it comes from a different year
-    than the simulation window, and it repeats across the year edge (see
-    :func:`_repeat_annual_load_across_year_edges`).
+    every step too; only an omitted one defaults to 25C. An annual load
+    profile may shift onto the simulated year and repeat across its edges.
+    A multi-year record is aligned by its actual timestamps.
     """
     pv_values = _align_pv_dc(pv_dc, rng)
 
@@ -484,13 +484,14 @@ def _align_input_arrays(
         rng_utc = rng.tz_convert("UTC") if rng.tz is not None else rng.tz_localize("UTC")
 
         houseload_series.index = load_utc
-        # A load that already holds every simulated instant is used as it is:
-        # remapping a multi-year record would put another year's readings on
-        # these steps. Otherwise it is an annual profile, shifted onto the
-        # simulated year by dominant year (most frequent), which handles
-        # tz-aware indices that span two calendar years in UTC (e.g., CET
-        # midnight = UTC 23:00 prev day), and repeated across the year edge.
-        if not rng_utc.isin(load_utc).all():
+        # Inside the record, use the readings at their actual instants and
+        # let validation report any gaps. Only a profile spanning at most one
+        # year can be shifted or repeated to cover a missing calendar edge.
+        first, last = load_idx.min(), load_idx.max()
+        extends_past_record = len(rng_utc) > 0 and (
+            rng_utc[0].tz_convert(load_idx.tz) < first or rng_utc[-1].tz_convert(load_idx.tz) > last
+        )
+        if extends_past_record and last.tz_localize(None) < first.tz_localize(None) + pd.DateOffset(years=1):
             load_dominant_year = load_utc.year.value_counts().idxmax()
             sim_dominant_year = rng_utc.year.value_counts().idxmax()
             if load_dominant_year != sim_dominant_year:

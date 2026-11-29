@@ -108,6 +108,10 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   answered used to hang `fetch_weather_data`, `fetch_forecast_archive` and
   `fetch_satellite_weather` forever (#515).
 
+- A multi-year household load record keeps its own dates when a requested
+  meter reading is missing. The simulation reports the gap. Previously it
+  could silently substitute a different year for the entire window.
+
 - A right-labelled weather year (Open-Meteo preceding-hour means) without
   29 February now runs: the App fills the day from 28 February, as it does
   for a TMY. It used to stop with "right-labeled interval weather requires a
