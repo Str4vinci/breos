@@ -120,6 +120,10 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   Python could overstate AC output and Numba could stop battery dispatch
   with a division by zero. Rerun studies that used such a curve.
 
+### Documentation
+
+- The optimization guide explains how a sizing margin helps meet a grid-independence target across weather years.
+
 ## [0.8.1] - 2026-11-25
 
 BREOS 0.8.1 fixes wrong results and crashes found after 0.8.0, mostly in
