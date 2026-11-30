@@ -133,6 +133,54 @@ def test_self_consumption_below_the_first_point_and_clipping_above_the_nameplate
     assert _inverse(NAMEPLATE * 2, conversion) == pytest.approx(full_dc)
 
 
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+@pytest.mark.parametrize("backend", ["python", "numba"])
+@pytest.mark.parametrize("freq", ["h", "15min"])
+@pytest.mark.parametrize(
+    ("capacity", "pv", "load", "export", "battery_ac", "imported", "curtailed"),
+    [
+        (0, 1000, 0, 990, 0, 0, 0),
+        (5000, 0, 990, 0, 990, 0, 0),
+        (5000, 500, 990, 0, 495, 0, 0),
+        (0, 60000, 30000, 0, 0, 5000, 10000),
+        (100000, 0, 30000, 0, 25000, 5000, 0),
+    ],
+)
+def test_unrated_inverter_delivers_ac_through_the_cable(
+    backend, freq, capacity, pv, load, export, battery_ac, imported, curtailed
+):
+    if backend == "numba":
+        pytest.importorskip("numba")
+    config = BatteryConfig(
+        nominal_energy_wh=capacity,
+        min_soc=0.0,
+        max_soc=1.0,
+        standby_loss_wh=0.0,
+        inverter_efficiency=1.0,
+        charge_efficiency=1.0,
+        discharge_efficiency=1.0,
+        inverter_conversion=InverterConversion(ac_cable_k_per_w=1e-5),
+    )
+    index = pd.date_range("2025-06-01", periods=1, freq=freq)
+    frame = simulate_energy_balance(
+        pv_dc=pd.Series(float(pv), index=index),
+        houseload=pd.DataFrame({"Load": [float(load)]}, index=index),
+        temperature_series=pd.Series(25.0, index=index),
+        battery_config=config,
+        freq=freq,
+        execution_backend=backend,
+    )[0]
+    expected = {
+        "PV_AC_Export": export,
+        "Battery_AC_To_Load": battery_ac,
+        "Import_From_Grid": imported,
+        "PV_DC_Curtailed": curtailed,
+    }
+    for column, power in expected.items():
+        assert frame[column].iloc[0] == pytest.approx(power, abs=1e-8)
+    assert_energy_conservation(frame, config)
+
+
 def test_the_ac_cable_takes_its_share_and_the_inverse_accounts_for_it():
     k = 2e-6
     bare, cabled = _conversion(1.0), _conversion(1.0, cable_k=k)

@@ -117,6 +117,10 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   (NaN). It also blocks grid charging through a DC-coupled inverter as a
   bounded inverter already did. PV output was already 0.
 
+- In the lower-level battery simulation, configuring an AC cable with an
+  unrated inverter now accounts for its loss on PV output and battery
+  discharge. A full battery could previously leave the entire load to the grid.
+
 - An annual run now cuts its monthly table on the clock its weather covers
   the year on. It used the weather index's own clock, which can differ: local
   weather saved with two UTC offsets (across DST) is read as UTC but covers
