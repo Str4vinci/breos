@@ -1,10 +1,10 @@
 {
  "case": "first_home",
  "title": "PV and battery system in Porto",
- "breos_version": "0.8.1",
- "git_describe": "v0.8.1-26-gbd6c74b1-dirty",
- "generated_utc": "2026-11-27T13:51:37+00:00",
- "runtime_s": 3.8,
+ "breos_version": "0.7.0",
+ "git_describe": "v0.8.1-86-g0e0e54e",
+ "generated_utc": "2026-11-30T22:36:28+00:00",
+ "runtime_s": 2.3,
  "cheap": true,
  "configs": {
   "configs/examples/quickstart.toml": "f6c4bca0d4c3b28c126e5eb3bd8e41f12fb0f144297447dfe7b530202c759156"
@@ -16,7 +16,7 @@
   }
  },
  "dependencies": {
-  "python": "3.13.14",
+  "python": "3.12.13",
   "numpy": "2.4.6",
   "pandas": "3.0.5",
   "pvlib": "0.15.2",
@@ -31,8 +31,8 @@
   "summer": 27
  },
  "files": {
-  "result.json": "cd7543e99f689514987e0f0a1a81ca13ff26e0e790c789ceea5b4134f9000c28",
-  "week_winter.csv": "ad8c69375e14704a93423aa79fbd32386dc60ae8f9661962c0d9c27a93092dee",
-  "week_summer.csv": "7ce61e93e6417cb54e0973ec3c2625646b0cab861b688bbe0a1c8142dfad172d"
+  "result.json": "f2d6abebac94407022f3ae4b468165e2cac5198d361efe9e1af26666d40ab97c",
+  "week_winter.csv": "a77aaa22f2bf2ca5f31c34cc90c2e1543e253a25a7f4faaca5859ccfbe72bdaf",
+  "week_summer.csv": "40b40c69bde4f87703702302b32e29c8a5615e617645516e372dc9327cc09e7d"
  }
 }
