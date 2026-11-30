@@ -174,12 +174,18 @@ class PlannerForecast:
         return np.where(lead > len(self.pv_dc_by_lead_w), PERSISTENCE_LEAD, lead).astype(np.int64)
 
     def series(
-        self, day: ControllerDayInput, count: int, pv: np.ndarray, load: np.ndarray, temperature: np.ndarray
+        self,
+        day: ControllerDayInput,
+        count: int,
+        pv: np.ndarray | None = None,
+        load: np.ndarray | None = None,
+        temperature: np.ndarray | None = None,
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """The planner's PV, load and temperature for ``count`` steps from ``day``'s decision.
 
         ``pv``, ``load`` and ``temperature`` are the persistence forecast of
-        the same steps; what this forecast does not replace is kept.
+        the same steps; what this forecast does not replace is kept. A
+        ``weather`` forecast needs them; ``perfect`` replaces all three.
         """
         n = self.steps
         start = day.project_step_ordinal % n
@@ -193,6 +199,7 @@ class PlannerForecast:
             assert self.true_temperature_c is not None
             return self.true_pv_dc_w[steps] * factor, self.true_load_w[steps], self.true_temperature_c[steps]
         assert self.pv_dc_by_lead_w is not None
+        assert pv is not None and load is not None and temperature is not None
         lead = self.leads(start, count)
         self.lead_steps.update(dict(zip(*(a.tolist() for a in np.unique(lead, return_counts=True)), strict=True)))
         forecast = self.pv_dc_by_lead_w[np.maximum(lead, 1) - 1, steps] * factor

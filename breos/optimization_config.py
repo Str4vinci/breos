@@ -46,7 +46,13 @@ from breos.config_schema import (
     table,
     text,
 )
-from breos.constants import BATTERY_COUPLINGS, DEGRADATION_ENGINES, RESOLUTIONS, SKIPPED_REPLACEMENT_ACTIONS
+from breos.constants import (
+    BATTERY_COUPLINGS,
+    DEGRADATION_ENGINES,
+    REPLACEMENT_DECISIONS,
+    RESOLUTIONS,
+    SKIPPED_REPLACEMENT_ACTIONS,
+)
 from breos.economics import DEFAULT_DISCOUNT_RATE, DEFAULT_INFLATION_RATE, PANEL_WP_REMOVED
 from breos.emissions import EmissionsParams
 from breos.pv.decomposition import DECOMPOSITION_MODELS
@@ -151,6 +157,16 @@ def _ac_output_scale(value: Any, where: str) -> float:
             "model on the DC side"
         )
     return scale
+
+
+def _max_battery_kwh(value: Any, where: str) -> Any:
+    """A bound for the search, which steps in whole kWh, so one below 1 kWh leaves only no battery."""
+    bound = number(minimum=0)(value, where)
+    if bound is not None and 0 < bound < 1:
+        raise ValueError(
+            f"'{where}' is {value!r}; the search steps in whole kWh, so give 0 for no battery or at least 1"
+        )
+    return bound
 
 
 def _max_tilt(value: Any, where: str) -> Any:
@@ -259,6 +275,9 @@ BATTERY_TABLE = TableSpec(
         "replacement_min_remaining_years": number(minimum=0),
         # What a swap the two rules above skip does with the old pack.
         "skipped_replacement_action": choice(SKIPPED_REPLACEMENT_ACTIONS),
+        # "economic" decides each swap on the candidate's projected NPV
+        # (ADR 0003 E14); unset is "threshold".
+        "replacement_decision": choice(REPLACEMENT_DECISIONS),
         "initial_soh": number(minimum=0, maximum=100, min_exclusive=True),
         # The battery's topology, fixed for a study (ADR 0004 C2, C13), and
         # an AC-coupled battery's own inverter.
@@ -302,7 +321,7 @@ CONSTRAINTS_TABLE = TableSpec(
         "max_area_m2": number(minimum=0, min_exclusive=True),
         # A bound, not a count: the repair snaps candidates inside it.
         "max_modules": _real(1, float("inf")),
-        "max_battery_kwh": number(minimum=0),
+        "max_battery_kwh": _max_battery_kwh,
         "min_tilt_deg": number(minimum=0, maximum=90),
         "max_tilt_deg": _max_tilt,
         "tilt_margin_deg": number(minimum=0),
@@ -416,6 +435,15 @@ def _check_blast_model(battery: Mapping[str, Any]) -> None:
             raise ValueError(f"Unknown battery.blast_model {blast_model!r}. Available: {available}")
     elif blast_model is not None:
         raise ValueError("battery.blast_model requires battery.degradation_engine = 'blast'")
+
+
+def _check_replacement_decision(battery: Mapping[str, Any]) -> None:
+    """An economic decision needs a threshold a fresh pack is above (ADR 0003 E14)."""
+    if battery.get("replacement_decision", "threshold") != "economic":
+        return
+    eol = battery.get("eol_percentage")
+    if isinstance(eol, (int, float)) and not isinstance(eol, bool) and eol >= 1.0:
+        raise ValueError("battery.replacement_decision = 'economic' needs battery.eol_percentage below 1")
 
 
 def _currency(resolved: Mapping[str, Any], *, battery_kwh: float | None = None) -> str:
@@ -613,6 +641,7 @@ def resolve_optimization_config(config: Mapping[str, Any], *, battery_kwh: float
     battery.setdefault("degradation_engine", "native")
     battery.setdefault("blast_model", None)
     _check_blast_model(battery)
+    _check_replacement_decision(battery)
     battery.setdefault("replacement_cost", None)
     battery.setdefault("enable_replacement", True)
     battery.setdefault("allow_terminal_replacement", True)

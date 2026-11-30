@@ -406,7 +406,11 @@ class _DayEvaluator:
             # forecast PV converts once, on the scalar curve row at the full
             # rating, as the dispatch below runs (ADR 0004 M7, ADR 0007 D9).
             ac, loss, clip, _night = _pv_inverter_conversion(
-                np.maximum(0.0, self.series[0] * hours), battery_config=config, hours_per_step=hours, cap_wh=cap_wh
+                np.maximum(0.0, self.series[0] * hours),
+                battery_config=config,
+                hours_per_step=hours,
+                cap_wh=cap_wh,
+                execution_backend=execution_backend,
             )
             pv_chain = (ac, loss, clip, np.zeros(len(ac)))
         self.state: dict[str, Any] = {
@@ -612,6 +616,7 @@ def solve_daily_targets(
             battery_config=config,
             hours_per_step=problem.hours_per_step,
             cap_wh=_step_energy_cap(config.inverter_ac_capacity_w, problem.hours_per_step),
+            execution_backend=execution_backend,
         )
         stage = sum(
             _window_cost(buffers.matrix, problem, problem.day_starts[day], problem.day_starts[day + 1])
