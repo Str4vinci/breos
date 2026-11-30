@@ -56,6 +56,17 @@ FIXED_TARGET = {
 # companions are input-independent keys too.
 CHANGES = {
     "vehicle": {"vehicle": VEHICLE},
+    "export": {
+        "tariff": TOU,
+        "vehicle": {
+            **VEHICLE,
+            "mode": "v2g",
+            "charge_periods": ["off_peak"],
+            "export_periods": ["peak"],
+            "v2g_cost": 0,
+        },
+        "export": {"prices": {"peak": 0.2}},
+    },
     "battery_kwh": {"battery_kwh": 10},
     "battery_min_soc": {"battery_min_soc": 0.2},
     "battery_max_soc": {"battery_max_soc": 0.8},

@@ -10,14 +10,21 @@ import numpy as np
 from breos.economics import _replacement_outlay, replacement_event_cost, terminal_health_credit
 from breos.vehicle.config import VehicleConfig
 
-VEHICLE_MONEY_KEYS = ("charger_cost", "battery_cost_per_kwh", "battery_replacement_cost", "outside_charging_price")
+VEHICLE_MONEY_KEYS = (
+    "charger_cost",
+    "v2g_cost",
+    "battery_cost_per_kwh",
+    "battery_replacement_cost",
+    "outside_charging_price",
+)
 
 
 def require_vehicle_prices(config: VehicleConfig) -> None:
     """Refuse missing equipment prices even at economics entry points."""
-    for name in ("battery_cost_per_kwh", "charger_cost"):
+    required_by_mode = {"charger_cost": ("v2h", "v2g"), "v2g_cost": ("v2g",)}
+    for name in ("battery_cost_per_kwh", "charger_cost", "v2g_cost"):
         value = getattr(config, name)
-        required = name == "battery_cost_per_kwh" or config.mode == "v2h"
+        required = name == "battery_cost_per_kwh" or config.mode in required_by_mode.get(name, ())
         if value is None and not required:
             continue
         if value is None:

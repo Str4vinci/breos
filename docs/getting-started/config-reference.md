@@ -59,6 +59,7 @@ is a `breos run` option that overrides the config file.
 | `emissions_country` | `None` | `--emissions-country` | Country code for CO2 calculations (`"PT"`, `"DE"`, `"ES"`, ...); see [Packaged options](options.md#emissions-factors) |
 | `enable_resistance_fade` | `False` | — | Grow the battery's internal resistance as it ages (Naumann). The charge and discharge losses grow in proportion to the resistance, treating the whole loss as ohmic. Native engine only: it cannot be combined with `degradation_engine = "blast"` |
 | `execution_backend` | `"auto"` | `--execution-backend` | Within-day dispatch implementation. `"auto"` runs `"numba"` when Numba is installed and `"python"` otherwise; `"python"` is the numerical reference; `"numba"` is the optional compiled path that reproduces it bit for bit and needs `pip install "breos[fast]"`. Results do not depend on the choice. One of `"auto"`, `"python"`, `"numba"` |
+| `export` | *unset* | — | Prices of energy exported from storage, by the vehicle in `"v2g"` mode; required when a store names `export_periods`, and needs a `[tariff]`. PV exported directly keeps `tariff.export_prices`. See [`[export]`](#export) |
 | `export_emissions_factor_gco2_kwh` | `None` | `--export-emissions-factor-gco2-kwh` | Displacement factor for exported PV, in gCO2/kWh. `None` uses the preset's avoided-grid factor and reports that fallback |
 | `gcr` | `0.35` | `--gcr` | Ground coverage ratio for single-axis tracking and infinite-sheds bifacial geometry |
 | `horizon_profile` | `None` | — | Far-horizon profile as `[[azimuth_deg, elevation_deg], ...]`. Points are circularly interpolated; direct beam is removed while the sun is on or below the terrain line. Needs weather explicitly marked as unshaded |
@@ -302,6 +303,14 @@ An annual reduction of a household's network charges, capped at what it paid for
 | `network_fixed_per_year` | yes | Network part of the fixed charge per year, gross, at year-1 prices: at most 365 days of `fixed_charge_per_day`, and never added to it. An explicit 0 is valid |
 | `network_import_prices` | yes | Network part of the import price per kWh, gross, by period name, in the shape of `import_prices`; `all` prices every period. At most the period's import price, and never added to it |
 
+## export
+
+Prices of energy exported from storage, as `[export]` in TOML (ADR 0010). It needs a `[tariff]` and is required when a store names `export_periods`: so far the vehicle, in `mode = "v2g"`. PV exported directly keeps `tariff.export_prices`. The prices have the shape of `tariff.export_prices`, but only the export periods need one.
+
+| Key | Required | Description |
+|---|---|---|
+| `prices` | yes | Price per kWh of energy exported from storage, by tariff period name, at year-1 prices; `all` prices every period. With month seasons, a table of period prices per season instead. Not negative. Only the periods a store names in `export_periods` need a price; there is no default |
+
 ## terminal_value
 
 Optional estimated residual value of the final battery pack, as `[terminal_value]` in TOML. `basis` defaults to `"none"`; see [Estimated battery residual value](configuration.md#estimated-battery-residual-value).
@@ -341,11 +350,13 @@ App and Monte Carlo simulate the no-system, reference and study households (ADR 
 | `battery_cost_per_kwh` | yes | Pack-only replacement/wear price per nominal kWh in run currency; required, no default |
 | `battery_kwh` | yes | Nominal pack capacity in kWh; greater than 0, no default |
 | `charger_ac_rating_kw` | yes | Charger AC input/output rating in kW; greater than 0, no default |
-| `charger_cost` | `mode = "v2h"` | Installed charger premium in run currency; required with v2h, no default; otherwise default 0 |
+| `charger_cost` | `mode = "v2h"`, `"v2g"` | Installed charger premium in run currency; required with v2h and v2g, no default; otherwise default 0 |
 | `charger_efficiency` | yes | Charger nominal efficiency in (0, 1]; no default |
 | `departure_soc` | yes | Required SOC at each departure, within the SOC window; no default |
-| `mode` | yes | Required study mode: "uncontrolled", "v1g" or "v2h"; no default |
+| `export_periods` | `mode = "v2g"` | Tariff periods for export to the grid; required with v2g, refused otherwise; needs [export].prices, disjoint from charge_periods and within discharge_periods when that is set |
+| `mode` | yes | Required study mode: "uncontrolled", "v1g", "v2h" or "v2g"; no default |
 | `schedule` | yes | Required weekday/weekend rules or trip-segment CSV; see vehicle.schedule |
+| `v2g_cost` | `mode = "v2g"` | One-off installed cost of export over V2H (metering, registration, hardware) in run currency; required with v2g, 0 is valid; refused otherwise |
 | `allow_terminal_replacement` |  | Allow a swap at the project's last day close; default true |
 | `away_charging` |  | Optional away charging equipment and price; all four nested keys required |
 | `battery_replacement_cost` |  | Optional price of one swap, including installation; terminal credit remains pack-only |
@@ -356,16 +367,17 @@ App and Monte Carlo simulate the no-system, reference and study households (ADR 
 | `charge_periods` |  | Disjoint tariff periods for grid charging; needs tariff; refused with uncontrolled |
 | `degradation_engine` |  | "native" (default) or "blast"; BLAST is refused with Monte Carlo |
 | `discharge_efficiency` |  | Battery stored to DC-out efficiency; default 0.974679 |
-| `discharge_periods` |  | Tariff periods for discharge; needs tariff and v2h; disjoint from charge_periods |
+| `discharge_periods` |  | Tariff periods for discharge; needs tariff and v2h or v2g; disjoint from charge_periods |
 | `enable_replacement` |  | Replace the pack at its health threshold; default true |
 | `eol_percentage` |  | Pack replacement health threshold; default 0.7 |
 | `max_soc` |  | Maximum SOC; default 1 |
 | `min_soc` |  | Minimum SOC; default 0.1 |
 | `outside_charging_price` |  | Optional penalty per kWh of unserved driving; restores no energy; no default |
-| `reference_mode` |  | Reference household mode; default v1g for v2h, uncontrolled for v1g, none for uncontrolled; must differ from mode |
+| `reference_mode` |  | Reference household mode; default v2h for v2g, v1g for v2h, uncontrolled for v1g, none for uncontrolled; must differ from mode; never v2g |
 | `replacement_min_remaining_years` |  | Minimum project years remaining for a replacement; default 0 |
 | `skipped_replacement_action` |  | "keep" (default) or "retire" the old pack when replacement is skipped |
-| `v2h_min_soc` |  | V2H discharge floor within the SOC window; v2h only; default min_soc |
+| `v2g_min_soc` |  | Floor of export to the grid, from v2h_min_soc to max_soc; v2g only; default v2h_min_soc |
+| `v2h_min_soc` |  | Discharge floor for the house load within the SOC window; v2h or v2g only; default min_soc |
 
 ## vehicle.away_charging
 

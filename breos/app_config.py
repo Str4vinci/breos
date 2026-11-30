@@ -6,6 +6,7 @@ import difflib
 import math
 import os
 import re
+import warnings
 from dataclasses import dataclass, fields, replace
 from datetime import date, datetime
 from functools import partial
@@ -138,6 +139,7 @@ from breos.tariffs import (
     DEFAULT_CURRENCY,
     SCHEDULE_CYCLES,
     AnnualNetworkCredit,
+    ExportSpec,
     ReferenceTariffSpec,
     ScheduleDefinition,
     TariffPrices,
@@ -153,6 +155,7 @@ from breos.tariffs import (
 )
 from breos.utils import get_hours_per_step
 from breos.vehicle.config import VEHICLE_TABLE, VehicleConfig, validate_vehicle
+from breos.vehicle.export import vehicle_export_warnings
 from breos.weather import IRRADIANCE_RESAMPLING_POLICIES, validate_irradiance_resampling
 
 _NO_DEFAULT = object()
@@ -1044,6 +1047,17 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         default_doc="*unset*",
         summary="economics.reference_tariff",
     ),
+    # The [export] table (ADR 0010). Omitted: no store exports from storage.
+    "export": AppConfigField(
+        revalue=True,
+        affects_inputs=False,
+        doc=(
+            'Prices of energy exported from storage, by the vehicle in `"v2g"` mode; required when a store names '
+            "`export_periods`, and needs a `[tariff]`. PV exported directly keeps `tariff.export_prices`. See "
+            "[`[export]`](#export)"
+        ),
+        default_doc="*unset*",
+    ),
     "terminal_value": AppConfigField(
         revalue=True,
         default=None,
@@ -1639,6 +1653,8 @@ class ResolvedAppConfig:
     # nominal capacity, or None for a DC-coupled or PV-only system.
     battery_inverter_ac_capacity_w: float | None = None
     vehicle: VehicleConfig | None = None
+    # The configured [export]: the prices of export from storage, or None.
+    export: ExportSpec | None = None
 
 
 def normalize_config_keys(config: dict[str, Any]) -> dict[str, Any]:
@@ -2040,6 +2056,7 @@ class ValidatedSpecs:
     smart_charging: SmartChargingSpec | None
     currency: str
     vehicle: VehicleConfig | None = None
+    export: ExportSpec | None = None
 
 
 def validate_config(cfg: dict[str, Any]) -> ValidatedSpecs:
@@ -2054,12 +2071,12 @@ def validate_config(cfg: dict[str, Any]) -> ValidatedSpecs:
     _validate_battery_and_degradation(cfg)
     _validate_battery_coupling(cfg)
     _validate_period(cfg)
-    smart_charging, vehicle = _validate_tariff_controls(cfg, tariff_spec)
+    smart_charging, vehicle, export = _validate_tariff_controls(cfg, tariff_spec)
     _validate_replacement_decision(cfg)
     _electrical_inputs(cfg)
     if cfg["electrical_fidelity"] == "string" and cfg.get("inverters") is None:
         raise ValueError("electrical_fidelity = 'string' needs 'inverters', 'pv_strings' and 'electrical_environment'")
-    return ValidatedSpecs(tariff_spec, reference_spec, smart_charging, currency, vehicle)
+    return ValidatedSpecs(tariff_spec, reference_spec, smart_charging, currency, vehicle, export)
 
 
 def _validate_replacement_decision(cfg: dict[str, Any]) -> None:
@@ -2096,8 +2113,8 @@ def _validate_pricing(cfg: dict[str, Any], timezone: str) -> tuple[TariffSpec | 
 
 def _validate_tariff_controls(
     cfg: dict[str, Any], tariff_spec: TariffSpec | None
-) -> tuple[SmartChargingSpec | None, VehicleConfig | None]:
-    """Validate controller settings against the active tariff's periods."""
+) -> tuple[SmartChargingSpec | None, VehicleConfig | None, ExportSpec | None]:
+    """Validate controller settings, and the prices of export from storage, against the active tariff's periods."""
     vehicle = None
     if "vehicle" in cfg:
         periods = tuple(tariff_spec.definition.schedule.periods) if tariff_spec is not None else None
@@ -2106,7 +2123,67 @@ def _validate_tariff_controls(
         if isinstance(smart, Mapping) and str(smart.get("mode")).strip().lower() == "daily_persistence":
             raise ValueError("'smart_charging.mode' = 'daily_persistence' is not supported with [vehicle]")
     smart_charging = resolve_smart_charging_spec(cfg, tariff_spec)
-    return smart_charging, vehicle
+    export = _validate_export(cfg, tariff_spec, vehicle, smart_charging)
+    return smart_charging, vehicle, export
+
+
+def _validate_export(
+    cfg: dict[str, Any],
+    tariff_spec: TariffSpec | None,
+    vehicle: VehicleConfig | None,
+    smart_charging: SmartChargingSpec | None,
+) -> ExportSpec | None:
+    """Check ``[export]`` against the tariff and the stores that export in it (ADR 0010 G7), and warn.
+
+    Only the vehicle can name ``export_periods`` so far.
+    """
+    exporting = vehicle.export_periods if vehicle is not None else ()
+    if cfg.get("export") is None:
+        if exporting:
+            raise ValueError(
+                "'vehicle.export_periods' needs '[export].prices', the price of energy exported from storage; it "
+                "has no default. Repeat the tariff's export prices there to sell at them"
+            )
+        return None
+    if tariff_spec is None:
+        raise ValueError(
+            "'[export]' needs a [tariff]: its prices name tariff periods, and a run without one cannot export "
+            "from storage"
+        )
+    table = EXPORT_TABLE.validate(cfg["export"])
+    definition = tariff_spec.definition
+    _check_price_list(definition, table["prices"], "export.prices", complete=False)
+    if not exporting:
+        raise ValueError(
+            "'[export]' prices export from storage, but no store names export_periods. Set vehicle.mode = 'v2g' "
+            "with vehicle.export_periods, or remove [export]"
+        )
+    export = ExportSpec(prices=table["prices"])
+    by_season = export.is_seasonal
+    for period in exporting:
+        seasons = (
+            [s for s in definition.season_names if period in definition.season_periods(s)] if by_season else [None]
+        )
+        unpriced = [season for season in seasons if export.price(period, season) is None]
+        if unpriced:
+            where = f" in season(s) {', '.join(str(season) for season in unpriced)}" if by_season else ""
+            raise ValueError(
+                f"'vehicle.export_periods' names {period}, which '[export].prices' does not price{where}. Price "
+                "every export period, or give 'all'"
+            )
+    charging = smart_charging.charge_periods if smart_charging is not None else ()
+    both = sorted(set(exporting) & set(charging))
+    if both:
+        raise ValueError(
+            f"A period cannot be in both vehicle.export_periods and smart_charging.charge_periods: {', '.join(both)}. "
+            "At the meter the vehicle would in effect charge the home battery (ADR 0010 G2)"
+        )
+    if vehicle is not None:
+        smart = cfg.get("smart_charging")
+        limit = smart.get("grid_import_limit_w") if isinstance(smart, Mapping) else None
+        for message in vehicle_export_warnings(vehicle, tariff_spec, export, grid_import_limit_w=limit):
+            warnings.warn(message, UserWarning, stacklevel=5)
+    return export
 
 
 def _tariff_study_date(value: Any, where: str) -> date:
@@ -2229,31 +2306,42 @@ def _check_tariff_prices(table: dict[str, Any], where: str) -> None:
 
 def _check_period_prices(table: dict[str, Any], where: str, names: tuple[str, ...]) -> None:
     definition = _selected_schedule(table)
+    for name in names:
+        _check_price_list(definition, table[name], f"{where}.{name}")
+
+
+def _check_price_list(
+    definition: ScheduleDefinition, prices: Mapping[str, Any], where: str, *, complete: bool = True
+) -> None:
+    """Check a price list against a schedule: by period, or by month season and period.
+
+    ``complete=False`` lets a period or season go unpriced, for a list that
+    prices only some periods, such as ``[export].prices``.
+    """
     schedule = definition.schedule
     periods = set(schedule.periods)
-    for name in names:
-        nested = [isinstance(value, Mapping) for value in table[name].values()]
-        if any(nested) and not all(nested):
-            raise ValueError(
-                f"'{where}.{name}' mixes prices and season tables. Give every entry as a period price, or every "
-                "entry as a table of period prices for one month season."
-            )
-        if nested and all(nested):
-            validate_season_prices(definition, table[name], f"{where}.{name}")
-            continue
-        given = set(table[name])
-        unknown = sorted(given - periods - {"all"})
-        if unknown:
-            raise ValueError(
-                f"'{where}.{name}' has period(s) {', '.join(unknown)} that schedule {schedule.identifier!r} "
-                f"does not have. Its periods: {', '.join(sorted(periods))}; 'all' prices every period."
-            )
-        missing = sorted(periods - given) if "all" not in given else []
-        if missing:
-            raise ValueError(
-                f"'{where}.{name}' has no price for {', '.join(missing)}. Price every period of "
-                f"{schedule.identifier!r}, or give 'all'."
-            )
+    nested = [isinstance(value, Mapping) for value in prices.values()]
+    if any(nested) and not all(nested):
+        raise ValueError(
+            f"'{where}' mixes prices and season tables. Give every entry as a period price, or every "
+            "entry as a table of period prices for one month season."
+        )
+    if nested and all(nested):
+        validate_season_prices(definition, prices, where, complete=complete)
+        return
+    given = set(prices)
+    unknown = sorted(given - periods - {"all"})
+    if unknown:
+        raise ValueError(
+            f"'{where}' has period(s) {', '.join(unknown)} that schedule {schedule.identifier!r} "
+            f"does not have. Its periods: {', '.join(sorted(periods))}; 'all' prices every period."
+        )
+    missing = sorted(periods - given) if "all" not in given else []
+    if missing and complete:
+        raise ValueError(
+            f"'{where}' has no price for {', '.join(missing)}. Price every period of "
+            f"{schedule.identifier!r}, or give 'all'."
+        )
 
 
 _PERIOD_PRICES = mapping_of(text, number(minimum=0))
@@ -2361,6 +2449,18 @@ TARIFF_TABLE = TableSpec(
         "annual_network_credit": (
             "Annual network credit of the system household, capped at its own network charges; see "
             "[`annual_network_credit`](#annual_network_credit)"
+        ),
+    },
+)
+EXPORT_TABLE = TableSpec(
+    "export",
+    keys={"prices": _PRICE_LIST},
+    required=frozenset({"prices"}),
+    docs={
+        "prices": (
+            "Price per kWh of energy exported from storage, by tariff period name, at year-1 prices; `all` prices "
+            "every period. With month seasons, a table of period prices per season instead. Not negative. Only the "
+            "periods a store names in `export_periods` need a price; there is no default"
         ),
     },
 )
@@ -2687,6 +2787,7 @@ NESTED_TABLE_SPECS: Mapping[str, TableSpec] = {
     "battery_indoor_model": INDOOR_MODEL_TABLE,
     "tariff": TARIFF_TABLE,
     "reference_tariff": REFERENCE_TARIFF_TABLE,
+    "export": EXPORT_TABLE,
     "terminal_value": TERMINAL_VALUE_TABLE,
     "smart_charging": SMART_CHARGING_TABLE,
     "vehicle": VEHICLE_TABLE,
@@ -3578,6 +3679,7 @@ def resolve_app_config(config: dict[str, Any]) -> ResolvedAppConfig:
         tariff=tariff,
         smart_charging=specs.smart_charging,
         vehicle=specs.vehicle,
+        export=specs.export,
         cost_params=cost_params,
         emissions_params=resolve_emissions(cfg),
         period=resolve_period(cfg, timezone),
@@ -3622,7 +3724,7 @@ def resolve_app_revaluation(
         if check is not None and key in config:
             check(cfg[key], key)
     tariff, reference_tariff, currency = _validate_pricing(cfg, original.timezone)
-    smart_charging, vehicle = _validate_tariff_controls(cfg, tariff)
+    smart_charging, vehicle, export = _validate_tariff_controls(cfg, tariff)
     cost_params = replace(resolve_costs(cfg), dc_ac_ratio=original.cost_params.dc_ac_ratio)
     _check_battery_inverter_cost(cost_params, original.battery_inverter_ac_capacity_w)
     return replace(
@@ -3633,6 +3735,7 @@ def resolve_app_revaluation(
         currency=currency,
         smart_charging=smart_charging,
         vehicle=vehicle,
+        export=export,
         cost_params=cost_params,
     )
 
