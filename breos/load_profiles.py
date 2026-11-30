@@ -679,14 +679,20 @@ def _load_profile_csv(
             )
 
     df = raw[[column]].rename(columns={column: LOAD_COLUMN})
-    stamps = _validate_profile_rows(df, timestamps, native_freq, csv_file, naive_timestamps=naive_timestamps)
+    stamps, fixed_naive = _validate_profile_rows(
+        df, timestamps, native_freq, csv_file, naive_timestamps=naive_timestamps
+    )
     if unit in _ENERGY_UNIT_TO_WH:
         df[LOAD_COLUMN] *= _ENERGY_UNIT_TO_WH[unit] / get_hours_per_step(native_freq)
     else:
         df[LOAD_COLUMN] *= _UNIT_TO_W[unit]
     if stamps is None:
         return df, native_freq, column, unit, None, None
-    instants = pd.DatetimeIndex(stamps) if timestamps is not None and _has_utc_offsets(timestamps) else None
+    instants = (
+        pd.DatetimeIndex(stamps)
+        if not fixed_naive and timestamps is not None and _has_utc_offsets(timestamps)
+        else None
+    )
     return df, native_freq, column, unit, stamps.iloc[0], instants
 
 
@@ -710,10 +716,11 @@ def _validate_profile_rows(
     csv_file: Path,
     *,
     naive_timestamps: bool = False,
-) -> pd.Series | None:
+) -> tuple[pd.Series | None, bool]:
     """Refuse non-numeric, non-finite, negative, or irregularly stamped rows.
 
-    Returns the parsed timestamps as UTC, or None for an undated file.
+    Returns the parsed timestamps as UTC, or None for an undated file,
+    and whether all timestamps matched the fixed naive format.
     """
     values = pd.to_numeric(df[LOAD_COLUMN], errors="coerce").to_numpy(dtype=float)
     bad = ~np.isfinite(values)
@@ -734,10 +741,10 @@ def _validate_profile_rows(
     # When the file has one, it must step evenly at the profile's resolution;
     # a DST gap or a missing row would otherwise move later rows by one step.
     if timestamps is None or pd.api.types.is_numeric_dtype(timestamps):
-        return None
-    stamps = _parse_profile_timestamps(timestamps, csv_file, naive_timestamps=naive_timestamps)
+        return None, False
+    stamps, fixed_naive = _parse_profile_timestamps(timestamps, csv_file, naive_timestamps=naive_timestamps)
     if stamps is None:
-        return None
+        return None, False
     step = _step_timedelta(native_freq)
     irregular = np.flatnonzero(stamps.diff().iloc[1:].to_numpy() != step.to_timedelta64())
     if irregular.size:
@@ -746,7 +753,7 @@ def _validate_profile_rows(
             f"Load profile {csv_file} is not evenly spaced at {native_freq}: data row {row} "
             f"({timestamps.iloc[row]}) follows {timestamps.iloc[row - 1]}."
         )
-    return stamps
+    return stamps, fixed_naive
 
 
 # An ISO 8601 date and clock time with a trailing UTC offset: Z, +01, +0100
@@ -754,6 +761,11 @@ def _validate_profile_rows(
 # 8601, so it flags exactly the rows read as offset-aware, and range labels
 # such as "01/01/2026 00:00-01:00" or "00:00-00:15" are not offsets.
 _UTC_OFFSET = re.compile(r"^\d{4}[-/\d]*[Tt ]\s*[\d:.,]+?\s*(?P<offset>[Zz]|[+-][\d:]+)$")
+
+# The explicit pandas format also accepts some whitespace, Unicode digits,
+# and leap seconds that the ISO parser rejects. Limit the fast path to the
+# literal layout used by H0, with ASCII digits and seconds from 00 to 59.
+_FIXED_TIMESTAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-5][0-9]")
 
 
 def _utc_offsets(timestamps: pd.Series) -> pd.Series:
@@ -795,29 +807,54 @@ def _instants_to_wall_clock(
     """
     tz = timezone or "UTC"
     step = _step_timedelta(freq)
-    # One-minute pieces weight a reading by its overlap with each local row,
-    # whatever minute it is stamped on.
+    # Stamp pieces on whole minutes so partial minutes at either end can
+    # contribute in proportion to their overlap.
     sub = pd.Timedelta(minutes=1)
     parts = max(1, step // sub)
-    utc = instants.tz_convert("UTC").tz_localize(None).to_numpy()
-    fine = (utc[:, None] + np.arange(parts)[None, :] * sub.to_timedelta64()).ravel()
+    utc_index = instants.tz_convert("UTC").tz_localize(None)
+    # Readings are evenly spaced at a whole number of minutes, so they share
+    # one sub-minute remainder.
+    remainder = utc_index[0] - utc_index[0].floor("min")
+    utc = utc_index.to_numpy()
+    piece_count = parts
+    if remainder:
+        utc = utc - remainder.to_timedelta64()
+        piece_count += 1
+    fine = (utc[:, None] + np.arange(piece_count)[None, :] * sub.to_timedelta64()).ravel()
     wall = pd.DatetimeIndex(fine).tz_localize("UTC").tz_convert(tz).tz_localize(None)
     start = pd.Timestamp(year=wall[len(wall) // 2].year, month=1, day=1)
     end = start + pd.DateOffset(years=1)
     year = pd.DateOffset(years=1)
     wrapped = pd.DatetimeIndex(np.where(wall >= end, wall - year, np.where(wall < start, wall + year, wall)))
-    repeated_times = wrapped[wrapped.duplicated(keep=False)]
+    # Adjacent readings share a minute, including across the wrapped year
+    # boundary. Check each shared stamp once and keep both pieces for weighting.
+    stamps = wrapped
+    if remainder:
+        check = np.r_[True, fine[1:] != fine[:-1]]
+        check[-1] = wrapped[-1] != wrapped[0]
+        stamps = wrapped[check]
+    repeated_times = stamps[stamps.duplicated(keep=False)]
     clash = repeated_times[~np.asarray(repeated_times.tz_localize(tz, ambiguous="NaT", nonexistent="NaT").isna())]
     if len(clash):
         raise ValueError(
             f"Load profile {source} has two readings for {clash[0]} on the {tz} clock, which is not a "
             "repeated DST time. Its rows must cover one calendar year once."
         )
-    values = pd.Series(np.repeat(df[LOAD_COLUMN].to_numpy(dtype=float), parts), index=wrapped.floor(freq))
-    grouped = values.groupby(level=0)
+    values = np.repeat(df[LOAD_COLUMN].to_numpy(dtype=float), piece_count)
+    row_labels = wrapped.floor(freq)
     grid = pd.date_range(start=start, end=end, freq=freq, inclusive="left")
-    means = grouped.mean().reindex(grid)
-    counts = grouped.size().reindex(grid, fill_value=0).to_numpy()
+    if remainder:
+        piece_weights = np.ones(piece_count)
+        piece_weights[0], piece_weights[-1] = (sub - remainder) / sub, remainder / sub
+        weights = np.tile(piece_weights, len(utc))
+        totals = pd.DataFrame({"load": values * weights, "weight": weights}, index=row_labels).groupby(level=0).sum()
+        means = (totals["load"] / totals["weight"]).reindex(grid)
+        counts = totals["weight"].reindex(grid, fill_value=0).to_numpy()
+    else:
+        # Preserve the unweighted mean, including its overflow behavior.
+        grouped = pd.Series(values, index=row_labels).groupby(level=0)
+        means = grouped.mean().reindex(grid)
+        counts = grouped.size().reindex(grid, fill_value=0).to_numpy()
     skipped = np.asarray(grid.tz_localize(tz, nonexistent="NaT", ambiguous=True).isna())
     missing = np.flatnonzero((counts == 0) & ~skipped)
     if missing.size:
@@ -826,7 +863,8 @@ def _instants_to_wall_clock(
             f"{f' or {missing.size - 1} other rows' if missing.size > 1 else ''}. Its rows must cover one "
             "calendar year; BREOS does not invent missing readings."
         )
-    gaps, repeated = np.flatnonzero(counts == 0), np.flatnonzero(counts > parts)
+    # Allow rounding in the fractional sum (one nanosecond is ~1.7e-11 minutes).
+    gaps, repeated = np.flatnonzero(counts == 0), np.flatnonzero(counts > parts + np.spacing(float(parts)))
     if gaps.size and gaps.size == repeated.size:
         means.iloc[gaps] = means.iloc[repeated].to_numpy()
     means = means.ffill().bfill()
@@ -835,8 +873,11 @@ def _instants_to_wall_clock(
 
 def _parse_profile_timestamps(
     timestamps: pd.Series, csv_file: Path, *, naive_timestamps: bool = False
-) -> Optional[pd.Series]:
+) -> tuple[pd.Series | None, bool]:
     """Parse ISO or day-first (E-REDES) timestamps.
+
+    Also return whether every timestamp matched the fixed naive format,
+    which rules out UTC offsets in the original strings.
 
     Returns None when no row parses as a timestamp in either format: the first
     column is then a label, not a time column. Raises when some rows parse and
@@ -846,6 +887,15 @@ def _parse_profile_timestamps(
     reads every stamp as a UTC instant, which would move an offset-stamped
     row off its civil date and hour.
     """
+    if (
+        not timestamps.empty
+        and pd.api.types.infer_dtype(timestamps, skipna=True) == "string"
+        and timestamps.str.fullmatch(_FIXED_TIMESTAMP, na=False).all()
+    ):
+        fixed = pd.to_datetime(timestamps, errors="coerce", utc=True, format="%Y-%m-%d %H:%M:%S")
+        if fixed.notna().all():
+            return fixed, True
+
     # utc=True compares offset-aware stamps as instants, so a file whose
     # offsets change at DST is evenly spaced; naive stamps are unchanged.
     iso = pd.to_datetime(timestamps, errors="coerce", utc=True, format="ISO8601")
@@ -866,7 +916,7 @@ def _parse_profile_timestamps(
     day_first = pd.to_datetime(timestamps, errors="coerce", utc=True, format="%d/%m/%Y %H:%M")
     best = day_first if day_first.notna().sum() > iso.notna().sum() else iso
     if not best.notna().any():
-        return None
+        return None, False
     malformed = np.flatnonzero(best.isna().to_numpy())
     if malformed.size:
         row = int(malformed[0])
@@ -874,7 +924,7 @@ def _parse_profile_timestamps(
             f"Load profile {csv_file} has {malformed.size} timestamps that do not parse "
             f"(first at data row {row}: {timestamps.iloc[row]!r})."
         )
-    return best
+    return best, False
 
 
 def scale_to_annual_consumption(

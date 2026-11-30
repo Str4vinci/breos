@@ -238,6 +238,15 @@ class TestResistanceToEfficiency:
     def test_non_positive_growth_preserves_base_efficiencies(self, resistance_growth):
         assert resistance_to_efficiency(resistance_growth, 0.98, 0.91) == (0.98, 0.91)
 
+    @pytest.mark.parametrize("base", [(0.005, 0.95), (0.95, 0.005)])
+    def test_growth_cannot_raise_a_configured_efficiency_below_the_floor(self, base):
+        pack = BatteryConfig(nominal_energy_wh=5000, charge_efficiency=base[0], discharge_efficiency=base[1])
+        previous = base
+        for growth in (1e-18, 0.0001, 1.0, 9999.0):
+            current = resistance_to_efficiency(growth, pack.charge_efficiency, pack.discharge_efficiency)
+            assert all(0.0 < new <= old for new, old in zip(current, previous, strict=True))
+            previous = current
+
     def test_each_loss_grows_with_resistance(self):
         # 44 % more resistance: 1 % and 19 % losses become 1.44 % and 27.36 %.
         eff_charge, eff_discharge = resistance_to_efficiency(0.44, 0.99, 0.81)
@@ -1501,6 +1510,18 @@ def test_load_that_covers_half_the_range_is_rejected_not_zero_filled():
 
     with pytest.raises(ValueError, match=r"houseload has no finite value for 12 of 24 simulation steps"):
         simulate_energy_balance(pv, load.iloc[:12], BatteryConfig(nominal_energy_wh=0), freq="h")
+
+
+@pytest.mark.parametrize("start", ["2025-01-01 10:00", "2025-01-01 22:00", "2026-01-01 10:00"])
+def test_multi_year_load_never_substitutes_another_year_for_a_missing_hour(start):
+    index = pd.date_range("2024-01-01", "2025-01-01 23:00", freq="h", tz="UTC")
+    load = pd.DataFrame({"Load": np.where(index.year == 2024, 100.0, 900.0)}, index=index)
+    load = load.drop(pd.Timestamp("2025-01-01 11:00", tz="UTC"))
+    window = pd.date_range(start, periods=3, freq="h", tz="UTC")
+    missing = len(window.difference(load.index))
+
+    with pytest.raises(ValueError, match=rf"houseload has no finite value for {missing} of 3"):
+        align_simulation_inputs(pd.Series(0.0, index=window), load, freq="h")
 
 
 def test_negative_load_is_rejected():
