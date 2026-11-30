@@ -1,5 +1,7 @@
 """Contract tests for the internal degradation lifecycle adapters."""
 
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -394,6 +396,13 @@ def test_numba_backend_counts_native_rainflow_with_the_compiled_scan(monkeypatch
     monkeypatch.setattr(vehicle_lifecycle, "_build_vehicle_lifecycle", spy_vehicle)
     from breos import App
 
+    weather = (
+        Path(__file__).resolve().parents[1]
+        / "validation"
+        / "data"
+        / "weather"
+        / "porto_tmy_2005_2023_pvgis-sarah3.csv.gz"
+    )
     vehicle = {
         "mode": "v2h",
         "battery_kwh": 60,
@@ -412,6 +421,8 @@ def test_numba_backend_counts_native_rainflow_with_the_compiled_scan(monkeypatch
         App(
             {
                 "location": "porto",
+                "weather_file": str(weather),
+                "solar_position": "mid-interval",
                 "n_modules": 4,
                 "annual_consumption_kwh": 3000,
                 "battery_kwh": 5.0,

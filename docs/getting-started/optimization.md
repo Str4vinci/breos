@@ -175,6 +175,12 @@ both values from the simulated annual ledgers rather than applying a
 degradation factor after the simulation. ZEB is a diagnostic. To keep ZEB as a
 feasibility constraint, set `enforce_zeb = true` under `[constraints]`.
 
+In our tests, a design sized to just meet a grid-independence target in a
+typical meteorological year met it in only about three real years out of four.
+A margin of 2.5 percentage points above the target made it hold in 9 of 10
+years in 93 % of our European test cases. The median cost of that margin was
+about €360 in net present value over 20 years.
+
 Projected scoring simulates `years_projection` years for every candidate. Start
 with a small `pop_size` and `n_gen` in `[optimization]` while you check that
 the config resolves, then scale up; passing different values as arguments

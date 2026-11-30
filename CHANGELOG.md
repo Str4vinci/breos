@@ -6,6 +6,17 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 
 ### Added
 
+- `battery_replacement_decision = "economic"` (App, Monte Carlo, and
+  `[battery] replacement_decision` in the projected optimizer) decides each
+  end-of-life replacement on NPV: at every crossing of
+  `battery_eol_percentage` it compares replacing the battery with keeping or
+  retiring it over the rest of the horizon, with perfect foresight, and
+  takes the best. Each decided crossing reports the NPV of every
+  alternative, and the result gains `battery_replacement_decision`. A run
+  that would replace `n` times simulates `2n` more projections. The default
+  `"threshold"` is unchanged, and results are bit-identical (#403, ADR 0003
+  E14).
+
 - Four-period Portuguese schedules for commercial and industrial supplies:
   `pt_mainland_2026_daily_four`, `pt_mainland_2026_weekly_four`,
   `pt_mainland_2026_weekly_four_mt` and their 2027 counterparts. They keep
@@ -39,6 +50,23 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 
 ### Changed
 
+- Time-of-use tariff resolution reuses the schedule's validated period
+  labels and finds civil-day boundaries in one array comparison. Prices,
+  bills and simulation results are unchanged, including on days when the
+  clocks change (#543).
+
+- Inputs that ran while being ignored or cut are now refused (#525):
+  - `n_modules` that differs from the module count of `pv_arrays`. The
+    arrays set the count; drop `n_modules` or make it match.
+  - `export_emissions_factor_gco2_kwh` without `emissions_country`, which
+    left emissions off. Set the country or drop the factor.
+  - An empty CLI value such as `--location ""`, which kept the config
+    file's value. Leave the flag out instead.
+  - `constraints.max_battery_kwh` above 0 and below 1. The search steps in
+    whole kWh, so such a bound searched no battery. A bound of 1 or more is
+    still searched up to its whole kWh (13.5 searches up to 13), as now
+    documented.
+
 - Less repeated work, with unchanged results (#527). A measured
   efficiency curve, an AC cable or temperature derating no longer converts
   DC to AC in a Python loop: with Numba it takes about 1 ms per 15-minute
@@ -47,6 +75,9 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   instead of a fresh copy of the study with every design. The `perfect`
   planner forecast no longer builds a persistence forecast it then
   discards, about 10–15 % off a smart-charging run.
+
+- Load profiles with fixed `YYYY-MM-DD HH:MM:SS` timestamps, including both
+  bundled demandlib H0 files, load faster with unchanged simulation results (#543).
 
 ### Removed
 
@@ -57,6 +88,26 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 
 ### Fixed
 
+- Load profiles with UTC offsets now split each reading across local clock
+  rows by its exact overlap. A 3600 W reading from 00:00:30 to 01:00:30 on
+  the UTC clock now contributes 3570 W to the first hour and 30 W to the
+  second hour (#542).
+
+- A direct `breos.solar` call with a near-shading table no longer also
+  applies the default 3 % flat shading loss, which counted the shading
+  twice. The App already set it to 0. A `"shading"` entry in
+  `loss_overrides` still applies on top of the table (#526).
+
+- Resistance fade (`enable_resistance_fade`, off by default) now grows each
+  one-way loss in proportion to the resistance:
+  `efficiency = 1 - (1 - base) × (1 + growth)`. It divided each efficiency by
+  `sqrt(1 + growth)`, which overstated the loss several times over: at 18 %
+  growth a 95 % round trip fell to 80.5 % instead of about 94.1 %. The extra
+  loss also heated the cells, which sped up calendar ageing. Runs with
+  resistance fade on now keep a higher efficiency, age more slowly and
+  report a higher NPV. Each direction has a 1 % floor, capped at its own starting efficiency
+  so resistance growth cannot improve a pack configured below 1 % (#524).
+
 - Three rare edge cases (#528). `read_epw_file` at 15 minutes passes the
   EPW header's elevation to the clear-sky resampler when the file's own
   coordinates are used; it used pvlib's elevation lookup. A Monte Carlo
@@ -65,6 +116,11 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   of 0 now has an AC cap of 0. This avoids a RuntimeWarning from `inf * 0`
   (NaN). It also blocks grid charging through a DC-coupled inverter as a
   bounded inverter already did. PV output was already 0.
+
+- In the lower-level battery simulation, configuring an AC cable with an
+  unrated inverter now accounts for its loss on PV output and battery
+  discharge. A full battery could previously leave the entire load to the grid.
+
 - An annual run now cuts its monthly table on the clock its weather covers
   the year on. It used the weather index's own clock, which can differ: local
   weather saved with two UTC offsets (across DST) is read as UTC but covers
@@ -75,10 +131,17 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   runs on local-time weather in a zone with DST, or on weather given in a
   zone other than the one its year is cut on (#514, #180).
 
+- Inverter curves whose distinct AC outputs require nearly identical DC inputs
+  now produce the interpolated output on both Python and Numba.
+
 - Open-Meteo requests now time out after 120 s without a response, as the
   PVGIS request does. A server that accepted the connection and never
   answered used to hang `fetch_weather_data`, `fetch_forecast_archive` and
   `fetch_satellite_weather` forever (#515).
+
+- A multi-year household load record keeps its own dates when a requested
+  meter reading is missing. The simulation reports the gap. Previously it
+  could silently substitute a different year for the entire window.
 
 - A right-labelled weather year (Open-Meteo preceding-hour means) without
   29 February now runs: the App fills the day from 28 February, as it does
@@ -96,6 +159,10 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   including on the first simulated day. Grid charging and battery dispatch
   can change from that day onward (#527). A standalone period uses the tariff
   immediately before its start to identify an opening charge window.
+
+### Documentation
+
+- The optimization guide explains how a sizing margin helps meet a grid-independence target across weather years.
 
 ## [0.8.1] - 2026-11-25
 

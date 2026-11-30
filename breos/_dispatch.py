@@ -66,6 +66,21 @@ def _curve_efficiency(curve_eff: np.ndarray, curve_row: float, point: int) -> fl
     return curve_eff[lower, point] + fraction * (curve_eff[lower + 1, point] - curve_eff[lower, point])
 
 
+def _product_residual(x: float, y: float, z: float) -> float:
+    """Compute x*y - z near cancellation, with the product's rounding error restored.
+
+    The caller scales x and z by the same power of two. Splitting the
+    unit-sized factors (Dekker's product) works on Python and Numba.
+    """
+    split = 134217729.0  # 2**27 + 1 for binary64
+    cx, cy = split * x, split * y
+    x_hi, y_hi = cx - (cx - x), cy - (cy - y)
+    x_lo, y_lo = x - x_hi, y - y_hi
+    product = x * y
+    error = ((x_hi * y_hi - product) + x_hi * y_lo + x_lo * y_hi) + x_lo * y_lo
+    return (product - z) + error
+
+
 def _curve_ac(
     dc: float, inverter_ac_power: float, curve_ac: np.ndarray, curve_eff: np.ndarray, curve_row: float
 ) -> float:
@@ -92,7 +107,20 @@ def _curve_ac(
             if a_hi == a_lo:
                 return a_lo
             slope = (eta_hi - eta_lo) / (a_hi - a_lo)
-            return (eta_lo - slope * a_lo) * dc / (1.0 - slope * dc)
+            denominator = 1.0 - slope * dc
+            if abs(denominator) < 1e-7:
+                # Near parallel lines AC = efficiency(AC)*DC and AC intersect
+                # at a poorly conditioned quotient. Interpolate by the signed
+                # distances from the two endpoints of the efficiency segment.
+                scaled_dc, exponent = math.frexp(dc)
+                left = _product_residual(scaled_dc, eta_lo, math.ldexp(a_lo, -exponent))
+                right = -_product_residual(scaled_dc, eta_hi, math.ldexp(a_hi, -exponent))
+                if left <= 0.0:
+                    return a_lo
+                if right <= 0.0:
+                    return a_hi
+                return a_lo + (a_hi - a_lo) * (left / (left + right))
+            return (eta_lo - slope * a_lo) * dc / denominator
         a_lo, eta_lo, d_lo = a_hi, eta_hi, d_hi
     return eta_lo * dc
 
@@ -181,6 +209,14 @@ def _dc_ac(
     # so retain the historical unbounded flat-efficiency behavior. App always
     # supplies its sized finite AC rating.
     if not math.isfinite(inverter_ac_power):
+        if cable_k > 0.0:
+            # Net AC is gross - k*gross**2. Beyond gross = 1/(2*k)
+            # more DC would heat the cable and deliver less power.
+            gross_limit = min(ac_limit, 0.5 / cable_k)
+            used = min(pv_dc_power, gross_limit / inverter_efficiency)
+            gross = min(used * inverter_efficiency, gross_limit)
+            ac_power = (gross - cable_k * gross * gross) * ac_output_scale
+            return ac_power, used - ac_power, pv_dc_power - used
         ac_power = pv_dc_power * inverter_efficiency * ac_output_scale
         return ac_power, pv_dc_power - ac_power, 0.0
 
@@ -297,6 +333,8 @@ def _dc_for_ac(
     if ac_target <= 0.0 or inverter_ac_power <= 0.0 or inverter_efficiency <= 0.0:
         return 0.0
     if not math.isfinite(inverter_ac_power):
+        if cable_k > 0.0:
+            ac_target = min(ac_target, 0.5 / cable_k)
         return ac_target / inverter_efficiency
 
     if curve_ac.shape[0] > 0:
@@ -954,7 +992,10 @@ def _dispatch_dc_step(
             # what an AC cable takes at it.
             ceiling_ac = inv_cap_ac_wh
             if cable_k > 0.0:
-                ceiling_ac = max(0.0, ceiling_ac - cable_k * ceiling_ac * ceiling_ac)
+                if math.isinf(ceiling_ac):
+                    ceiling_ac = 0.25 / cable_k  # peak of gross - k*gross**2
+                else:
+                    ceiling_ac = max(0.0, ceiling_ac - cable_k * ceiling_ac * ceiling_ac)
             target_total_ac = min(load, ceiling_ac * ac_output_scale)
             if discharge_allowed and available > 0.0 and eff_discharge > 0.0 and target_total_ac > pv_ac_max:
                 total_dc_target = _dc_for_ac(

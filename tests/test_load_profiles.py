@@ -651,22 +651,54 @@ def test_dated_eredes_file_with_naive_civil_timestamps_loads(tmp_path, freq, sta
 
 
 @pytest.mark.parametrize(
-    "stamp",
+    ("stamp", "dated"),
     [
-        "01/01/2025 00:00",
-        "2025-01-01 00:00:00",
-        "2025-01-01T00:00",
-        "2025-01-01T00",
-        "20250101T0000",
-        "2025-01-01",
-        " 2025-01-01 00:00 ",
+        ("01/01/2025 00:00", True),
+        ("2025-01-01 00:00:00", True),
+        ("2025-01-01T00:00", True),
+        ("2025-01-01T00", True),
+        ("20250101T0000", True),
+        ("2025-01-01", True),
+        (" 2025-01-01 00:00 ", True),
         # Range labels are not offsets.
-        "01/01/2025 00:00-01:00",
-        "00:00-00:15",
+        ("01/01/2025 00:00-01:00", False),
+        ("00:00-00:15", False),
     ],
 )
-def test_naive_and_range_label_stamps_are_not_read_as_offsets(tmp_path, stamp):
-    _parse_profile_timestamps(pd.Series([stamp, stamp]), tmp_path / "f.csv", naive_timestamps=True)
+def test_naive_and_range_label_stamps_are_not_read_as_offsets(tmp_path, stamp, dated):
+    parsed, _ = _parse_profile_timestamps(pd.Series([stamp, stamp]), tmp_path / "f.csv", naive_timestamps=True)
+    assert (parsed is not None) is dated
+
+
+@pytest.mark.parametrize(("offset", "fixed_naive"), [("", True), ("+01:00", False)])
+def test_fixed_profile_timestamp_fast_path(tmp_path, offset, fixed_naive):
+    stamp = f"2025-01-01 01:00:00{offset}"
+    timestamps = pd.Series(["2025-01-01 00:00:00", stamp])
+    path = tmp_path / "f.csv"
+    parsed, used_fixed = _parse_profile_timestamps(timestamps, path)
+    assert used_fixed is fixed_naive
+    pd.testing.assert_series_equal(parsed, pd.to_datetime(timestamps, errors="coerce", utc=True, format="ISO8601"))
+
+    if offset:
+        with pytest.raises(ValueError) as error:
+            _parse_profile_timestamps(timestamps, path, naive_timestamps=True)
+        assert str(error.value) == (
+            f"Load profile {path} has 1 timestamps with a UTC offset, one fixed offset "
+            f"(+01:00; first at data row 1: {stamp!r}). A dated E-REDES file needs naive civil timestamps, "
+            "the local wall-clock start of each interval, so each row keeps its civil date. "
+            "Remove the offsets, or convert the E-REDES publication with tools/convert_eredes_profiles.py."
+        )
+
+
+@pytest.mark.parametrize("stamp", ["2025-01-01 23:59:60", "２０２５-01-01 01:00:00"])
+def test_fixed_profile_timestamp_fast_path_rejects_non_iso_stamps(tmp_path, stamp):
+    path = tmp_path / "f.csv"
+    assert _parse_profile_timestamps(pd.Series([stamp]), path) == (None, False)
+    with pytest.raises(ValueError) as error:
+        _parse_profile_timestamps(pd.Series(["2025-01-01 00:00:00", stamp]), path)
+    assert (
+        str(error.value) == f"Load profile {path} has 1 timestamps that do not parse (first at data row 1: {stamp!r})."
+    )
 
 
 @pytest.mark.parametrize(
@@ -795,6 +827,45 @@ def test_a_reading_off_the_hour_is_split_by_its_overlap(tmp_path):
 
     day = load.iloc[:, 0]["2025-06-10"].to_numpy()
     assert day[12] / day[3] == pytest.approx((53 * 1000 + 7 * 100) / 60 / 100)
+
+
+@pytest.mark.parametrize(
+    ("freq", "periods", "offset", "expected"),
+    [
+        ("h", 8760, "30s", [3570, 30, 0]),
+        ("15min", 35040, "30s", [3480, 120, 0]),
+        ("15min", 35040, "7min 30s", [1800, 1800, 0]),
+    ],
+)
+def test_subminute_readings_are_split_by_exact_overlap(tmp_path, freq, periods, offset, expected):
+    stamps = pd.date_range("2023-01-01", periods=periods, freq=freq, tz="UTC") + pd.Timedelta(offset)
+    values = np.zeros(periods)
+    values[0] = 3600
+    profile_file = tmp_path / "measured.csv"
+    _write_offset_rows(profile_file, stamps, values)
+
+    hours_per_step = 8760 / periods
+    load = load_profile("custom", 3.6 * hours_per_step, freq=freq, profile_file=profile_file, profile_unit="W")
+
+    assert load.iloc[:3, 0].to_numpy() == pytest.approx(expected)
+
+
+def test_whole_minute_load_matches_the_unweighted_mean_exactly(tmp_path):
+    stamps = pd.date_range("2025-01-01 00:07", periods=8760, freq="h", tz="UTC")
+    values = np.random.default_rng(475).integers(10000, 20000, len(stamps)) / 100
+    profile_file = tmp_path / "measured.csv"
+    _write_offset_rows(profile_file, stamps, values)
+
+    load = load_profile("custom", 1200, profile_file=profile_file, profile_unit="W")
+
+    # Develop used an unweighted sample per minute and wrapped at New Year.
+    minutes = np.repeat(values, 60)
+    rows = (np.arange(len(minutes)) + 7) // 60 % len(stamps)
+    expected = pd.Series(minutes).groupby(rows).mean().to_numpy(copy=True)
+    # The public loader normalizes both before and after localization.
+    expected *= 1200000 / expected.sum()
+    expected *= 1200000 / expected.sum()
+    np.testing.assert_array_equal(load.iloc[:, 0].to_numpy(), expected)
 
 
 def test_both_readings_of_the_repeated_autumn_hour_keep_their_mean(tmp_path):
