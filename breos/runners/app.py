@@ -702,6 +702,8 @@ def run_app_simulation(
         requested=resolved.requested_execution_backend,
     )
     spec = resolved.smart_charging
+    if spec is not None and spec.export_periods:
+        raise ValueError("'smart_charging.export_periods' needs stationary battery export dispatch, which is pending")
     planned = instructions is None and spec is not None and spec.mode in PLANNER_MODES and has_battery
     if planned and execution_backend == "python" and cfg["resolution"] == "15min":
         # Warned before any input is prepared: the planner solves a dynamic

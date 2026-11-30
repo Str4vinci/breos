@@ -110,6 +110,7 @@ from breos.smart_charging import (
     WEAR_COST_KEY,
     SmartChargingSpec,
     check_charge_windows,
+    check_export_periods,
     check_mode_settings,
     check_overlap_policy,
     check_period_overlap,
@@ -2132,15 +2133,19 @@ def _validate_export(
     vehicle: VehicleConfig | None,
     smart_charging: SmartChargingSpec | None,
 ) -> ExportSpec | None:
-    """Check ``[export]`` against the tariff and the stores that export in it (ADR 0010 G7), and warn.
-
-    Only the vehicle can name ``export_periods`` so far.
-    """
-    exporting = vehicle.export_periods if vehicle is not None else ()
+    """Check ``[export]`` against the tariff and the stores that export in it (ADR 0010 G7), and warn."""
+    vehicle_periods = vehicle.export_periods if vehicle is not None else ()
+    battery_periods = smart_charging.export_periods if smart_charging is not None else ()
+    exporting = tuple(
+        (key, periods)
+        for key, periods in (("vehicle", vehicle_periods), ("smart_charging", battery_periods))
+        if periods
+    )
     if cfg.get("export") is None:
         if exporting:
+            key = exporting[0][0]
             raise ValueError(
-                "'vehicle.export_periods' needs '[export].prices', the price of energy exported from storage; it "
+                f"'{key}.export_periods' needs '[export].prices', the price of energy exported from storage; it "
                 "has no default. Repeat the tariff's export prices there to sell at them"
             )
         return None
@@ -2154,30 +2159,37 @@ def _validate_export(
     _check_price_list(definition, table["prices"], "export.prices", complete=False)
     if not exporting:
         raise ValueError(
-            "'[export]' prices export from storage, but no store names export_periods. Set vehicle.mode = 'v2g' "
-            "with vehicle.export_periods, or remove [export]"
+            "'[export]' prices export from storage, but no store names export_periods. Configure export periods "
+            "for the vehicle or stationary battery, or remove [export]"
         )
     export = ExportSpec(prices=table["prices"])
     by_season = export.is_seasonal
-    for period in exporting:
-        seasons = (
-            [s for s in definition.season_names if period in definition.season_periods(s)] if by_season else [None]
-        )
-        unpriced = [season for season in seasons if export.price(period, season) is None]
-        if unpriced:
-            where = f" in season(s) {', '.join(str(season) for season in unpriced)}" if by_season else ""
-            raise ValueError(
-                f"'vehicle.export_periods' names {period}, which '[export].prices' does not price{where}. Price "
-                "every export period, or give 'all'"
+    for key, periods in exporting:
+        for period in periods:
+            seasons = (
+                [s for s in definition.season_names if period in definition.season_periods(s)] if by_season else [None]
             )
+            unpriced = [season for season in seasons if export.price(period, season) is None]
+            if unpriced:
+                where = f" in season(s) {', '.join(str(season) for season in unpriced)}" if by_season else ""
+                raise ValueError(
+                    f"'{key}.export_periods' names {period}, which '[export].prices' does not price{where}. Price "
+                    "every export period, or give 'all'"
+                )
     charging = smart_charging.charge_periods if smart_charging is not None else ()
-    both = sorted(set(exporting) & set(charging))
+    both = sorted(set(vehicle_periods) & set(charging))
     if both:
         raise ValueError(
             f"A period cannot be in both vehicle.export_periods and smart_charging.charge_periods: {', '.join(both)}. "
             "At the meter the vehicle would in effect charge the home battery (ADR 0010 G2)"
         )
     if vehicle is not None:
+        both = sorted(set(battery_periods) & set(vehicle.charge_periods))
+        if both:
+            raise ValueError(
+                "A period cannot be in both smart_charging.export_periods and vehicle.charge_periods: "
+                f"{', '.join(both)}. At the meter the home battery would in effect charge the vehicle (ADR 0010 G2)"
+            )
         smart = cfg.get("smart_charging")
         limit = smart.get("grid_import_limit_w") if isinstance(smart, Mapping) else None
         for message in vehicle_export_warnings(vehicle, tariff_spec, export, grid_import_limit_w=limit):
@@ -2659,6 +2671,12 @@ def _check_smart_charging_keys(table: dict[str, Any], where: str, coupling: str 
         check_period_overlap(
             table.get("charge_periods", ()), table["discharge_periods"], table.get("overlap_policy", "reject")
         )
+        check_export_periods(
+            table.get("export_periods", ()),
+            table.get("export_min_soc"),
+            table.get("charge_periods", ()),
+            table["discharge_periods"],
+        )
 
 
 SMART_CHARGING_TABLE = TableSpec(
@@ -2669,6 +2687,8 @@ SMART_CHARGING_TABLE = TableSpec(
         "target_usable_fraction": number(minimum=0, maximum=1),
         "charge_periods": list_of(text, min_length=1),
         "discharge_periods": list_of(text, min_length=1),
+        "export_periods": list_of(text, min_length=1),
+        "export_min_soc": number(minimum=0, maximum=1),
         "grid_charge_efficiency": number(minimum=0, maximum=1, min_exclusive=True),
         # None, as well as omitting the key, leaves site import unlimited.
         "grid_import_limit_w": number(minimum=0, min_exclusive=True, allow_none=True),
@@ -2747,6 +2767,11 @@ SMART_CHARGING_TABLE = TableSpec(
             "Tariff periods in which the battery may discharge to the load; overlap needs `hold_target`. Under "
             "`discharge_only` the battery holds its charge in every other period"
         ),
+        "export_periods": (
+            "Tariff periods in which the stationary battery can export. Requires `fixed_target` or `discharge_only` "
+            "and a price for each export period in `[export].prices`"
+        ),
+        "export_min_soc": "Stationary battery SOC floor during export. Defaults to `battery_min_soc`",
         "grid_charge_efficiency": (
             "AC-to-DC conversion efficiency of the grid-charging path, before the battery's own charge efficiency. "
             'No default. Not with `discharge_only`, nor with `battery_coupling = "ac"`, whose battery inverter '
@@ -2820,7 +2845,7 @@ def _checked_smart_charging(
     if not battery_kwh > 0:
         raise ValueError(f"'smart_charging.mode' = '{mode}' needs a battery; set {battery_key} > 0")
     periods = schedule.periods
-    for name in ("charge_periods", "discharge_periods"):
+    for name in ("charge_periods", "discharge_periods", "export_periods"):
         unknown = sorted(set(table.get(name, ())) - set(periods))
         if unknown:
             raise ValueError(
@@ -2862,6 +2887,14 @@ def resolve_smart_charging_spec(
     table = _checked_smart_charging(value, schedule, cfg["battery_kwh"], battery_key, coupling)
     if table["mode"] == "disabled":
         return SmartChargingSpec(mode="disabled")
+    export_periods = tuple(dict.fromkeys(table.get("export_periods", ())))
+    export_min_soc = None
+    if export_periods:
+        battery_min = cfg.get("battery_min_soc", DEFAULT_MIN_SOC)
+        battery_max = cfg.get("battery_max_soc", DEFAULT_MAX_SOC)
+        export_min_soc = table.get("export_min_soc", battery_min)
+        if not battery_min <= export_min_soc <= battery_max:
+            raise ValueError("'smart_charging.export_min_soc' must be between 'battery_min_soc' and 'battery_max_soc'")
     return SmartChargingSpec(
         mode=table["mode"],
         overlap_policy=table.get("overlap_policy", "reject"),
@@ -2869,6 +2902,8 @@ def resolve_smart_charging_spec(
         # A period named twice is still one period.
         charge_periods=tuple(dict.fromkeys(table.get("charge_periods", ()))),
         discharge_periods=tuple(dict.fromkeys(table["discharge_periods"])),
+        export_periods=export_periods,
+        export_min_soc=export_min_soc,
         grid_charge_efficiency=table.get("grid_charge_efficiency"),
         grid_import_limit_w=table.get("grid_import_limit_w"),
         # Omitted planner settings take the planner's defaults, which the

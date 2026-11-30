@@ -638,6 +638,8 @@ def _reject_planned_smart_charging(resolved: ResolvedAppConfig) -> None:
 def _reject_unsupported_vehicle(resolved: ResolvedAppConfig) -> None:
     if resolved.vehicle is not None and resolved.vehicle.degradation_engine == "blast":
         raise ValueError("vehicle.degradation_engine=blast is not supported with Monte Carlo yet")
+    if resolved.smart_charging is not None and resolved.smart_charging.export_periods:
+        raise ValueError("'smart_charging.export_periods' needs stationary battery export dispatch, which is pending")
 
 
 def build_year_cache(config: dict[str, Any], settings: MonteCarloSettings) -> MonteCarloYearCache:
