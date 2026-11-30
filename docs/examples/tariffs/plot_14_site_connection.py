@@ -1,11 +1,17 @@
 """Site import and export ratings
 ==============================
 
-Run the Porto vehicle-export example for one year at 15-minute resolution.
-Apply independent import and export ratings to see how much power reaches
-the grid, how much PV is curtailed, and whether the house has unmet demand.
+Run the Porto vehicle-export example for one year at 15-minute resolution
+with the home battery also allowed to export in peak periods. Apply two site
+ratings and see how much power reaches the grid, how much PV is curtailed,
+and whether the house has unmet demand.
 
 .. code-block:: toml
+
+   [smart_charging]
+   mode = "discharge_only"
+   discharge_periods = ["peak"]
+   export_periods = ["peak"]
 
    [export]
    prices = { peak = 0.22 }
@@ -30,9 +36,11 @@ ax.set_xlabel("Peak 15-minute power (kW)")
 ax.set_ylabel("")
 ax.legend()
 
-report = rows[["grid_export_kwh", "site_pv_dc_curtailed_kwh", "site_load_unserved_kwh"]].rename(
+report = rows.drop(columns=["peak_import_kw", "peak_export_kw"]).rename(
     columns={
-        "grid_export_kwh": "Grid export (kWh)",
+        "grid_export_kwh": "Total grid export (kWh)",
+        "battery_export_kwh": "Battery export (kWh)",
+        "vehicle_export_kwh": "Vehicle export (kWh)",
         "site_pv_dc_curtailed_kwh": "PV DC curtailed by site rating (kWh)",
         "site_load_unserved_kwh": "Unserved house demand (kWh)",
     }

@@ -776,9 +776,10 @@ def vehicle_to_grid(ctx: Context) -> Output:
 
 @case("site_connection", "Site import and export ratings in Porto", cheap=True)
 def site_connection(ctx: Context) -> Output:
+    smart_charging = {"mode": "discharge_only", "discharge_periods": ["peak"], "export_periods": ["peak"]}
     base = with_overrides(
         ctx.config("configs/examples/vehicle-to-grid-portugal.toml"),
-        {"resolution": "15min", "projection_years": 1},
+        {"resolution": "15min", "projection_years": 1, "smart_charging": smart_charging},
     )
     ratings = {"site_import_limit_kva": 3.5, "site_export_limit_kva": 1.5, "site_power_factor": 0.9}
     rows = []
@@ -789,18 +790,23 @@ def site_connection(ctx: Context) -> Output:
         app = ctx.simulate(config)
         frame = first_year_frame(app)
         result = app.result()
-        export = frame[["PV_AC_Export", "Vehicle_AC_Export"]].sum(axis=1)
+        export = frame[["PV_AC_Export", "Battery_AC_Export", "Vehicle_AC_Export"]].sum(axis=1)
         rows.append(
             {
                 "connection": label,
                 "peak_import_kw": frame["Import_From_Grid"].max() / 1000,
                 "peak_export_kw": export.max() / 1000,
                 "grid_export_kwh": result["grid_export_kwh"],
+                "battery_export_kwh": result["battery_export_kwh"],
+                "vehicle_export_kwh": result["vehicle"]["households"]["R2"]["yearly"][0]["export_kwh"],
                 "site_pv_dc_curtailed_kwh": result.get("site_pv_dc_curtailed_kwh", 0.0),
                 "site_load_unserved_kwh": result.get("site_load_unserved_kwh", 0.0),
             }
         )
-    return Output({"connections.csv": pd.DataFrame(rows)}, {"resolution": base["resolution"], **ratings})
+    return Output(
+        {"connections.csv": pd.DataFrame(rows)},
+        {"resolution": base["resolution"], "smart_charging": smart_charging, **ratings},
+    )
 
 
 # The ageing page's degradation models: the native engine's two field fits and
