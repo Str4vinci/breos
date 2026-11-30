@@ -25,6 +25,7 @@ from breos._controller import (
 )
 from breos.app_config import ResolvedAppConfig, build_costs_dict
 from breos.battery import (
+    _BILLED_PREFIX,
     END_OF_LIFE_EVENTS_ATTR,
     AlignedSimulationInputs,
     BatteryConfig,
@@ -331,6 +332,7 @@ def build_year_row(
         "Load_kWh": total_load,
         "Import_kWh": total_import,
         "Export_kWh": total_export,
+        "Netted_At_Meter_kWh": _step_total(sums_w.get("Netted_At_Meter", 0.0), hours_per_step),
         "Grid_Independence_%": (1 - total_import / site_demand) * 100 if site_demand > 0 else 0,
         "Battery_SOH_%": carry.soh_pct if has_battery else None,
         "Battery_Cumulative_FEC": carry.fec,
@@ -400,7 +402,11 @@ _PRICED_FLOWS: dict[str, tuple[str, str]] = {
     "Grid_Charge_Cost": ("Grid_AC_To_Battery", "import"),
 }
 # The frame columns those flows are summed from, once each.
-_PRICED_FLOW_COLUMNS = tuple(dict.fromkeys(column for column, _kind in _PRICED_FLOWS.values()))
+_PRICED_FLOW_COLUMNS = (*dict.fromkeys(column for column, _kind in _PRICED_FLOWS.values()), "Netted_At_Meter")
+
+
+def _billed_column(column: str) -> str:
+    return column if column == "Houseload" else _BILLED_PREFIX + column
 
 
 def site_demand_kwh(yearly: pd.DataFrame) -> pd.Series:
@@ -441,15 +447,17 @@ def _tariff_weights(
         "import": np.asarray(tariff.import_price_per_kwh, dtype=float),
         "export": np.asarray(tariff.export_price_per_kwh, dtype=float),
     }
-    weights = {name: (column, prices[kind]) for name, (column, kind) in _PRICED_FLOWS.items()}
+    weights = {name: (_billed_column(column), prices[kind]) for name, (column, kind) in _PRICED_FLOWS.items()}
     if export is not None and storage_columns:
         storage_prices = export.resolve(tariff)
-        weights.update({_STORAGE_EXPORT_FLOWS[column]: (column, storage_prices) for column in storage_columns})
+        weights.update(
+            {_STORAGE_EXPORT_FLOWS[column]: (_billed_column(column), storage_prices) for column in storage_columns}
+        )
     if tariff.network_price_per_kwh is not None:
         network_prices = np.asarray(tariff.network_price_per_kwh, dtype=float)
         # The network part of each household's import, which caps its annual
         # network credit (ADR 0002 A15).
-        weights[_NETWORK_IMPORT] = ("Import_From_Grid", network_prices)
+        weights[_NETWORK_IMPORT] = (_billed_column("Import_From_Grid"), network_prices)
         weights[_BASELINE_NETWORK_IMPORT] = ("Houseload", network_prices)
     return weights
 
@@ -522,7 +530,7 @@ def _period_weights(tariff: ResolvedTariff) -> dict[str, tuple[str, np.ndarray]]
     for bucket in dict.fromkeys(buckets):
         mask = (labels == bucket).astype(float)
         for money_column, (column, _price) in _PRICED_FLOWS.items():
-            weights[_period_energy_name(money_column, bucket)] = (column, mask)
+            weights[_period_energy_name(money_column, bucket)] = (_billed_column(column), mask)
     return weights
 
 
@@ -1124,6 +1132,7 @@ def _run_frame_year(
         "Battery_AC_Export",
         "PV_Origin_Battery_AC_Export",
         "Grid_Origin_Battery_AC_Export",
+        "Netted_At_Meter",
     )
     if vehicle_config is not None:
         summed_columns = (*summed_columns, *VEHICLE_ENERGY_FIELDS.values())
@@ -1132,9 +1141,7 @@ def _run_frame_year(
     return _YearOutcome(
         carry=carry,
         sums_w={column: float(results_df[column].sum()) for column in dict.fromkeys(summed_columns)},
-        weighted_w=weighted_column_sums(
-            {column: results_df[column].to_numpy() for column, _ in (weights or {}).values()}, weights
-        ),
+        weighted_w=weighted_column_sums(results_df, weights),
         n_replacements=n_rep,
         replaced_wh=frame_replaced_capacity_wh(results_df),
         replacement_steps=np.flatnonzero(results_df["Battery_Replaced"].to_numpy()).tolist(),

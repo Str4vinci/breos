@@ -383,6 +383,8 @@ def yearly_to_dicts(yearly_df: pd.DataFrame, period: dict[str, Any] | None = Non
             **_export_by_source(row),
             "grid_independence_pct": round(float(row["Grid_Independence_%"]), 2),
         }
+        if row.get("Netted_At_Meter_kWh", 0.0) > 0.0:
+            item["netted_at_meter_kwh"] = round(float(row["Netted_At_Meter_kWh"]), 2)
         if "Battery_Export_kWh" in row:
             item["battery_export"] = {
                 "pv_origin_kwh": round(float(row["PV_Origin_Battery_AC_Export_kWh"]), 2),
@@ -643,6 +645,8 @@ def build_result(
             "no_system_fixed_charge_year1_prices": _round2(year1["Baseline_Fixed_Charge"]),
         }
     )
+    if year1.get("Netted_At_Meter_kWh", 0.0) > 0.0:
+        result["netted_at_meter_kwh"] = round(float(year1["Netted_At_Meter_kWh"]), 2)
     for source in ("PV", "Battery", "Vehicle"):
         if (column := f"{source}_Export_Revenue") in year1:
             result[f"{source.lower()}_export_revenue_year1_prices"] = _round2(year1[column])

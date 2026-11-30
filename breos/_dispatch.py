@@ -544,6 +544,7 @@ _VEHICLE_LEDGER_COLUMNS: Tuple[str, ...] = (
     "Battery_AC_Export",
     "PV_Origin_Battery_AC_Export",
     "Grid_Origin_Battery_AC_Export",
+    "Netted_At_Meter",
 )
 
 _STATE_COLUMNS += _VEHICLE_STATE_COLUMNS
@@ -654,6 +655,7 @@ L_AWAY_ORIGIN_VEHICLE_AC_EXPORT = _ROW["Away_Origin_Vehicle_AC_Export"]
 L_BATTERY_AC_EXPORT = _ROW["Battery_AC_Export"]
 L_PV_ORIGIN_BATTERY_AC_EXPORT = _ROW["PV_Origin_Battery_AC_Export"]
 L_GRID_ORIGIN_BATTERY_AC_EXPORT = _ROW["Grid_Origin_Battery_AC_Export"]
+L_NETTED_AT_METER = _ROW["Netted_At_Meter"]
 L_AWAY_ORIGIN_VEHICLE_DISCHARGE_DC = _ROW["Away_Origin_Vehicle_Discharge_DC"]
 L_AWAY_ORIGIN_VEHICLE_AC_TO_LOAD = _ROW["Away_Origin_Vehicle_AC_To_Load"]
 L_AWAY_ORIGIN_VEHICLE_DRIVE_ENERGY = _ROW["Away_Origin_Vehicle_Drive_Energy"]
@@ -2386,6 +2388,14 @@ def _dispatch_day(
             matrix[R_VEHICLE_PV_ORIGIN_ENERGY_END, i] = vehicle_pv_origin
             matrix[R_VEHICLE_GRID_ORIGIN_ENERGY_END, i] = vehicle_grid_origin
             matrix[R_VEHICLE_AWAY_ORIGIN_ENERGY_END, i] = vehicle_away_origin
+
+        matrix[L_NETTED_AT_METER, i] = max(
+            0.0,
+            min(
+                matrix[R_GRID_IMPORT, i],
+                matrix[L_PV_AC_EXPORT, i] + matrix[L_BATTERY_AC_EXPORT, i] + matrix[L_VEHICLE_AC_EXPORT, i],
+            ),
+        )
 
 
 def _dispatch_day_candidates(

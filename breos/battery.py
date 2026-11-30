@@ -1999,8 +1999,32 @@ def frame_replaced_capacity_wh(results_df: pd.DataFrame) -> float:
     return total
 
 
+_BILLED_PREFIX = "billed:"
+_METER_EXPORT_FLOWS = ("PV_AC_Export", "Battery_AC_Export", "Vehicle_AC_Export")
+
+
+def _net_billing_columns(columns: Mapping[str, np.ndarray] | pd.DataFrame) -> dict[str, np.ndarray]:
+    """The billed flows after simultaneous import and export offset at the meter."""
+    if "Netted_At_Meter" not in columns:
+        return {}
+    netted = np.asarray(columns["Netted_At_Meter"], dtype=float)
+    if not netted.any():
+        return {}
+    imports = np.asarray(columns["Import_From_Grid"], dtype=float)
+    exports = {name: np.asarray(columns[name], dtype=float) for name in _METER_EXPORT_FLOWS if name in columns}
+    total_export = sum(exports.values(), np.zeros_like(netted))
+    export_net = np.maximum(0.0, total_export - netted)
+    share = np.divide(export_net, total_export, out=np.ones_like(export_net), where=total_export > 0.0)
+    billed = {name: power * share for name, power in exports.items()}
+    billed["Import_From_Grid"] = np.maximum(0.0, imports - netted)
+    if "Grid_AC_To_Battery" in columns:
+        import_share = np.divide(billed["Import_From_Grid"], imports, out=np.ones_like(imports), where=imports > 0.0)
+        billed["Grid_AC_To_Battery"] = np.asarray(columns["Grid_AC_To_Battery"], dtype=float) * import_share
+    return billed
+
+
 def weighted_column_sums(
-    columns: Mapping[str, np.ndarray], weights: Optional[Mapping[str, Tuple[str, np.ndarray]]]
+    columns: Mapping[str, np.ndarray] | pd.DataFrame, weights: Optional[Mapping[str, Tuple[str, np.ndarray]]]
 ) -> Dict[str, float]:
     """``sum(columns[column] * w)`` for each ``name: (column, w)`` in ``weights``.
 
@@ -2011,10 +2035,16 @@ def weighted_column_sums(
     """
     if not weights:
         return {}
+    billed = _net_billing_columns(columns) if any(col.startswith(_BILLED_PREFIX) for col, _ in weights.values()) else {}
     sums: Dict[str, float] = {}
     with single_thread_blas():
         for name, (column, values) in weights.items():
-            array = np.asarray(columns[column], dtype=float)
+            if column.startswith(_BILLED_PREFIX):
+                raw_column = column.removeprefix(_BILLED_PREFIX)
+                data = billed[raw_column] if raw_column in billed else columns[raw_column]
+            else:
+                data = columns[column]
+            array = np.asarray(data, dtype=float)
             if len(values) != len(array):
                 raise ValueError(f"weights {name!r} have {len(values)} steps; the simulation has {len(array)}")
             sums[name] = float(np.dot(array, np.asarray(values, dtype=float)))

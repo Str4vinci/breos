@@ -95,6 +95,11 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 
 ### Fixed
 
+- When a step has grid import and export at the same time, billing prices
+  the net exchange at the meter. `Netted_At_Meter` records the offset and
+  the remaining billed exports keep their source proportions. Dispatch and
+  energy reporting still show the gross flows (#465, ADR 0010).
+
 - Load profiles with UTC offsets now split each reading across local clock
   rows by its exact overlap. A 3600 W reading from 00:00:30 to 01:00:30 on
   the UTC clock now contributes 3570 W to the first hour and 30 W to the

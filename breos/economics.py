@@ -513,9 +513,10 @@ def price_year_rows(yearly_summary_df: pd.DataFrame, costs: Dict[str, float]) ->
         days = priced["Billed_Days"]
     else:
         days = priced["Simulated_Hours"] / 24 if "Simulated_Hours" in priced.columns else 365
+    netted = priced.get("Netted_At_Meter_kWh", 0.0)
     computed = {
-        "Import_Cost": lambda: priced["Import_kWh"] * costs["electricity_cost"],
-        "Export_Revenue": lambda: priced["Export_kWh"] * costs["electricity_sold_cost"],
+        "Import_Cost": lambda: (priced["Import_kWh"] - netted) * costs["electricity_cost"],
+        "Export_Revenue": lambda: (priced["Export_kWh"] - netted) * costs["electricity_sold_cost"],
         "Fixed_Charge": lambda: days * costs["daily_power_cost"],
         "Baseline_Import_Cost": lambda: priced["Load_kWh"] * costs["electricity_cost"],
         # After Fixed_Charge: without a reference tariff the household pays
