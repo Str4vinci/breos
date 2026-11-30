@@ -87,8 +87,7 @@ See [CHANGELOG.md](CHANGELOG.md) for the complete list.
     home battery, at one export price list, in that order (#465).
   - A site grid connection limit in kVA for import and export, shared by PV,
     the home battery and the vehicle (#520), after V2G.
-  - Candidate: battery replacement decided on economics, not only on a fixed
-    state-of-health threshold (#403).
+  - Opt-in battery replacement based on lifetime economics (#403).
 - **0.10** — prices per time step: dynamic tariffs, demand response signals,
   and export decided from prices by the planner, for the home battery and the
   vehicle.
