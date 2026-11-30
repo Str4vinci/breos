@@ -155,6 +155,11 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   Python could overstate AC output and Numba could stop battery dispatch
   with a division by zero. Rerun studies that used such a curve.
 
+- Smart charging with `forecast = "perfect"` plans from its first decision,
+  including on the first simulated day. Grid charging and battery dispatch
+  can change from that day onward (#527). A standalone period uses the tariff
+  immediately before its start to identify an opening charge window.
+
 ### Documentation
 
 - The optimization guide explains how a sizing margin helps meet a grid-independence target across weather years.

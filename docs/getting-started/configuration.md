@@ -1854,12 +1854,16 @@ booleans or `2.0`), `wear_cost_per_kwh` is a number of at least 0 (see
 or `"charge_window_start"` (see "Deciding at the start of each charge
 window" below); `fixed_target`,
 `discharge_only` and `disabled` refuse every planner setting. `target_levels = 1` is valid and selects the sole target 0.
-The run starts with no complete day to repeat, so until one
-complete local day has been observed it sets no grid target
+With `forecast = "persistence"` or `"weather"`, the run sets no grid target
+until one complete local day has been observed
 (`warm_start_policy = "no_grid_until_one_complete_local_day"`); PV charging
 and the discharge periods run as configured. A partial first or last day
 does not count as observed, and the two ends of a `[period]` are never
 joined into one day.
+
+With `forecast = "perfect"`, the planner already has the PV, load and
+temperature inputs and can plan from its first decision
+(`warm_start_policy = "plan_at_first_decision"`).
 
 The planner's terminal target is the day's starting energy, capped at the
 max-SOC capacity at the final forecast temperature and current state of
@@ -1980,21 +1984,23 @@ and the target holds until the next window starts:
   several windows, and a window can cross midnight or last a whole weekend:
   under the 2026 weekly cycle, off-peak from Saturday 22:00 to Monday 07:00
   is one window with one target.
-- The decision sees the battery's state at the window start and only the
-  data observed before it. Its forecast repeats the local day before the
-  decision: today's observed hours, and the rest from the last complete
-  day.
+- The decision sees the battery's state at the window start. Persistence
+  uses today's observed hours and fills the other hours from the last
+  complete day.
 - Each planning stage is one window. The planner looks ahead over the
   windows that start within `forecast_horizon_days` days.
 - Under `overlap_policy = "hold_target"` the floor is the window's one
   target for the whole window, across midnight.
-- A window that starts before one complete local day has been observed
-  gets no grid target, and holds none until the next window.
+- Persistence and weather forecasts set no grid target until a window
+  starts after one complete local day has been observed. A perfect forecast
+  plans at the first charge-window start in the run. If the run begins
+  inside an ongoing window, it waits for the next window start.
 - At least one tariff period must be outside `charge_periods`, or a window
   would never end.
 
 `provenance.smart_charging.decision_boundary` records the boundary; under
-`charge_window_start` the controller and planner versions are `"2"`. The
+`charge_window_start` the planner version is `"2"`. The controller version
+is `"3"` for a perfect forecast and `"2"` for the other window forecasts. The
 daily-target oracle takes the same choice as `--decision-boundary`, so a
 perfect-information replay stays comparable with the controller. The oracle
 plans one project year at a time, so it still splits the night that crosses

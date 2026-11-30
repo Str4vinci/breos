@@ -349,6 +349,51 @@ def test_a_perfect_forecast_plans_on_the_run_itself(site, monkeypatch):
     assert calls
 
 
+@pytest.mark.parametrize(("boundary", "first_step"), [("civil_day", 0), ("charge_window_start", 22)])
+def test_a_perfect_forecast_plans_before_the_first_complete_day_is_observed(site, monkeypatch, boundary, first_step):
+    calls = []
+    series = PlannerForecast.series
+
+    def record(forecast, day, *args):
+        calls.append((day.project_step_ordinal, day.last_complete_observed_day))
+        return series(forecast, day, *args)
+
+    monkeypatch.setattr(PlannerForecast, "series", record)
+    result = _run({"forecast": "perfect", "decision_boundary": boundary})
+    assert calls[0] == (first_step, None)
+    provenance = result["provenance"]["smart_charging"]
+    assert provenance["controller_version"] == "3"
+    assert provenance["warm_start_policy"] == "plan_at_first_decision"
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "decisions"),
+    [("2023-01-14", "2023-01-15", 1), ("2023-01-14", "2023-01-17", 1), ("2023-01-15", "2023-01-17", 0)],
+)
+def test_standalone_weekend_window_uses_the_preceding_tariff_step(site, start, end, decisions):
+    from tests.offline_app import CUSTOM_SCHEDULE
+
+    rules = [
+        {
+            "days": "weekday",
+            "season": "all",
+            "intervals": {"off_peak": [["00:00", "07:00"]], "peak": [["07:00", "24:00"]]},
+        },
+        *(
+            {"days": day, "season": "all", "intervals": {"off_peak": [["00:00", "24:00"]]}}
+            for day in ("saturday", "sunday")
+        ),
+    ]
+    tariff = {k: v for k, v in TOU.items() if k != "schedule"}
+    tariff["custom_schedule"] = {**CUSTOM_SCHEDULE, "cycle": "custom", "rules": rules}
+    result = _run(
+        {"forecast": "perfect", "decision_boundary": "charge_window_start"},
+        {"start": start, "end": end},
+        tariff=tariff,
+    )
+    assert result["provenance"]["smart_charging"]["planner_forecast"]["decisions"] == decisions
+
+
 def test_a_weather_forecast_records_its_files_and_leads(site):
     result = _run({"forecast": "weather", "forecast_weather_files": _leads(3)})
     record = result["provenance"]["smart_charging"]["planner_forecast"]
