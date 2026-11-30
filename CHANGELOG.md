@@ -6,6 +6,13 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 
 ### Added
 
+- Vehicle-to-grid (`vehicle.mode = "v2g"`) in App and Monte Carlo. The vehicle
+  can export in named tariff periods, after serving the remaining house load
+  and while respecting its departure reserve. `[export].prices` values its
+  exports separately from direct PV. The results report export by source,
+  the vehicle's energy origins, and the extra investment and wear in the
+  comparison with V2H (#465, ADR 0010).
+
 - `battery_replacement_decision = "economic"` (App, Monte Carlo, and
   `[battery] replacement_decision` in the projected optimizer) decides each
   end-of-life replacement on NPV: at every crossing of

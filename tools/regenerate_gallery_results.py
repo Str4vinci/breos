@@ -747,6 +747,33 @@ def vehicle_to_home(ctx: Context) -> Output:
     )
 
 
+@case("vehicle_to_grid", "Vehicle export on a bi-hourly tariff in Porto", cheap=True)
+def vehicle_to_grid(ctx: Context) -> Output:
+    config = ctx.config("configs/examples/vehicle-to-grid-portugal.toml")
+    result = ctx.simulate(config).result()
+    vehicle = result["vehicle"]
+    ref = vehicle["households"]["R1"]["yearly"][0]
+    study = vehicle["households"]["R2"]["yearly"][0]
+    rows = pd.DataFrame(
+        [
+            {
+                "mode": mode,
+                "grid_import_kwh": row["grid_import_kwh"],
+                "grid_export_kwh": row["grid_export_kwh"],
+                "vehicle_export_kwh": row.get("export_kwh", 0.0),
+                "vehicle_export_revenue": row.get("vehicle_export_revenue_year1_prices", 0.0),
+                "departures_short": row["departures_short"],
+                "drive_unserved_kwh": row["drive_unserved_kwh"],
+            }
+            for mode, row in (("V2H", ref), ("V2G", study))
+        ]
+    )
+    return Output(
+        {"households.csv": rows, "comparison.json": vehicle["vehicle_benefit"]},
+        {"projection_years": config["projection_years"], "storage_export_prices": config["export"]["prices"]},
+    )
+
+
 # The ageing page's degradation models: the native engine's two field fits and
 # three BLAST cell models, by key, label and the config keys that select them.
 AGEING_MODELS = (

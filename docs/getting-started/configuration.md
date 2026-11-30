@@ -1488,8 +1488,9 @@ see [Year-1 money keys](interpreting-results.md#year-1-money-keys).
 A vehicle is a part-time AC-coupled store behind its own charger. PV serves
 the house and the stationary battery first. The vehicle then charges from
 the remaining PV surplus or the grid. In V2H mode it can serve the remaining
-house load while plugged in. It never exports, charges the stationary
-battery or receives energy from it. Idle PV inverters take their draw before
+house load while plugged in. V2G mode adds export during configured tariff
+periods. The vehicle never transfers energy to or from the stationary battery.
+Idle PV inverters take their draw before
 surplus reaches the vehicle; the grid supplies any uncovered draw.
 
 Add `[vehicle]` to an App configuration. This minimal example uses
@@ -1512,10 +1513,9 @@ weekend = { arrive = "14:00", depart = "10:00", trip_kwh = 12 }
 
 Capacity, departure target, charger rating and charger efficiency have no
 defaults. The pack price is required for economics. `charger_cost` is
-required in V2H mode; it defaults to zero in the other modes. BREOS supplies
-no vehicle equipment or price preset. Use your own charger premium,
-efficiencies, away-charging price and pack price. Explicit zero prices are
-valid. The complete [vehicle key reference](config-reference.md#vehicle)
+required in V2H and V2G modes and defaults to zero in the charging-only
+modes. Use your own charger premium, efficiencies, away-charging price and
+pack price. Explicit zero prices are valid. The complete [vehicle key reference](config-reference.md#vehicle)
 lists defaults and accepted values. A runnable example is
 `configs/examples/vehicle-to-home-portugal.toml`.
 
@@ -1526,11 +1526,12 @@ lists defaults and accepted values. A runnable example is
 | `"uncontrolled"` | Charges at available full power toward the departure target, PV first and then grid |
 | `"v1g"` | Uses surplus PV up to `max_soc`; grid charging goes toward the departure target in allowed periods or when the deadline guard needs it |
 | `"v2h"` | V1G charging plus discharge to remaining house load, subject to its floor and deadline guard |
+| `"v2g"` | V2H dispatch plus vehicle export during the named export periods |
 
 SOC is a fraction of current capacity: nominal kWh times vehicle health.
 It is not a fraction of the usable window. `min_soc` defaults to 0.10,
-`max_soc` to 1.0. `v2h_min_soc` defaults to `min_soc` and applies only to
-V2H discharge; driving may use energy down to `min_soc`. The project starts
+`max_soc` to 1.0. `v2h_min_soc` defaults to `min_soc` and applies to discharge
+to the house. Driving may use energy down to `min_soc`. The project starts
 at `departure_soc`, with unattributed energy. Arrival SOC is calculated from
 the trip and away charging, never supplied as an input.
 
@@ -1567,6 +1568,33 @@ A binding limit can leave V1G/V2H
 short where uncontrolled charging would succeed: the guard cannot know how
 much room future house loads will leave. Always inspect departure and driving
 shortfalls. `daily_persistence` is refused with a vehicle.
+
+### Vehicle-to-grid
+
+Use `mode = "v2g"` with a `[tariff]`, a list of `vehicle.export_periods`,
+and an `[export]` table that prices those periods. `v2g_cost` is the installed
+premium over equivalent V2H equipment. `v2g_min_soc` defaults to
+`v2h_min_soc` and protects the pack during export. Export periods must lie
+outside the charge periods and, if you specify discharge periods, inside
+those periods.
+
+The plugged-in vehicle serves remaining house load first. Its available charger
+power can then export energy above the floor needed to reach the next departure
+target. With charge periods configured, the floor accounts for the number of
+available charge steps before departure. Without them, the vehicle exports only
+above the departure target. A binding import limit or competing household demand
+can leave less recharge energy than the floor calculation assumed. Check missed
+departures and unserved driving alongside the export revenue.
+
+The storage tariff prices exports of every origin. Direct PV export keeps
+`tariff.export_prices`. The dispatcher follows the named periods even when a
+buy-back cycle loses money. Review `provenance.vehicle.export.margin_table`,
+which screens each charge and export pair before wear, and compare the
+replacement-adjusted results with the default V2H reference.
+
+See `configs/examples/vehicle-to-grid-portugal.toml` for a runnable example.
+Its storage export price is a study assumption. Check which energy can be sold
+and at which price before modelling a real installation.
 
 ### Schedule and driving
 
@@ -1678,7 +1706,7 @@ The model replaces the pack, not the whole car.
 | R1 | Configured PV/storage system; vehicle in `reference_mode` |
 | R2 | Configured system and study vehicle mode |
 
-For V2H the default reference is V1G; for V1G it is uncontrolled. An
+The default reference is V2H for V2G, V1G for V2H and uncontrolled for V1G. An
 uncontrolled study defaults to no R1. Set `reference_mode = "none"` to omit
 R1 explicitly. R0's charging is independent of the configured PV/storage.
 System NPV uses R0's actual home bill. Household-adjusted NPV compares R2
