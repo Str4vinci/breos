@@ -42,6 +42,8 @@ PVWATTS_CURVE_CONSTANT = -0.0059
 
 # Empty schedules use the resolved schedule's readonly array types too, so
 # toggling a vehicle does not introduce another Numba signature.
+_EMPTY_EXPORT_FLOORS = np.empty(0, dtype=np.float64)
+_EMPTY_EXPORT_FLOORS.setflags(write=False)
 _EMPTY_VEHICLE_MASK: np.ndarray = np.empty(0, dtype=np.bool_)
 _EMPTY_VEHICLE_COUNTDOWN: np.ndarray = np.empty(0, dtype=np.int64)
 _EMPTY_VEHICLE_MASK.setflags(write=False)
@@ -399,7 +401,8 @@ def _dc_for_ac(
 # shares; and the away origin, a part of the grid origin, as the state
 # Vehicle_Away_Origin_Energy_End and the Away_Origin_ part of each grid-origin
 # vehicle removal (ADR 0010 G4). Every added column is zero without "v2g",
-# except the away origin, which is zero without away charging.
+# except the away origin, which is zero without away charging. Stationary
+# export adds Battery_AC_Export and its two origin shares (ADR 0010 G4).
 LEDGER_SCHEMA_VERSION = "3.2"
 
 # Per-step state columns, by results-frame name, in their row order inside the
@@ -538,6 +541,9 @@ _VEHICLE_LEDGER_COLUMNS: Tuple[str, ...] = (
     "Away_Origin_Vehicle_Drive_Energy",
     "Away_Origin_Vehicle_Capacity_Window_Loss",
     "Away_Origin_Vehicle_Replacement_Energy_Removed",
+    "Battery_AC_Export",
+    "PV_Origin_Battery_AC_Export",
+    "Grid_Origin_Battery_AC_Export",
 )
 
 _STATE_COLUMNS += _VEHICLE_STATE_COLUMNS
@@ -645,6 +651,9 @@ L_VEHICLE_AC_EXPORT = _ROW["Vehicle_AC_Export"]
 L_PV_ORIGIN_VEHICLE_AC_EXPORT = _ROW["PV_Origin_Vehicle_AC_Export"]
 L_GRID_ORIGIN_VEHICLE_AC_EXPORT = _ROW["Grid_Origin_Vehicle_AC_Export"]
 L_AWAY_ORIGIN_VEHICLE_AC_EXPORT = _ROW["Away_Origin_Vehicle_AC_Export"]
+L_BATTERY_AC_EXPORT = _ROW["Battery_AC_Export"]
+L_PV_ORIGIN_BATTERY_AC_EXPORT = _ROW["PV_Origin_Battery_AC_Export"]
+L_GRID_ORIGIN_BATTERY_AC_EXPORT = _ROW["Grid_Origin_Battery_AC_Export"]
 L_AWAY_ORIGIN_VEHICLE_DISCHARGE_DC = _ROW["Away_Origin_Vehicle_Discharge_DC"]
 L_AWAY_ORIGIN_VEHICLE_AC_TO_LOAD = _ROW["Away_Origin_Vehicle_AC_To_Load"]
 L_AWAY_ORIGIN_VEHICLE_DRIVE_ENERGY = _ROW["Away_Origin_Vehicle_Drive_Energy"]
@@ -896,6 +905,66 @@ def _combined_conversion(
     return pv_ac, battery_ac, conversion_loss
 
 
+def _shared_inverter_export_dc(
+    pv_dc: float,
+    max_battery_dc: float,
+    cap_discharge_ac: float,
+    inverter_cap: float,
+    inverter_rating: float,
+    inverter_eff: float,
+    ac_scale: float,
+    pow_two: float,
+    curve_ac: np.ndarray,
+    curve_eff: np.ndarray,
+    curve_row: float,
+    cable_k: float,
+) -> float:
+    """Find the DC the battery can add while preserving all of the PV input."""
+    gross_cap = min(inverter_cap, 0.5 / cable_k) if cable_k > 0.0 else inverter_cap
+    ac_cap = (gross_cap - cable_k * gross_cap * gross_cap) if cable_k > 0.0 else gross_cap
+    total_dc_cap = _dc_for_ac(
+        ac_cap * ac_scale, inverter_rating, inverter_eff, ac_scale, curve_ac, curve_eff, curve_row, cable_k, gross_cap
+    )
+    dc = min(max_battery_dc, max(0.0, total_dc_cap - pv_dc))
+    if math.isfinite(cap_discharge_ac):
+        _, delivered, _ = _combined_conversion(
+            pv_dc,
+            dc,
+            inverter_cap,
+            inverter_eff,
+            ac_scale,
+            pow_two,
+            curve_ac,
+            curve_eff,
+            curve_row,
+            cable_k,
+            inverter_rating,
+        )
+        if delivered > cap_discharge_ac:
+            lower, upper = 0.0, dc
+            for _iteration in range(40):
+                midpoint = (lower + upper) / 2.0
+                _, delivered, _ = _combined_conversion(
+                    pv_dc,
+                    midpoint,
+                    inverter_cap,
+                    inverter_eff,
+                    ac_scale,
+                    pow_two,
+                    curve_ac,
+                    curve_eff,
+                    curve_row,
+                    cable_k,
+                    inverter_rating,
+                )
+                if delivered <= cap_discharge_ac:
+                    lower = midpoint
+                else:
+                    upper = midpoint
+            dc = lower
+    return dc
+
+
 def _dispatch_dc_step(
     pv_dc: float,
     load: float,
@@ -921,8 +990,25 @@ def _dispatch_dc_step(
     curve_row: float,
     cable_k: float,
     inv_rating_ac_wh: float,
+    export_floor: float = math.nan,
 ) -> Tuple[
-    float, float, float, float, float, float, float, float, float, float, float, float, float, float, float, float
+    float,
+    float,
+    float,
+    float,
+    float,
+    float,
+    float,
+    float,
+    float,
+    float,
+    float,
+    float,
+    float,
+    float,
+    float,
+    float,
+    float,
 ]:
     """Dispatch one DC-coupled timestep; inputs and outputs are Wh.
 
@@ -947,11 +1033,14 @@ def _dispatch_dc_step(
     pv_ac_to_load, pv_ac_export, battery_charge_input, battery_discharge_dc,
     battery_ac_to_load, battery_charge_loss, battery_discharge_loss,
     pv_direct_inverter_loss, battery_inverter_loss, grid_import, grid_ac,
-    grid_dc)``. ``grid_import`` includes ``grid_ac``, and
+    grid_dc)`` with ``battery_ac_export`` immediately before ``grid_ac``. ``grid_import`` includes ``grid_ac``, and
     ``battery_charge_input`` includes ``grid_dc``.
     """
     pv_dc_curtailed = 0.0
     pv_ac_export = 0.0
+    battery_ac_export = 0.0
+    energy_before_dispatch = battery_energy
+    exporting = not math.isnan(export_floor)
     battery_discharge_dc = 0.0
     battery_ac_to_load = 0.0
     battery_discharge_loss = 0.0
@@ -980,7 +1069,10 @@ def _dispatch_dc_step(
             load, inv_rating_ac_wh, inv_eff, ac_output_scale, curve_ac, curve_eff, curve_row, cable_k, inv_cap_ac_wh
         )
         surplus_dc = max(0.0, pv_dc - dc_to_load)
-        battery_energy, drawn = _charge(surplus_dc, battery_energy, emax, eff_charge, cap_charge_in_wh, cap_stored_wh)
+        chargeable_dc = min(surplus_dc, pv_clipping_dc) if exporting else surplus_dc
+        battery_energy, drawn = _charge(
+            chargeable_dc, battery_energy, emax, eff_charge, cap_charge_in_wh, cap_stored_wh
+        )
         remaining_dc = surplus_dc - drawn
         direct_ac, direct_conversion_loss, direct_clipping_dc = _dc_ac(
             dc_to_load + remaining_dc,
@@ -1126,6 +1218,52 @@ def _dispatch_dc_step(
             else:
                 grid_import = deficit
 
+    if exporting and drawn == 0.0 and pv_clipping_dc == 0.0:
+        exportable = min(cap_stored_wh - battery_discharge_dc, battery_energy - export_floor)
+        if exportable > 0.0 and eff_discharge > 0.0:
+            max_draw = battery_discharge_dc + exportable
+            battery_dc = _shared_inverter_export_dc(
+                pv_dc_to_inverter,
+                max_draw * eff_discharge,
+                cap_discharge_ac_wh,
+                inv_cap_ac_wh,
+                inv_rating_ac_wh,
+                inv_eff,
+                ac_output_scale,
+                pow_two,
+                curve_ac,
+                curve_eff,
+                curve_row,
+                cable_k,
+            )
+            if battery_dc > battery_discharge_dc * eff_discharge:
+                pv_ac, battery_ac, loss = _combined_conversion(
+                    pv_dc_to_inverter,
+                    battery_dc,
+                    inv_cap_ac_wh,
+                    inv_eff,
+                    ac_output_scale,
+                    pow_two,
+                    curve_ac,
+                    curve_eff,
+                    curve_row,
+                    cable_k,
+                    inv_rating_ac_wh,
+                )
+                pv_to_load = min(load, pv_ac)
+                battery_to_load = min(battery_ac, load - pv_to_load)
+                if battery_ac - battery_to_load > 1e-12:
+                    draw = min(max_draw, battery_dc / eff_discharge)
+                    battery_energy = max(export_floor, energy_before_dispatch - draw)
+                    battery_discharge_dc = energy_before_dispatch - battery_energy
+                    battery_discharge_loss = max(0.0, battery_discharge_dc - battery_dc)
+                    battery_inverter_loss = loss * battery_dc / (pv_dc_to_inverter + battery_dc)
+                    pv_direct_inverter_loss = loss - battery_inverter_loss
+                    pv_ac_to_load, battery_ac_to_load = pv_to_load, battery_to_load
+                    pv_ac_export = max(0.0, pv_ac - pv_ac_to_load)
+                    battery_ac_export = battery_ac - battery_ac_to_load
+                    grid_import = max(0.0, load - pv_ac_to_load - battery_ac_to_load)
+
     battery_charge_input = drawn
     if not math.isnan(grid_target_energy) and pv_ac_export <= 0.0 and battery_discharge_dc <= 0.0:
         # PV keeps priority on every limit the two sources share (ADR 0002 A6): grid
@@ -1162,6 +1300,8 @@ def _dispatch_dc_step(
         pv_direct_inverter_loss,
         battery_inverter_loss,
         grid_import,
+        grid_ac,
+        battery_ac_export,
         grid_ac,
         grid_dc,
     )
@@ -1209,7 +1349,9 @@ def _dispatch_ac_step(
     grid_import_cap_wh: float,
     flat_ac: np.ndarray,
     flat_eff: np.ndarray,
+    export_floor: float = math.nan,
 ) -> Tuple[
+    float,
     float,
     float,
     float,
@@ -1251,11 +1393,12 @@ def _dispatch_ac_step(
     ``flat_ac`` and ``flat_eff`` are empty curve arrays, which select the
     PVWatts curve for the battery inverter.
 
-    Returns the sixteen values of :func:`_dispatch_dc_step`, with
-    ``pv_dc_to_battery`` always 0, followed by ``pv_ac_to_battery`` and
-    ``pv_dc_charge``, the DC that PV AC became in the battery inverter.
-    ``battery_charge_input`` is ``pv_dc_charge + grid_dc``.
+    Returns the house and battery flows of :func:`_dispatch_dc_step`, with
+    ``pv_dc_to_battery`` zero and two extra charge flows before the battery
+    export. ``battery_charge_input`` is ``pv_dc_charge + grid_dc``.
     """
+    battery_ac_export = 0.0
+    exporting = not math.isnan(export_floor)
     battery_discharge_dc = 0.0
     battery_ac_to_load = 0.0
     battery_discharge_loss = 0.0
@@ -1275,7 +1418,7 @@ def _dispatch_ac_step(
 
     # 1. PV surplus charges through the battery inverter.
     room = max(0.0, emax - battery_energy)
-    if surplus_ac > 0.0 and room > 0.0 and eff_charge > 0.0:
+    if not exporting and surplus_ac > 0.0 and room > 0.0 and eff_charge > 0.0:
         dc_wanted = min(room / eff_charge, cap_charge_in_wh, cap_stored_wh / eff_charge)
         if dc_wanted > 0.0:
             pv_ac_to_battery = min(
@@ -1318,6 +1461,28 @@ def _dispatch_ac_step(
         battery_discharge_dc = draw
         battery_discharge_loss = draw - battery_dc
         battery_inverter_loss = battery_dc - battery_ac_to_load
+    if exporting and eff_discharge > 0.0:
+        exportable = min(cap_stored_wh - battery_discharge_dc, battery_energy - export_floor)
+        if exportable > 0.0:
+            max_draw = battery_discharge_dc + exportable
+            ac_target = min(cap_discharge_ac_wh, battery_inverter_wh)
+            battery_dc = min(
+                max_draw * eff_discharge,
+                _dc_for_ac(ac_target, battery_inverter_wh, battery_inverter_eff, 1.0, flat_ac, flat_eff, 0.0, 0.0),
+            )
+            ac = min(
+                ac_target,
+                _dc_ac(
+                    battery_dc, battery_inverter_wh, battery_inverter_eff, 1.0, pow_two, flat_ac, flat_eff, 0.0, 0.0
+                )[0],
+            )
+            if ac - deficit > 1e-12:
+                battery_energy = max(export_floor, energy_before_charge - min(max_draw, battery_dc / eff_discharge))
+                battery_discharge_dc = energy_before_charge - battery_energy
+                battery_discharge_loss = max(0.0, battery_discharge_dc - battery_dc)
+                battery_inverter_loss = battery_dc - ac
+                battery_ac_to_load = deficit
+                battery_ac_export = ac - battery_ac_to_load
     grid_import = max(0.0, deficit - battery_ac_to_load)
     if night > 0.0:
         grid_import = grid_import + (night - pv_to_night)
@@ -1381,6 +1546,7 @@ def _dispatch_ac_step(
         grid_dc,
         pv_ac_to_battery,
         pv_dc_charge,
+        battery_ac_export,
     )
 
 
@@ -1703,6 +1869,7 @@ def _dispatch_day(
     discharge_allowed: np.ndarray,
     reserve_fraction: np.ndarray,
     grid_target_fraction: np.ndarray,
+    export_soc_floor: np.ndarray,
     grid_eff: float,
     grid_import_cap_wh: float,
     curve_ac: np.ndarray,
@@ -1868,6 +2035,9 @@ def _dispatch_day(
                 if energy_before_dispatch > 0.0
                 else 0.0
             )
+            export_floor = math.nan
+            if len(export_soc_floor) and not math.isnan(export_soc_floor[i]):
+                export_floor = max(discharge_floor, min(emax, emax * (export_soc_floor[i] / max_soc)))
             if ac_coupled:
                 (
                     battery_energy,
@@ -1888,6 +2058,7 @@ def _dispatch_day(
                     grid_dc,
                     pv_ac_to_battery,
                     pv_dc_charge,
+                    battery_ac_export,
                 ) = _dispatch_ac_step(
                     pv_dc_power,
                     pv_chain_ac[i],
@@ -1911,6 +2082,7 @@ def _dispatch_day(
                     grid_import_cap_wh,
                     flat_ac,
                     flat_eff,
+                    export_floor,
                 )
                 pv_charge_conversion_loss = pv_ac_to_battery - pv_dc_charge
             else:
@@ -1929,6 +2101,8 @@ def _dispatch_day(
                     pv_direct_inverter_loss,
                     battery_inverter_loss,
                     grid_import,
+                    grid_ac,
+                    battery_ac_export,
                     grid_ac,
                     grid_dc,
                 ) = _dispatch_dc_step(
@@ -1956,6 +2130,7 @@ def _dispatch_day(
                     curve_rows[i],
                     cable_k,
                     inv_cap_ac_wh,
+                    export_floor,
                 )
                 pv_ac_to_battery = 0.0
                 pv_charge_conversion_loss = 0.0
@@ -2042,6 +2217,9 @@ def _dispatch_day(
             matrix[L_PV_CHARGE_CONVERSION_LOSS, i] = pv_charge_conversion_loss / hours_per_step
             matrix[L_BATTERY_DISCHARGE_DC, i] = battery_discharge_dc / hours_per_step
             matrix[L_BATTERY_AC_TO_LOAD, i] = battery_ac_to_load / hours_per_step
+            matrix[L_BATTERY_AC_EXPORT, i] = battery_ac_export / hours_per_step
+            matrix[L_PV_ORIGIN_BATTERY_AC_EXPORT, i] = battery_ac_export * origin_fraction / hours_per_step
+            matrix[L_GRID_ORIGIN_BATTERY_AC_EXPORT, i] = battery_ac_export * grid_fraction / hours_per_step
             matrix[L_PV_DIRECT_INVERTER_LOSS, i] = pv_direct_inverter_loss / hours_per_step
             matrix[L_BATTERY_INVERTER_LOSS, i] = battery_inverter_loss / hours_per_step
             matrix[L_INVERTER_LOSS, i] = (pv_direct_inverter_loss + battery_inverter_loss) / hours_per_step
@@ -2539,6 +2717,7 @@ def _day_arguments(
         instructions.discharge_allowed,
         instructions.reserve_fraction,
         instructions.grid_target_fraction,
+        _EMPTY_EXPORT_FLOORS if instructions.export_soc_floor is None else instructions.export_soc_floor,
         math.nan if instructions.grid_charge_efficiency is None else float(instructions.grid_charge_efficiency),
         float(instructions.grid_import_limit_w * hours_per_step),
         curve_ac,

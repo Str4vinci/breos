@@ -56,6 +56,7 @@ for _helper in (
     _dispatch._charge,
     _dispatch._grid_charge,
     _dispatch._combined_conversion,
+    _dispatch._shared_inverter_export_dc,
     _dispatch._dispatch_dc_step,
     _dispatch._battery_inverter_charge,
     _dispatch._battery_inverter_charge_input,

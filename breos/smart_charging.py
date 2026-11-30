@@ -363,6 +363,13 @@ def check_charge_windows(decision_boundary: str | None, charge_periods: Any, per
         )
 
 
+def _export_floors(spec: SmartChargingSpec, labels: np.ndarray) -> np.ndarray | None:
+    if not spec.export_periods:
+        return None
+    assert spec.export_min_soc is not None
+    return np.where(np.isin(labels, spec.export_periods), spec.export_min_soc, np.nan)
+
+
 def period_layout(spec: SmartChargingSpec, period_labels: Any, target_usable_fraction: float) -> DispatchInstructions:
     """The fixed-target instruction layout on ``period_labels``, charge steps targeting ``target_usable_fraction``.
 
@@ -383,6 +390,7 @@ def period_layout(spec: SmartChargingSpec, period_labels: Any, target_usable_fra
         grid_target_fraction=np.where(charge, target_usable_fraction, np.nan),
         grid_charge_efficiency=spec.grid_charge_efficiency,
         grid_import_limit_w=math.inf if spec.grid_import_limit_w is None else spec.grid_import_limit_w,
+        export_soc_floor=_export_floors(spec, labels),
     )
 
 
@@ -400,6 +408,7 @@ def discharge_layout(spec: SmartChargingSpec, period_labels: Any) -> DispatchIns
         grid_target_fraction=np.full(len(labels), np.nan),
         grid_charge_efficiency=1.0,
         grid_import_limit_w=math.inf,
+        export_soc_floor=_export_floors(spec, labels),
     )
 
 

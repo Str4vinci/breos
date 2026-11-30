@@ -72,7 +72,7 @@ def test_summary_reports_the_ledger_schema_version():
 # and a SHA-256 of the names joined by newlines, in order.
 _PUBLISHED_FRAME_COLUMNS = {
     "3.1": (93, "42426cd86972b8116e4ff1e7a72c4071a24d85f2c3855bfb4c2e004016d78981"),
-    "3.2": (103, "fb663152261c26c2179465cf398543bb34136aa98a036b10d58cbac45c13c14d"),
+    "3.2": (106, "3a9844e330e3b0fe9384ff4214f0faf39d90f73546b9d877c55be3a07ec50935"),
 }
 
 

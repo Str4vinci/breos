@@ -66,7 +66,7 @@ def assert_energy_conservation(results: pd.DataFrame, config, *, atol: float = 1
     ``config`` is the run's :class:`breos.battery.BatteryConfig`, for the
     charge efficiency, which is fixed unless resistance fade is enabled.
     """
-    optional = (*GRID_CHARGE_COLUMNS, *PV_AC_CHARGE_COLUMNS, "Inverter_Night_Consumption")
+    optional = (*GRID_CHARGE_COLUMNS, *PV_AC_CHARGE_COLUMNS, "Inverter_Night_Consumption", "Battery_AC_Export")
     columns = [*LEDGER_COLUMNS, *(column for column in optional if column in results.columns)]
     ledger = results[columns].to_numpy(dtype=float)
     # assert_allclose treats NaN as equal to NaN, so a NaN row would pass
@@ -156,6 +156,7 @@ def assert_energy_conservation(results: pd.DataFrame, config, *, atol: float = 1
         _assert_balanced(
             grid_origin_stored, grid_dc_to_battery * config.charge_efficiency, atol, "grid-origin charge stored"
         )
+    battery_export = _column(results, "Battery_AC_Export")
     if getattr(config, "coupling", "dc") == "ac":
         # No PV DC reaches the battery, and the battery inverter's AC rating
         # bounds what enters it, PV and grid together, and what leaves it.
@@ -165,7 +166,7 @@ def assert_energy_conservation(results: pd.DataFrame, config, *, atol: float = 1
             entering = pv_ac_to_battery + grid_to_battery
             for label, flow in (
                 ("battery inverter AC in", entering),
-                ("battery inverter AC out", results["Battery_AC_To_Load"]),
+                ("battery inverter AC out", results["Battery_AC_To_Load"] + battery_export),
             ):
                 if (flow > rating + atol).any():
                     raise AssertionError(f"{label} exceeds its rating at {flow.idxmax()}: {flow.max()} > {rating}")
@@ -199,6 +200,7 @@ def assert_energy_conservation(results: pd.DataFrame, config, *, atol: float = 1
         + pv_to_night
         + results["PV_AC_Export"]
         + results["Battery_AC_To_Load"]
+        + battery_export
         + results["PV_DC_Curtailed"]
         + results["Battery_Charge_Loss"]
         + results["Battery_Discharge_Loss"]

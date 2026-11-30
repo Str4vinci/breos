@@ -321,6 +321,8 @@ class _InstructionBuffer:
         "_discharge",
         "_reserve",
         "_target",
+        "_export",
+        "export_soc_floor",
         "discharge_allowed",
         "reserve_fraction",
         "grid_target_fraction",
@@ -334,6 +336,8 @@ class _InstructionBuffer:
         self._discharge = np.zeros(n_steps, dtype=np.bool_)
         self._reserve = np.zeros(n_steps, dtype=np.float64)
         self._target = np.full(n_steps, np.nan, dtype=np.float64)
+        self._export: np.ndarray | None = None
+        self.export_soc_floor: np.ndarray | None = None
         self.discharge_allowed = self._read_only(self._discharge)
         self.reserve_fraction = self._read_only(self._reserve)
         self.grid_target_fraction = self._read_only(self._target)
@@ -376,6 +380,11 @@ class _InstructionBuffer:
         self._discharge[lo:hi] = instructions.discharge_allowed[offset : offset + count]
         self._reserve[lo:hi] = instructions.reserve_fraction[offset : offset + count]
         self._target[lo:hi] = instructions.grid_target_fraction[offset : offset + count]
+        if instructions.export_soc_floor is not None:
+            if self._export is None:
+                self._export = np.full(len(self._target), np.nan, dtype=np.float64)
+                self.export_soc_floor = self._read_only(self._export)
+            self._export[lo:hi] = instructions.export_soc_floor[offset : offset + count]
 
     def executed(self) -> DispatchInstructions | None:
         """A copy of the instructions the call dispatched, one per simulated step.
@@ -393,6 +402,7 @@ class _InstructionBuffer:
             grid_target_fraction=self._target,
             grid_charge_efficiency=self.grid_charge_efficiency,
             grid_import_limit_w=self.grid_import_limit_w,
+            export_soc_floor=self._export,
         )
 
 
@@ -410,12 +420,18 @@ def concatenate_instructions(parts: Sequence[DispatchInstructions]) -> DispatchI
         raise ValueError(
             "executed instructions with different grid_charge_efficiency or grid_import_limit_w cannot be joined"
         )
+    export = None
+    if any(part.export_soc_floor is not None for part in parts):
+        export = np.concatenate(
+            [np.full(len(part), np.nan) if part.export_soc_floor is None else part.export_soc_floor for part in parts]
+        )
     return DispatchInstructions(
         discharge_allowed=np.concatenate([part.discharge_allowed for part in parts]),
         reserve_fraction=np.concatenate([part.reserve_fraction for part in parts]),
         grid_target_fraction=np.concatenate([part.grid_target_fraction for part in parts]),
         grid_charge_efficiency=scalars[0],
         grid_import_limit_w=scalars[1],
+        export_soc_floor=export,
     )
 
 
