@@ -3523,6 +3523,9 @@ def build_costs_dict(cfg: dict[str, Any], resolved: ResolvedAppConfig) -> dict[s
     if resolved.vehicle is not None:
         costs["vehicle_charger_cost"] = float(resolved.vehicle.charger_cost or 0.0)
         costs["total_initial_cost"] += costs["vehicle_charger_cost"]
+        if resolved.vehicle.mode == "v2g":
+            costs["vehicle_v2g_cost"] = float(resolved.vehicle.v2g_cost or 0.0)
+            costs["total_initial_cost"] += costs["vehicle_v2g_cost"]
     return costs
 
 

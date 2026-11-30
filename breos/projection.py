@@ -55,7 +55,7 @@ from breos.inverter import InverterUnits
 from breos.tariffs import ResolvedTariff, reference_tariff_provenance, tariff_provenance
 from breos.utils import get_hours_per_step
 from breos.vehicle import VehicleCarry, VehicleConfig, VehicleSchedule
-from breos.vehicle.results import VEHICLE_ENERGY_FIELDS, vehicle_year_fields
+from breos.vehicle.results import VEHICLE_ENERGY_FIELDS, VEHICLE_EXPORT_FIELDS, vehicle_year_fields
 
 
 def build_battery_config(cfg: dict[str, Any], resolved: ResolvedAppConfig, *, initial_soh: float) -> BatteryConfig:
@@ -1091,14 +1091,14 @@ def _run_frame_year(
     ]
     # Reduced as the summary reduces it, so both paths report one float.
     last_served = retiring_step(span_events)
+    summed_columns = _ROW_SUM_COLUMNS
+    if vehicle_config is not None:
+        summed_columns = (*summed_columns, *VEHICLE_ENERGY_FIELDS.values())
+        if vehicle_config.mode == "v2g":
+            summed_columns = (*summed_columns, *VEHICLE_EXPORT_FIELDS.values())
     return _YearOutcome(
         carry=carry,
-        sums_w={
-            column: float(results_df[column].sum())
-            for column in dict.fromkeys(
-                (*_ROW_SUM_COLUMNS, *(VEHICLE_ENERGY_FIELDS.values() if vehicle_config is not None else ()))
-            )
-        },
+        sums_w={column: float(results_df[column].sum()) for column in dict.fromkeys(summed_columns)},
         weighted_w=weighted_column_sums(
             {column: results_df[column].to_numpy() for column, _ in (weights or {}).values()}, weights
         ),
@@ -1131,11 +1131,19 @@ def _run_frame_year(
 
 
 def _step_flows(
-    columns: pd.DataFrame | Mapping[str, np.ndarray], previous: Mapping[str, np.ndarray], *, vehicle: bool = False
+    columns: pd.DataFrame | Mapping[str, np.ndarray],
+    previous: Mapping[str, np.ndarray],
+    *,
+    vehicle: VehicleConfig | None = None,
 ) -> dict[str, np.ndarray]:
     """A year's per-step priced flows; a flow equal to the year before's is that array, kept once."""
     flows: dict[str, np.ndarray] = {}
-    for column in (*_PRICED_FLOW_COLUMNS, *(("Vehicle_Drive_Unserved",) if vehicle else ())):
+    retained_columns = _PRICED_FLOW_COLUMNS
+    if vehicle is not None:
+        retained_columns = (*retained_columns, "Vehicle_Drive_Unserved")
+        if vehicle.mode == "v2g":
+            retained_columns = (*retained_columns, "Vehicle_AC_Export")
+    for column in retained_columns:
         # A copy, so neither the year's frame nor its buffers are kept alive
         # by a view.
         values = np.array(columns[column], dtype=float, copy=True)
@@ -1363,7 +1371,7 @@ def project_years(
                     _step_flows(
                         outcome.step_columns,
                         priced_flows[-1] if priced_flows else {},
-                        vehicle=vehicle_config is not None,
+                        vehicle=vehicle_config,
                     )
                 )
         carry = outcome.carry
@@ -1438,6 +1446,12 @@ def project_years(
             vehicle_pv = _step_total(outcome.sums_w["PV_Origin_Vehicle_AC_To_Load"], hours_per_step)
             rows[-1]["Self_Consumption_kWh"] += vehicle_pv
             rows[-1]["PV_Production_kWh"] += vehicle_pv
+            if vehicle_config.mode == "v2g":
+                row = rows[-1]
+                row["PV_Export_kWh"] = row["Export_kWh"]
+                row["Vehicle_Export_kWh"] = row["Vehicle_AC_Export_kWh"]
+                row["Export_kWh"] += row["Vehicle_Export_kWh"]
+                row["PV_Production_kWh"] += row["PV_Origin_Vehicle_AC_Export_kWh"]
         if record_period_energy:
             period_rows.append({name: _step_total(outcome.weighted_w[name], hours_per_step) for name in period_weights})
 

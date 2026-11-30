@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 
 from breos.app_config import ResolvedAppConfig, build_costs_dict
-from breos.battery import BatteryConfig
+from breos.battery import BatteryConfig, weighted_column_sums
 from breos.economics import add_co2_projection, price_year_rows, projection_rates_record
 from breos.projection import (
     BASELINE_NETWORK_CREDIT_COLUMNS,
@@ -23,10 +23,11 @@ from breos.projection import (
     value_projection,
 )
 from breos.tariffs import ExportSpec, ResolvedTariff, TariffSpec
+from breos.utils import get_hours_per_step
 from breos.vehicle import AwayChargingConfig, VehicleConfig, VehicleSchedule
 from breos.vehicle.economics import vehicle_pack_value, vehicle_wear
 from breos.vehicle.export import vehicle_export_record
-from breos.vehicle.results import VEHICLE_ENERGY_FIELDS, vehicle_year_record
+from breos.vehicle.results import VEHICLE_ENERGY_FIELDS, VEHICLE_EXPORT_FIELDS, vehicle_year_record
 
 
 def household_configs(study: VehicleConfig) -> dict[str, VehicleConfig]:
@@ -146,11 +147,26 @@ _MONEY_COLUMNS = (
 )
 
 
-def _price_run(run: ProjectionRun, tariff: ResolvedTariff | None, costs: dict[str, float], freq: str) -> pd.DataFrame:
+def _price_run(
+    run: ProjectionRun,
+    tariff: ResolvedTariff | None,
+    costs: dict[str, float],
+    freq: str,
+    export: ExportSpec | None = None,
+) -> pd.DataFrame:
     rows = run.yearly_df.drop(columns=[column for column in _MONEY_COLUMNS if column in run.yearly_df])
     if tariff is not None:
         assert run.priced_flows is not None
         rows = price_tariff_year_rows_by_step(rows, run.priced_flows, tariff, freq)
+        if export is not None:
+            prices = export.resolve(tariff)
+            hours = get_hours_per_step(freq)
+            rows["PV_Export_Revenue"] = rows["Export_Revenue"]
+            weights = {"export": ("Vehicle_AC_Export", prices)}
+            rows["Vehicle_Export_Revenue"] = [
+                weighted_column_sums(flows, weights)["export"] * hours / 1000.0 for flows in run.priced_flows
+            ]
+            rows["Export_Revenue"] += rows["Vehicle_Export_Revenue"]
     return price_year_rows(rows, costs)
 
 
@@ -209,7 +225,13 @@ def value_vehicle_households(
     configs = household_configs(config)
     costs = build_costs_dict(cfg, resolved)
     rows = {
-        key: _price_run(run, (reference or tariff) if key == "R0" else tariff, costs, cfg["resolution"])
+        key: _price_run(
+            run,
+            (reference or tariff) if key == "R0" else tariff,
+            costs,
+            cfg["resolution"],
+            resolved.export if configs[key].mode == "v2g" else None,
+        )
         for key, run in households.runs.items()
     }
     baseline = rows["R0"]
@@ -282,7 +304,19 @@ def value_vehicle_households(
         )
         if co2 is not None:
             totals["avoided_co2_kg"] = float(co2["CO2_Avoided_Total_kg"].sum())
+        vehicle_export = {}
+        if configs[key].mode == "v2g":
+            totals.update(
+                {
+                    name: sum(record[name] for record in year_records)
+                    for name in (*VEHICLE_EXPORT_FIELDS, "unattributed_export_kwh")
+                }
+            )
+            vehicle_export["vehicle_export_revenue_npv"] = annual_npv(
+                row["Vehicle_Export_Revenue"], cfg["sell_price_inflation"]
+            )
         valued[key] = {
+            **vehicle_export,
             "mode": configs[key].mode,
             "yearly": year_records,
             "totals": totals,
@@ -333,6 +367,12 @@ def value_vehicle_households(
         study, ref = valued["R2"], valued["R1"]
         saving = ref["operating_cost_npv"] - study["operating_cost_npv"]
         premium = float(config.charger_cost or 0.0)
+        if config.mode == "v2g":
+            premium = float(config.v2g_cost or 0.0) + (0.0 if ref["mode"] == "v2h" else premium)
+            benefit["vehicle_export_revenue_npv"] = study["vehicle_export_revenue_npv"]
+            exported = study["totals"]["export_kwh"]
+            if ref["mode"] == "v2h":
+                benefit["wear_npv_per_kwh_exported"] = benefit["wear_npv"] / exported if exported > 0 else None
         benefit.update(
             operating_savings_npv=saving,
             charger_premium=premium,

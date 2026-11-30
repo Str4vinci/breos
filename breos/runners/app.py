@@ -499,6 +499,8 @@ def _build_pv_loss_waterfall(
     usable_system_production = direct_pv_ac + pv_origin_battery_ac + export_ac
     if resolved.vehicle is not None:
         usable_system_production += pv_origin_vehicle_ac
+        if resolved.vehicle.mode == "v2g":
+            usable_system_production += e("PV_Origin_Vehicle_AC_Export")
     inverter_conversion = e("Inverter_Loss")
     direct_pv_conversion = e("PV_Direct_Inverter_Loss")
     battery_discharge_conversion = e("Battery_Inverter_Loss")
@@ -1032,7 +1034,9 @@ def revalue_app_simulation(
     if resolved.vehicle is not None:
         assert artifacts.vehicle_households is not None
         configs = household_configs(resolved.vehicle)
-        period_controls = any(config.charge_periods or config.discharge_periods for config in configs.values())
+        period_controls = any(
+            config.charge_periods or config.discharge_periods or config.export_periods for config in configs.values()
+        )
         if period_controls and (
             tariff is None or old_tariff is None or tariff.schedule_hash != old_tariff.schedule_hash
         ):

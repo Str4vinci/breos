@@ -73,6 +73,7 @@ def monthly_to_dicts(
     timezone: Any = None,
     *,
     vehicle: bool = False,
+    vehicle_export: bool = False,
     irradiance: pd.DataFrame | None = None,
     system_kwp: float | None = None,
 ) -> list[dict[str, Any]]:
@@ -109,6 +110,8 @@ def monthly_to_dicts(
     ]
     if vehicle:
         columns += ["PV_Origin_Vehicle_AC_To_Load", "PV_AC_To_Vehicle", "Grid_AC_To_Vehicle", "Vehicle_AC_To_Load"]
+    if vehicle_export:
+        columns += ["Vehicle_AC_Export", "PV_Origin_Vehicle_AC_Export"]
     if irradiance is not None:
         columns += ["GHI", "POA_STC_DC"]
     # Group on the wall clock: resampling a zone-aware index normalises its
@@ -129,6 +132,12 @@ def monthly_to_dicts(
             usable_pv += vehicle_pv
         consumption = float(row["Houseload"])
         export = float(row["PV_AC_Export"])
+        export_sources = {}
+        if vehicle_export:
+            vehicle_kwh = float(row["Vehicle_AC_Export"])
+            export_sources = {"pv_export_kwh": round(export, 2), "vehicle_export_kwh": round(vehicle_kwh, 2)}
+            export += vehicle_kwh
+            usable_pv += float(row["PV_Origin_Vehicle_AC_Export"])
         imported = float(row["Import_From_Grid"])
         demand = consumption
         if vehicle:
@@ -151,6 +160,7 @@ def monthly_to_dicts(
                 "self_consumption_kwh": round(self_consumption, 2),
                 "grid_import_kwh": round(imported, 2),
                 "grid_export_kwh": round(export, 2),
+                **export_sources,
                 "grid_independence_pct": round((1 - imported / demand) * 100, 2) if demand > 0 else 0.0,
                 **irradiance_fields(
                     usable_pv,
@@ -338,6 +348,15 @@ def degradation_history_to_dicts(
     return rows
 
 
+def _export_by_source(row: pd.Series) -> dict[str, float]:
+    if "Vehicle_Export_kWh" not in row:
+        return {}
+    return {
+        "pv_export_kwh": round(float(row["PV_Export_kWh"]), 2),
+        "vehicle_export_kwh": round(float(row["Vehicle_Export_kWh"]), 2),
+    }
+
+
 def yearly_to_dicts(yearly_df: pd.DataFrame, period: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """Convert yearly summary DataFrame to a list of plain dicts.
 
@@ -358,6 +377,7 @@ def yearly_to_dicts(yearly_df: pd.DataFrame, period: dict[str, Any] | None = Non
             "self_consumption_kwh": round(float(row["Self_Consumption_kWh"]), 2),
             "grid_import_kwh": round(float(row["Import_kWh"]), 2),
             "grid_export_kwh": round(float(row["Export_kWh"]), 2),
+            **_export_by_source(row),
             "grid_independence_pct": round(float(row["Grid_Independence_%"]), 2),
         }
         if row["Battery_SOH_%"] is not None:
@@ -560,6 +580,7 @@ def build_result(
         "self_consumption_kwh": round(float(self_consumption_kwh), 2),
         "grid_import_kwh": round(float(yr1_import), 2),
         "grid_export_kwh": round(float(yr1_export), 2),
+        **_export_by_source(year1),
         "grid_independence_pct": round(float(grid_indep_y1), 2),
         "self_consumption_pct": round(float(self_consumption_pct), 2),
         **_year_irradiance_fields(float(yr1_pv), artifacts.irradiance, cfg["resolution"], resolved.system_kwp),
@@ -578,6 +599,7 @@ def build_result(
             cfg["resolution"],
             timezone=_monthly_clock(artifacts, resolved, cfg),
             vehicle=resolved.vehicle is not None,
+            vehicle_export="Vehicle_Export_kWh" in year1,
             irradiance=artifacts.irradiance,
             system_kwp=resolved.system_kwp,
         ),
@@ -611,6 +633,9 @@ def build_result(
             "no_system_fixed_charge_year1_prices": _round2(year1["Baseline_Fixed_Charge"]),
         }
     )
+    if "Vehicle_Export_Revenue" in year1:
+        result["pv_export_revenue_year1_prices"] = _round2(year1["PV_Export_Revenue"])
+        result["vehicle_export_revenue_year1_prices"] = _round2(year1["Vehicle_Export_Revenue"])
     # Only a household with an annual network credit reports it, so other
     # results are unchanged.
     result.update(
