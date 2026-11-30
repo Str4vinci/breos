@@ -1512,6 +1512,18 @@ def test_load_that_covers_half_the_range_is_rejected_not_zero_filled():
         simulate_energy_balance(pv, load.iloc[:12], BatteryConfig(nominal_energy_wh=0), freq="h")
 
 
+@pytest.mark.parametrize("start", ["2025-01-01 10:00", "2025-01-01 22:00", "2026-01-01 10:00"])
+def test_multi_year_load_never_substitutes_another_year_for_a_missing_hour(start):
+    index = pd.date_range("2024-01-01", "2025-01-01 23:00", freq="h", tz="UTC")
+    load = pd.DataFrame({"Load": np.where(index.year == 2024, 100.0, 900.0)}, index=index)
+    load = load.drop(pd.Timestamp("2025-01-01 11:00", tz="UTC"))
+    window = pd.date_range(start, periods=3, freq="h", tz="UTC")
+    missing = len(window.difference(load.index))
+
+    with pytest.raises(ValueError, match=rf"houseload has no finite value for {missing} of 3"):
+        align_simulation_inputs(pd.Series(0.0, index=window), load, freq="h")
+
+
 def test_negative_load_is_rejected():
     """A negative load used to deliver negative PV to load and export PV that did not exist."""
     pv, load = _day_inputs(load_w=-100.0)
