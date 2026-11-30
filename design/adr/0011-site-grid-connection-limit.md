@@ -1,6 +1,6 @@
 # ADR 0011. Site grid connection limits
 
-Status: Proposed for 0.9.0. See #520 and [ADR 0010](0010-vehicle-to-grid.md).
+Status: Implemented for 0.9.0. See #520 and [ADR 0010](0010-vehicle-to-grid.md).
 
 ## Connection rating
 

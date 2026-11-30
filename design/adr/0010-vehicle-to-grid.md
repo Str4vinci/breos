@@ -1,7 +1,7 @@
 # 0010 — Export to the grid from the vehicle and the home battery in tariff periods
 
-- **Status:** Accepted 2026-11-27. Nothing is implemented yet. Tracked in
-  #465 (milestone 0.9.0); the site connection limit is #520.
+- **Status:** Accepted 2026-11-27. Implemented for 0.9.0 in #465. Site
+  connection limits are covered by [ADR 0011](0011-site-grid-connection-limit.md).
 - **Decided:** 2026-11-27, maintainer grilling; answers in
   [Decisions](#decisions).
 - **Review:** 2026-11-14. The reviewer agreed with the recommendation on
