@@ -2,15 +2,19 @@
 
 import math
 import sys
+import warnings
 from pathlib import Path
+from unittest.mock import Mock
 
 import numpy as np
 import pandas as pd
 import pytest
 
+from breos import inverter
 from breos._dispatch import _dc_ac, _dc_for_ac
 from breos.app_config import resolve_app_config
 from breos.battery import BatteryConfig, simulate_energy_balance
+from breos.dispatch_instructions import DispatchInstructions
 from breos.equipment import EfficiencyCurve, InverterSpec, TemperatureDerating
 from breos.inverter import NO_CONVERSION, AcCable, InverterConversion, _calculate_dc_ac_power_arrays, ac_derate
 
@@ -62,6 +66,60 @@ def test_the_curve_passes_through_its_points_and_inverts_exactly(row):
         assert _inverse(ac, conversion) == pytest.approx(dc, rel=1e-12)
 
 
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+@pytest.mark.parametrize("backend", ["python", "numba"])
+@pytest.mark.parametrize("capacity_wh", [0.0, 1000.0], ids=["pv-only", "dc-battery"])
+def test_dispatch_through_curve_points_that_round_to_the_same_power(backend, capacity_wh):
+    if backend == "numba":
+        pytest.importorskip("numba", reason="the compiled backend needs the breos[fast] extra")
+    curve = EfficiencyCurve((0.49, 0.49000000000000005), ((0.96, 0.90),))
+    config = BatteryConfig(
+        nominal_energy_wh=capacity_wh,
+        inverter_ac_capacity_w=1200.0,
+        inverter_conversion=InverterConversion.build(curve),
+    )
+    index = pd.date_range("2025-06-01", periods=1, freq="h")
+    results = simulate_energy_balance(
+        pv_dc=pd.Series(630.0, index=index),
+        houseload=pd.DataFrame({"load": [1000.0]}, index=index),
+        temperature_series=pd.Series(20.0, index=index),
+        battery_config=config,
+        initial_energy_wh=0.0,
+        execution_backend=backend,
+        freq="h",
+    )[0]
+    assert results["PV_AC_To_Load"].iloc[0] == 588.0
+    assert results["PV_Direct_Inverter_Loss"].iloc[0] == 42.0
+    assert results["Import_From_Grid"].iloc[0] == 412.0
+    assert_energy_conservation(results, config)
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+@pytest.mark.parametrize("backend", ["python", "numba"])
+def test_dispatch_through_nearly_coincident_dc_inputs(backend):
+    from fractions import Fraction
+
+    if backend == "numba":
+        pytest.importorskip("numba")
+    curve = EfficiencyCurve((0.25, 1.0), ((0.2, 0.7999999999999998),))
+    dc = 3750.0000000000005
+    # Independent exact solution of AC = DC * efficiency(AC) for these binary inputs.
+    low, high = map(Fraction, curve.efficiency[0])
+    slope = (high - low) / (3000 - 750)
+    expected = float(Fraction(dc) * (low - slope * 750) / (1 - slope * Fraction(dc)))
+    ac, loss, clip = _calculate_dc_ac_power_arrays(
+        np.array([dc]), 3000.0, 0.96, conversion=InverterConversion.build(curve), execution_backend=backend
+    )
+    assert ac[0] == pytest.approx(expected, abs=1e-10, rel=0)
+    assert ac[0] + loss[0] + clip[0] == dc
+
+
+def test_inverse_uses_the_least_dc_input_at_a_rounded_curve_knot():
+    curve = EfficiencyCurve((0.1, 0.49, 0.49000000000000005, 0.8), ((0.92, 0.96, 0.90, 0.95),))
+    conversion = InverterConversion.build(curve)
+    assert _inverse(588.0, conversion, nameplate=1200.0) == 612.5
+
+
 def test_self_consumption_below_the_first_point_and_clipping_above_the_nameplate():
     conversion = _conversion(1.0)
     first_dc = 0.1 * NAMEPLATE / 0.955
@@ -73,6 +131,54 @@ def test_self_consumption_below_the_first_point_and_clipping_above_the_nameplate
     assert ac == pytest.approx(NAMEPLATE)
     assert clipped == pytest.approx(700.0)
     assert _inverse(NAMEPLATE * 2, conversion) == pytest.approx(full_dc)
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+@pytest.mark.parametrize("backend", ["python", "numba"])
+@pytest.mark.parametrize("freq", ["h", "15min"])
+@pytest.mark.parametrize(
+    ("capacity", "pv", "load", "export", "battery_ac", "imported", "curtailed"),
+    [
+        (0, 1000, 0, 990, 0, 0, 0),
+        (5000, 0, 990, 0, 990, 0, 0),
+        (5000, 500, 990, 0, 495, 0, 0),
+        (0, 60000, 30000, 0, 0, 5000, 10000),
+        (100000, 0, 30000, 0, 25000, 5000, 0),
+    ],
+)
+def test_unrated_inverter_delivers_ac_through_the_cable(
+    backend, freq, capacity, pv, load, export, battery_ac, imported, curtailed
+):
+    if backend == "numba":
+        pytest.importorskip("numba")
+    config = BatteryConfig(
+        nominal_energy_wh=capacity,
+        min_soc=0.0,
+        max_soc=1.0,
+        standby_loss_wh=0.0,
+        inverter_efficiency=1.0,
+        charge_efficiency=1.0,
+        discharge_efficiency=1.0,
+        inverter_conversion=InverterConversion(ac_cable_k_per_w=1e-5),
+    )
+    index = pd.date_range("2025-06-01", periods=1, freq=freq)
+    frame = simulate_energy_balance(
+        pv_dc=pd.Series(float(pv), index=index),
+        houseload=pd.DataFrame({"Load": [float(load)]}, index=index),
+        temperature_series=pd.Series(25.0, index=index),
+        battery_config=config,
+        freq=freq,
+        execution_backend=backend,
+    )[0]
+    expected = {
+        "PV_AC_Export": export,
+        "Battery_AC_To_Load": battery_ac,
+        "Import_From_Grid": imported,
+        "PV_DC_Curtailed": curtailed,
+    }
+    for column, power in expected.items():
+        assert frame[column].iloc[0] == pytest.approx(power, abs=1e-8)
+    assert_energy_conservation(frame, config)
 
 
 def test_the_ac_cable_takes_its_share_and_the_inverse_accounts_for_it():
@@ -144,6 +250,28 @@ def test_the_pv_only_path_runs_the_kernels_conversion():
     np.testing.assert_array_equal(
         _calculate_dc_ac_power_arrays(dc, NAMEPLATE, 0.96, conversion=NO_CONVERSION)[0], plain[0]
     )
+
+
+@pytest.mark.parametrize("name", ["ac_derate", "curve_rows"])
+@pytest.mark.parametrize("shape", [(1,), (2, 1), (3,)])
+def test_per_step_conversion_arrays_must_match_pv_shape(name, shape):
+    with pytest.raises(ValueError, match=rf"{name}.*shape.*pv_dc_power"):
+        _calculate_dc_ac_power_arrays(np.array([500.0, 1000.0]), NAMEPLATE, **{name: np.ones(shape)})
+
+
+def test_python_pv_only_run_uses_the_python_conversion(monkeypatch):
+    steps = Mock(wraps=inverter._dc_ac_steps_python)
+    monkeypatch.setattr(inverter, "_dc_ac_steps_python", steps)
+    pv, load, temp, cfg, _ = build("no_battery", "h")
+    simulate_energy_balance(
+        pv_dc=pv,
+        houseload=load,
+        temperature_series=temp,
+        battery_config=BatteryConfig(**cfg, inverter_conversion=_conversion()),
+        freq="h",
+        execution_backend="python",
+    )
+    steps.assert_called_once()
 
 
 _MODELS = {"curve": _conversion(1.0), "pvwatts": NO_CONVERSION}
@@ -464,3 +592,45 @@ def test_monte_carlo_years_carry_their_own_curve_rows(curved_inverter_config, sy
     assert rows[dc[2023] > 0].nunique() > 1
     plain = resolve_app_config(curved_inverter_config)
     assert _build_pv_years(plain.cfg, plain, {2023: synthetic_weather})[2][2023].curve_row is None
+
+
+@pytest.mark.parametrize("backend", ["python", "numba"])
+def test_zero_derate_blocks_pv_output_and_dc_coupled_grid_charging(backend):
+    """A zero AC cap blocks grid charging even with an active target and battery headroom (#528)."""
+    if backend == "numba":
+        pytest.importorskip("numba", reason="the compiled backend needs the breos[fast] extra")
+    pv, load, temp, cfg, _ = build("one_day", "h")
+    derating = pd.Series(0.0, index=pv.index)
+    instructions = DispatchInstructions(
+        discharge_allowed=np.zeros(len(pv), dtype=bool),
+        reserve_fraction=np.zeros(len(pv)),
+        grid_target_fraction=np.full(len(pv), 0.5),
+        grid_charge_efficiency=0.96,
+        grid_import_limit_w=math.inf,
+    )
+    for ac_capacity in (cfg["inverter_ac_capacity_w"], None):
+        config = BatteryConfig(**{**cfg, "inverter_ac_capacity_w": ac_capacity, "coupling": "dc"})
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always", RuntimeWarning)
+            frame = simulate_energy_balance(
+                pv_dc=pv,
+                houseload=load,
+                battery_config=config,
+                freq="h",
+                temperature_series=temp,
+                initial_energy_wh=config.nominal_energy_wh * config.min_soc,
+                dispatch_instructions=instructions,
+                execution_backend=backend,
+                inverter_ac_derate=derating,
+            )[0]
+        assert frame["Grid_DC_To_Battery"].sum(skipna=False) == 0.0, f"AC capacity: {ac_capacity}"
+        assert not any(issubclass(warning.category, RuntimeWarning) for warning in caught)
+        assert not frame.select_dtypes("number").isna().any().any()
+        assert (frame["PV_DC_To_Inverter"] == 0.0).all()
+        assert (frame["PV_AC_To_Load"] == 0.0).all()
+
+    _, conversion_loss, clipping = _calculate_dc_ac_power_arrays(
+        pv.to_numpy(), math.inf, 0.96, ac_derate=derating.to_numpy()
+    )
+    np.testing.assert_array_equal(clipping, np.maximum(0.0, pv.to_numpy()))
+    assert not np.isnan(conversion_loss).any()

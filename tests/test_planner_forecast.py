@@ -329,10 +329,24 @@ def test_a_raw_hour_shapes_no_step_more_than_the_reach_before_it(site, policy):
 # -- App runs --------------------------------------------------------------------
 
 
-def test_a_perfect_forecast_plans_on_the_run_itself(site):
+def test_a_perfect_forecast_plans_on_the_run_itself(site, monkeypatch):
+    from breos import _daily_persistence
+
+    persistence_forecast = _daily_persistence.persistence_forecast
+    calls = []
+
+    def spy(observed, slot_keys):
+        calls.append(True)
+        return persistence_forecast(observed, slot_keys)
+
+    monkeypatch.setattr(_daily_persistence, "persistence_forecast", spy)
     record = _run({"forecast": "perfect"})["provenance"]["smart_charging"]
     assert record["forecast_policy"] == "perfect_information_reference"
     assert record["planner_forecast"]["forecast"] == "perfect" and record["planner_forecast"]["decisions"] > 0
+    assert not calls
+
+    _run({"forecast": "persistence"})
+    assert calls
 
 
 def test_a_weather_forecast_records_its_files_and_leads(site):

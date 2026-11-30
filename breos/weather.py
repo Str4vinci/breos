@@ -1762,6 +1762,9 @@ def read_epw_file(
     # pvlib already maps the EPW fields to these names; keep only them.
     df = df[[column for column in ("ghi", "dni", "dhi", "temp_air", "wind_speed") if column in df.columns]]
 
+    # The file's elevation describes the file's site only; with either
+    # coordinate overridden the resampler looks the elevation up (#528).
+    altitude = meta.get("altitude") if latitude is None and longitude is None else None
     if latitude is None:
         latitude = meta.get("latitude")
     if longitude is None:
@@ -1781,7 +1784,7 @@ def read_epw_file(
     df = _coerce_epw_year(df)
 
     if freq == "15min":
-        df = resample_to_15min(df, method="makima", latitude=latitude, longitude=longitude)
+        df = resample_to_15min(df, method="makima", latitude=latitude, longitude=longitude, altitude=altitude)
 
     return df
 
