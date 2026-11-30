@@ -22,7 +22,7 @@ from breos.battery import BatteryConfig
 from breos.montecarlo import MonteCarloSettings, run_montecarlo
 from breos.optimization import evaluate_projected_design
 from breos.projection import CarryState, ProjectionRun, decide_replacements
-from tests.offline_app import serve_app_inputs
+from tests.offline_app import revalue_offline, serve_app_inputs
 from tests.test_app_replacement_control import (
     DESIGN_EOL,
     LOCATION,
@@ -240,7 +240,7 @@ def test_the_terminal_credit_is_in_the_objective():
 
 
 def test_a_revaluation_decides_again(dear):
-    revalued = dear.revalue(FREE)
+    revalued = revalue_offline(dear, FREE)
     assert revalued["provenance"]["revaluation"]["method"] == "resimulated"
     assert [e["action"] for e in _events(revalued)] == ["replaced", "replaced"]
     assert revalued["battery_replacement_decision"]["chosen"]["then"] is None
@@ -383,8 +383,8 @@ def test_a_community_site_cannot_decide_on_its_own_npv():
 
 
 def test_the_limit_comes_after_every_released_field():
-    # A caller passing the released fields by position is not shifted.
-    names = [field.name for field in dataclasses.fields(BatteryConfig)]
+    # A caller passing the released fields by position keeps the same signature.
+    names = [field.name for field in dataclasses.fields(BatteryConfig) if field.init and not field.kw_only]
     assert names[-2:] == ["replacement_limit", "replacement_limit_action"]
 
 

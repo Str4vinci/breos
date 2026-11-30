@@ -273,8 +273,8 @@ class BatteryConfig:
     # the economic decision (ADR 0003 E14) runs one branch per limit.
     replacement_limit: Optional[int] = None
     replacement_limit_action: str = "keep"
-    site_import_limit_w: float = math.inf
-    site_export_limit_w: float = math.inf
+    site_import_limit_w: float = field(default=math.inf, kw_only=True)
+    site_export_limit_w: float = field(default=math.inf, kw_only=True)
 
     @property
     def has_site_limit(self) -> bool:
