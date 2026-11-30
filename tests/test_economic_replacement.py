@@ -22,7 +22,7 @@ from breos.battery import BatteryConfig
 from breos.montecarlo import MonteCarloSettings, run_montecarlo
 from breos.optimization import evaluate_projected_design
 from breos.projection import CarryState, ProjectionRun, decide_replacements
-from tests.offline_app import serve_app_inputs
+from tests.offline_app import revalue_offline, serve_app_inputs
 from tests.test_app_replacement_control import (
     DESIGN_EOL,
     LOCATION,
@@ -240,7 +240,7 @@ def test_the_terminal_credit_is_in_the_objective():
 
 
 def test_a_revaluation_decides_again(dear):
-    revalued = dear.revalue(FREE)
+    revalued = revalue_offline(dear, FREE)
     assert revalued["provenance"]["revaluation"]["method"] == "resimulated"
     assert [e["action"] for e in _events(revalued)] == ["replaced", "replaced"]
     assert revalued["battery_replacement_decision"]["chosen"]["then"] is None
