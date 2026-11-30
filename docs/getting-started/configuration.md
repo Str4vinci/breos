@@ -219,11 +219,18 @@ capacity, and its CAPEX includes the battery inverter.
 
 ## Battery degradation calibration
 
-`calendar_model = "naumann_lam_field_calibrated"` is the stable default and
-maps to the v1 field calibration. The explicit
-`"naumann_lam_field_calibrated_v1"` alias is equivalent. Use
-`"naumann_lam_field_calibrated_v2"` for the v2 field-calibrated fit with Lam
-`Ea`/`n` fixed and `k0`/`b` fitted to field data.
+`calendar_model = "naumann_lam_field_calibrated_v2"` is the default: the v2
+field-calibrated fit, with Lam `Ea`/`n` fixed and `k0`/`b` fitted to field
+data. `"naumann_lam_field_calibrated_v1"` and the unversioned
+`"naumann_lam_field_calibrated"` select the v1 fit, the default before 0.9.0.
+
+In the residential cases the degradation policy compares, the field fits lose
+capacity faster than laboratory and BLAST cell models, and the models often
+disagree on whether a battery needs a replacement within the
+horizon. Run the study a second time with a laboratory or BLAST model, for
+example `calendar_model = "naumann"` or `degradation_engine = "blast"` with
+`blast_model = "lfp_gr_sonymurata_3ah"`, and report both results. See
+[checking a result with a second model](../api/degradation-models.md#checking-a-result-with-a-second-model).
 
 The native BREOS degradation path is calibrated for LFP cells only. Omit
 `degradation_engine` for native behavior, or set `degradation_engine="blast"`
@@ -528,16 +535,17 @@ percentage after applying any `pv_loss_overrides`.
 ## Recommended PV-model starting point
 
 BREOS keeps most historical defaults stable so existing studies remain
-reproducible; the solar-position default changed in 0.8.0. For a new hourly
+reproducible. The solar-position default changed in 0.8.0, and the sky
+transposition and diffuse IAM defaults changed in 0.9.0. For a new hourly
 study using interval-averaged weather, the explicit profile in
 `configs/examples/recommended-pv.toml` is a stronger starting point:
 
 | Choice | Default | Recommended starting point |
 |---|---|---|
-| Sky transposition | `isotropic` | `perez` |
+| Sky transposition | `perez` (`isotropic` before 0.9.0) | `perez` |
 | Solar position | `auto` (see [Solar position](#solar-position)) | `weather` when the input has content-bound timing metadata; otherwise choose a label-aware explicit method |
 | Beam IAM | `ashrae` | `physical` |
-| Diffuse IAM | `none` | `marion` |
+| Diffuse IAM | `marion` (`none` before 0.9.0) | `marion` |
 | Cell temperature | `faiman` open rack | A mount-appropriate PVsyst or SAPM preset |
 
 These are explicit modeling assumptions, not universally correct replacements.
@@ -596,6 +604,13 @@ historical default, `"ashrae"`, remains the compatible choice. Set it to
 for its empirical model. BREOS deliberately uses pvlib's published default
 parameters for both alternatives; it does not fabricate module-specific
 optical inputs.
+
+`diffuse_iam` sets whether that optical loss also applies to the diffuse
+components. `"marion"` (the default from 0.9.0) weighs the sky- and
+ground-diffuse irradiance with the selected IAM integrated over their view
+factors (Marion 2017). `"none"`, the default before 0.9.0, lets diffuse
+irradiance pass without optical loss, which overestimates yield by about
+0.5–1%.
 
 For `diffuse_iam = "marion"`, fixed-tilt arrays use pvlib's exact Marion
 diffuse integration with that same selected IAM model. Tracking arrays
@@ -1086,23 +1101,26 @@ it is the run they share; see [Several inverters](#several-inverters).
 
 To compute plane-of-array (POA) irradiance, BREOS transposes the horizontal
 irradiance components (GHI/DHI/DNI) onto the tilted module surface using a
-*sky-diffusion* (transposition) model. The default, `"isotropic"`, treats
-diffuse sky radiance as uniform — simple and robust, but it underestimates POA
-on clear days because it ignores circumsolar and horizon brightening.
+*sky-diffusion* (transposition) model. The default, `"perez"`, captures
+circumsolar and horizon brightening, as PVWatts, SAM and PVsyst do.
+`"isotropic"` treats diffuse sky radiance as uniform. It is simple and robust,
+but it underestimates POA on clear days, and over a full year it gives a few
+percent less POA than Perez at mid-latitude sites. Set `transposition_model`
+to any of:
 
-Anisotropic models capture those effects and are generally more accurate; over
-a full year, Perez can raise modeled POA by a few percent relative to
-isotropic at mid-latitude sites. Set `transposition_model` to any of:
-
-`isotropic` (default), `klucher`, `haydavies`, `reindl`, `king`, `perez`,
+`isotropic`, `klucher`, `haydavies`, `reindl`, `king`, `perez` (default),
 `perez-driesse`.
+
+Before 0.9.0 the default was `isotropic`, with `diffuse_iam = "none"`. To
+reproduce results from an earlier version, set both:
 
 ```python
 breos.App({
     "location": "porto",
     "n_modules": 10,
     "annual_consumption_kwh": 4000,
-    "transposition_model": "perez",
+    "transposition_model": "isotropic",
+    "diffuse_iam": "none",
 })
 ```
 
@@ -1698,7 +1716,7 @@ it, unserved driving is reported and can make a comparison non-comparable.
 
 The vehicle has its own degradation lifecycle on real on-board SOC, at home
 and away. `vehicle.degradation_engine` defaults to `"native"`, with
-`vehicle.calendar_model = "naumann_lam_field_calibrated"`. App also accepts
+`vehicle.calendar_model = "naumann_lam_field_calibrated_v2"`. App also accepts
 `degradation_engine = "blast"` with an enabled `vehicle.blast_model` key.
 `vehicle.battery_temperature` accepts `"weather"` (the default),
 a fixed °C value or the same timestamped CSV format as
@@ -1907,12 +1925,16 @@ booleans or `2.0`), `wear_cost_per_kwh` is a number of at least 0 (see
 or `"charge_window_start"` (see "Deciding at the start of each charge
 window" below); `fixed_target`,
 `discharge_only` and `disabled` refuse every planner setting. `target_levels = 1` is valid and selects the sole target 0.
-The run starts with no complete day to repeat, so until one
-complete local day has been observed it sets no grid target
+With `forecast = "persistence"` or `"weather"`, the run sets no grid target
+until one complete local day has been observed
 (`warm_start_policy = "no_grid_until_one_complete_local_day"`); PV charging
 and the discharge periods run as configured. A partial first or last day
 does not count as observed, and the two ends of a `[period]` are never
 joined into one day.
+
+With `forecast = "perfect"`, the planner already has the PV, load and
+temperature inputs and can plan from its first decision
+(`warm_start_policy = "plan_at_first_decision"`).
 
 The planner's terminal target is the day's starting energy, capped at the
 max-SOC capacity at the final forecast temperature and current state of
@@ -2033,21 +2055,23 @@ and the target holds until the next window starts:
   several windows, and a window can cross midnight or last a whole weekend:
   under the 2026 weekly cycle, off-peak from Saturday 22:00 to Monday 07:00
   is one window with one target.
-- The decision sees the battery's state at the window start and only the
-  data observed before it. Its forecast repeats the local day before the
-  decision: today's observed hours, and the rest from the last complete
-  day.
+- The decision sees the battery's state at the window start. Persistence
+  uses today's observed hours and fills the other hours from the last
+  complete day.
 - Each planning stage is one window. The planner looks ahead over the
   windows that start within `forecast_horizon_days` days.
 - Under `overlap_policy = "hold_target"` the floor is the window's one
   target for the whole window, across midnight.
-- A window that starts before one complete local day has been observed
-  gets no grid target, and holds none until the next window.
+- Persistence and weather forecasts set no grid target until a window
+  starts after one complete local day has been observed. A perfect forecast
+  plans at the first charge-window start in the run. If the run begins
+  inside an ongoing window, it waits for the next window start.
 - At least one tariff period must be outside `charge_periods`, or a window
   would never end.
 
 `provenance.smart_charging.decision_boundary` records the boundary; under
-`charge_window_start` the controller and planner versions are `"2"`. The
+`charge_window_start` the planner version is `"2"`. The controller version
+is `"3"` for a perfect forecast and `"2"` for the other window forecasts. The
 daily-target oracle takes the same choice as `--decision-boundary`, so a
 perfect-information replay stays comparable with the controller. The oracle
 plans one project year at a time, so it still splits the night that crosses
@@ -2080,7 +2104,9 @@ Each planned step takes the youngest forecast that was published before
 the decision. A forecast is published `forecast_publication_delay_hours`
 after it is issued, and at 15-minute resolution a step's PV also depends on
 the raw hours up to 4 hours either side of it, through the hourly-to-15-minute
-resampling, so those hours must be published too. A step beyond the last
+resampling, so those hours must be published too. When a lead file contains only
+GHI and uses DIRINT or DIRINDEX, its forecast also needs the next raw reading
+for decomposition, including on hourly runs. A step beyond the last
 lead file keeps persistence. Ages are counted in the weather's own time,
 through the App's own restamping, so 29 February of a leap-year file
 restamped onto a common year still counts.

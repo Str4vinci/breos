@@ -66,6 +66,35 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 
 ### Changed
 
+- The default battery calendar model is now the v2 field fit,
+  `naumann_lam_field_calibrated_v2`, for the home battery and the vehicle.
+  The v1 fit's activation energy (11.9 kJ/mol) and state-of-charge exponent
+  (0.10) made calendar ageing almost insensitive to temperature and to the
+  state of charge the battery is held at. V2 fixes them at the values of the
+  `naumann_lam` model (Lam's laboratory activation energy, 38.5 kJ/mol, and
+  an SOC exponent of 0.75 taken from Naumann) and fits the same field data
+  almost as well. Results of a run that
+  does not set `calendar_model` change. In the residential cases checked, the
+  battery lasts longer under v2, by less in a hot place or at a high state of
+  charge: for one Porto household with a 10 kWh battery, first end of life
+  moved from 10.2 to 14.4 years, and for an outdoor battery in Seville from
+  10.4 to 13.6 years. A Porto battery held at 35 °C with a 50 % reserve ages
+  faster under v2 (end of life after 4.5 instead of 8.0 years); at a low
+  state of charge v2 still ages it more slowly.
+  **Migration:** to keep earlier results, set
+  `calendar_model = "naumann_lam_field_calibrated_v1"` at the top level, and
+  also in `[vehicle]` for a run with a vehicle (it does not follow the
+  top-level key), in `[battery]` for the optimizer, and in each battery
+  participant's `[[participants]]` entry of a community site. The unversioned
+  `"naumann_lam_field_calibrated"` still selects v1. A native degradation
+  state now records its calendar model, and resuming it under a model with
+  other parameters is refused. A home-battery state saved before 0.9.0 has
+  no record, so resume it with the model it was saved with; a vehicle carry
+  already recorded its model. The optimizer's provenance now records
+  `battery_degradation_model`. The documentation now asks users to repeat a
+  study with a laboratory or BLAST model, which often predict no replacement
+  where the field fits predict one.
+
 - Time-of-use tariff resolution reuses the schedule's validated period
   labels and finds civil-day boundaries in one array comparison. Prices,
   bills and simulation results are unchanged, including on days when the
@@ -95,6 +124,31 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 - Load profiles with fixed `YYYY-MM-DD HH:MM:SS` timestamps, including both
   bundled demandlib H0 files, load faster with unchanged simulation results (#543).
 
+- PV runs now default to Perez sky transposition (`transposition_model =
+  "perez"`, was `"isotropic"`) with Marion's diffuse incidence-angle loss
+  (`diffuse_iam = "marion"`, was `"none"`). Perez is what PVWatts, SAM and
+  PVsyst use, and the isotropic model underestimates tilted irradiance on
+  clear days. On the same weather, the new defaults are within 0.45 % of
+  PySAM PVWatts v8 annual AC at the seven validation sites; the old defaults
+  differed by up to 3.9 % (see the validation page). Annual AC yield of the 4 kWp south-facing reference system in
+  the validation suite changes by:
+
+  | Site | Before (kWh) | After (kWh) | Change |
+  |---|---:|---:|---:|
+  | Porto | 6043 | 6243 | +3.3 % |
+  | Berlin | 4045 | 4215 | +4.2 % |
+  | Golden, Colorado | 6940 | 7162 | +3.2 % |
+  | Nairobi | 6199 | 6092 | −1.7 % |
+  | New Delhi | 6350 | 6486 | +2.1 % |
+  | Melbourne | 5768 | 5974 | +3.6 % |
+  | São Paulo | 5463 | 5483 | +0.4 % |
+
+  Every result that depends on PV production moves with it: self-consumption,
+  grid import and export, battery cycling, NPV and emissions. To reproduce a
+  result from an earlier release, set `transposition_model = "isotropic"` and
+  `diffuse_iam = "none"`. The validation suite states both keys in every
+  configuration, so its stored baselines are unchanged.
+
 ### Removed
 
 - `fetch_weather_data` no longer takes `tilt` and `azimuth`. They only set
@@ -108,6 +162,9 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   the net exchange at the meter. `Netted_At_Meter` records the offset and
   the remaining billed exports keep their source proportions. Dispatch and
   energy reporting still show the gross flows (#465, ADR 0010).
+
+- The weather planner waits for the neighbouring GHI reading used by DIRINT
+  and DIRINDEX before using a lead file at a smart-charging decision.
 
 - Load profiles with UTC offsets now split each reading across local clock
   rows by its exact overlap. A 3600 W reading from 00:00:30 to 01:00:30 on
@@ -142,6 +199,11 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   unrated inverter now accounts for its loss on PV output and battery
   discharge. A full battery could previously leave the entire load to the grid.
 
+
+- Perez transposition no longer emits a NumPy `RuntimeWarning: divide by zero`
+  on steps with beam but no diffuse irradiance. pvlib's clearness index
+  divides by DHI; the result on those steps was already correct.
+
 - An annual run now cuts its monthly table on the clock its weather covers
   the year on. It used the weather index's own clock, which can differ: local
   weather saved with two UTC offsets (across DST) is read as UTC but covers
@@ -175,6 +237,11 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   inverter now holds that output over the corresponding DC input range.
   Python could overstate AC output and Numba could stop battery dispatch
   with a division by zero. Rerun studies that used such a curve.
+
+- Smart charging with `forecast = "perfect"` plans from its first decision,
+  including on the first simulated day. Grid charging and battery dispatch
+  can change from that day onward (#527). A standalone period uses the tariff
+  immediately before its start to identify an opening charge window.
 
 ### Documentation
 

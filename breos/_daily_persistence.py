@@ -23,8 +23,8 @@ charge and a discharge period. On its steps the day's target is also the
 discharge floor, in every candidate the planner evaluates and in the day it
 executes: :func:`~breos._daily_targets.daily_target_instructions` places both.
 
-Until one complete local day has been observed there is nothing to repeat,
-so the day runs with no grid target: PV charging and the discharge gate
+Forecasts that use persistence wait for one complete observed local day.
+Until then the day runs with no grid target: PV charging and the discharge gate
 still apply, and a period that both charges and discharges has no floor
 (reserve 0), as on a target-0 day. The planner prices energy that ends its
 window below the day's starting energy (``preserve_start_energy``); that is
@@ -41,7 +41,8 @@ observation, from the current day so far and the last complete local day.
 Each planning stage is one window, from its start to the next window's
 start, over the windows that start within ``forecast_horizon_days`` days.
 Until a complete local day has been observed a window starts with no grid
-target, and holds none until the next window.
+target when the forecast uses persistence, and holds none until the next window.
+A perfect forecast plans at the first decision because its inputs are already available.
 
 The controller runs through the private civil-day seam in
 :mod:`breos._controller`: it sees no current or future PV, load or
@@ -57,6 +58,7 @@ from dataclasses import dataclass
 from typing import Any, Sequence, cast
 
 import numpy as np
+import pandas as pd
 
 from breos._controller import (
     ControllerDayDecision,
@@ -79,7 +81,7 @@ from breos._planner_forecast import PlannerForecast
 from breos.battery import BatteryConfig
 from breos.dispatch_instructions import DispatchInstructions
 from breos.smart_charging import TERMINAL_CONVENTION, SmartChargingSpec, check_tariff_periods, period_layout
-from breos.tariffs import ResolvedTariff
+from breos.tariffs import ResolvedTariff, TariffSpec, classify_tariff_periods
 from breos.utils import get_hours_per_step
 
 # Version identifiers of the policy and of the planner it solves, recorded in
@@ -181,6 +183,8 @@ class DailyPersistenceController:
     # The planner's forecast in place of persistence (ADR 0002 A20); None is
     # persistence.
     forecast: PlannerForecast | None = None
+    # None for a repeated calendar, whose final step precedes its first.
+    preceding_period: str | None = None
 
     def __post_init__(self) -> None:
         if self.spec.mode != "daily_persistence":
@@ -198,26 +202,45 @@ class DailyPersistenceController:
         freq: str,
         execution_backend: str,
         forecast: PlannerForecast | None = None,
+        standalone_tariff: TariffSpec | None = None,
     ) -> DailyPersistenceController:
         """The controller for a run on ``tariff``'s calendar at resolution ``freq``."""
         check_tariff_periods(spec, tariff)
-        return cls(spec, get_hours_per_step(freq), execution_backend, forecast)
+        hours = get_hours_per_step(freq)
+        preceding = None
+        if standalone_tariff is not None and spec.decision_boundary == "charge_window_start" and len(tariff.index):
+            start = tariff.index[0]
+            # Classify the preceding instant using the same calendar, holiday
+            # rules and study date, even when the period begins on New Year's Day.
+            boundary = pd.DatetimeIndex([start - pd.Timedelta(hours=hours), start])
+            preceding = classify_tariff_periods(
+                boundary,
+                standalone_tariff.schedule,
+                timezone=tariff.timezone,
+                study_date=standalone_tariff.study_date or start.tz_convert(tariff.timezone).date(),
+                boundary_policy=standalone_tariff.boundary_policy,
+            )[0]
+        return cls(spec, hours, execution_backend, forecast, preceding)
 
     def _forecast(
-        self, day: ControllerDayInput, observed: ObservedCivilDay, slot_keys: Sequence[SlotKey]
+        self, day: ControllerDayInput, observed: ObservedCivilDay | None, slot_keys: Sequence[SlotKey]
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """The planner's PV, load and temperature for ``slot_keys`` from ``day``'s decision.
 
         Persistence, with the PV (or, under ``perfect``, every series) of the
         configured forecast in its place (ADR 0002 A20).
         """
-        if self.forecast is None:
-            return persistence_forecast(observed, slot_keys)
-        if self.forecast.kind == "perfect":
-            # Every series is replaced, so the persistence forecast is not built.
+        if self.forecast is not None and self.forecast.kind == "perfect":
             return self.forecast.series(day, len(slot_keys))
+        assert observed is not None
         pv, load, temperature = persistence_forecast(observed, slot_keys)
+        if self.forecast is None:
+            return pv, load, temperature
         return self.forecast.series(day, len(slot_keys), pv, load, temperature)
+
+    @property
+    def _uses_perfect_forecast(self) -> bool:
+        return self.forecast is not None and self.forecast.kind == "perfect"
 
     @property
     def windowed(self) -> bool:
@@ -235,13 +258,18 @@ class DailyPersistenceController:
     def decision_starts(self, tariff: ResolvedTariff) -> np.ndarray | None:
         """The charge-window starts of ``tariff``'s calendar, or None when deciding civil days.
 
-        The first step follows the calendar's last, as the next project year's
-        replay of the calendar continues it (ADR 0002 A2).
+        A standalone period follows its preceding tariff step. Replayed project
+        years follow the calendar's last step (ADR 0002 A2).
         """
         if not self.windowed:
             return None
         charge = np.isin(np.asarray(tariff.period_labels, dtype=object), self.spec.charge_periods)
-        return charge_window_starts(charge, previous_charge=bool(len(charge) and charge[-1]))
+        previous_charge = (
+            self.preceding_period in self.spec.charge_periods
+            if self.preceding_period is not None
+            else bool(len(charge) and charge[-1])
+        )
+        return charge_window_starts(charge, previous_charge=previous_charge)
 
     def decide_day(self, day: ControllerDayInput, policy_state: object | None) -> ControllerDayDecision:
         if self.windowed:
@@ -250,7 +278,7 @@ class DailyPersistenceController:
         count = day.decision_step_count
         layout = period_layout(self.spec, horizon.period_labels, _CHARGE_STEP)
         observed = day.last_complete_observed_day
-        if observed is None:
+        if observed is None and not self._uses_perfect_forecast:
             # Warm start: no complete day to repeat yet, so no grid target,
             # and no held floor on a period that both charges and discharges.
             today = daily_target_instructions(layout.take(slice(count)), (0, count), [np.nan])
@@ -275,8 +303,9 @@ class DailyPersistenceController:
         if not day.decision_start:
             today = daily_target_instructions(layout.take(slice(count)), (0, count), [held])
             return ControllerDayDecision(today, policy_state)
-        observed = observed_day_before(day.last_complete_observed_day, day.observed_today)
-        if observed is None:
+        perfect = self._uses_perfect_forecast
+        observed = None if perfect else observed_day_before(day.last_complete_observed_day, day.observed_today)
+        if observed is None and not perfect:
             target = math.nan
         else:
             end, day_starts = window_plan_span(horizon, layout, self.tariff_horizon_days - 2)
@@ -287,7 +316,7 @@ class DailyPersistenceController:
     def _solve(
         self,
         day: ControllerDayInput,
-        observed: ObservedCivilDay,
+        observed: ObservedCivilDay | None,
         layout: DispatchInstructions,
         end: int,
         day_starts: tuple[int, ...],
@@ -462,4 +491,7 @@ def daily_persistence_provenance(
     if forecast is not None:
         record["forecast_policy"] = FORECAST_POLICIES[forecast.kind]
         record["planner_forecast"] = forecast.record()
+        if forecast.kind == "perfect":
+            record["controller_version"] = "3"
+            record["warm_start_policy"] = "plan_at_first_decision"
     return record

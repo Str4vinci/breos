@@ -1,30 +1,30 @@
 {
- "system_npv": -6491.3,
+ "system_npv": -6444.89,
  "household_adjusted_npv": {
   "replacement_outlays_difference_npv": 0.0,
-  "wear_npv": 1.6456789502667561,
+  "wear_npv": -38.39780816940038,
   "study_mode": "v2h",
   "reference_mode": "uncontrolled",
   "comparable": true,
   "reason": null,
-  "system_npv": -6491.304189658349,
+  "system_npv": -6444.886217988875,
   "away_cost_difference_npv": 0.0,
   "unserved_cost_difference_npv": 0.0,
-  "npv": -6492.949868608615
+  "npv": -6406.488409819474
  },
  "vehicle_benefit": {
   "replacement_outlays_difference_npv": 0.0,
-  "wear_npv": 8.403650027086314,
+  "wear_npv": 6.438736711669208,
   "study_mode": "v2h",
   "reference_mode": "v1g",
   "comparable": true,
   "reason": null,
-  "operating_savings_npv": 17.758678617202804,
+  "operating_savings_npv": 15.282398896900077,
   "charger_premium": 2500.0,
-  "home_bill_savings_npv": 17.758678617202804,
+  "home_bill_savings_npv": 15.282398896900077,
   "export_revenue_gain_npv": 0.0,
   "away_savings_npv": 0.0,
   "unserved_savings_npv": 0.0,
-  "npv": -2490.6449714098835
+  "npv": -2491.156337814769
  }
 }

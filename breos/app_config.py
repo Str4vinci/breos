@@ -591,7 +591,7 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         default=DEFAULT_TRANSPOSITION_MODEL,
         cli_flags=("--transposition-model", "--sky-model"),
         cli_choices=tuple(TRANSPOSITION_MODELS),
-        cli_help="Sky-diffusion model for POA transposition (default: isotropic).",
+        cli_help="Sky-diffusion model for POA transposition (default: perez).",
         doc=(
             "Sky-diffusion model used to project GHI/DHI/DNI onto the plane of array; see [Sky-diffusion "
             "model](configuration.md#sky-diffusion-transposition-model)"
@@ -887,13 +887,14 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     ),
     "calendar_model": AppConfigField(
         affects_inputs=False,
-        default="naumann_lam_field_calibrated",
+        default="naumann_lam_field_calibrated_v2",
         cli_flags=("--calendar-model",),
         cli_help="Battery calendar aging model.",
         normalizer=_model_key,
         doc=(
-            "Battery calendar aging model. The default is the v1 field calibration; "
-            '`"naumann_lam_field_calibrated_v2"` is the v2 fit with Lam `Ea`/`n` fixed and `k0`/`b` fitted'
+            "Battery calendar aging model. The default is the v2 field calibration, with Lam `Ea`/`n` fixed "
+            'and `k0`/`b` fitted; `"naumann_lam_field_calibrated_v1"` and the unversioned '
+            '`"naumann_lam_field_calibrated"` select v1, the default before 0.9.0'
         ),
         summary="battery.calendar_model",
     ),

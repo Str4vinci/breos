@@ -554,3 +554,13 @@ def test_v2g_closure_with_driving_away_charging_and_a_swap(scripted, backend, fr
     if backend == "numba":
         _, python = run(cfg, resolved, "python", **kwargs)
         assert_frames_bit_equal(python, frame, "v2g lifecycle: ")
+
+
+def test_carried_vehicle_state_matches_calendar_models_by_parameters():
+    from breos.vehicle.lifecycle import _build_vehicle_lifecycle
+
+    state = {"degradation_engine": "native", "calendar_model": "naumann_lam_field_calibrated"}
+    carry = VehicleCarry(20000.0, degradation_state=state)
+    _build_vehicle_lifecycle(vehicle(calendar_model="naumann_lam_field_calibrated_v1"), carry)
+    with pytest.raises(ValueError, match="differs from the carried state"):
+        _build_vehicle_lifecycle(vehicle(), carry)

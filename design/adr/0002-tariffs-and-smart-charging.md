@@ -969,12 +969,13 @@ oracle.
   of it on either side: 4 h at 15 minutes (the hourly-to-15-minute
   resampling interpolates across neighbouring hours; a test perturbs single
   raw hours under every `irradiance_resampling` policy and pins it), 0 at
-  hourly resolution. Times are the weather's own: every raw hour is carried
+  hourly resolution. For GHI-only DIRINT and DIRINDEX, add one raw time step
+  to the reach of the lead file that needs the neighbouring reading. Times are the weather's own: every raw hour is carried
   through the App's own restamping onto the simulated year (on the
   weather's own clock, dropped and filled days included), so a step's age
   is the latest source label shaping it, less the decision's source time
   (the earliest that the hours around the decision map it to). A step takes
-  lead `ceil(max(source age, calendar age) / 1 day)`, at least 1, where the
+  the shortest lead covering that file's source and calendar ages, where the
   calendar age is the step's end plus the reach and the delay, less the
   decision. A step of the replayed calendar past the year's end (A2) has
   older weather and takes its calendar age. A step that would need a lead
@@ -982,8 +983,13 @@ oracle.
 - **Both decision boundaries.** A civil-day decision is made at its day's
   first step, a window decision (A19) at the window's start; the forecast
   covers the steps the decision plans, from that step.
-- **Warm start and terminal value.** Unchanged (A12, A19): the warm start
-  waits for the observed day that load and temperature persistence need.
+- **Warm start and terminal value.** Persistence and weather forecasts wait
+  for the observed day that load and temperature persistence need (A12, A19).
+  Since a perfect forecast has all three inputs from the start, it plans at
+  the first civil-day decision or first charge-window start. If a run starts
+  inside a charge window, it waits for the next window start. All forecasts
+  use the existing terminal value. Perfect forecasts record controller
+  version `"3"` and warm-start policy `"plan_at_first_decision"`.
 - **Provenance.** Runs with a forecast other than persistence record
   `forecast_policy` (`weather_forecast_pv_by_published_lead_load_temperature_persistence`
   or `perfect_information_reference`) and `planner_forecast`: the forecast,
