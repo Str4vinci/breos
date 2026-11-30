@@ -105,8 +105,8 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   growth a 95 % round trip fell to 80.5 % instead of about 94.1 %. The extra
   loss also heated the cells, which sped up calendar ageing. Runs with
   resistance fade on now keep a higher efficiency, age more slowly and
-  report a higher NPV. Each efficiency is kept at or above 1 %, which only
-  very large growth reaches (#524).
+  report a higher NPV. Each direction has a 1 % floor, capped at its own starting efficiency
+  so resistance growth cannot improve a pack configured below 1 % (#524).
 
 - Three rare edge cases (#528). `read_epw_file` at 15 minutes passes the
   EPW header's elevation to the clear-sky resampler when the file's own
