@@ -797,6 +797,45 @@ def test_a_reading_off_the_hour_is_split_by_its_overlap(tmp_path):
     assert day[12] / day[3] == pytest.approx((53 * 1000 + 7 * 100) / 60 / 100)
 
 
+@pytest.mark.parametrize(
+    ("freq", "periods", "offset", "expected"),
+    [
+        ("h", 8760, "30s", [3570, 30, 0]),
+        ("15min", 35040, "30s", [3480, 120, 0]),
+        ("15min", 35040, "7min 30s", [1800, 1800, 0]),
+    ],
+)
+def test_subminute_readings_are_split_by_exact_overlap(tmp_path, freq, periods, offset, expected):
+    stamps = pd.date_range("2023-01-01", periods=periods, freq=freq, tz="UTC") + pd.Timedelta(offset)
+    values = np.zeros(periods)
+    values[0] = 3600
+    profile_file = tmp_path / "measured.csv"
+    _write_offset_rows(profile_file, stamps, values)
+
+    hours_per_step = 8760 / periods
+    load = load_profile("custom", 3.6 * hours_per_step, freq=freq, profile_file=profile_file, profile_unit="W")
+
+    assert load.iloc[:3, 0].to_numpy() == pytest.approx(expected)
+
+
+def test_whole_minute_load_matches_the_unweighted_mean_exactly(tmp_path):
+    stamps = pd.date_range("2025-01-01 00:07", periods=8760, freq="h", tz="UTC")
+    values = np.random.default_rng(475).integers(10000, 20000, len(stamps)) / 100
+    profile_file = tmp_path / "measured.csv"
+    _write_offset_rows(profile_file, stamps, values)
+
+    load = load_profile("custom", 1200, profile_file=profile_file, profile_unit="W")
+
+    # Develop used an unweighted sample per minute and wrapped at New Year.
+    minutes = np.repeat(values, 60)
+    rows = (np.arange(len(minutes)) + 7) // 60 % len(stamps)
+    expected = pd.Series(minutes).groupby(rows).mean().to_numpy(copy=True)
+    # The public loader normalizes both before and after localization.
+    expected *= 1200000 / expected.sum()
+    expected *= 1200000 / expected.sum()
+    np.testing.assert_array_equal(load.iloc[:, 0].to_numpy(), expected)
+
+
 def test_both_readings_of_the_repeated_autumn_hour_keep_their_mean(tmp_path):
     stamps = pd.date_range("2025-01-01", "2026-01-01", freq="h", inclusive="left", tz="Europe/Berlin")
     autumn = (stamps.date == pd.Timestamp("2025-10-26").date()) & (stamps.hour == 2)

@@ -795,29 +795,54 @@ def _instants_to_wall_clock(
     """
     tz = timezone or "UTC"
     step = _step_timedelta(freq)
-    # One-minute pieces weight a reading by its overlap with each local row,
-    # whatever minute it is stamped on.
+    # Stamp pieces on whole minutes so partial minutes at either end can
+    # contribute in proportion to their overlap.
     sub = pd.Timedelta(minutes=1)
     parts = max(1, step // sub)
-    utc = instants.tz_convert("UTC").tz_localize(None).to_numpy()
-    fine = (utc[:, None] + np.arange(parts)[None, :] * sub.to_timedelta64()).ravel()
+    utc_index = instants.tz_convert("UTC").tz_localize(None)
+    # Readings are evenly spaced at a whole number of minutes, so they share
+    # one sub-minute remainder.
+    remainder = utc_index[0] - utc_index[0].floor("min")
+    utc = utc_index.to_numpy()
+    piece_count = parts
+    if remainder:
+        utc = utc - remainder.to_timedelta64()
+        piece_count += 1
+    fine = (utc[:, None] + np.arange(piece_count)[None, :] * sub.to_timedelta64()).ravel()
     wall = pd.DatetimeIndex(fine).tz_localize("UTC").tz_convert(tz).tz_localize(None)
     start = pd.Timestamp(year=wall[len(wall) // 2].year, month=1, day=1)
     end = start + pd.DateOffset(years=1)
     year = pd.DateOffset(years=1)
     wrapped = pd.DatetimeIndex(np.where(wall >= end, wall - year, np.where(wall < start, wall + year, wall)))
-    repeated_times = wrapped[wrapped.duplicated(keep=False)]
+    # Adjacent readings share a minute, including across the wrapped year
+    # boundary. Check each shared stamp once and keep both pieces for weighting.
+    stamps = wrapped
+    if remainder:
+        check = np.r_[True, fine[1:] != fine[:-1]]
+        check[-1] = wrapped[-1] != wrapped[0]
+        stamps = wrapped[check]
+    repeated_times = stamps[stamps.duplicated(keep=False)]
     clash = repeated_times[~np.asarray(repeated_times.tz_localize(tz, ambiguous="NaT", nonexistent="NaT").isna())]
     if len(clash):
         raise ValueError(
             f"Load profile {source} has two readings for {clash[0]} on the {tz} clock, which is not a "
             "repeated DST time. Its rows must cover one calendar year once."
         )
-    values = pd.Series(np.repeat(df[LOAD_COLUMN].to_numpy(dtype=float), parts), index=wrapped.floor(freq))
-    grouped = values.groupby(level=0)
+    values = np.repeat(df[LOAD_COLUMN].to_numpy(dtype=float), piece_count)
+    row_labels = wrapped.floor(freq)
     grid = pd.date_range(start=start, end=end, freq=freq, inclusive="left")
-    means = grouped.mean().reindex(grid)
-    counts = grouped.size().reindex(grid, fill_value=0).to_numpy()
+    if remainder:
+        piece_weights = np.ones(piece_count)
+        piece_weights[0], piece_weights[-1] = (sub - remainder) / sub, remainder / sub
+        weights = np.tile(piece_weights, len(utc))
+        totals = pd.DataFrame({"load": values * weights, "weight": weights}, index=row_labels).groupby(level=0).sum()
+        means = (totals["load"] / totals["weight"]).reindex(grid)
+        counts = totals["weight"].reindex(grid, fill_value=0).to_numpy()
+    else:
+        # Preserve the unweighted mean, including its overflow behavior.
+        grouped = pd.Series(values, index=row_labels).groupby(level=0)
+        means = grouped.mean().reindex(grid)
+        counts = grouped.size().reindex(grid, fill_value=0).to_numpy()
     skipped = np.asarray(grid.tz_localize(tz, nonexistent="NaT", ambiguous=True).isna())
     missing = np.flatnonzero((counts == 0) & ~skipped)
     if missing.size:
@@ -826,7 +851,8 @@ def _instants_to_wall_clock(
             f"{f' or {missing.size - 1} other rows' if missing.size > 1 else ''}. Its rows must cover one "
             "calendar year; BREOS does not invent missing readings."
         )
-    gaps, repeated = np.flatnonzero(counts == 0), np.flatnonzero(counts > parts)
+    # Allow rounding in the fractional sum (one nanosecond is ~1.7e-11 minutes).
+    gaps, repeated = np.flatnonzero(counts == 0), np.flatnonzero(counts > parts + np.spacing(float(parts)))
     if gaps.size and gaps.size == repeated.size:
         means.iloc[gaps] = means.iloc[repeated].to_numpy()
     means = means.ffill().bfill()

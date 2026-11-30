@@ -69,6 +69,11 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 
 ### Fixed
 
+- Load profiles with UTC offsets now split each reading across local clock
+  rows by its exact overlap. A 3600 W reading from 00:00:30 to 01:00:30 on
+  the UTC clock now contributes 3570 W to the first hour and 30 W to the
+  second hour (#542).
+
 - A direct `breos.solar` call with a near-shading table no longer also
   applies the default 3 % flat shading loss, which counted the shading
   twice. The App already set it to 0. A `"shading"` entry in
