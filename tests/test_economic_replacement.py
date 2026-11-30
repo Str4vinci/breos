@@ -37,7 +37,11 @@ pytestmark = pytest.mark.filterwarnings("ignore::breos.degradation.validation.Bl
 
 # Native v1 on the test home crosses 93 % in year 2, and its successor
 # again in year 3.
-CROSSES_TWICE = {"projection_years": 3, "battery_eol_percentage": 0.93}
+CROSSES_TWICE = {
+    "projection_years": 3,
+    "battery_eol_percentage": 0.93,
+    "calendar_model": "naumann_lam_field_calibrated_v1",
+}
 # A replacement nobody would buy, and one that costs nothing.
 DEAR = {"battery_replacement_cost": 50_000.0}
 FREE = {"battery_replacement_cost": 0.0}
