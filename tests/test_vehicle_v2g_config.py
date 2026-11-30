@@ -277,6 +277,8 @@ def test_v2g_without_charge_periods_warns_and_records_the_cap_but_no_table():
 def test_v2g_with_a_site_import_limit_warns():
     messages = warned(smart_charging={"mode": "disabled", "grid_import_limit_w": 7400})
     assert len(messages) == 1 and "smart_charging.grid_import_limit_w" in messages[0]
+    messages = warned(export={**EXPORT, "site_import_limit_kva": 3.5})
+    assert len(messages) == 1 and "export.site_import_limit_kva" in messages[0]
 
 
 def test_away_charging_cheaper_than_export_warns():

@@ -1690,6 +1690,50 @@ class ExportSpec:
         )
 
 
+@dataclass(frozen=True)
+class ExportMargin:
+    season: str | None
+    export_period: str
+    charge_period: str
+    export_price: float
+    import_price: float
+    margin: float
+
+
+def storage_export_margins(
+    tariff: TariffSpec,
+    export: ExportSpec,
+    export_periods: tuple[str, ...],
+    charge_periods: tuple[str, ...],
+    round_trip_efficiency: float,
+) -> tuple[ExportMargin, ...]:
+    """Nominal year-one margin for each pair of periods used in the same tariff season."""
+    definition = tariff.definition
+    by_season = definition.seasons is not None and (_is_seasonal(tariff.prices.import_prices) or export.is_seasonal)
+    seasons: tuple[str | None, ...] = definition.season_names if by_season else (None,)
+    rows = []
+    for season in seasons:
+        used = definition.season_periods(season) if season is not None else frozenset(definition.schedule.periods)
+        for export_period in export_periods:
+            for charge_period in charge_periods:
+                if export_period not in used or charge_period not in used:
+                    continue
+                export_price = export.price(export_period, season)
+                import_price = tariff.prices.import_price(charge_period, season)
+                if export_price is not None and import_price is not None:
+                    rows.append(
+                        ExportMargin(
+                            season,
+                            export_period,
+                            charge_period,
+                            export_price,
+                            import_price,
+                            export_price * round_trip_efficiency - import_price,
+                        )
+                    )
+    return tuple(rows)
+
+
 def resolve_export_prices(prices: PriceList, tariff: ResolvedTariff) -> np.ndarray:
     """Each step's price under ``prices``, a price list in a tariff's shape, on ``tariff``'s steps.
 

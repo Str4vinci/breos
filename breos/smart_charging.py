@@ -38,7 +38,7 @@ each civil day, held until the next window starts.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, field
 from numbers import Integral
 from typing import Any, Collection
 
@@ -48,7 +48,7 @@ from breos._controller import ControllerDayDecision, ControllerDayInput
 from breos._daily_targets import DEFAULT_HORIZON_DAYS, DEFAULT_SOC_STATES, DEFAULT_TARGET_LEVELS, check_wear_cost
 from breos.constants import BATTERY_COUPLINGS
 from breos.dispatch_instructions import DispatchInstructions
-from breos.tariffs import ResolvedTariff
+from breos.tariffs import ExportMargin, ResolvedTariff
 
 SMART_CHARGING_MODES = ("disabled", "fixed_target", "daily_persistence", "discharge_only")
 OVERLAP_POLICIES = ("reject", "hold_target")
@@ -258,6 +258,7 @@ class SmartChargingSpec:
     forecast_publication_delay_hours: float | None = None
     export_periods: tuple[str, ...] = ()
     export_min_soc: float | None = None
+    export_margins: tuple[ExportMargin, ...] | None = field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
         if self.mode not in SMART_CHARGING_MODES:
@@ -469,7 +470,13 @@ def smart_charging_provenance(
         "schedule_hash": tariff.schedule_hash,
         "terminal_convention": TERMINAL_CONVENTION,
         **(
-            {"export_periods": list(spec.export_periods), "export_min_soc": spec.export_min_soc}
+            {
+                "export_periods": list(spec.export_periods),
+                "export_min_soc": spec.export_min_soc,
+                "export_margin_table": None
+                if spec.export_margins is None
+                else [asdict(row) for row in spec.export_margins],
+            }
             if spec.export_periods
             else {}
         ),

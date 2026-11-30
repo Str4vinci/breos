@@ -3,6 +3,7 @@
 import pytest
 
 from breos.app_config import resolve_app_config
+from tests.offline_app import revalue_offline, simulate_offline
 from tests.test_vehicle_v2g_config import EXPORT, SITE, V2G
 
 DISCHARGE = {"mode": "discharge_only", "discharge_periods": ["peak"], "export_periods": ["peak"]}
@@ -56,3 +57,23 @@ def test_stationary_export_resolves_the_floor_and_prices(smart):
 def test_stationary_export_refuses_incoherent_controls(settings, error):
     with pytest.raises(ValueError, match=error):
         resolve_app_config(settings)
+
+
+def test_app_reports_the_stationary_margin_at_the_revalued_export_price():
+    app = simulate_offline(config(TARGET, battery_rte=0.9, inverter_efficiency=0.96, projection_years=1))
+    table = app.result()["provenance"]["smart_charging"]["export_margin_table"]
+    assert table == [
+        {
+            "season": None,
+            "export_period": "peak",
+            "charge_period": "off_peak",
+            "export_price": 0.22,
+            "import_price": 0.10,
+            "margin": pytest.approx(0.22 * 0.95 * 0.9 * 0.96 - 0.10),
+        }
+    ]
+    with pytest.warns(UserWarning, match="No pair of smart_charging.export_periods.*positive margin"):
+        revalued = revalue_offline(app, {"export": {"prices": {"peak": 0.08}}})
+    margin = revalued["provenance"]["smart_charging"]["export_margin_table"][0]
+    assert margin["export_price"] == 0.08
+    assert margin["margin"] == pytest.approx(0.08 * 0.95 * 0.9 * 0.96 - 0.10)

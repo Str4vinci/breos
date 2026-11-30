@@ -152,6 +152,7 @@ from breos.tariffs import (
     parse_schedule_definition,
     run_currency,
     schedule_resolution_minutes,
+    storage_export_margins,
     validate_season_prices,
 )
 from breos.utils import get_hours_per_step
@@ -2125,6 +2126,28 @@ def _validate_tariff_controls(
             raise ValueError("'smart_charging.mode' = 'daily_persistence' is not supported with [vehicle]")
     smart_charging = resolve_smart_charging_spec(cfg, tariff_spec)
     export = _validate_export(cfg, tariff_spec, vehicle, smart_charging)
+    if smart_charging is not None and smart_charging.charge_periods and smart_charging.export_periods:
+        assert tariff_spec is not None and export is not None
+        battery_rte = cfg["battery_rte"]
+        if battery_rte is None:
+            battery_rte = DEFAULT_CHARGE_EFFICIENCY * DEFAULT_DISCHARGE_EFFICIENCY
+        if smart_charging.battery_coupling == "ac":
+            efficiency = battery_rte * cfg["battery_inverter_efficiency"] ** 2
+        else:
+            assert smart_charging.grid_charge_efficiency is not None
+            efficiency = battery_rte * smart_charging.grid_charge_efficiency * cfg["inverter_efficiency"]
+        margins = storage_export_margins(
+            tariff_spec, export, smart_charging.export_periods, smart_charging.charge_periods, efficiency
+        )
+        if margins and not any(row.margin > 0.0 for row in margins):
+            warnings.warn(
+                "No pair of smart_charging.export_periods and smart_charging.charge_periods has a positive margin. "
+                f"The stationary battery's nominal round-trip efficiency is {efficiency:.6g}. "
+                "See provenance.smart_charging.export_margin_table for the year-one prices and margins",
+                UserWarning,
+                stacklevel=5,
+            )
+        smart_charging = replace(smart_charging, export_margins=margins)
     return smart_charging, vehicle, export
 
 

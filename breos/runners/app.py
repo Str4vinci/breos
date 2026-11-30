@@ -1062,6 +1062,7 @@ def revalue_app_simulation(
             tariff is None or old_tariff is None or tariff.schedule_hash != old_tariff.schedule_hash
         ):
             return run_app_simulation(resolved, deps), "resimulated"
+        smart_charging = artifacts.smart_charging
         if artifacts.instructions is not None and resolved.smart_charging is not None:
             new_instructions = resolve_instructions(resolved.smart_charging, tariff)
             if (
@@ -1069,6 +1070,11 @@ def revalue_app_simulation(
                 or new_instructions.instruction_hash() != artifacts.instructions.instruction_hash()
             ):
                 return run_app_simulation(resolved, deps), "resimulated"
+            if smart_charging is not None and tariff is not None:
+                smart_charging = {
+                    **smart_charging,
+                    **smart_charging_provenance(resolved.smart_charging, new_instructions, tariff),
+                }
         reference = (
             resolved.reference_tariff.resolve(_simulated_index(artifacts), resolved.timezone)
             if resolved.reference_tariff
@@ -1078,6 +1084,7 @@ def revalue_app_simulation(
         updated = replace(
             artifacts,
             **_economics_fields(value, resolved.period),
+            smart_charging=smart_charging,
             vehicle=vehicle_result,
             **_tariff_fields(resolved, tariff, reference),
         )
@@ -1106,8 +1113,16 @@ def revalue_app_simulation(
             ].to_numpy(dtype=float)
             yearly = price_reference_year_rows(yearly, load, reference, cfg["resolution"])
         value = value_projection(cfg, resolved, replace(run, yearly_df=yearly))
+        assert artifacts.smart_charging is not None and artifacts.instructions is not None
+        smart_charging = {
+            **artifacts.smart_charging,
+            **smart_charging_provenance(resolved.smart_charging, artifacts.instructions, tariff),
+        }
         return replace(
-            artifacts, **_economics_fields(value, resolved.period), **_tariff_fields(resolved, tariff, reference)
+            artifacts,
+            **_economics_fields(value, resolved.period),
+            smart_charging=smart_charging,
+            **_tariff_fields(resolved, tariff, reference),
         ), "repriced"
 
     # A new schedule, or a first one, gives the stored energy by period no
