@@ -1258,12 +1258,13 @@ def resolve_named_tariff(
         boundary_policy=boundary_policy,
     )
     month_seasons = definition.seasons
-    return resolve_tariff(
-        index,
+    # Classification checked the index, timezone and policy, and its labels come from the schedule.
+    return _resolve_tariff(
+        index.copy(),
         labels,
         definition.schedule,
         prices,
-        timezone=timezone,
+        zone=definition.schedule.timezone,
         boundary_policy=boundary_policy,
         season_labels=seasons if month_seasons is not None else None,
         seasons=month_seasons,
@@ -1276,11 +1277,8 @@ def civil_day_starts(index: pd.DatetimeIndex, timezone: str) -> tuple[int, ...]:
         return (0,)
     # Civil dates are labels: local midnight can be missing or repeated at DST.
     local_days = cast(Any, index.tz_convert(timezone).tz_localize(None).normalize().as_unit("ns")).asi8
-    changes = [
-        0,
-        *(position for position in range(1, len(local_days)) if local_days[position] != local_days[position - 1]),
-    ]
-    return (*changes, len(index))
+    changes = np.flatnonzero(local_days[1:] != local_days[:-1]) + 1
+    return (0, *changes.tolist(), len(index))
 
 
 def _validate_index(index: pd.DatetimeIndex) -> pd.DatetimeIndex:
@@ -1407,6 +1405,30 @@ def resolve_tariff(
         allowed = ", ".join(sorted(BOUNDARY_POLICIES))
         raise ValueError(f"'boundary_policy' must be one of: {allowed}")
 
+    return _resolve_tariff(
+        resolved_index,
+        labels,
+        schedule,
+        prices,
+        zone=zone,
+        boundary_policy=boundary_policy,
+        season_labels=season_labels,
+        seasons=seasons,
+    )
+
+
+def _resolve_tariff(
+    resolved_index: pd.DatetimeIndex,
+    labels: tuple[str, ...],
+    schedule: TariffSchedule,
+    prices: TariffPrices,
+    *,
+    zone: str,
+    boundary_policy: str,
+    season_labels: Sequence[str] | None,
+    seasons: MonthSeasons | None,
+) -> ResolvedTariff:
+    """Price and hash tariff periods already validated against the index and schedule."""
     if (season_labels is None) != (seasons is None):
         raise ValueError("'season_labels' and 'seasons' must be given together")
     step_seasons: tuple[str, ...] | None = None

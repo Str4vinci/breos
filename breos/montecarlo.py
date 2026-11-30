@@ -283,7 +283,7 @@ def _index_weather(df: pd.DataFrame) -> pd.DataFrame:
     would still have an hour dated 29 February, and the fill would be skipped.
     """
     w = fill_leap_day(df)
-    return w.tz_localize("UTC") if w.index.tz is None else w.tz_convert("UTC")
+    return w.tz_localize("UTC") if cast(pd.DatetimeIndex, w.index).tz is None else w.tz_convert("UTC")
 
 
 def _load_weather_years(
@@ -388,12 +388,12 @@ def _build_pv_years(
         dc_by_year[year] = breakdown.dc_after_losses
         temp_by_year[year] = build_battery_temperature_series(
             cfg["battery_temperature"],
-            index=dc_by_year[year].index,
+            index=cast(pd.DatetimeIndex, dc_by_year[year].index),
             weather_df=weather,
             indoor_model=cfg["battery_indoor_model"],
         )
         inverter_by_year[year] = InverterSteps(
-            build_inverter_ac_derate(resolved, weather, dc_by_year[year].index),
+            build_inverter_ac_derate(resolved, weather, cast(pd.DatetimeIndex, dc_by_year[year].index)),
             build_inverter_curve_row(resolved, breakdown),
         )
     return dc_by_year, temp_by_year, inverter_by_year
@@ -457,6 +457,8 @@ def _weather_cache_key(
         "resolution": cfg["resolution"],
         "latitude": resolved.lat,
         "longitude": resolved.lon,
+        # The hourly weather is checked against local hours in this zone.
+        "timezone": resolved.timezone,
         "irradiance_resampling": cfg.get("irradiance_resampling", "auto"),
         "irradiance_decomposition": cfg.get("irradiance_decomposition"),
         "solar_position": resolve_solar_position_method(cfg.get("solar_position", DEFAULT_SOLAR_POSITION)),
@@ -797,7 +799,7 @@ def _prepare_pv_chains(
     freq = cfg["resolution"]
     return {
         (year, year_idx): aligned.scaled(pv_factor=(1 - degradation_rate) ** year_idx).with_pv_only_chain(
-            batt_cfg, freq=freq
+            batt_cfg, freq=freq, execution_backend=cast(str, settings.execution_backend)
         )
         for year, aligned in aligned_by_year.items()
         for year_idx in range(years_per_run)
@@ -1065,7 +1067,9 @@ def _summarize(runs: pd.DataFrame) -> dict[str, dict[str, float]]:
     summary: dict[str, dict[str, float]] = {}
     n_runs = len(runs)
     vehicle_metrics = tuple(
-        column for column in runs if column.startswith("vehicle_") or column in _VEHICLE_COMPARISON_METRICS
+        column
+        for column in map(str, runs.columns)
+        if column.startswith("vehicle_") or column in _VEHICLE_COMPARISON_METRICS
     )
     for col in (*_SUMMARY_METRICS, *vehicle_metrics):
         if col not in runs.columns:
@@ -1189,7 +1193,7 @@ def _run_trajectory_index(
     settings = study.settings
     # One observation window per trajectory: that is the unit of work whose
     # compile cost is being attributed. A no-op on the Python backend.
-    reset_jit_cache_observation(settings.execution_backend)
+    reset_jit_cache_observation(cast(str, settings.execution_backend))
     # Each run takes its own child of the base seed's SeedSequence, the same
     # stream as SeedSequence(seed).spawn(n_runs)[run_idx], so studies under
     # different base seeds share no trajectory. Without a seed, every run
@@ -1270,7 +1274,7 @@ def run_montecarlo(
     # than hours into it.
     has_battery = config_has_battery(cfg)
     execution = backend_provenance(
-        settings.execution_backend,
+        cast(str, settings.execution_backend),
         pv_only=not has_battery and resolved.vehicle is None,
         requested=requested_backend,
     )
@@ -1323,7 +1327,7 @@ def run_montecarlo(
         vehicle_temperature_by_year = {
             year: build_battery_temperature_series(
                 resolved.vehicle.battery_temperature,
-                index=dc_by_year[year].index,
+                index=cast(pd.DatetimeIndex, dc_by_year[year].index),
                 weather_df=weather,
                 indoor_model={"enabled": False},
             )

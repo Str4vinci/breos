@@ -69,8 +69,9 @@ def test_resolve_tariff_uses_explicit_all_fallback_and_stable_codes():
         fixed_charge_per_day=0.25,
     )
 
-    resolved = resolve_tariff(index, ("off_peak", "off_peak", "peak", "peak"), schedule, prices, timezone=LISBON)
+    resolved = resolve_tariff(index, (" off_peak ", "off_peak", "peak", "peak"), schedule, prices, timezone=LISBON)
 
+    assert resolved.period_labels == ("off_peak", "off_peak", "peak", "peak")
     assert resolved.period_codes == (0, 0, 1, 1)
     assert resolved.import_price_per_kwh == (0.12, 0.12, 0.30, 0.30)
     assert resolved.export_price_per_kwh == (0.04, 0.04, 0.04, 0.04)
@@ -232,12 +233,12 @@ def test_day_starts_follow_civil_days_across_dst(freq, per_hour):
 
     starts = resolved.day_starts
     lengths = {
-        index[start].tz_convert(LISBON).date(): (end - start) // per_hour for start, end in zip(starts, starts[1:])
+        index[start].tz_convert(LISBON).date(): end - start for start, end in zip(starts[:-1], starts[1:], strict=True)
     }
     assert starts[0] == 0 and starts[-1] == len(index)
-    assert lengths[date(2026, 3, 29)] == 23
-    assert lengths[date(2026, 10, 25)] == 25
-    assert lengths[date(2026, 6, 1)] == 24
+    assert lengths[date(2026, 3, 29)] == 23 * per_hour
+    assert lengths[date(2026, 10, 25)] == 25 * per_hour
+    assert lengths[date(2026, 6, 1)] == 24 * per_hour
     # Every step belongs to exactly one civil day, which starts at local midnight.
     assert sum(end - start for start, end in zip(starts, starts[1:])) == len(index)
     for start in starts[1:-1]:
