@@ -638,8 +638,6 @@ def _reject_planned_smart_charging(resolved: ResolvedAppConfig) -> None:
 def _reject_unsupported_vehicle(resolved: ResolvedAppConfig) -> None:
     if resolved.vehicle is not None and resolved.vehicle.degradation_engine == "blast":
         raise ValueError("vehicle.degradation_engine=blast is not supported with Monte Carlo yet")
-    if resolved.smart_charging is not None and resolved.smart_charging.export_periods:
-        raise ValueError("'smart_charging.export_periods' needs stationary battery export dispatch, which is pending")
 
 
 def build_year_cache(config: dict[str, Any], settings: MonteCarloSettings) -> MonteCarloYearCache:
@@ -1037,11 +1035,10 @@ def _simulate_trajectory(
         "mean_import_kwh": float(yearly_df["Import_kWh"].mean()),
         "mean_export_kwh": float(yearly_df["Export_kWh"].mean()),
     }
-    if "Vehicle_Export_kWh" in yearly_df:
-        metrics.update(
-            mean_pv_export_kwh=float(yearly_df["PV_Export_kWh"].mean()),
-            mean_vehicle_export_kwh=float(yearly_df["Vehicle_Export_kWh"].mean()),
-        )
+    for source in ("PV", "Battery", "Vehicle"):
+        column = f"{source}_Export_kWh"
+        if column in yearly_df:
+            metrics[f"mean_{source.lower()}_export_kwh"] = float(yearly_df[column].mean())
     terminal = value.terminal_health
     metrics.update(
         terminal_health_credit=terminal.nominal if terminal else float("nan"),
@@ -1077,7 +1074,13 @@ def _summarize(runs: pd.DataFrame) -> dict[str, dict[str, float]]:
         for column in map(str, runs.columns)
         if column.startswith("vehicle_") or column in _VEHICLE_COMPARISON_METRICS
     )
-    for col in (*_SUMMARY_METRICS, *vehicle_metrics, "mean_pv_export_kwh", "mean_vehicle_export_kwh"):
+    for col in (
+        *_SUMMARY_METRICS,
+        *vehicle_metrics,
+        "mean_pv_export_kwh",
+        "mean_battery_export_kwh",
+        "mean_vehicle_export_kwh",
+    ):
         if col not in runs.columns:
             continue
         # A non-finite value (an infinite LCOE with no production) is no

@@ -501,6 +501,14 @@ def _build_pv_loss_waterfall(
         usable_system_production += pv_origin_vehicle_ac
         if resolved.vehicle.mode == "v2g":
             usable_system_production += e("PV_Origin_Vehicle_AC_Export")
+    battery_exports = {}
+    if resolved.smart_charging is not None and resolved.smart_charging.export_periods:
+        pv_origin_battery_export = e("PV_Origin_Battery_AC_Export")
+        usable_system_production += pv_origin_battery_export
+        battery_exports = {
+            "pv_origin_battery_export_kwh": _rounded(pv_origin_battery_export),
+            "battery_export_all_origins_kwh": _rounded(e("Battery_AC_Export")),
+        }
     inverter_conversion = e("Inverter_Loss")
     direct_pv_conversion = e("PV_Direct_Inverter_Loss")
     battery_discharge_conversion = e("Battery_Inverter_Loss")
@@ -643,6 +651,7 @@ def _build_pv_loss_waterfall(
                 "battery_to_load_all_origins_kwh": _rounded(battery_ac),
                 "export_kwh": _rounded(export_ac),
                 "usable_system_production_kwh": _rounded(usable_system_production),
+                **battery_exports,
                 **(
                     {
                         "pv_origin_vehicle_to_load_kwh": _rounded(pv_origin_vehicle_ac),
@@ -702,8 +711,7 @@ def run_app_simulation(
         requested=resolved.requested_execution_backend,
     )
     spec = resolved.smart_charging
-    if spec is not None and spec.export_periods:
-        raise ValueError("'smart_charging.export_periods' needs stationary battery export dispatch, which is pending")
+    battery_export = spec is not None and bool(spec.export_periods)
     planned = instructions is None and spec is not None and spec.mode in PLANNER_MODES and has_battery
     if planned and execution_backend == "python" and cfg["resolution"] == "15min":
         # Warned before any input is prepared: the planner solves a dynamic
@@ -821,7 +829,7 @@ def run_app_simulation(
         # calendar, so a civil day cut by a year's end continues next year.
         replay_seam=period is None,
         reference_tariff=reference_tariff,
-        record_priced_flows=vehicle is not None or _price_blind(instructions, day_controller),
+        record_priced_flows=battery_export or vehicle is not None or _price_blind(instructions, day_controller),
         vehicle_config=vehicle,
         grid_import_limit_w=grid_limit,
     )
@@ -1066,6 +1074,26 @@ def revalue_app_simulation(
             old_tariff is None or tariff.schedule_hash != old_tariff.schedule_hash
         )
         return updated, "repriced_by_step" if changed_schedule else "repriced"
+
+    if resolved.smart_charging is not None and resolved.smart_charging.export_periods:
+        assert tariff is not None and old_tariff is not None and run.priced_flows is not None
+        if tariff.schedule_hash != old_tariff.schedule_hash:
+            return run_app_simulation(resolved, deps), "resimulated"
+        yearly = price_tariff_year_rows_by_step(
+            run.yearly_df, run.priced_flows, tariff, cfg["resolution"], export=resolved.export
+        )
+        reference = (
+            resolved.reference_tariff.resolve(tariff.index, resolved.timezone)
+            if resolved.reference_tariff is not None
+            else None
+        )
+        if reference is not None:
+            load = artifacts.first_year_results_df["Houseload"].to_numpy(dtype=float)
+            yearly = price_reference_year_rows(yearly, load, reference, cfg["resolution"])
+        value = value_projection(cfg, resolved, replace(run, yearly_df=yearly))
+        return replace(
+            artifacts, **_economics_fields(value, resolved.period), **_tariff_fields(resolved, tariff, reference)
+        ), "repriced"
 
     # A new schedule, or a first one, gives the stored energy by period no
     # meaning; only a run whose dispatch never read a tariff can be priced

@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 
 from breos.app_config import ResolvedAppConfig, build_costs_dict
-from breos.battery import BatteryConfig, weighted_column_sums
+from breos.battery import BatteryConfig
 from breos.economics import add_co2_projection, price_year_rows, projection_rates_record
 from breos.projection import (
     BASELINE_NETWORK_CREDIT_COLUMNS,
@@ -23,7 +23,6 @@ from breos.projection import (
     value_projection,
 )
 from breos.tariffs import ExportSpec, ResolvedTariff, TariffSpec
-from breos.utils import get_hours_per_step
 from breos.vehicle import AwayChargingConfig, VehicleConfig, VehicleSchedule
 from breos.vehicle.economics import vehicle_pack_value, vehicle_wear
 from breos.vehicle.export import vehicle_export_record
@@ -157,16 +156,7 @@ def _price_run(
     rows = run.yearly_df.drop(columns=[column for column in _MONEY_COLUMNS if column in run.yearly_df])
     if tariff is not None:
         assert run.priced_flows is not None
-        rows = price_tariff_year_rows_by_step(rows, run.priced_flows, tariff, freq)
-        if export is not None:
-            prices = export.resolve(tariff)
-            hours = get_hours_per_step(freq)
-            rows["PV_Export_Revenue"] = rows["Export_Revenue"]
-            weights = {"export": ("Vehicle_AC_Export", prices)}
-            rows["Vehicle_Export_Revenue"] = [
-                weighted_column_sums(flows, weights)["export"] * hours / 1000.0 for flows in run.priced_flows
-            ]
-            rows["Export_Revenue"] += rows["Vehicle_Export_Revenue"]
+        rows = price_tariff_year_rows_by_step(rows, run.priced_flows, tariff, freq, export=export)
     return price_year_rows(rows, costs)
 
 
@@ -230,7 +220,7 @@ def value_vehicle_households(
             (reference or tariff) if key == "R0" else tariff,
             costs,
             cfg["resolution"],
-            resolved.export if configs[key].mode == "v2g" else None,
+            resolved.export if key != "R0" else None,
         )
         for key, run in households.runs.items()
     }

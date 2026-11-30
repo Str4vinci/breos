@@ -928,11 +928,19 @@ def add_co2_projection(proj: pd.DataFrame, year_rows: pd.DataFrame, emissions_pa
                 - year_rows["Grid_Origin_Battery_AC_Load_kWh"]
             ).to_numpy(),
         }
+    pv_export = None
+    if "PV_Export_kWh" in year_rows:
+        pv_export = year_rows["PV_Export_kWh"].to_numpy(copy=True)
+        for source in ("Battery", "Vehicle"):
+            column = f"PV_Origin_{source}_AC_Export_kWh"
+            if column in year_rows:
+                pv_export += year_rows[column].to_numpy()
     co2_proj = calculate_co2_projection(
         proj["PV_Production_kWh"].to_numpy(),
         proj["Export_kWh"].to_numpy(),
         emissions_params,
         _grid_shift_kwh(year_rows),
+        yearly_pv_export_kwh=pv_export,
         **vehicle_inputs,
     )
     for col in (

@@ -2,7 +2,6 @@
 
 import pytest
 
-from breos import App
 from breos.app_config import resolve_app_config
 from tests.test_vehicle_v2g_config import EXPORT, SITE, V2G
 
@@ -57,9 +56,3 @@ def test_stationary_export_resolves_the_floor_and_prices(smart):
 def test_stationary_export_refuses_incoherent_controls(settings, error):
     with pytest.raises(ValueError, match=error):
         resolve_app_config(settings)
-
-
-def test_configured_battery_export_is_refused_at_simulation_until_dispatch_exists():
-    app = App(config())
-    with pytest.raises(ValueError, match="stationary battery export dispatch"):
-        app.simulate()

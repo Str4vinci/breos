@@ -64,6 +64,7 @@ def calculate_co2_projection(
     emissions_params: EmissionsParams,
     yearly_grid_shift_kwh: Optional[np.ndarray] = None,
     *,
+    yearly_pv_export_kwh: Optional[np.ndarray] = None,
     yearly_baseline_import_kwh: Optional[np.ndarray] = None,
     yearly_baseline_away_kwh: Optional[np.ndarray] = None,
     yearly_import_kwh: Optional[np.ndarray] = None,
@@ -82,6 +83,8 @@ def calculate_co2_projection(
         yearly_pv_kwh: Array of PV production per year (kWh)
         yearly_export_kwh: Array of grid export per year (kWh)
         emissions_params: Emissions parameters
+        yearly_pv_export_kwh: PV delivered to the grid by the inverter or a store,
+            for the self-consumption calculation. Defaults to yearly_export_kwh.
         yearly_grid_shift_kwh: Per year, grid-origin battery AC to load minus
             the grid AC imported to charge the battery; zero or negative.
             None without grid charging.
@@ -101,7 +104,8 @@ def calculate_co2_projection(
     export_ci = emissions_params.export_displacement_intensity_gco2_kwh
     n_years = len(yearly_pv_kwh)
 
-    yearly_self_consumed = yearly_pv_kwh - yearly_export_kwh
+    pv_export = yearly_export_kwh if yearly_pv_export_kwh is None else yearly_pv_export_kwh
+    yearly_self_consumed = yearly_pv_kwh - pv_export
     if yearly_grid_shift_kwh is not None:
         yearly_self_consumed = yearly_self_consumed + yearly_grid_shift_kwh
     if yearly_baseline_import_kwh is not None:
