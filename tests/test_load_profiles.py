@@ -651,22 +651,54 @@ def test_dated_eredes_file_with_naive_civil_timestamps_loads(tmp_path, freq, sta
 
 
 @pytest.mark.parametrize(
-    "stamp",
+    ("stamp", "dated"),
     [
-        "01/01/2025 00:00",
-        "2025-01-01 00:00:00",
-        "2025-01-01T00:00",
-        "2025-01-01T00",
-        "20250101T0000",
-        "2025-01-01",
-        " 2025-01-01 00:00 ",
+        ("01/01/2025 00:00", True),
+        ("2025-01-01 00:00:00", True),
+        ("2025-01-01T00:00", True),
+        ("2025-01-01T00", True),
+        ("20250101T0000", True),
+        ("2025-01-01", True),
+        (" 2025-01-01 00:00 ", True),
         # Range labels are not offsets.
-        "01/01/2025 00:00-01:00",
-        "00:00-00:15",
+        ("01/01/2025 00:00-01:00", False),
+        ("00:00-00:15", False),
     ],
 )
-def test_naive_and_range_label_stamps_are_not_read_as_offsets(tmp_path, stamp):
-    _parse_profile_timestamps(pd.Series([stamp, stamp]), tmp_path / "f.csv", naive_timestamps=True)
+def test_naive_and_range_label_stamps_are_not_read_as_offsets(tmp_path, stamp, dated):
+    parsed, _ = _parse_profile_timestamps(pd.Series([stamp, stamp]), tmp_path / "f.csv", naive_timestamps=True)
+    assert (parsed is not None) is dated
+
+
+@pytest.mark.parametrize(("offset", "fixed_naive"), [("", True), ("+01:00", False)])
+def test_fixed_profile_timestamp_fast_path(tmp_path, offset, fixed_naive):
+    stamp = f"2025-01-01 01:00:00{offset}"
+    timestamps = pd.Series(["2025-01-01 00:00:00", stamp])
+    path = tmp_path / "f.csv"
+    parsed, used_fixed = _parse_profile_timestamps(timestamps, path)
+    assert used_fixed is fixed_naive
+    pd.testing.assert_series_equal(parsed, pd.to_datetime(timestamps, errors="coerce", utc=True, format="ISO8601"))
+
+    if offset:
+        with pytest.raises(ValueError) as error:
+            _parse_profile_timestamps(timestamps, path, naive_timestamps=True)
+        assert str(error.value) == (
+            f"Load profile {path} has 1 timestamps with a UTC offset, one fixed offset "
+            f"(+01:00; first at data row 1: {stamp!r}). A dated E-REDES file needs naive civil timestamps, "
+            "the local wall-clock start of each interval, so each row keeps its civil date. "
+            "Remove the offsets, or convert the E-REDES publication with tools/convert_eredes_profiles.py."
+        )
+
+
+@pytest.mark.parametrize("stamp", ["2025-01-01 23:59:60", "２０２５-01-01 01:00:00"])
+def test_fixed_profile_timestamp_fast_path_rejects_non_iso_stamps(tmp_path, stamp):
+    path = tmp_path / "f.csv"
+    assert _parse_profile_timestamps(pd.Series([stamp]), path) == (None, False)
+    with pytest.raises(ValueError) as error:
+        _parse_profile_timestamps(pd.Series(["2025-01-01 00:00:00", stamp]), path)
+    assert (
+        str(error.value) == f"Load profile {path} has 1 timestamps that do not parse (first at data row 1: {stamp!r})."
+    )
 
 
 @pytest.mark.parametrize(
