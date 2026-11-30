@@ -309,7 +309,10 @@ Prices of energy exported from storage, as `[export]` in TOML (ADR 0010). It nee
 
 | Key | Required | Description |
 |---|---|---|
-| `prices` | yes | Price per kWh of energy exported from storage, by tariff period name, at year-1 prices; `all` prices every period. With month seasons, a table of period prices per season instead. Not negative. Only the periods a store names in `export_periods` need a price; there is no default |
+| `prices` |  | Price per kWh of energy exported from storage, by tariff period name, at year-1 prices; `all` prices every period. With month seasons, a table of period prices per season instead. Not negative. Only the periods a store names in `export_periods` need a price; there is no default |
+| `site_export_limit_kva` |  | Absolute site export rating in kVA. Zero disables export |
+| `site_import_limit_kva` |  | Absolute site import rating in kVA. Omit for unlimited import |
+| `site_power_factor` |  | Power factor used to convert site ratings to W. Defaults to 1 |
 
 ## terminal_value
 

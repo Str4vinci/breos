@@ -2141,20 +2141,27 @@ def _validate_export(
         for key, periods in (("vehicle", vehicle_periods), ("smart_charging", battery_periods))
         if periods
     )
+    table = EXPORT_TABLE.validate(cfg["export"]) if cfg.get("export") is not None else {}
+    if "prices" not in table and exporting:
+        key = exporting[0][0]
+        raise ValueError(
+            f"'{key}.export_periods' needs '[export].prices', the price of energy exported from storage; it "
+            "has no default. Repeat the tariff's export prices there to sell at them"
+        )
     if cfg.get("export") is None:
-        if exporting:
-            key = exporting[0][0]
-            raise ValueError(
-                f"'{key}.export_periods' needs '[export].prices', the price of energy exported from storage; it "
-                "has no default. Repeat the tariff's export prices there to sell at them"
-            )
         return None
+    site_keys = {"site_import_limit_kva", "site_export_limit_kva"}
+    if "site_power_factor" in table and not site_keys.intersection(table):
+        raise ValueError("'export.site_power_factor' needs a site import or export limit")
+    if "prices" not in table:
+        if not site_keys.intersection(table):
+            raise ValueError("'[export]' needs prices or a site connection limit")
+        return ExportSpec({}, **table)
     if tariff_spec is None:
         raise ValueError(
             "'[export]' needs a [tariff]: its prices name tariff periods, and a run without one cannot export "
             "from storage"
         )
-    table = EXPORT_TABLE.validate(cfg["export"])
     definition = tariff_spec.definition
     _check_price_list(definition, table["prices"], "export.prices", complete=False)
     if not exporting:
@@ -2162,7 +2169,7 @@ def _validate_export(
             "'[export]' prices export from storage, but no store names export_periods. Configure export periods "
             "for the vehicle or stationary battery, or remove [export]"
         )
-    export = ExportSpec(prices=table["prices"])
+    export = ExportSpec(**table)
     by_season = export.is_seasonal
     for key, periods in exporting:
         for period in periods:
@@ -2465,9 +2472,16 @@ TARIFF_TABLE = TableSpec(
 )
 EXPORT_TABLE = TableSpec(
     "export",
-    keys={"prices": _PRICE_LIST},
-    required=frozenset({"prices"}),
+    keys={
+        "prices": _PRICE_LIST,
+        "site_import_limit_kva": number(minimum=0, min_exclusive=True),
+        "site_export_limit_kva": number(minimum=0),
+        "site_power_factor": number(minimum=0, maximum=1, min_exclusive=True),
+    },
     docs={
+        "site_import_limit_kva": "Absolute site import rating in kVA. Omit for unlimited import",
+        "site_export_limit_kva": "Absolute site export rating in kVA. Zero disables export",
+        "site_power_factor": "Power factor used to convert site ratings to W. Defaults to 1",
         "prices": (
             "Price per kWh of energy exported from storage, by tariff period name, at year-1 prices; `all` prices "
             "every period. With month seasons, a table of period prices per season instead. Not negative. Only the "

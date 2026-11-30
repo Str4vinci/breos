@@ -829,7 +829,12 @@ def run_app_simulation(
         # calendar, so a civil day cut by a year's end continues next year.
         replay_seam=period is None,
         reference_tariff=reference_tariff,
-        record_priced_flows=battery_export or vehicle is not None or _price_blind(instructions, day_controller),
+        record_priced_flows=(
+            battery_export
+            or vehicle is not None
+            or (resolved.export is not None and resolved.export.has_site_limit)
+            or _price_blind(instructions, day_controller)
+        ),
         vehicle_config=vehicle,
         grid_import_limit_w=grid_limit,
     )
@@ -856,6 +861,7 @@ def run_app_simulation(
                 freq=cfg["resolution"],
                 execution_backend=execution_backend,
                 grid_import_limit_w=grid_limit,
+                site_import_limit_w=float("inf") if resolved.export is None else resolved.export.site_limits_w[0],
             ),
             "R2": projection,
         }
@@ -1088,7 +1094,11 @@ def revalue_app_simulation(
             else None
         )
         if reference is not None:
-            load = artifacts.first_year_results_df["Houseload"].to_numpy(dtype=float)
+            load = artifacts.first_year_results_df[
+                "Site_Baseline_Grid_Import"
+                if resolved.export is not None and resolved.export.has_site_limit
+                else "Houseload"
+            ].to_numpy(dtype=float)
             yearly = price_reference_year_rows(yearly, load, reference, cfg["resolution"])
         value = value_projection(cfg, resolved, replace(run, yearly_df=yearly))
         return replace(
@@ -1136,7 +1146,11 @@ def revalue_app_simulation(
         else None
     )
     if reference is not None:
-        houseload = artifacts.first_year_results_df["Houseload"].to_numpy(dtype=float)
+        houseload = artifacts.first_year_results_df[
+            "Site_Baseline_Grid_Import"
+            if resolved.export is not None and resolved.export.has_site_limit
+            else "Houseload"
+        ].to_numpy(dtype=float)
         yearly = price_reference_year_rows(yearly, houseload, reference, cfg["resolution"])
     elif artifacts.resolved_reference_tariff is not None and not new_schedule:
         # The reference is gone: the no-system household pays the system's

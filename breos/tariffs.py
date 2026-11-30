@@ -1604,9 +1604,49 @@ class ExportSpec:
     """
 
     prices: PriceList
+    site_import_limit_kva: float | None = None
+    site_export_limit_kva: float | None = None
+    site_power_factor: float = 1.0
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "prices", TariffPrices._freeze_prices(self.prices, "export.prices"))
+        if self.prices:
+            object.__setattr__(self, "prices", TariffPrices._freeze_prices(self.prices, "export.prices"))
+        elif self.has_site_limit:
+            object.__setattr__(self, "prices", MappingProxyType({}))
+        else:
+            raise ValueError("[export] needs prices or at least one site connection limit")
+        for name, value, minimum, inclusive in (
+            ("site_import_limit_kva", self.site_import_limit_kva, 0.0, False),
+            ("site_export_limit_kva", self.site_export_limit_kva, 0.0, True),
+            ("site_power_factor", self.site_power_factor, 0.0, False),
+        ):
+            if value is not None and (
+                isinstance(value, bool)
+                or not math.isfinite(value)
+                or value < minimum
+                or (not inclusive and value == minimum)
+                or (name == "site_power_factor" and value > 1.0)
+            ):
+                raise ValueError(f"'export.{name}' has an invalid value: {value}")
+        for limit in (self.site_import_limit_kva, self.site_export_limit_kva):
+            if limit is not None and not math.isfinite(limit * self.site_power_factor * 1000.0):
+                raise ValueError("[export] site limits must resolve to finite watts")
+
+    @property
+    def has_site_limit(self) -> bool:
+        return self.site_import_limit_kva is not None or self.site_export_limit_kva is not None
+
+    @property
+    def site_limits_w(self) -> tuple[float, float]:
+        """The active import and export ratings in W."""
+        return (
+            math.inf
+            if self.site_import_limit_kva is None
+            else self.site_import_limit_kva * self.site_power_factor * 1000.0,
+            math.inf
+            if self.site_export_limit_kva is None
+            else self.site_export_limit_kva * self.site_power_factor * 1000.0,
+        )
 
     @property
     def is_seasonal(self) -> bool:
@@ -1629,9 +1669,25 @@ class ExportSpec:
         """A JSON-safe record of the prices, in their configured shape."""
         return {"prices": thaw_prices(self.prices)}
 
+    def site_limit_record(self) -> dict[str, float | None]:
+        """The configured apparent ratings and their resolved active power."""
+        imp, exp = self.site_limits_w
+        return {
+            "import_limit_kva": self.site_import_limit_kva,
+            "export_limit_kva": self.site_export_limit_kva,
+            "power_factor": self.site_power_factor,
+            "import_limit_w": imp if math.isfinite(imp) else None,
+            "export_limit_w": exp if math.isfinite(exp) else None,
+        }
+
     def __reduce__(self) -> tuple[Any, tuple[Any, ...]]:
         """Rebuild the immutable price map in worker processes."""
-        return type(self), (thaw_prices(self.prices),)
+        return type(self), (
+            thaw_prices(self.prices),
+            self.site_import_limit_kva,
+            self.site_export_limit_kva,
+            self.site_power_factor,
+        )
 
 
 def resolve_export_prices(prices: PriceList, tariff: ResolvedTariff) -> np.ndarray:

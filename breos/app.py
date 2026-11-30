@@ -292,6 +292,17 @@ class App:
                 f"revalue() changes prices only, and {', '.join(outside)} is not a price key. "
                 f"Build a new App for it. Keys revalue() accepts: {', '.join(sorted(REVALUATION_KEYS))}."
             )
+        old_export = old.get("export") or {}
+        new_export = config.get("export") or {}
+        if (
+            isinstance(old_export, Mapping)
+            and isinstance(new_export, Mapping)
+            and any(
+                old_export.get(key) != new_export.get(key)
+                for key in ("site_import_limit_kva", "site_export_limit_kva", "site_power_factor")
+            )
+        ):
+            raise ValueError("revalue() needs the same site connection limits. Build a new App to change them")
         resolved = resolve_app_revaluation(self._resolved, config, sorted(changes.keys() & REVALUATION_KEYS))
         if "vehicle" in changed:
 

@@ -118,6 +118,20 @@ the two no-system keys match its `no_system_cost_import` and
 `no_system_cost_fixed_charge`; the later rows escalate. `breos sweep` copies every top-level scalar key into its
 CSV, so the sweep CSV carries these columns too.
 
+## Site connection results
+
+A run with site limits records the kVA and resolved W in
+`provenance.site_connection`. `site_load_unserved_kwh` counts requested house
+energy the system could not supply. It remains in the demand denominator and
+lowers grid independence. `site_pv_dc_curtailed_kwh` is the part of DC
+curtailment caused by the site's export limit. `site_baseline_grid_import_kwh`
+is the house import the same connection could deliver without the system.
+
+The ledger reports gross flows by source. If import and export occur in the
+same step, `Netted_At_Meter` records their offset for billing. The bill uses
+only the remaining direction. Each export source receives its proportional
+share of the billed export.
+
 ## Vehicle results
 
 With `[vehicle]`, `vehicle` contains separate results for R0, R1 and R2.

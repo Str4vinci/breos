@@ -1483,6 +1483,31 @@ network_import_prices = { low = 0.0311, standard = 0.0888, high = 0.1659 }
 Results then carry each household's eligible network charges and credit;
 see [Year-1 money keys](interpreting-results.md#year-1-money-keys).
 
+## Site grid connection
+
+Set independent site ratings in `[export]`. For example, 6 kVA import and
+3.5 kVA export at a power factor of 0.9 allow 5.4 kW and 3.15 kW respectively.
+A zero export rating prevents export. Omitted ratings leave that direction
+unlimited. The section needs `prices` only when a configured store names
+export periods.
+
+```toml
+[export]
+site_import_limit_kva = 6
+site_export_limit_kva = 3.5
+site_power_factor = 0.9
+```
+
+PV claims export capacity before either store. The stationary battery has
+first use of the remaining capacity, followed by the vehicle. The export
+limit can curtail PV surplus after the house and store charging have used
+what they can. BREOS allocates the withheld AC power and a proportional share
+of that step's inverter losses to DC curtailment. The import limit caps
+charging and the house's remaining grid draw. If the house needs more than
+PV, storage and the grid can deliver, the ledger records
+`Site_Load_Unserved`. The legacy `[smart_charging].grid_import_limit_w`
+continues to constrain grid charging alongside the connection rating.
+
 ## Vehicle-to-home
 
 A vehicle is a part-time AC-coupled store behind its own charger. PV serves

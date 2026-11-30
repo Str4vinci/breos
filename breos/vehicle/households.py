@@ -106,6 +106,7 @@ def run_vehicle_baseline(
     freq: str,
     execution_backend: str,
     grid_import_limit_w: float,
+    site_import_limit_w: float = float("inf"),
 ) -> ProjectionRun:
     """The no-system household (R0, ADR 0005 V8) has no PV equipment, inverter draw or stationary storage."""
 
@@ -124,13 +125,14 @@ def run_vehicle_baseline(
     return project_years(
         years,
         baseline_inputs,
-        battery_config=lambda _: BatteryConfig(nominal_energy_wh=0.0),
+        battery_config=lambda _: BatteryConfig(nominal_energy_wh=0.0, site_import_limit_w=site_import_limit_w),
         freq=freq,
         has_battery=False,
         execution_backend=execution_backend,
         vehicle_config=config,
         grid_import_limit_w=grid_import_limit_w,
         record_priced_flows=True,
+        site_limited=np.isfinite(site_import_limit_w),
     )
 
 

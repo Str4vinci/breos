@@ -59,6 +59,10 @@ from breos.vehicle import VehicleCarry, VehicleConfig, VehicleSchedule
 from breos.vehicle.results import VEHICLE_ENERGY_FIELDS, VEHICLE_EXPORT_FIELDS, vehicle_year_fields
 
 
+def _site_limits_w(resolved: ResolvedAppConfig) -> tuple[float, float]:
+    return (math.inf, math.inf) if resolved.export is None else resolved.export.site_limits_w
+
+
 def build_battery_config(cfg: dict[str, Any], resolved: ResolvedAppConfig, *, initial_soh: float) -> BatteryConfig:
     """Build the battery one projection year runs, starting at ``initial_soh``.
 
@@ -78,6 +82,7 @@ def build_battery_config(cfg: dict[str, Any], resolved: ResolvedAppConfig, *, in
     if cfg["battery_rte"] is not None:
         one_way = math.sqrt(cfg["battery_rte"])
         efficiency = {"charge_efficiency": one_way, "discharge_efficiency": one_way}
+    import_limit_w, export_limit_w = _site_limits_w(resolved)
     return BatteryConfig(
         nominal_energy_wh=battery_kwh * 1000,
         initial_soh=initial_soh,
@@ -98,6 +103,8 @@ def build_battery_config(cfg: dict[str, Any], resolved: ResolvedAppConfig, *, in
         inverter_conversion=resolved.inverter_conversion,
         **efficiency,
         **_battery_inverter(cfg, resolved),
+        site_import_limit_w=import_limit_w,
+        site_export_limit_w=export_limit_w,
     )
 
 
@@ -120,11 +127,14 @@ def build_pv_only_battery_config(cfg: dict[str, Any], resolved: ResolvedAppConfi
     PV chain memo uses this too: if it resolved the inverter separately, a
     drift would memoize a conversion for one inverter and spend it on another.
     """
+    import_limit_w, export_limit_w = _site_limits_w(resolved)
     return BatteryConfig(
         nominal_energy_wh=0,
         inverter_efficiency=cfg["inverter_efficiency"],
         inverter_ac_capacity_w=resolved.inverter_ac_capacity_w,
         inverter_conversion=resolved.inverter_conversion,
+        site_import_limit_w=import_limit_w,
+        site_export_limit_w=export_limit_w,
     )
 
 
@@ -292,6 +302,7 @@ def build_year_row(
     annual_fec: float = 0.0,
     extra: Mapping[str, Any] | None = None,
     money: Mapping[str, float] | None = None,
+    site_limited: bool = False,
 ) -> dict[str, Any]:
     """Build the one year-row schema App, Monte Carlo and the optimizer report.
 
@@ -390,6 +401,15 @@ def build_year_row(
     # Year-1-price money from a tariff (ADR 0003 E7); without one, economics
     # prices the energy at the flat rates.
     row.update(money or {})
+    if site_limited:
+        unserved = kwh("Site_Load_Unserved")
+        row.update(
+            Site_Load_Unserved_kWh=unserved,
+            Site_PV_DC_Curtailed_kWh=kwh("Site_PV_DC_Curtailed"),
+            Site_Baseline_Grid_Import_kWh=kwh("Site_Baseline_Grid_Import"),
+        )
+        if site_demand > 0.0:
+            row["Grid_Independence_%"] = (1.0 - (total_import + unserved) / site_demand) * 100.0
     return row
 
 
@@ -438,7 +458,10 @@ _STORAGE_EXPORT_FLOWS = {
 
 
 def _tariff_weights(
-    tariff: ResolvedTariff, export: ExportSpec | None = None, storage_columns: tuple[str, ...] = ()
+    tariff: ResolvedTariff,
+    export: ExportSpec | None = None,
+    storage_columns: tuple[str, ...] = (),
+    baseline_flow: str = "Houseload",
 ) -> dict[str, tuple[str, np.ndarray]]:
     # The no-system household buys its whole load at the system's import
     # prices, and Grid_Charge_Cost is the part of Import_Cost bought to
@@ -448,6 +471,7 @@ def _tariff_weights(
         "export": np.asarray(tariff.export_price_per_kwh, dtype=float),
     }
     weights = {name: (_billed_column(column), prices[kind]) for name, (column, kind) in _PRICED_FLOWS.items()}
+    weights["Baseline_Import_Cost"] = (baseline_flow, prices["import"])
     if export is not None and storage_columns:
         storage_prices = export.resolve(tariff)
         weights.update(
@@ -458,7 +482,7 @@ def _tariff_weights(
         # The network part of each household's import, which caps its annual
         # network credit (ADR 0002 A15).
         weights[_NETWORK_IMPORT] = (_billed_column("Import_From_Grid"), network_prices)
-        weights[_BASELINE_NETWORK_IMPORT] = ("Houseload", network_prices)
+        weights[_BASELINE_NETWORK_IMPORT] = (baseline_flow, network_prices)
     return weights
 
 
@@ -517,7 +541,7 @@ def _price_buckets(tariff: ResolvedTariff) -> tuple[str, ...]:
     )
 
 
-def _period_weights(tariff: ResolvedTariff) -> dict[str, tuple[str, np.ndarray]]:
+def _period_weights(tariff: ResolvedTariff, baseline_flow: str = "Houseload") -> dict[str, tuple[str, np.ndarray]]:
     """One 0/1 mask per price bucket and priced flow, so each year also records its energy by bucket.
 
     A bucket is a tariff period, or a month season and period for a schedule
@@ -530,7 +554,8 @@ def _period_weights(tariff: ResolvedTariff) -> dict[str, tuple[str, np.ndarray]]
     for bucket in dict.fromkeys(buckets):
         mask = (labels == bucket).astype(float)
         for money_column, (column, _price) in _PRICED_FLOWS.items():
-            weights[_period_energy_name(money_column, bucket)] = (_billed_column(column), mask)
+            weighted_column = baseline_flow if column == "Houseload" else _billed_column(column)
+            weights[_period_energy_name(money_column, bucket)] = (weighted_column, mask)
     return weights
 
 
@@ -581,11 +606,13 @@ def _tariff_money(
     return money
 
 
-def _reference_weights(reference: ResolvedTariff) -> dict[str, tuple[str, np.ndarray]]:
+def _reference_weights(
+    reference: ResolvedTariff, baseline_flow: str = "Houseload"
+) -> dict[str, tuple[str, np.ndarray]]:
     # The no-system household buys its whole load at the reference prices.
-    weights = {"Baseline_Import_Cost": ("Houseload", np.asarray(reference.import_price_per_kwh, dtype=float))}
+    weights = {"Baseline_Import_Cost": (baseline_flow, np.asarray(reference.import_price_per_kwh, dtype=float))}
     if reference.network_price_per_kwh is not None:
-        weights[_BASELINE_NETWORK_IMPORT] = ("Houseload", np.asarray(reference.network_price_per_kwh, dtype=float))
+        weights[_BASELINE_NETWORK_IMPORT] = (baseline_flow, np.asarray(reference.network_price_per_kwh, dtype=float))
     return weights
 
 
@@ -776,7 +803,10 @@ def price_tariff_year_rows_by_step(
         raise ValueError(f"{len(priced_flows)} years of step flows for {len(yearly_df)} year rows")
     hours_per_step = get_hours_per_step(freq)
     storage_columns = tuple(column for column in _STORAGE_EXPORT_FLOWS if priced_flows and column in priced_flows[0])
-    weights = _tariff_weights(tariff, export, storage_columns)
+    baseline_flow = (
+        "Site_Baseline_Grid_Import" if priced_flows and "Site_Baseline_Grid_Import" in priced_flows[0] else "Houseload"
+    )
+    weights = _tariff_weights(tariff, export, storage_columns, baseline_flow)
     money_rows = []
     for (_, row), flows in zip(yearly_df.iterrows(), priced_flows, strict=True):
         n_steps = len(flows["Import_From_Grid"])
@@ -1133,6 +1163,9 @@ def _run_frame_year(
         "PV_Origin_Battery_AC_Export",
         "Grid_Origin_Battery_AC_Export",
         "Netted_At_Meter",
+        "Site_Load_Unserved",
+        "Site_PV_DC_Curtailed",
+        "Site_Baseline_Grid_Import",
     )
     if vehicle_config is not None:
         summed_columns = (*summed_columns, *VEHICLE_ENERGY_FIELDS.values())
@@ -1176,10 +1209,13 @@ def _step_flows(
     *,
     vehicle: VehicleConfig | None = None,
     storage_columns: tuple[str, ...] = (),
+    site_limited: bool = False,
 ) -> dict[str, np.ndarray]:
     """A year's per-step priced flows; a flow equal to the year before's is that array, kept once."""
     flows: dict[str, np.ndarray] = {}
     retained_columns = (*_PRICED_FLOW_COLUMNS, *storage_columns)
+    if site_limited:
+        retained_columns = (*retained_columns, "Site_Baseline_Grid_Import")
     if vehicle is not None:
         retained_columns = (*retained_columns, "Vehicle_Drive_Unserved")
     for column in retained_columns:
@@ -1216,6 +1252,7 @@ def project_years(
     replacement_limit: tuple[int, str] | None = None,
     storage_export: ExportSpec | None = None,
     battery_export: bool = False,
+    site_limited: bool = False,
 ) -> ProjectionRun:
     """Simulate ``years`` project years, carrying both stores from one to the next.
 
@@ -1302,7 +1339,8 @@ def project_years(
             raise ValueError("a daily controller needs a battery")
     hours_per_step = get_hours_per_step(freq)
     record_period_energy = record_period_energy and tariff is not None
-    period_weights = _period_weights(tariff) if record_period_energy and tariff is not None else {}
+    baseline_flow = "Site_Baseline_Grid_Import" if site_limited else "Houseload"
+    period_weights = _period_weights(tariff, baseline_flow) if record_period_energy and tariff is not None else {}
     storage_columns = tuple(
         name
         for name, enabled in (
@@ -1312,10 +1350,12 @@ def project_years(
         if enabled
     )
     weights = (
-        {**_tariff_weights(tariff, storage_export, storage_columns), **period_weights} if tariff is not None else None
+        {**_tariff_weights(tariff, storage_export, storage_columns, baseline_flow), **period_weights}
+        if tariff is not None
+        else None
     )
     if reference_tariff is not None:
-        weights = {**(weights or {}), **_reference_weights(reference_tariff)}
+        weights = {**(weights or {}), **_reference_weights(reference_tariff, baseline_flow)}
     carry = initial_carry or CarryState()
     rows: list[dict[str, Any]] = []
     period_rows: list[dict[str, float]] = []
@@ -1424,6 +1464,7 @@ def project_years(
                         priced_flows[-1] if priced_flows else {},
                         vehicle=vehicle_config,
                         storage_columns=storage_columns,
+                        site_limited=site_limited,
                     )
                 )
         carry = outcome.carry
@@ -1468,6 +1509,7 @@ def project_years(
                 in_service_steps=in_service_steps,
                 in_service_t_cell_sum=in_service_t_cell_sum,
                 extra=year.extra,
+                site_limited=site_limited,
                 money=_year_money(
                     tariff,
                     reference_tariff,
@@ -1593,6 +1635,7 @@ def run_projection(
             grid_import_limit_w=grid_import_limit_w,
             replacement_limit=replacement_limit,
             storage_export=resolved.export,
+            site_limited=resolved.export is not None and resolved.export.has_site_limit,
             battery_export=bool(
                 has_battery and resolved.smart_charging is not None and resolved.smart_charging.export_periods
             ),
@@ -1786,7 +1829,7 @@ def tariff_records(
     records = {}
     if tariff is not None:
         records["tariff"] = tariff_provenance(tariff, calendar_year=calendar_year)
-        if resolved.export is not None:
+        if resolved.export is not None and resolved.export.prices:
             # [export].prices, the price of export from storage (ADR 0010 G3), beside the tariff's own.
             records["tariff"]["storage_export_prices"] = resolved.export.record()["prices"]
     if reference_tariff is not None:

@@ -24,6 +24,7 @@ from breos._dispatch import (  # noqa: F401  -- the dispatch step moved; its nam
     _ROW,
     _ROW_COLUMNS,
     LEDGER_SCHEMA_VERSION,
+    _apply_site_limits,
     _day_arguments,
     _dispatch_day_python,
     _restate_day,
@@ -272,8 +273,18 @@ class BatteryConfig:
     # the economic decision (ADR 0003 E14) runs one branch per limit.
     replacement_limit: Optional[int] = None
     replacement_limit_action: str = "keep"
+    site_import_limit_w: float = math.inf
+    site_export_limit_w: float = math.inf
+
+    @property
+    def has_site_limit(self) -> bool:
+        return math.isfinite(self.site_import_limit_w) or math.isfinite(self.site_export_limit_w)
 
     def __post_init__(self):
+        if math.isnan(self.site_import_limit_w) or self.site_import_limit_w <= 0.0:
+            raise ValueError("site_import_limit_w must be positive, or math.inf")
+        if math.isnan(self.site_export_limit_w) or self.site_export_limit_w < 0.0:
+            raise ValueError("site_export_limit_w must be non-negative, or math.inf")
         # Checked rather than coerced: a string such as "false" is truthy.
         if not isinstance(self.allow_terminal_replacement, (bool, np.bool_)):
             raise ValueError("allow_terminal_replacement must be a bool")
@@ -1481,6 +1492,7 @@ def _dispatch_no_battery_vectorized(
     units: Optional[InverterUnits] = None,
     span_chain: Optional[Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = None,
     execution_backend: str = "auto",
+    defer_site_limit: bool = False,
 ) -> None:
     """Fill a PV-only result buffer without entering the timestep loop.
 
@@ -1559,6 +1571,10 @@ def _dispatch_no_battery_vectorized(
         0.0 if night_consumption_wh is None else night_consumption_wh / hours_per_step
     )
     out.columns["Inverter_Loss"][steps] = conversion_w
+    if battery_config.has_site_limit and not defer_site_limit:
+        assert isinstance(out, _ResultBuffers)
+        for step in range(*steps.indices(out.matrix.shape[1])):
+            _apply_site_limits(out.matrix, step, battery_config.site_import_limit_w, battery_config.site_export_limit_w)
 
 
 def _mean(values: np.ndarray) -> float:
@@ -1805,6 +1821,8 @@ def _build_summary_row(
     total_pv = np.sum(buffers.columns["PV_Production"]) * hours_per_step
     total_load = np.sum(buffers.columns["Houseload"]) * hours_per_step
     total_sell = np.sum(buffers.columns["PV_AC_Export"]) * hours_per_step
+    for source in ("Battery_AC_Export", "Vehicle_AC_Export"):
+        total_sell += np.sum(buffers.columns[source]) * hours_per_step
     total_import = np.sum(buffers.columns["Import_From_Grid"]) * hours_per_step
     # The home meter also serves a vehicle charger; what the vehicle returns
     # to the house is already in the house load (#503).
@@ -1817,6 +1835,8 @@ def _build_summary_row(
         )
 
     percentage_imported = (total_import / demand * 100) if demand > 0 else 0
+    unserved = np.sum(buffers.columns["Site_Load_Unserved"]) * hours_per_step
+    percentage_unserved = (unserved / demand * 100) if demand > 0 else 0
 
     summary = {
         "Total PV [kWh]": total_pv / 1000.0,
@@ -1824,7 +1844,7 @@ def _build_summary_row(
         "Sell [kWh]": total_sell / 1000.0,
         "Import [kWh]": total_import / 1000.0,
         "Import [%]": percentage_imported,
-        "Grid Independence [%]": 100 - percentage_imported if demand > 0 else 0.0,
+        "Grid Independence [%]": 100 - percentage_imported - percentage_unserved if demand > 0 else 0.0,
         "Final SOH [%]": final_soh_percent,
         "N_Replacements": n_replacements,
         "Replaced_Capacity_kWh": replaced_capacity_wh / 1000.0,
@@ -2433,7 +2453,7 @@ def _simulate_core(
     # most columns at zero, so it is the only one whose output can be served
     # from the reduced buffer -- and only when the caller wants a summary,
     # since the detailed frame must own a writable array per column.
-    pv_only_summary = summary_only and not has_battery and vehicle_config is None
+    pv_only_summary = summary_only and not has_battery and vehicle_config is None and not battery_config.has_site_limit
 
     # Pre-allocate result arrays (avoids per-timestep dict creation)
     out = _PvOnlySummaryBuffers(n_steps) if pv_only_summary else _ResultBuffers(n_steps)
@@ -2804,6 +2824,7 @@ def _simulate_core(
             curve_rows=_curve_rows,
             units=_units,
             execution_backend=execution_backend,
+            defer_site_limit=vehicle_config is not None,
         )
         if vehicle_config is not None:
             for lo in range(0, n_steps, steps_per_day):
@@ -2907,6 +2928,7 @@ def _simulate_core(
                     curve_rows=_curve_rows,
                     span_chain=ac_pv_chain,
                     execution_backend=execution_backend,
+                    defer_site_limit=vehicle_config is not None,
                 )
                 out.columns["Battery_SOH"][segment_start:segment_end] = aging.soh_percent
                 if vehicle_config is not None:

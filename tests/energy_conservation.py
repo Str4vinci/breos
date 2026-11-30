@@ -125,7 +125,8 @@ def assert_energy_conservation(results: pd.DataFrame, config, *, atol: float = 1
         + results["Import_From_Grid"]
         - _column(results, "Grid_AC_To_Vehicle")
         - grid_to_battery
-        - (night - pv_to_night),
+        - (night - pv_to_night)
+        + _column(results, "Site_Load_Unserved"),
         atol,
         "load supply",
     )

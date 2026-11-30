@@ -518,7 +518,9 @@ def price_year_rows(yearly_summary_df: pd.DataFrame, costs: Dict[str, float]) ->
         "Import_Cost": lambda: (priced["Import_kWh"] - netted) * costs["electricity_cost"],
         "Export_Revenue": lambda: (priced["Export_kWh"] - netted) * costs["electricity_sold_cost"],
         "Fixed_Charge": lambda: days * costs["daily_power_cost"],
-        "Baseline_Import_Cost": lambda: priced["Load_kWh"] * costs["electricity_cost"],
+        "Baseline_Import_Cost": lambda: (
+            priced.get("Site_Baseline_Grid_Import_kWh", priced["Load_kWh"]) * costs["electricity_cost"]
+        ),
         # After Fixed_Charge: without a reference tariff the household pays
         # the same fixed charge with or without the system.
         "Baseline_Fixed_Charge": lambda: priced["Fixed_Charge"],
@@ -923,6 +925,19 @@ def add_co2_projection(proj: pd.DataFrame, year_rows: pd.DataFrame, emissions_pa
             "yearly_baseline_away_kwh": year_rows["Baseline_Away_kWh"].to_numpy(),
             "yearly_import_kwh": year_rows["Import_kWh"].to_numpy(),
             "yearly_away_kwh": year_rows["Vehicle_Away_Charge_Purchased_kWh"].to_numpy(),
+            "yearly_unattributed_battery_kwh": (
+                year_rows["Battery_AC_To_Load_kWh"]
+                - year_rows["PV_Origin_Battery_AC_Load_kWh"]
+                - year_rows["Grid_Origin_Battery_AC_Load_kWh"]
+            ).to_numpy(),
+        }
+    elif "Site_Baseline_Grid_Import_kWh" in year_rows:
+        zeros = np.zeros(len(year_rows))
+        vehicle_inputs = {
+            "yearly_baseline_import_kwh": year_rows["Site_Baseline_Grid_Import_kWh"].to_numpy(),
+            "yearly_baseline_away_kwh": zeros,
+            "yearly_import_kwh": year_rows["Import_kWh"].to_numpy(),
+            "yearly_away_kwh": zeros,
             "yearly_unattributed_battery_kwh": (
                 year_rows["Battery_AC_To_Load_kWh"]
                 - year_rows["PV_Origin_Battery_AC_Load_kWh"]

@@ -989,6 +989,7 @@ def _simulate_trajectory(
                 freq=cfg["resolution"],
                 execution_backend=cast(str, settings.execution_backend),
                 grid_import_limit_w=grid_limit,
+                site_import_limit_w=float("inf") if resolved.export is None else resolved.export.site_limits_w[0],
             ),
             "R2": projection,
         }
@@ -1009,6 +1010,8 @@ def _simulate_trajectory(
     trajectory = yearly_df.merge(cost_projection, on="Year", how="left", suffixes=("", "_Financial"))
     lifetime_load = float(site_demand_kwh(yearly_df).sum())
     lifetime_import = float(yearly_df["Import_kWh"].sum())
+    if "Site_Load_Unserved_kWh" in yearly_df:
+        lifetime_import += float(yearly_df["Site_Load_Unserved_kWh"].sum())
     lifetime_gi = 100.0 * (1.0 - lifetime_import / lifetime_load) if lifetime_load > 0.0 else 0.0
 
     metrics = {
@@ -1035,6 +1038,9 @@ def _simulate_trajectory(
         "mean_import_kwh": float(yearly_df["Import_kWh"].mean()),
         "mean_export_kwh": float(yearly_df["Export_kWh"].mean()),
     }
+    for name in ("Site_Load_Unserved", "Site_PV_DC_Curtailed"):
+        if (column := f"{name}_kWh") in yearly_df:
+            metrics[f"mean_{name.lower()}_kwh"] = float(yearly_df[column].mean())
     for source in ("PV", "Battery", "Vehicle"):
         column = f"{source}_Export_kWh"
         if column in yearly_df:

@@ -6,6 +6,15 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 
 ### Added
 
+- Independent site import and export limits in kVA under `[export]`. Optional
+  `site_power_factor` converts the ratings to W. PV, the stationary battery
+  and the vehicle share the export rating. Results report curtailed PV and
+  unserved household demand under a binding rating (#520).
+- Stationary battery export in `fixed_target` and `discharge_only` modes,
+  after serving the remaining load and subject to its export SOC floor.
+  `[export].prices` applies to both storage sources, while direct PV keeps
+  its tariff price (#465).
+
 - Vehicle-to-grid (`vehicle.mode = "v2g"`) in App and Monte Carlo. The vehicle
   can export in named tariff periods, after serving the remaining house load
   and while respecting its departure reserve. `[export].prices` values its
