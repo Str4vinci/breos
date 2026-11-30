@@ -1,7 +1,7 @@
 {
  "case": "vehicle_to_home",
  "title": "Vehicle-to-home on a bi-hourly tariff in Porto",
- "breos_version": "0.7.0",
+ "breos_version": "0.8.1",
  "git_describe": "v0.8.1-97-ge2347c4",
  "generated_utc": "2026-11-30T22:42:33+00:00",
  "runtime_s": 1.5,

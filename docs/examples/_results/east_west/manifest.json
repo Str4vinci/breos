@@ -1,7 +1,7 @@
 {
  "case": "east_west",
  "title": "East-west and south-facing arrays",
- "breos_version": "0.7.0",
+ "breos_version": "0.8.1",
  "git_describe": "v0.8.1-97-ge2347c4",
  "generated_utc": "2026-11-30T22:38:45+00:00",
  "runtime_s": 5.5,
