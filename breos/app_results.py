@@ -429,7 +429,9 @@ def _provenance(
         # benchmarks. Same keys as the Monte Carlo block, from the same code.
         "execution": deepcopy(artifacts.execution),
         "economics": projection_rates_record(cfg),
-        "vehicle": artifacts.vehicle_households.provenance(resolved.vehicle)
+        "vehicle": artifacts.vehicle_households.provenance(
+            resolved.vehicle, tariff=resolved.tariff, export=resolved.export
+        )
         if artifacts.vehicle_households is not None and resolved.vehicle is not None
         else None,
     }

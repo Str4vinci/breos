@@ -22,9 +22,10 @@ from breos.projection import (
     project_years,
     value_projection,
 )
-from breos.tariffs import ResolvedTariff
+from breos.tariffs import ExportSpec, ResolvedTariff, TariffSpec
 from breos.vehicle import AwayChargingConfig, VehicleConfig, VehicleSchedule
 from breos.vehicle.economics import vehicle_pack_value, vehicle_wear
+from breos.vehicle.export import vehicle_export_record
 from breos.vehicle.results import VEHICLE_ENERGY_FIELDS, vehicle_year_record
 
 
@@ -40,6 +41,10 @@ def household_configs(study: VehicleConfig) -> dict[str, VehicleConfig]:
             v2h_min_soc=study.v2h_min_soc if mode == "v2h" else None,
             charge_periods=study.charge_periods if mode != "uncontrolled" else (),
             discharge_periods=study.discharge_periods if mode == "v2h" else (),
+            # Only the study can export (ADR 0010 G7): a reference is never "v2g".
+            export_periods=(),
+            v2g_min_soc=None,
+            v2g_cost=None,
         )
 
     configs = {"R0": with_mode("uncontrolled"), "R2": study}
@@ -53,15 +58,38 @@ class VehicleHouseholds:
     runs: dict[str, ProjectionRun]
     schedule: VehicleSchedule
 
-    def provenance(self, config: VehicleConfig) -> dict[str, Any]:
-        return vehicle_provenance(config, self.schedule)
+    def provenance(
+        self, config: VehicleConfig, *, tariff: TariffSpec | None = None, export: ExportSpec | None = None
+    ) -> dict[str, Any]:
+        return vehicle_provenance(config, self.schedule, tariff=tariff, export=export)
 
 
-def vehicle_provenance(config: VehicleConfig, schedule: VehicleSchedule) -> dict[str, Any]:
-    """The physical household definitions shared by App and Monte Carlo."""
+# The keys only a "v2g" vehicle sets; any other vehicle's record leaves them out.
+_V2G_KEYS = ("export_periods", "v2g_min_soc", "v2g_cost")
+
+
+def vehicle_provenance(
+    config: VehicleConfig,
+    schedule: VehicleSchedule,
+    *,
+    tariff: TariffSpec | None = None,
+    export: ExportSpec | None = None,
+) -> dict[str, Any]:
+    """The physical household definitions shared by App and Monte Carlo.
+
+    A "v2g" vehicle also records its export screen (ADR 0010 G4): the round
+    trip, the margin table, and the cap at the departure target without
+    charge_periods.
+    """
     configs = household_configs(config)
+    record = asdict(config)
+    if config.mode != "v2g":
+        for key in _V2G_KEYS:
+            del record[key]
+    export_record = vehicle_export_record(config, tariff, export)
     return {
-        "config": asdict(config),
+        "config": record,
+        **({"export": export_record} if export_record is not None else {}),
         "schedule_hash": schedule.schedule_hash(),
         "rounding": {"departure": "floor", "arrival": "ceil", "timezone": "configured civil time"},
         "households": {

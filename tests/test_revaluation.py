@@ -254,6 +254,7 @@ def test_revaluation_keys_are_the_prices():
         "costs",
         "currency",
         "discount_rate",
+        "export",
         "import_price_escalation",
         "inflation_rate",
         "om_escalation",

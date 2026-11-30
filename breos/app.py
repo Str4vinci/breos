@@ -53,6 +53,7 @@ _REPLACED_TABLES = frozenset(
         ("tariff", "custom_schedule"),
         ("reference_tariff", "import_prices"),
         ("reference_tariff", "custom_schedule"),
+        ("export", "prices"),
     }
 )
 
@@ -111,7 +112,8 @@ def _check_currency_change(old: ResolvedAppConfig, currency: str, changes: Mappi
     each non-zero cost under ``[costs]``, a non-zero
     ``battery_replacement_cost``, and each non-zero price list, fixed charge
     and network-credit amount of a ``[tariff]`` or ``[reference_tariff]`` the
-    run keeps. A key set to None, or a table
+    run keeps, non-zero ``[export]`` prices, and each non-zero vehicle price.
+    A key set to None, or a table
     removed, counts as restated. A cost preset carries its own currency and
     is checked when the new configuration resolves. The planner's wear
     weight is not a revaluation key, so a non-zero one cannot be restated.
@@ -134,6 +136,9 @@ def _check_currency_change(old: ResolvedAppConfig, currency: str, changes: Mappi
         credit, credit_change = table.get("annual_network_credit"), change.get("annual_network_credit", {})
         if isinstance(credit, Mapping) and credit_change is not None:
             kept += _kept_amounts(credit, credit_change, _CREDIT_MONEY_KEYS, f"{name}.annual_network_credit")
+    export = old.cfg.get("export")
+    if isinstance(export, Mapping) and not ("export" in changes and changes["export"] is None):
+        kept += _kept_amounts(export, changes.get("export"), ("prices",), "export")
     vehicle = old.cfg.get("vehicle")
     if isinstance(vehicle, Mapping):
         change = changes.get("vehicle") or {}
@@ -218,13 +223,14 @@ class App:
         to ``None`` in it is removed; ``{"tariff": None}`` or
         ``{"costs": None}`` removes the table. A price list
         (``tariff.import_prices``, ``tariff.export_prices``,
-        ``reference_tariff.import_prices``) and a ``custom_schedule`` replace
-        the old one whole. Only
+        ``reference_tariff.import_prices``, ``export.prices``) and a
+        ``custom_schedule`` replace the old one whole. Only
         the economics keys in :data:`REVALUATION_KEYS` may change: ``costs``,
-        ``cost_preset``, ``currency``, ``tariff``, ``reference_tariff``, the
-        discount rate, the escalators, ``battery_replacement_cost`` and
-        ``terminal_value``. The ``vehicle`` table may change only its charger,
-        pack, replacement, away-charging and unserved-driving prices.
+        ``cost_preset``, ``currency``, ``tariff``, ``reference_tariff``,
+        ``export``, the discount rate, the escalators,
+        ``battery_replacement_cost`` and ``terminal_value``. The ``vehicle``
+        table may change only its charger, V2G, pack, replacement,
+        away-charging and unserved-driving prices.
         Vehicle equipment, schedules, modes and replacement policy stay fixed.
         The estimated battery residual
         value is recomputed from retained final health without simulating again.
@@ -234,7 +240,7 @@ class App:
         old ``costs`` table set, a non-zero ``battery_replacement_cost``, and
         each non-zero price list, fixed charge
         and ``annual_network_credit`` amount of a ``tariff`` or
-        ``reference_tariff`` the run keeps (a key set to None, or a table
+        ``reference_tariff`` the run keeps, and ``export.prices`` (a key set to None, or a table
         removed, counts), and a cost preset in the new currency or none. A
         run whose ``smart_charging.wear_cost_per_kwh`` is not zero cannot
         change currency; build a new App for it.
