@@ -88,6 +88,9 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 
 ### Fixed
 
+- The weather planner waits for the neighbouring GHI reading used by DIRINT
+  and DIRINDEX before using a lead file at a smart-charging decision.
+
 - Load profiles with UTC offsets now split each reading across local clock
   rows by its exact overlap. A 3600 W reading from 00:00:30 to 01:00:30 on
   the UTC clock now contributes 3570 W to the first hour and 30 W to the

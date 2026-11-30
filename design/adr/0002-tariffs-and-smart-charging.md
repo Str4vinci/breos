@@ -969,12 +969,13 @@ oracle.
   of it on either side: 4 h at 15 minutes (the hourly-to-15-minute
   resampling interpolates across neighbouring hours; a test perturbs single
   raw hours under every `irradiance_resampling` policy and pins it), 0 at
-  hourly resolution. Times are the weather's own: every raw hour is carried
+  hourly resolution. For GHI-only DIRINT and DIRINDEX, add one raw time step
+  to the reach of the lead file that needs the neighbouring reading. Times are the weather's own: every raw hour is carried
   through the App's own restamping onto the simulated year (on the
   weather's own clock, dropped and filled days included), so a step's age
   is the latest source label shaping it, less the decision's source time
   (the earliest that the hours around the decision map it to). A step takes
-  lead `ceil(max(source age, calendar age) / 1 day)`, at least 1, where the
+  the shortest lead covering that file's source and calendar ages, where the
   calendar age is the step's end plus the reach and the delay, less the
   decision. A step of the replayed calendar past the year's end (A2) has
   older weather and takes its calendar age. A step that would need a lead
