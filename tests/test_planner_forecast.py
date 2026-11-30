@@ -21,6 +21,7 @@ from breos import App, fetch_forecast_archive, fetch_satellite_weather
 from breos._planner_forecast import (
     PERSISTENCE_LEAD,
     RESAMPLING_REACH_HOURS,
+    LeadTiming,
     PlannerForecast,
     epoch_seconds,
     source_times,
@@ -165,17 +166,19 @@ def test_a_spec_built_directly_checks_its_forecast():
 # -- the lead rule -------------------------------------------------------------
 
 
-def _forecast(freq="15min", days=10, leads=7, delay_h=6.0, support=None, decision=None) -> PlannerForecast:
+def _forecast(freq="15min", days=10, leads=7, delay_h=6.0) -> PlannerForecast:
     index = pd.date_range("2026-01-01", periods=days * (96 if freq == "15min" else 24), freq=freq, tz="UTC")
     n = len(index)
     step_s = 900 if freq == "15min" else 3600
+    epoch = epoch_seconds(index)
+    reach = int(RESAMPLING_REACH_HOURS[freq] * 3600)
+    timing = LeadTiming(reach, *source_times(epoch, epoch, epoch, step_s, reach))
     return PlannerForecast(
         "weather",
         epoch_seconds(index),
         step_s,
         pv_degradation_rate=0.0,
-        support_source_s=support,
-        decision_source_s=decision,
+        timing_by_lead=(timing,) * leads,
         pv_dc_by_lead_w=np.vstack([np.arange(n, dtype=float) + 1000 * k for k in range(1, leads + 1)]),
         publication_delay_s=int(delay_h * 3600),
         resampling_reach_s=int(RESAMPLING_REACH_HOURS[freq] * 3600),
@@ -197,6 +200,40 @@ def test_a_step_takes_the_youngest_lead_published_before_the_decision():
     assert (_forecast(delay_h=0).leads(88, 80)[:80] == 1).all()
 
 
+@pytest.mark.parametrize("model", ["dirint", "dirindex"])
+@pytest.mark.parametrize(("freq", "reach_h"), [("h", 0), ("15min", 4)])
+def test_neighbour_decomposition_counts_only_for_the_lead_that_reads_it(site, model, freq, reach_h):
+    from breos.app_inputs import prepare_planner_forecast
+    from tools.oracles.replay import prepare_replay
+
+    save_weather_csv(_interval_mean(site.weather.drop(columns=["dni", "dhi"])), site.path / "ghi.csv")
+
+    def leads(files):
+        config = {
+            **BASE,
+            "resolution": freq,
+            "period": SUMMER,
+            "irradiance_decomposition": model,
+            "smart_charging": {
+                **DAILY,
+                "forecast": "weather",
+                "forecast_weather_files": files,
+                "forecast_publication_delay_hours": 9,
+            },
+        }
+        case = prepare_replay(config)
+        forecast = prepare_planner_forecast(case.resolved.cfg, case.resolved, case.deps, case.inputs, case.index)
+        start = case.index.get_loc(pd.Timestamp("2023-06-12", tz="Europe/Lisbon"))
+        count = int((24 - 9 - reach_h) * 3600 / forecast.step_s)
+        return forecast.leads(start, count)[-1]
+
+    # At the last step the raw forecast for the interval end is published exactly at decision time.
+    # A GHI-only lead needs one later reading. A lead with all three irradiances is already usable.
+    assert leads(["ghi.csv"]) == PERSISTENCE_LEAD
+    assert leads(["ghi.csv", "lead2.csv"]) == 2
+    assert leads(["lead1.csv", "ghi.csv"]) == 1
+
+
 def _restamped(raw: pd.DatetimeIndex, year: int) -> tuple[np.ndarray, np.ndarray]:
     """Raw right-labelled hours restamped onto ``year`` by the App: their calendar and source seconds."""
     frame = remap_tmy_year(pd.DataFrame({"source_s": epoch_seconds(raw)}, index=raw), year)
@@ -214,8 +251,7 @@ def _leads_on(raw, year, steps, start, freq="15min", delay_h=6.0):
         epoch_seconds(steps),
         step_s,
         pv_degradation_rate=0.0,
-        support_source_s=support,
-        decision_source_s=decision,
+        timing_by_lead=(LeadTiming(reach, support, decision),) * 7,
         pv_dc_by_lead_w=np.zeros((7, n)),
         publication_delay_s=int(delay_h * 3600),
         resampling_reach_s=reach,
@@ -329,10 +365,69 @@ def test_a_raw_hour_shapes_no_step_more_than_the_reach_before_it(site, policy):
 # -- App runs --------------------------------------------------------------------
 
 
-def test_a_perfect_forecast_plans_on_the_run_itself(site):
+def test_a_perfect_forecast_plans_on_the_run_itself(site, monkeypatch):
+    from breos import _daily_persistence
+
+    persistence_forecast = _daily_persistence.persistence_forecast
+    calls = []
+
+    def spy(observed, slot_keys):
+        calls.append(True)
+        return persistence_forecast(observed, slot_keys)
+
+    monkeypatch.setattr(_daily_persistence, "persistence_forecast", spy)
     record = _run({"forecast": "perfect"})["provenance"]["smart_charging"]
     assert record["forecast_policy"] == "perfect_information_reference"
     assert record["planner_forecast"]["forecast"] == "perfect" and record["planner_forecast"]["decisions"] > 0
+    assert not calls
+
+    _run({"forecast": "persistence"})
+    assert calls
+
+
+@pytest.mark.parametrize(("boundary", "first_step"), [("civil_day", 0), ("charge_window_start", 22)])
+def test_a_perfect_forecast_plans_before_the_first_complete_day_is_observed(site, monkeypatch, boundary, first_step):
+    calls = []
+    series = PlannerForecast.series
+
+    def record(forecast, day, *args):
+        calls.append((day.project_step_ordinal, day.last_complete_observed_day))
+        return series(forecast, day, *args)
+
+    monkeypatch.setattr(PlannerForecast, "series", record)
+    result = _run({"forecast": "perfect", "decision_boundary": boundary})
+    assert calls[0] == (first_step, None)
+    provenance = result["provenance"]["smart_charging"]
+    assert provenance["controller_version"] == "3"
+    assert provenance["warm_start_policy"] == "plan_at_first_decision"
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "decisions"),
+    [("2023-01-14", "2023-01-15", 1), ("2023-01-14", "2023-01-17", 1), ("2023-01-15", "2023-01-17", 0)],
+)
+def test_standalone_weekend_window_uses_the_preceding_tariff_step(site, start, end, decisions):
+    from tests.offline_app import CUSTOM_SCHEDULE
+
+    rules = [
+        {
+            "days": "weekday",
+            "season": "all",
+            "intervals": {"off_peak": [["00:00", "07:00"]], "peak": [["07:00", "24:00"]]},
+        },
+        *(
+            {"days": day, "season": "all", "intervals": {"off_peak": [["00:00", "24:00"]]}}
+            for day in ("saturday", "sunday")
+        ),
+    ]
+    tariff = {k: v for k, v in TOU.items() if k != "schedule"}
+    tariff["custom_schedule"] = {**CUSTOM_SCHEDULE, "cycle": "custom", "rules": rules}
+    result = _run(
+        {"forecast": "perfect", "decision_boundary": "charge_window_start"},
+        {"start": start, "end": end},
+        tariff=tariff,
+    )
+    assert result["provenance"]["smart_charging"]["planner_forecast"]["decisions"] == decisions
 
 
 def test_a_weather_forecast_records_its_files_and_leads(site):

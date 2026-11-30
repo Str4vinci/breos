@@ -2,8 +2,8 @@
  "case": "vehicle_to_home",
  "title": "Vehicle-to-home on a bi-hourly tariff in Porto",
  "breos_version": "0.8.1",
- "git_describe": "v0.8.0-103-ga1d8681",
- "generated_utc": "2026-11-26T00:57:41+00:00",
+ "git_describe": "v0.8.1-26-gbd6c74b-dirty",
+ "generated_utc": "2026-11-27T23:17:18+00:00",
  "runtime_s": 1.1,
  "cheap": true,
  "configs": {
@@ -80,7 +80,7 @@
   "fixed_charge_per_day": 0.3
  },
  "files": {
-  "households.csv": "94330882f26fb4ee112b4436626447a543941f549d6cb973d5bb41d501fdff2c",
-  "comparisons.json": "3282db550689e4ac91af8a8a28c5417f8d067207959d600ad7f5ac5ec2069b8c"
+  "households.csv": "55d9082a1a07a20a286df8c4ebf870a95c57b4ab32e454552debfda5149d7b3d",
+  "comparisons.json": "51ff1974980e8c0b714807bfb18a3befcfe3bf967096d2bb95b6f84c4d21d8ac"
  }
 }

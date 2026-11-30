@@ -8,7 +8,6 @@ import pandas as pd
 import pytest
 
 from breos import optimization
-from breos.execution import limit_worker_threads
 from breos.result_schema import RESULT_SCHEMA_VERSION
 from breos.utils import package_version
 from tests.conftest import declare_instant_at_labels
@@ -288,7 +287,41 @@ def test_optimizer_workers_start_with_one_native_thread(tariff_case, monkeypatch
     with pytest.raises(PoolStarted):
         optimization.optimize_system_multi_objective(weather, load, config, n_procs=2)
 
-    assert started == {"processes": 2, "initializer": limit_worker_threads}
+    assert started["processes"] == 2
+    assert started["initializer"] is optimization._initialize_search_worker
+    (problem,) = started["initargs"]
+
+    # The initializer caps the native threads, then installs the problem the
+    # worker keeps for every task, its PV DC cache included (#527).
+    limited = []
+    monkeypatch.setattr(optimization, "limit_worker_threads", lambda: limited.append(True))
+    monkeypatch.setattr(optimization, "_WORKER_PROBLEM", None)
+    started["initializer"](*started["initargs"])
+    assert limited == [True] and optimization._WORKER_PROBLEM is problem
+
+
+def test_optimizer_worker_reuses_cached_pv_dc_across_designs(tariff_case, monkeypatch):
+    pytest.importorskip("pymoo")
+    problem = optimization.SolarDesignProblem(*tariff_case)
+    get = optimization._ArrayDcCache.get
+    hits = []
+
+    def count_hits(cache, key, compute):
+        series = cache.entries.get(key)
+        result = get(cache, key, compute)
+        hits.append(series is not None and result is series)
+        return result
+
+    monkeypatch.setattr(optimization._ArrayDcCache, "get", count_hits)
+    monkeypatch.setattr(optimization, "limit_worker_threads", lambda: None)
+    monkeypatch.setattr(optimization, "_WORKER_PROBLEM", None)
+    optimization._initialize_search_worker(problem)
+
+    first = optimization._score_in_worker((np.array([4, 0.0, 30.0]), (), {}))
+    second = optimization._score_in_worker((np.array([4, 5.0, 30.0]), (), {}))
+
+    assert first["Projected_Initial_Cost"] != second["Projected_Initial_Cost"]
+    assert hits == [False, True]
 
 
 @pytest.mark.parametrize(

@@ -429,6 +429,81 @@ Carlo applies the key to each trajectory, and the optimizer takes it as
 its `replacement_policy`. A direct {py:class}`~breos.battery.BatteryConfig`
 call takes `enable_replacement`.
 
+### Deciding replacement on economics
+
+The rules above decide a replacement by health and by the time left. They do
+not ask whether the new battery pays for itself, and at current prices a
+replacement often does not: a pack bought at 70 % health in year 10 or 11
+usually costs more than the extra savings it brings. A threshold sweep over
+`battery_eol_percentage` and `battery_replacement_min_remaining_years` only
+finds the best of the values tried. `battery_replacement_decision =
+"economic"` decides each replacement on the money:
+
+```toml
+projection_years = 20
+battery_replacement_decision = "economic"  # "threshold" is the default
+```
+
+- At each end-of-life crossing BREOS compares three alternatives over the
+  rest of the horizon: **replace** the pack (and decide later crossings the
+  same way), **keep** the worn pack in service, or **retire** it and finish
+  PV-only. It takes the one with the highest NPV savings, or the NPV
+  including the estimated residual value when `[terminal_value]` is enabled.
+  The projected optimizer decides on `Projected_NPV`, the NPV it ranks
+  designs by, and ignores `[terminal_value]` there as it does everywhere.
+- Each alternative is a full simulation of the project with the same
+  weather, load, dispatch, tariff and degradation model, priced by the same
+  economics. Keeping or retiring ends the pack's crossings, so a run whose
+  threshold rule replaces `n` times needs `2n` simulations more: one
+  replacement takes 3 simulations, two take 5. The weather and PV are
+  prepared once, so on the quickstart home (hourly, warm caches) an App run
+  takes 3.0 s instead of 2.4 s over 20 years (one replacement), and 4.4 s
+  instead of 2.4 s over 25 years (two). At the defaults, the economic decision
+  added under a second with the native model and about 14 s with BLAST in
+  our tests. The added time reached minutes only in runs with dozens of
+  replacements, such as those with a long horizon and a high end-of-life
+  threshold. The optimizer's projected scoring is almost all simulation:
+  across 126 test designs it took a median 4.7 times as long per candidate.
+- The decision looks ahead with **perfect information**: it knows the
+  future weather, load, prices and ageing of the simulated project. It is
+  the best the replacement can be timed by these three choices, an upper
+  bound on what a real owner deciding without hindsight would get, not a
+  forecast of their behaviour.
+- With `"economic"`, `battery_eol_percentage` sets when a replacement is
+  considered, not whether it happens. It decides only at the crossings of
+  that threshold: a kept pack is not reconsidered later, and a pack is never
+  replaced before its threshold. In our tests the decision matched the best
+  fixed rule in every case and fell at most about 1.5 % of NPV short of the
+  best replacement timing. What it missed was a replacement that pays off
+  later, around 55–60 % health. A lower threshold lets the decision consider
+  a later replacement, but no single threshold found the best timing in
+  every case. A kept pack ages below the threshold, often far below it,
+  outside the ageing data the models were fitted to (see
+  [Running without replacement](#running-without-replacement)).
+- The other replacement keys still apply first. A crossing that
+  `battery_replacement_min_remaining_years` or
+  `battery_allow_terminal_replacement = false` skips is not decided and
+  keeps its reason; with `battery_enable_replacement = false` there is
+  nothing to decide.
+- A crossing decided not to replace is an end-of-life event with the action
+  `"kept"` or `"retired"` and the reason `"economic"`. Every decided
+  crossing in `battery_end_of_life_events` has a `decision` with the
+  alternative chosen and the NPV of each alternative (`replace` is valued
+  at its best continuation). The result's `battery_replacement_decision`
+  lists every simulated branch, its replacements and what it did next, its
+  NPV, the branch chosen and the threshold rule's NPV.
+- `App.revalue` simulates such a run again, since new prices can change the
+  decision.
+
+Monte Carlo decides each trajectory on its own sampled years. The
+optimizer's projected scoring takes it as `[battery] replacement_decision`,
+scores each candidate at its decided NPV, and adds
+`Projected_Threshold_Rule_NPV` and `Projected_Replacement_Decision_Projections`
+to its columns. It is not available with `[period]`, with `[vehicle]` or in
+a community yet. A direct {py:class}`~breos.battery.BatteryConfig` call caps
+its swaps with `replacement_limit` and `replacement_limit_action`, which is
+how each branch is run.
+
 ## Discovering available options
 
 Use the CLI to list packaged option keys:
@@ -460,16 +535,17 @@ percentage after applying any `pv_loss_overrides`.
 ## Recommended PV-model starting point
 
 BREOS keeps most historical defaults stable so existing studies remain
-reproducible; the solar-position default changed in 0.8.0. For a new hourly
+reproducible. The solar-position default changed in 0.8.0, and the sky
+transposition and diffuse IAM defaults changed in 0.9.0. For a new hourly
 study using interval-averaged weather, the explicit profile in
 `configs/examples/recommended-pv.toml` is a stronger starting point:
 
 | Choice | Default | Recommended starting point |
 |---|---|---|
-| Sky transposition | `isotropic` | `perez` |
+| Sky transposition | `perez` (`isotropic` before 0.9.0) | `perez` |
 | Solar position | `auto` (see [Solar position](#solar-position)) | `weather` when the input has content-bound timing metadata; otherwise choose a label-aware explicit method |
 | Beam IAM | `ashrae` | `physical` |
-| Diffuse IAM | `none` | `marion` |
+| Diffuse IAM | `marion` (`none` before 0.9.0) | `marion` |
 | Cell temperature | `faiman` open rack | A mount-appropriate PVsyst or SAPM preset |
 
 These are explicit modeling assumptions, not universally correct replacements.
@@ -528,6 +604,13 @@ historical default, `"ashrae"`, remains the compatible choice. Set it to
 for its empirical model. BREOS deliberately uses pvlib's published default
 parameters for both alternatives; it does not fabricate module-specific
 optical inputs.
+
+`diffuse_iam` sets whether that optical loss also applies to the diffuse
+components. `"marion"` (the default from 0.9.0) weighs the sky- and
+ground-diffuse irradiance with the selected IAM integrated over their view
+factors (Marion 2017). `"none"`, the default before 0.9.0, lets diffuse
+irradiance pass without optical loss, which overestimates yield by about
+0.5–1%.
 
 For `diffuse_iam = "marion"`, fixed-tilt arrays use pvlib's exact Marion
 diffuse integration with that same selected IAM model. Tracking arrays
@@ -1018,23 +1101,26 @@ it is the run they share; see [Several inverters](#several-inverters).
 
 To compute plane-of-array (POA) irradiance, BREOS transposes the horizontal
 irradiance components (GHI/DHI/DNI) onto the tilted module surface using a
-*sky-diffusion* (transposition) model. The default, `"isotropic"`, treats
-diffuse sky radiance as uniform — simple and robust, but it underestimates POA
-on clear days because it ignores circumsolar and horizon brightening.
+*sky-diffusion* (transposition) model. The default, `"perez"`, captures
+circumsolar and horizon brightening, as PVWatts, SAM and PVsyst do.
+`"isotropic"` treats diffuse sky radiance as uniform. It is simple and robust,
+but it underestimates POA on clear days, and over a full year it gives a few
+percent less POA than Perez at mid-latitude sites. Set `transposition_model`
+to any of:
 
-Anisotropic models capture those effects and are generally more accurate; over
-a full year, Perez can raise modeled POA by a few percent relative to
-isotropic at mid-latitude sites. Set `transposition_model` to any of:
-
-`isotropic` (default), `klucher`, `haydavies`, `reindl`, `king`, `perez`,
+`isotropic`, `klucher`, `haydavies`, `reindl`, `king`, `perez` (default),
 `perez-driesse`.
+
+Before 0.9.0 the default was `isotropic`, with `diffuse_iam = "none"`. To
+reproduce results from an earlier version, set both:
 
 ```python
 breos.App({
     "location": "porto",
     "n_modules": 10,
     "annual_consumption_kwh": 4000,
-    "transposition_model": "perez",
+    "transposition_model": "isotropic",
+    "diffuse_iam": "none",
 })
 ```
 
@@ -1786,12 +1872,16 @@ booleans or `2.0`), `wear_cost_per_kwh` is a number of at least 0 (see
 or `"charge_window_start"` (see "Deciding at the start of each charge
 window" below); `fixed_target`,
 `discharge_only` and `disabled` refuse every planner setting. `target_levels = 1` is valid and selects the sole target 0.
-The run starts with no complete day to repeat, so until one
-complete local day has been observed it sets no grid target
+With `forecast = "persistence"` or `"weather"`, the run sets no grid target
+until one complete local day has been observed
 (`warm_start_policy = "no_grid_until_one_complete_local_day"`); PV charging
 and the discharge periods run as configured. A partial first or last day
 does not count as observed, and the two ends of a `[period]` are never
 joined into one day.
+
+With `forecast = "perfect"`, the planner already has the PV, load and
+temperature inputs and can plan from its first decision
+(`warm_start_policy = "plan_at_first_decision"`).
 
 The planner's terminal target is the day's starting energy, capped at the
 max-SOC capacity at the final forecast temperature and current state of
@@ -1912,21 +2002,23 @@ and the target holds until the next window starts:
   several windows, and a window can cross midnight or last a whole weekend:
   under the 2026 weekly cycle, off-peak from Saturday 22:00 to Monday 07:00
   is one window with one target.
-- The decision sees the battery's state at the window start and only the
-  data observed before it. Its forecast repeats the local day before the
-  decision: today's observed hours, and the rest from the last complete
-  day.
+- The decision sees the battery's state at the window start. Persistence
+  uses today's observed hours and fills the other hours from the last
+  complete day.
 - Each planning stage is one window. The planner looks ahead over the
   windows that start within `forecast_horizon_days` days.
 - Under `overlap_policy = "hold_target"` the floor is the window's one
   target for the whole window, across midnight.
-- A window that starts before one complete local day has been observed
-  gets no grid target, and holds none until the next window.
+- Persistence and weather forecasts set no grid target until a window
+  starts after one complete local day has been observed. A perfect forecast
+  plans at the first charge-window start in the run. If the run begins
+  inside an ongoing window, it waits for the next window start.
 - At least one tariff period must be outside `charge_periods`, or a window
   would never end.
 
 `provenance.smart_charging.decision_boundary` records the boundary; under
-`charge_window_start` the controller and planner versions are `"2"`. The
+`charge_window_start` the planner version is `"2"`. The controller version
+is `"3"` for a perfect forecast and `"2"` for the other window forecasts. The
 daily-target oracle takes the same choice as `--decision-boundary`, so a
 perfect-information replay stays comparable with the controller. The oracle
 plans one project year at a time, so it still splits the night that crosses
@@ -1959,7 +2051,9 @@ Each planned step takes the youngest forecast that was published before
 the decision. A forecast is published `forecast_publication_delay_hours`
 after it is issued, and at 15-minute resolution a step's PV also depends on
 the raw hours up to 4 hours either side of it, through the hourly-to-15-minute
-resampling, so those hours must be published too. A step beyond the last
+resampling, so those hours must be published too. When a lead file contains only
+GHI and uses DIRINT or DIRINDEX, its forecast also needs the next raw reading
+for decomposition, including on hourly runs. A step beyond the last
 lead file keeps persistence. Ages are counted in the weather's own time,
 through the App's own restamping, so 29 February of a leap-year file
 restamped onto a common year still counts.

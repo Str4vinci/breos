@@ -20,7 +20,7 @@ from breos.battery import (
     update_battery_resistance_cyclewise,
     update_battery_soh_cyclewise,
 )
-from breos.constants import DEFAULT_STANDBY_LOSS_WH, LAM_EA_J_MOL, LAM_SOC_EXPONENT_N
+from breos.constants import DEFAULT_STANDBY_LOSS_WH, LAM_EA_J_MOL, LAM_SOC_EXPONENT_N, RESISTANCE_FADE_MIN_EFFICIENCY
 from breos.degradation.engine import BlastEngine
 from breos.degradation.native import (
     _detect_cycles_rainflow_arrays,
@@ -238,23 +238,34 @@ class TestResistanceToEfficiency:
     def test_non_positive_growth_preserves_base_efficiencies(self, resistance_growth):
         assert resistance_to_efficiency(resistance_growth, 0.98, 0.91) == (0.98, 0.91)
 
-    def test_asymmetric_efficiencies_keep_the_same_ratio(self):
-        growth = 0.44
-        expected_derate = np.sqrt(1.0 + growth)
+    @pytest.mark.parametrize("base", [(0.005, 0.95), (0.95, 0.005)])
+    def test_growth_cannot_raise_a_configured_efficiency_below_the_floor(self, base):
+        pack = BatteryConfig(nominal_energy_wh=5000, charge_efficiency=base[0], discharge_efficiency=base[1])
+        previous = base
+        for growth in (1e-18, 0.0001, 1.0, 9999.0):
+            current = resistance_to_efficiency(growth, pack.charge_efficiency, pack.discharge_efficiency)
+            assert all(0.0 < new <= old for new, old in zip(current, previous, strict=True))
+            previous = current
 
-        eff_charge, eff_discharge = resistance_to_efficiency(growth, 0.99, 0.81)
+    def test_each_loss_grows_with_resistance(self):
+        # 44 % more resistance: 1 % and 19 % losses become 1.44 % and 27.36 %.
+        eff_charge, eff_discharge = resistance_to_efficiency(0.44, 0.99, 0.81)
 
-        assert eff_charge == pytest.approx(0.99 / expected_derate)
-        assert eff_discharge == pytest.approx(0.81 / expected_derate)
-        assert eff_charge / eff_discharge == pytest.approx(0.99 / 0.81)
+        assert eff_charge == pytest.approx(0.9856)
+        assert eff_discharge == pytest.approx(0.7264)
 
-    def test_high_growth_has_no_efficiency_floor(self):
+    def test_round_trip_loss_grows_with_resistance(self):
+        # 95 % round trip and 18 % growth: the 5 % loss becomes about 5.9 %,
+        # not the 19.5 % of dividing the efficiency by 1.18.
+        one_way = np.sqrt(0.95)
+        eff_charge, eff_discharge = resistance_to_efficiency(0.18, one_way, one_way)
+
+        assert eff_charge * eff_discharge == pytest.approx(0.941, abs=0.001)
+
+    def test_very_high_growth_stops_at_the_efficiency_floor(self):
         eff_charge, eff_discharge = resistance_to_efficiency(9999.0, 0.98, 0.82)
 
-        assert eff_charge == pytest.approx(0.0098)
-        assert eff_discharge == pytest.approx(0.0082)
-        assert eff_charge < 0.01
-        assert eff_discharge < 0.01
+        assert (eff_charge, eff_discharge) == (RESISTANCE_FADE_MIN_EFFICIENCY, RESISTANCE_FADE_MIN_EFFICIENCY)
 
 
 class TestRemovedBatteryApi:
@@ -1513,6 +1524,18 @@ def test_load_that_covers_half_the_range_is_rejected_not_zero_filled():
 
     with pytest.raises(ValueError, match=r"houseload has no finite value for 12 of 24 simulation steps"):
         simulate_energy_balance(pv, load.iloc[:12], BatteryConfig(nominal_energy_wh=0), freq="h")
+
+
+@pytest.mark.parametrize("start", ["2025-01-01 10:00", "2025-01-01 22:00", "2026-01-01 10:00"])
+def test_multi_year_load_never_substitutes_another_year_for_a_missing_hour(start):
+    index = pd.date_range("2024-01-01", "2025-01-01 23:00", freq="h", tz="UTC")
+    load = pd.DataFrame({"Load": np.where(index.year == 2024, 100.0, 900.0)}, index=index)
+    load = load.drop(pd.Timestamp("2025-01-01 11:00", tz="UTC"))
+    window = pd.date_range(start, periods=3, freq="h", tz="UTC")
+    missing = len(window.difference(load.index))
+
+    with pytest.raises(ValueError, match=rf"houseload has no finite value for {missing} of 3"):
+        align_simulation_inputs(pd.Series(0.0, index=window), load, freq="h")
 
 
 def test_negative_load_is_rejected():

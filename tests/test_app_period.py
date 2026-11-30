@@ -497,6 +497,17 @@ def test_a_tariff_fixed_charge_is_billed_on_the_window_civil_days():
     assert revalued["fixed_charge_year1_prices"] == 15.5
 
 
+@pytest.mark.parametrize(("resolution", "steps_per_day"), [("h", 24), ("15min", 96)])
+def test_tariff_day_starts_are_relative_to_a_midyear_window(resolution, steps_per_day):
+    app = _run({**BASE, "resolution": resolution, "tariff": TOU, "period": JUNE_WEEK})
+    tariff = app._artifacts.resolved_tariff
+
+    assert tariff.day_starts == tuple(day * steps_per_day for day in range(8))
+    assert tariff.n_days == 7
+    assert tariff.index[0] == pd.Timestamp("2025-05-31 23:00", tz="UTC")
+    assert tariff.day_starts[-1] == len(app.timeseries())
+
+
 def test_revalue_that_adds_a_tariff_prices_the_window_from_its_step_flows(battery_runs):
     _full, week = battery_runs
     with _weather():

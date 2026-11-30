@@ -47,7 +47,15 @@ from breos.optimization_config import (
     resolve_optimization_config,
     resolve_run_settings,
 )
-from breos.projection import CarryState, ProjectionYear, first_end_of_life_metrics, project_years, site_demand_kwh
+from breos.projection import (
+    CarryState,
+    ProjectionRun,
+    ProjectionYear,
+    decide_replacements,
+    first_end_of_life_metrics,
+    project_years,
+    site_demand_kwh,
+)
 from breos.pv.decomposition import decompose_ghi, needs_decomposition, weather_step
 from breos.pv.model_options import (
     DEFAULT_SOLAR_POSITION,
@@ -328,6 +336,14 @@ def _battery_replacement_treatment(
             'project ("retire"), as skipped_replacement_action says.'
         ),
     }
+    if battery.get("replacement_decision", "threshold") == "economic":
+        # Only an economic study records it, so threshold provenance is unchanged.
+        treatment["replacement_decision"] = "economic"
+        treatment["economic_decision"] = (
+            "At each end-of-life crossing a new pack is bought only if replacing gives the highest Projected_NPV "
+            "of replace, keep and retire over the rest of the horizon, each alternative simulated with perfect "
+            "information (ADR 0003 E14)."
+        )
     if treatment["coupling"] == "ac":
         per_kwh = battery.get("inverter_kw_per_kwh")
         treatment["battery_inverter"] = {
@@ -515,35 +531,47 @@ def _evaluate_projected_design_metrics(
             pv_degradation_factor=degradation_factor, aligned=aligned.scaled(pv_factor=degradation_factor)
         )
 
-    projection = project_years(
-        years_projection,
-        year_inputs,
-        battery_config=battery_config,
-        freq=freq,
-        has_battery=has_battery,
-        execution_backend=execution_backend,
-        degradation_engine=degradation_engine,
-        blast_model=blast_model,
-        initial_carry=CarryState(soh_pct=float(batt_spec.get("initial_soh", 100.0)) if has_battery else 100.0),
-        tariff=tariff,
-        instructions=instructions if has_battery else None,
-        reference_tariff=reference_tariff,
-        # A one-design evaluation reports its compile cost, as an App run does.
-        observe_jit_per_year=return_tables,
-    )
-    # Priced here, as App and Monte Carlo price theirs (ADR 0003 E4, E7).
-    yearly_summary_df = price_year_rows(projection.yearly_df, costs)
+    def run(replacement_limit: tuple[int, str] | None) -> ProjectionRun:
+        return project_years(
+            years_projection,
+            year_inputs,
+            battery_config=battery_config,
+            freq=freq,
+            has_battery=has_battery,
+            execution_backend=execution_backend,
+            degradation_engine=degradation_engine,
+            blast_model=blast_model,
+            initial_carry=CarryState(soh_pct=float(batt_spec.get("initial_soh", 100.0)) if has_battery else 100.0),
+            tariff=tariff,
+            instructions=instructions if has_battery else None,
+            reference_tariff=reference_tariff,
+            # A one-design evaluation reports its compile cost, as an App run does.
+            observe_jit_per_year=return_tables,
+            replacement_limit=replacement_limit,
+        )
+
+    def value(projection: ProjectionRun) -> tuple[pd.DataFrame, pd.DataFrame]:
+        # Priced here, as App and Monte Carlo price theirs (ADR 0003 E4, E7).
+        yearly = price_year_rows(projection.yearly_df, costs)
+        return yearly, cost_analysis_projection(
+            yearly_summary_df=yearly,
+            costs=costs,
+            num_years=years_projection,
+            **_projection_rates(fin_cfg),
+            emissions_params=emissions_params,
+            currency=currency,
+            baseline_import_price_escalation=reference_import_price_escalation,
+        )
+
+    economic = has_battery and batt_spec.get("replacement_decision", "threshold") == "economic"
+    if economic:
+        # Each swap is decided on the Projected_NPV the search optimises (ADR 0003 E14).
+        projection = decide_replacements(run, lambda branch: float(value(branch)[1]["Savings_Cumulative_NPV"].iloc[-1]))
+    else:
+        projection = run(None)
+    yearly_summary_df, cost_projection = value(projection)
     total_replacements = projection.total_replacements
     current_soh = float(projection.carry.soh_pct)
-    cost_projection = cost_analysis_projection(
-        yearly_summary_df=yearly_summary_df,
-        costs=costs,
-        num_years=years_projection,
-        **_projection_rates(fin_cfg),
-        emissions_params=emissions_params,
-        currency=currency,
-        baseline_import_price_escalation=reference_import_price_escalation,
-    )
     payback_year = cost_projection.attrs.get("payback_year")
     payback_interpolated = find_payback_year_interpolated(cost_projection)
     metrics: Dict[str, Any] = {
@@ -577,6 +605,12 @@ def _evaluate_projected_design_metrics(
         "Projected_Inverter_Loss_Year1_kWh": float(yearly_summary_df["Inverter_Loss_kWh"].iloc[0]),
         "Projected_LCOE_per_kWh": float(cost_projection.attrs["lcoe_per_kwh"]),
     }
+    if economic:
+        decision = projection.replacement_decision
+        assert decision is not None
+        # What the threshold rule would have scored, and the projections the decision ran besides it.
+        metrics["Projected_Threshold_Rule_NPV"] = float(decision["threshold_npv"])
+        metrics["Projected_Replacement_Decision_Projections"] = int(decision["extra_projections"]) + 1
     if "CO2_Avoided_Total_Cumulative_kg" in cost_projection:
         metrics.update(
             {
@@ -847,7 +881,7 @@ class _ArrayDcCache:
 
     Designs of one search share arrays: those that differ only in battery
     size share all of them, and East-West designs a module apart share one.
-    A pickled cache arrives empty, so a worker task does not carry it. A
+    A pickled cache arrives empty, so a pool worker starts its own. A
     lock guards the store, for runners that score designs on threads; two
     threads may both compute a missing array, and the first stored is kept.
     """
@@ -881,6 +915,46 @@ class _ArrayDcCache:
                 _, dropped = self.entries.popitem(last=False)
                 self.values -= len(dropped)
         return series
+
+
+# The problem a search's pool worker scores designs with, installed once per
+# worker so its study, and the study's caches, last across tasks.
+_WORKER_PROBLEM: Any = None
+
+
+def _initialize_search_worker(problem: Any) -> None:
+    """Initialise a search pool worker: one native thread, then its copy of the problem."""
+    global _WORKER_PROBLEM
+    limit_worker_threads()
+    _WORKER_PROBLEM = problem
+
+
+def _score_in_worker(task: Tuple[np.ndarray, Tuple[Any, ...], Dict[str, Any]]) -> Dict[str, Any]:
+    """One design's ``out`` record, scored by the worker's own problem."""
+    x, args, kwargs = task
+    out: Dict[str, Any] = {}
+    _WORKER_PROBLEM._evaluate(x, out, *args, **kwargs)
+    return out
+
+
+class _WorkerPoolRunner:
+    """An elementwise runner that sends a pool only the design vectors.
+
+    pymoo's ``StarmapParallelization`` pickles the problem with every task,
+    and each copy arrives with an empty PV DC cache and no study calendars.
+    Here every worker keeps the problem :func:`_initialize_search_worker`
+    installed, so designs that share an array reuse its DC output in that
+    worker. The scores do not depend on which worker computes them.
+    """
+
+    def __init__(self, pool: Any) -> None:
+        self.pool = pool
+
+    def __call__(self, f: Any, X: np.ndarray) -> list[Dict[str, Any]]:
+        return list(self.pool.map(_score_in_worker, [(x, f.args, f.kwargs) for x in X]))
+
+    def __getstate__(self) -> Dict[str, Any]:
+        return {}
 
 
 # eq=False: a study is compared by identity; its frames have no truth value.
@@ -941,7 +1015,7 @@ class _DesignStudy:
         frames = None
         if weather_by_year is not None:
             frames = tuple(_prepare_study_weather(frame, config, location) for frame in weather_by_year)
-        grid = frames[0].index if frames else weather.index
+        grid = cast(pd.DatetimeIndex, frames[0].index if frames else weather.index)
         houseload = houseload.to_frame(name="Load") if isinstance(houseload, pd.Series) else houseload
         _require_load_on_weather_steps(tmy_data, grid, houseload, config)
         pricing = _resolve_optimization_tariff(config, grid, battery_kwh, battery_key)
@@ -1587,7 +1661,7 @@ def _evaluated_designs(problem: Any) -> pd.DataFrame:
     constraints = np.array([record["G"] for record in records], dtype=float).reshape(len(keys), problem.n_ieq_constr)
     for column, values in zip(_CONSTRAINT_COLUMNS[: problem.n_ieq_constr], constraints.T, strict=True):
         table[column] = values
-    table["Feasible"] = (constraints <= 0.0).all(axis=1)
+    table["Feasible"] = np.asarray((constraints <= 0.0).all(axis=1))
     table["Evaluations"] = np.array([problem.score_requests[key] for key in keys], dtype=int)
     return table
 
@@ -1740,13 +1814,8 @@ def optimize_system_multi_objective(
     if n_procs > 1:
         from multiprocessing import Pool
 
-        try:
-            from pymoo.parallelization import StarmapParallelization
-        except ImportError:  # pymoo 0.6.1 compatibility
-            from pymoo.core.problem import StarmapParallelization
-
-        pool = Pool(n_procs, initializer=limit_worker_threads)
-        problem.elementwise_runner = StarmapParallelization(pool.starmap)
+        pool = Pool(n_procs, initializer=_initialize_search_worker, initargs=(problem,))
+        problem.elementwise_runner = _WorkerPoolRunner(pool)
     try:
         result = minimize(
             problem,

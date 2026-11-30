@@ -185,6 +185,14 @@ class BatteryConfig:
     it retired from the returned degradation state, or takes
     ``battery_retired=True``.
 
+    ``replacement_limit`` caps the swaps this span may make; the default
+    None caps none. Once that many are made, the next crossing is not
+    replaced: the pack is kept or retired as ``replacement_limit_action``
+    says, with the reason ``"economic"``. The guards above still skip first.
+    A projection runs one span per year with what is left of a project-wide
+    limit; the economic replacement decision (ADR 0003 E14) runs one
+    projection per limit.
+
     ``thermal_resistance_k_per_w`` is the whole pack's resistance to ambient,
     in K per W of heat loss. ``None`` (the default) scales it with the pack:
     0.05 K/W for a 5 kWh pack, and inversely with nominal capacity, so packs
@@ -258,6 +266,12 @@ class BatteryConfig:
     # refused with "dc".
     battery_inverter_ac_capacity_w: Optional[float] = None
     battery_inverter_efficiency: Optional[float] = None
+    # The swaps this span may still make; None makes as many as the pack
+    # needs. The crossing after the last allowed swap keeps or retires the
+    # pack, as replacement_limit_action says, with the reason "economic":
+    # the economic decision (ADR 0003 E14) runs one branch per limit.
+    replacement_limit: Optional[int] = None
+    replacement_limit_action: str = "keep"
 
     def __post_init__(self):
         # Checked rather than coerced: a string such as "false" is truthy.
@@ -278,6 +292,16 @@ class BatteryConfig:
             raise ValueError("replacement_min_remaining_years must be non-negative")
         if self.skipped_replacement_action not in SKIPPED_REPLACEMENT_ACTIONS:
             raise ValueError(f"skipped_replacement_action must be one of: {', '.join(SKIPPED_REPLACEMENT_ACTIONS)}")
+        if self.replacement_limit is not None:
+            if (
+                isinstance(self.replacement_limit, (bool, np.bool_))
+                or not isinstance(self.replacement_limit, (int, np.integer))
+                or self.replacement_limit < 0
+            ):
+                raise ValueError("replacement_limit must be None or a non-negative integer")
+            self.replacement_limit = int(self.replacement_limit)
+        if self.replacement_limit_action not in SKIPPED_REPLACEMENT_ACTIONS:
+            raise ValueError(f"replacement_limit_action must be one of: {', '.join(SKIPPED_REPLACEMENT_ACTIONS)}")
 
         self.nominal_energy_wh = _finite("nominal_energy_wh", self.nominal_energy_wh)
         self.initial_soh = _finite("initial_soh", self.initial_soh)
@@ -307,6 +331,10 @@ class BatteryConfig:
             raise ValueError("initial_soh must be between 0 and 100")
         if not 0.0 <= self.eol_percentage <= 1.0:
             raise ValueError("eol_percentage must be between 0 and 1")
+        if self.replacement_limit is not None and self.eol_percentage >= 1.0:
+            # A fresh pack would already be at its threshold, so no later
+            # crossing could be decided (ADR 0003 E14).
+            raise ValueError("replacement_limit needs eol_percentage below 1")
         if not 0.0 <= self.min_soc < self.max_soc <= 1.0:
             raise ValueError("SOC limits must satisfy 0 <= min_soc < max_soc <= 1")
         for name in ("charge_efficiency", "discharge_efficiency", "inverter_efficiency"):
@@ -465,9 +493,9 @@ def _align_input_arrays(
     The loop indexes these positionally, so everything the simulation reads
     per step is settled here. PV and load must cover every step with a finite
     value, and load must not be negative. A temperature series must cover
-    every step too; only an omitted one defaults to 25C. The load profile is year-shifted when it comes from a different year
-    than the simulation window, and it repeats across the year edge (see
-    :func:`_repeat_annual_load_across_year_edges`).
+    every step too; only an omitted one defaults to 25C. An annual load
+    profile may shift onto the simulated year and repeat across its edges.
+    A multi-year record is aligned by its actual timestamps.
     """
     pv_values = _align_pv_dc(pv_dc, rng)
 
@@ -485,13 +513,14 @@ def _align_input_arrays(
         rng_utc = rng.tz_convert("UTC") if rng.tz is not None else rng.tz_localize("UTC")
 
         houseload_series.index = load_utc
-        # A load that already holds every simulated instant is used as it is:
-        # remapping a multi-year record would put another year's readings on
-        # these steps. Otherwise it is an annual profile, shifted onto the
-        # simulated year by dominant year (most frequent), which handles
-        # tz-aware indices that span two calendar years in UTC (e.g., CET
-        # midnight = UTC 23:00 prev day), and repeated across the year edge.
-        if not rng_utc.isin(load_utc).all():
+        # Inside the record, use the readings at their actual instants and
+        # let validation report any gaps. Only a profile spanning at most one
+        # year can be shifted or repeated to cover a missing calendar edge.
+        first, last = load_idx.min(), load_idx.max()
+        extends_past_record = len(rng_utc) > 0 and (
+            rng_utc[0].tz_convert(load_idx.tz) < first or rng_utc[-1].tz_convert(load_idx.tz) > last
+        )
+        if extends_past_record and last.tz_localize(None) < first.tz_localize(None) + pd.DateOffset(years=1):
             load_dominant_year = load_utc.year.value_counts().idxmax()
             sim_dominant_year = rng_utc.year.value_counts().idxmax()
             if load_dominant_year != sim_dominant_year:
@@ -644,7 +673,7 @@ class AlignedSimulationInputs:
         )
 
     def with_pv_only_chain(
-        self, battery_config: "BatteryConfig", *, freq: Optional[str] = None
+        self, battery_config: "BatteryConfig", *, freq: Optional[str] = None, execution_backend: str = "auto"
     ) -> "AlignedSimulationInputs":
         """Return the same inputs with the DC-to-AC conversion memoized.
 
@@ -679,6 +708,7 @@ class AlignedSimulationInputs:
             ac_derate=self.inverter_ac_derate,
             curve_rows=self.inverter_curve_row,
             hours_per_step=hours_per_step,
+            execution_backend=execution_backend,
         )
         for values in chain:
             values.setflags(write=False)
@@ -1121,13 +1151,15 @@ END_OF_LIFE_ACTIONS: Tuple[str, ...] = ("replaced", "kept", "retired")
 # swap was skipped because less than the minimum service time remained, or
 # because it fell in the span's final period with terminal replacement off,
 # or because replacement is disabled; or a pack kept below its threshold
-# reached zero health and was retired.
+# reached zero health and was retired; or the economic decision (ADR 0003
+# E14) found keeping or retiring it worth more than a new pack.
 END_OF_LIFE_REASONS: Tuple[str, ...] = (
     "end_of_life",
     "min_remaining_years",
     "terminal_period",
     "replacement_disabled",
     "zero_health",
+    "economic",
 )
 
 
@@ -1389,6 +1421,7 @@ def _pv_inverter_conversion(
     ac_derate: Optional[np.ndarray] = None,
     curve_rows: Optional[np.ndarray] = None,
     units: Optional[InverterUnits] = None,
+    execution_backend: str = "auto",
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, Optional[np.ndarray]]:
     """The PV inverters' conversion of ``pv_dc_wh`` on its own: ``(ac, conversion_loss, clipping, night)``.
 
@@ -1407,6 +1440,7 @@ def _pv_inverter_conversion(
             inverter_efficiency=battery_config.inverter_efficiency,
             ac_output_scale=battery_config.ac_output_scale,
             hours_per_step=hours_per_step,
+            execution_backend=execution_backend,
         )
         # With several inverters, each one draws on the steps it receives no DC.
         night = converted.night if converted.night.any() else None
@@ -1421,6 +1455,7 @@ def _pv_inverter_conversion(
             ac_derate=ac_derate,
             curve_rows=curve_rows,
             hours_per_step=hours_per_step,
+            execution_backend=execution_backend,
         )
     else:
         # Memoized by the caller for these exact inputs. Same values, same
@@ -1447,6 +1482,7 @@ def _dispatch_no_battery_vectorized(
     curve_rows: Optional[np.ndarray] = None,
     units: Optional[InverterUnits] = None,
     span_chain: Optional[Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = None,
+    execution_backend: str = "auto",
 ) -> None:
     """Fill a PV-only result buffer without entering the timestep loop.
 
@@ -1485,6 +1521,7 @@ def _dispatch_no_battery_vectorized(
             ac_derate=None if ac_derate is None else ac_derate[steps],
             curve_rows=None if curve_rows is None else curve_rows[steps],
             units=units,
+            execution_backend=execution_backend,
         )
     pv_ac_to_load_wh = np.minimum(ac_wh, load_wh)
     grid_export_wh = ac_wh - pv_ac_to_load_wh
@@ -1635,6 +1672,16 @@ def _apply_daily_degradation(
         )
 
     reached_end_of_life = aging.soh_fraction <= battery_config.eol_percentage
+    skipped_action = battery_config.skipped_replacement_action
+    if (
+        replacement_skipped_by is None
+        and battery_config.enable_replacement
+        and battery_config.replacement_limit is not None
+        and aging.n_replacements >= battery_config.replacement_limit
+    ):
+        # The span has made every swap its limit allows (ADR 0003 E14).
+        replacement_skipped_by = "economic"
+        skipped_action = battery_config.replacement_limit_action
     if (
         reached_end_of_life
         and replacement_skipped_by is None
@@ -1666,7 +1713,7 @@ def _apply_daily_degradation(
         if reached_end_of_life and not aging.past_end_of_life:
             reason = "replacement_disabled" if not battery_config.enable_replacement else replacement_skipped_by
             assert reason is not None
-            retire = battery_config.skipped_replacement_action == "retire"
+            retire = skipped_action == "retire"
             aging.end_of_life_events.append(
                 EndOfLifeEvent(
                     step_index, step_times[step_index], "retired" if retire else "kept", reason, aging.soh_percent
@@ -2163,10 +2210,9 @@ def _simulate_core(
             the battery dispatch, one entry per simulation step. None is
             greedy self-consumption. PV-only runs ignore them.
         execution_backend: Which implementation runs the within-day dispatch
-            arithmetic. ``"python"`` is the default and the numerical
-            reference; ``"numba"`` selects the optional compiled kernel and
-            requires ``breos[fast]``. Everything outside the day window runs
-            in Python either way.
+            and per-step inverter conversion. ``"python"`` is the default and
+            the numerical reference. ``"numba"`` selects the optional compiled
+            kernels and requires ``breos[fast]``.
         day_controller: Optional private daily controller (ADR 0002 A11),
             asked for each configured-zone civil day's instructions instead of
             ``dispatch_instructions``. It needs a battery and
@@ -2709,6 +2755,7 @@ def _simulate_core(
             ac_derate=_derate_vals,
             curve_rows=_curve_rows,
             units=_units,
+            execution_backend=execution_backend,
         )
         if vehicle_config is not None:
             for lo in range(0, n_steps, steps_per_day):
@@ -2741,6 +2788,7 @@ def _simulate_core(
             ac_derate=_derate_vals,
             curve_rows=_curve_rows,
             units=_units,
+            execution_backend=execution_backend,
         )
         ac_pv_chain = (chain_ac, chain_loss, chain_clip, np.zeros(n_steps) if chain_night is None else chain_night)
 
@@ -2810,6 +2858,7 @@ def _simulate_core(
                     ac_derate=_derate_vals,
                     curve_rows=_curve_rows,
                     span_chain=ac_pv_chain,
+                    execution_backend=execution_backend,
                 )
                 out.columns["Battery_SOH"][segment_start:segment_end] = aging.soh_percent
                 if vehicle_config is not None:
