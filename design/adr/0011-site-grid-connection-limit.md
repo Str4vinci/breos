@@ -39,10 +39,11 @@ Direct PV surplus claims export capacity first. The stationary battery has
 first use of the remaining headroom, followed by the plugged-in vehicle, in
 the order specified by ADR 0010. Limit each store's discharge before updating
 its energy, origins, losses and wear. Curtail PV only when its own surplus
-exceeds the rating. Convert the accepted AC output back through each applicable
-inverter curve when the site limit binds. Report the resulting additional DC
-curtailment in `Site_PV_DC_Curtailed`, a subset of `PV_DC_Curtailed`. The PV
-energy balance counts total DC curtailment once.
+exceeds the rating. Attribute the withheld AC and its proportional share of
+that step's inverter losses to curtailed DC. This aggregate calculation applies
+to the single- and multiple-inverter paths. Report the result in
+`Site_PV_DC_Curtailed`, a subset of `PV_DC_Curtailed`. The PV energy balance
+counts total DC curtailment once.
 
 For example, 5 kW of PV surplus, 3 kW of battery export and 2 kW of vehicle
 export at a 6 kW site cap yield 5 kW of PV export and 1 kW of battery export.
