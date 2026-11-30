@@ -447,13 +447,3 @@ def test_a_seasonal_pv_export_list_leaves_the_margin_table_flat():
 def test_the_export_price_resolver_refuses_negative_and_non_finite_prices(price):
     with pytest.raises(ValueError, match="finite number at or above 0"):
         resolve_export_prices({"peak": price, "all": 0.05}, _tri_steps())
-
-
-def test_montecarlo_refuses_v2g_until_its_export_columns_exist():
-    import breos
-
-    with pytest.raises(ValueError, match="'v2g' is not supported with Monte Carlo yet"):
-        checked(montecarlo={"weather_file": "missing.csv"})
-    settings = breos.MonteCarloSettings(weather_file="nonexistent.csv", n_runs=1)
-    with pytest.raises(ValueError, match="'v2g' is not supported with Monte Carlo yet"):
-        breos.run_montecarlo(config(), settings)

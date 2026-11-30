@@ -90,7 +90,6 @@ from breos.smart_charging import PLANNER_MODES, resolve_instructions, smart_char
 from breos.tariffs import ResolvedTariff
 from breos.utils import find_irradiance_column, irradiance_component, package_version
 from breos.vehicle import VehicleConfig, VehicleSchedule, resolve_vehicle_schedule
-from breos.vehicle.config import V2G_MONTECARLO as _V2G_MONTECARLO
 from breos.vehicle.households import (
     VehicleHouseholds,
     household_configs,
@@ -639,8 +638,6 @@ def _reject_planned_smart_charging(resolved: ResolvedAppConfig) -> None:
 def _reject_unsupported_vehicle(resolved: ResolvedAppConfig) -> None:
     if resolved.vehicle is not None and resolved.vehicle.degradation_engine == "blast":
         raise ValueError("vehicle.degradation_engine=blast is not supported with Monte Carlo yet")
-    if resolved.vehicle is not None and resolved.vehicle.mode == "v2g":
-        raise ValueError(_V2G_MONTECARLO)
 
 
 def build_year_cache(config: dict[str, Any], settings: MonteCarloSettings) -> MonteCarloYearCache:
@@ -892,6 +889,8 @@ def _vehicle_run_metrics(block: dict[str, Any]) -> dict[str, Any]:
             "operating_cost_npv",
         ):
             metrics[prefix + name] = household[name]
+        if "vehicle_export_revenue_npv" in household:
+            metrics[prefix + "vehicle_export_revenue_npv"] = household["vehicle_export_revenue_npv"]
         for name in ("grid_import_kwh", "grid_export_kwh"):
             metrics[prefix + name] = sum(year[name] for year in household["yearly"])
     return metrics
@@ -1036,6 +1035,11 @@ def _simulate_trajectory(
         "mean_import_kwh": float(yearly_df["Import_kWh"].mean()),
         "mean_export_kwh": float(yearly_df["Export_kWh"].mean()),
     }
+    if "Vehicle_Export_kWh" in yearly_df:
+        metrics.update(
+            mean_pv_export_kwh=float(yearly_df["PV_Export_kWh"].mean()),
+            mean_vehicle_export_kwh=float(yearly_df["Vehicle_Export_kWh"].mean()),
+        )
     terminal = value.terminal_health
     metrics.update(
         terminal_health_credit=terminal.nominal if terminal else float("nan"),
@@ -1071,7 +1075,7 @@ def _summarize(runs: pd.DataFrame) -> dict[str, dict[str, float]]:
         for column in map(str, runs.columns)
         if column.startswith("vehicle_") or column in _VEHICLE_COMPARISON_METRICS
     )
-    for col in (*_SUMMARY_METRICS, *vehicle_metrics):
+    for col in (*_SUMMARY_METRICS, *vehicle_metrics, "mean_pv_export_kwh", "mean_vehicle_export_kwh"):
         if col not in runs.columns:
             continue
         # A non-finite value (an infinite LCOE with no production) is no

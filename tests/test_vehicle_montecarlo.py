@@ -304,3 +304,35 @@ def test_backend_worker_and_year_cache_parity(weather, freq):
         cached = mc.run_montecarlo(varied, options, year_cache=cache)
         fresh = mc.run_montecarlo(varied, options)
         pd.testing.assert_frame_equal(cached.runs, fresh.runs, check_exact=True)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_v2g_trajectory_matches_app_revenue_and_export_sources(weather, monkeypatch, backend):
+    from tests.test_vehicle_v2g_config import EXPORT, TRI, V2G
+
+    cfg = config(
+        start_date="2026-01-01",
+        resolution="15min",
+        execution_backend=backend,
+        tariff=TRI,
+        vehicle=V2G,
+        export=EXPORT,
+    )
+    options = settings(weather, target_year=2026)
+    resolved = resolve_app_config(cfg)
+    series = mc._load_weather_years(resolved.cfg, resolved, options)[2021]
+    monkeypatch.setattr("breos.app.load_weather", lambda **kwargs: series.copy())
+    app = App(cfg)
+    app.simulate()
+    study = app.result()["vehicle"]["households"]["R2"]
+
+    result = mc.run_montecarlo(cfg, options)
+    row = result.runs.iloc[0]
+    assert row["mean_vehicle_export_kwh"] > 0.0
+    assert row["mean_export_kwh"] == pytest.approx(row["mean_pv_export_kwh"] + row["mean_vehicle_export_kwh"])
+    assert row["vehicle_r2_vehicle_export_revenue_npv"] == study["vehicle_export_revenue_npv"]
+    for key in ("export_kwh", "pv_origin_export_kwh", "grid_origin_export_kwh", "away_origin_export_kwh"):
+        assert row[f"vehicle_r2_{key}"] == study["totals"][key]
+    assert "vehicle_r1_export_kwh" not in result.runs
+    assert result.yearly["Vehicle_Export_kWh"].tolist() == [year["export_kwh"] for year in study["yearly"]]
+    assert result.provenance["vehicle"]["export"] == app.result()["provenance"]["vehicle"]["export"]

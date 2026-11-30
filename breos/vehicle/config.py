@@ -363,10 +363,6 @@ class VehicleConfig:
             object.__setattr__(self, "away_charging", away)
 
 
-# Monte Carlo has no vehicle export columns yet (ADR 0010 plan, PR 4).
-V2G_MONTECARLO = "vehicle.mode = 'v2g' is not supported with Monte Carlo yet: its export columns are not built"
-
-
 def validate_vehicle(value: Any, *, periods: tuple[str, ...] | None, montecarlo: bool = False) -> VehicleConfig:
     """Validate an App table and its tariff/runner dependencies."""
     checked = VEHICLE_TABLE.validate(value)
@@ -384,6 +380,4 @@ def validate_vehicle(value: Any, *, periods: tuple[str, ...] | None, montecarlo:
             raise ValueError(f"'vehicle.{name}' has unknown tariff period(s): {', '.join(unknown)}")
     if montecarlo and config.degradation_engine == "blast":
         raise ValueError("'vehicle.degradation_engine=blast' is not supported with Monte Carlo yet")
-    if montecarlo and config.mode == "v2g":
-        raise ValueError(V2G_MONTECARLO)
     return config
