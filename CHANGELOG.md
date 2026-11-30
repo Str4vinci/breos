@@ -60,6 +60,9 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   planner forecast no longer builds a persistence forecast it then
   discards, about 10–15 % off a smart-charging run.
 
+- Load profiles with fixed `YYYY-MM-DD HH:MM:SS` timestamps, including both
+  bundled demandlib H0 files, load faster with unchanged simulation results (#543).
+
 ### Removed
 
 - `fetch_weather_data` no longer takes `tilt` and `azimuth`. They only set
