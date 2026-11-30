@@ -1,10 +1,10 @@
 {
  "case": "which_tariff",
  "title": "Simple, bi-hourly and tri-hourly tariffs",
- "breos_version": "0.8.1",
- "git_describe": "v0.8.1-26-gbd6c74b-dirty",
- "generated_utc": "2026-11-27T23:18:38+00:00",
- "runtime_s": 17.8,
+ "breos_version": "0.7.0",
+ "git_describe": "v0.8.1-97-ge2347c4",
+ "generated_utc": "2026-11-30T22:44:23+00:00",
+ "runtime_s": 25.7,
  "cheap": false,
  "configs": {
   "configs/examples/tariff-comparison.toml": "7ffde52188a4e89f76c91f3cc58225b558992cbb82df06ce55602487b6ee7540"
@@ -16,7 +16,7 @@
   }
  },
  "dependencies": {
-  "python": "3.13.14",
+  "python": "3.12.13",
   "numpy": "2.4.6",
   "pandas": "3.0.5",
   "pvlib": "0.15.2",
@@ -76,6 +76,6 @@
   5.0
  ],
  "files": {
-  "offers.csv": "3367cb4978d6685898c12adef75cf7f7b0f02a15c5b54dd4e73a481610529389"
+  "offers.csv": "684327f101dd9e9f67c1350dfd4779b33ee85de179165566caa78617e4ba3f2c"
  }
 }

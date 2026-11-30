@@ -1,10 +1,10 @@
 {
  "case": "vehicle_to_home",
  "title": "Vehicle-to-home on a bi-hourly tariff in Porto",
- "breos_version": "0.8.1",
- "git_describe": "v0.8.1-26-gbd6c74b-dirty",
- "generated_utc": "2026-11-27T23:17:18+00:00",
- "runtime_s": 1.1,
+ "breos_version": "0.7.0",
+ "git_describe": "v0.8.1-97-ge2347c4",
+ "generated_utc": "2026-11-30T22:42:33+00:00",
+ "runtime_s": 1.5,
  "cheap": true,
  "configs": {
   "configs/examples/vehicle-to-home-portugal.toml": "69bb3558e986e4463f453d4afefcd2813364bee1871f180af8ee0f3db350801a"
@@ -16,7 +16,7 @@
   }
  },
  "dependencies": {
-  "python": "3.13.14",
+  "python": "3.12.13",
   "numpy": "2.4.6",
   "pandas": "3.0.5",
   "pvlib": "0.15.2",
@@ -80,7 +80,7 @@
   "fixed_charge_per_day": 0.3
  },
  "files": {
-  "households.csv": "55d9082a1a07a20a286df8c4ebf870a95c57b4ab32e454552debfda5149d7b3d",
-  "comparisons.json": "51ff1974980e8c0b714807bfb18a3befcfe3bf967096d2bb95b6f84c4d21d8ac"
+  "households.csv": "cdd41803a4827d1cfeae8cfed8fb963d0f95c23f022c0f72a2e3db767585c2e8",
+  "comparisons.json": "ab009404a633fd08f33040e0a2d85f1b2a5edd154dd71dfd0f3f8fb04938e831"
  }
 }
