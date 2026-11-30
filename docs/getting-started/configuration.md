@@ -451,18 +451,26 @@ battery_replacement_decision = "economic"  # "threshold" is the default
   replacement takes 3 simulations, two take 5. The weather and PV are
   prepared once, so on the quickstart home (hourly, warm caches) an App run
   takes 3.0 s instead of 2.4 s over 20 years (one replacement), and 4.4 s
-  instead of 2.4 s over 25 years (two). The optimizer's projected scoring
-  is almost all simulation: across 126 test designs it took a median 4.7 times
-  as long per candidate.
+  instead of 2.4 s over 25 years (two). At the defaults, the economic decision
+  added under a second with the native model and about 14 s with BLAST in
+  our tests. The added time reached minutes only in runs with dozens of
+  replacements, such as those with a long horizon and a high end-of-life
+  threshold. The optimizer's projected scoring is almost all simulation:
+  across 126 test designs it took a median 4.7 times as long per candidate.
 - The decision looks ahead with **perfect information**: it knows the
   future weather, load, prices and ageing of the simulated project. It is
   the best the replacement can be timed by these three choices, an upper
   bound on what a real owner deciding without hindsight would get, not a
   forecast of their behaviour.
-- It decides only at the crossings of `battery_eol_percentage`. A kept pack
-  is not reconsidered later, and a pack is never replaced before its
-  threshold. Lower the threshold to let the decision consider a later
-  replacement. A kept pack ages below the threshold, often far below it,
+- With `"economic"`, `battery_eol_percentage` sets when a replacement is
+  considered, not whether it happens. It decides only at the crossings of
+  that threshold: a kept pack is not reconsidered later, and a pack is never
+  replaced before its threshold. In our tests the decision matched the best
+  fixed rule in every case and fell at most about 1.5 % of NPV short of the
+  best replacement timing. What it missed was a replacement that pays off
+  later, around 55–60 % health. A lower threshold lets the decision consider
+  a later replacement, but no single threshold found the best timing in
+  every case. A kept pack ages below the threshold, often far below it,
   outside the ageing data the models were fitted to (see
   [Running without replacement](#running-without-replacement)).
 - The other replacement keys still apply first. A crossing that
