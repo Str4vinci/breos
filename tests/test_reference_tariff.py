@@ -105,10 +105,11 @@ PRE_090_PV_MODEL = {"transposition_model": "isotropic", "diffuse_iam": "none"}
     ids=["flat", "bundled", "month"],
 )
 def test_app_accepts_zero_reference_fixed_charge_with_previous_results(reference, previous_npv):
-    app = simulate_offline({**BASE, **PRE_090_PV_MODEL, "reference_tariff": {**reference, "fixed_charge_per_day": 0}})
+    config = {**BASE, **PRE_090_PV_MODEL, "calendar_model": "naumann_lam_field_calibrated_v1"}
+    app = simulate_offline({**config, "reference_tariff": {**reference, "fixed_charge_per_day": 0}})
     result = app.result()
     # Pin the results from when an omitted reference fixed charge defaulted to
-    # zero, which predates the 0.9.0 PV model defaults.
+    # zero, before the 0.9.0 PV and ageing defaults.
     assert result["npv_savings"] == previous_npv
     assert result["no_system_fixed_charge_year1_prices"] == 0
     assert result["fixed_charge_year1_prices"] > 0

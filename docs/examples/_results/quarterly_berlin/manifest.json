@@ -2,9 +2,9 @@
  "case": "quarterly_berlin",
  "title": "Discharge-only dispatch on a quarterly tariff in Berlin",
  "breos_version": "0.8.1",
- "git_describe": "v0.8.1-26-gbd6c74b-dirty",
- "generated_utc": "2026-11-27T23:17:17+00:00",
- "runtime_s": 5.6,
+ "git_describe": "v0.8.1-97-ge2347c4",
+ "generated_utc": "2026-11-30T22:42:31+00:00",
+ "runtime_s": 7.1,
  "cheap": true,
  "configs": {
   "configs/examples/quarterly-tariff-berlin.toml": "b042aab2be03be12ee4b89ba21de6e4cdef95d68ce893fd6180f8340bf8bc977"
@@ -16,7 +16,7 @@
   }
  },
  "dependencies": {
-  "python": "3.13.14",
+  "python": "3.12.13",
   "numpy": "2.4.6",
   "pandas": "3.0.5",
   "pvlib": "0.15.2",
@@ -47,6 +47,6 @@
   }
  },
  "files": {
-  "strategies.json": "a2cc9581d82d10372edfa5892f443b357d78cb4ece4b342386a606f9ed509ccf"
+  "strategies.json": "6f975a976cd4eb15cbe7d11c00b092b9804da848ebe45b04b952d8682d96fad1"
  }
 }

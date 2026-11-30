@@ -12,7 +12,7 @@
   "degradation.engine": "native",
   "degradation.final_soh_pct": 100.0,
   "degradation.initial_soh_pct": 100.0,
-  "degradation.model_key": "naumann_lam_field_calibrated",
+  "degradation.model_key": "naumann_lam_field_calibrated_v2",
   "degradation.replacement_events.__len__": 0,
   "direct_pv_ac_load_kwh": 1736.35,
   "electrical.fidelity": "aggregate",
@@ -251,7 +251,7 @@
   "provenance.degradation.engine": "native",
   "provenance.degradation.final_soh_pct": 100.0,
   "provenance.degradation.initial_soh_pct": 100.0,
-  "provenance.degradation.model_key": "naumann_lam_field_calibrated",
+  "provenance.degradation.model_key": "naumann_lam_field_calibrated_v2",
   "provenance.degradation.replacement_events.__len__": 0,
   "provenance.economics.basis": "nominal",
   "provenance.economics.discount_rate": 0.03,
@@ -306,14 +306,14 @@
   "provenance.resolved_config.battery_min_soc": 0.1,
   "provenance.resolved_config.battery_power_limit_c_rate": null,
   "provenance.resolved_config.battery_replacement_cost": null,
+  "provenance.resolved_config.battery_replacement_decision": "threshold",
   "provenance.resolved_config.battery_replacement_min_remaining_years": 0.0,
   "provenance.resolved_config.battery_rte": null,
   "provenance.resolved_config.battery_skipped_replacement_action": "keep",
-  "provenance.resolved_config.battery_replacement_decision": "threshold",
   "provenance.resolved_config.battery_temperature": "weather",
   "provenance.resolved_config.bifacial_model": "none",
   "provenance.resolved_config.blast_model": null,
-  "provenance.resolved_config.calendar_model": "naumann_lam_field_calibrated",
+  "provenance.resolved_config.calendar_model": "naumann_lam_field_calibrated_v2",
   "provenance.resolved_config.cost_preset": "residential_pt",
   "provenance.resolved_config.cross_axis_tilt": 0.0,
   "provenance.resolved_config.currency": null,
@@ -527,11 +527,11 @@
   "yearly[2].year": 3
  },
  "generated_with": {
-  "breos_commit": "bd6c74b14b2229a7bf34cffc829b1cddc70ec8f1",
+  "breos_commit": "e2347c4677fb479c20ea14d6ba5b2397696d9df3",
   "numpy": "2.4.6",
   "pandas": "3.0.5",
   "pvlib": "0.15.2",
-  "python": "3.13.14"
+  "python": "3.12.13"
  },
  "scenario": "native_h_pv_only",
  "schema": "breos-app-golden-v1"

@@ -2,9 +2,9 @@
  "case": "clipping",
  "title": "DC/AC ratio and clipping at 15 minutes",
  "breos_version": "0.8.1",
- "git_describe": "v0.8.1-26-gbd6c74b-dirty",
- "generated_utc": "2026-11-27T23:17:11+00:00",
- "runtime_s": 26.3,
+ "git_describe": "v0.8.1-97-ge2347c4",
+ "generated_utc": "2026-11-30T22:42:24+00:00",
+ "runtime_s": 54.6,
  "cheap": false,
  "configs": {
   "configs/examples/quickstart.toml": "f6c4bca0d4c3b28c126e5eb3bd8e41f12fb0f144297447dfe7b530202c759156"
@@ -16,7 +16,7 @@
   }
  },
  "dependencies": {
-  "python": "3.13.14",
+  "python": "3.12.13",
   "numpy": "2.4.6",
   "pandas": "3.0.5",
   "pvlib": "0.15.2",
@@ -40,7 +40,7 @@
  "iso_week": 27,
  "inverter_efficiency": 0.96,
  "files": {
-  "ratios.csv": "d65dedb9a9820174e072ecb640501d39f4aa041cab69b12954e9394692b1e827",
+  "ratios.csv": "605773c2736e5ec4490fcaa10fa09ac1bc0d3ea8a7d62448a93dfb030f41dbc3",
   "week_summer.csv": "156ae8483011f2b5e2023a25fb6ab5eeba50a27c91db02b4555e00462c904506",
   "dc_power_distribution.csv": "4bb65575e7b81710387dfe694086227fa9292214b2711183f0b0950d39e1affb"
  }
