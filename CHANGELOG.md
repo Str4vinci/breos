@@ -39,6 +39,11 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 
 ### Changed
 
+- Time-of-use tariff resolution reuses the schedule's validated period
+  labels and finds civil-day boundaries in one array comparison. Prices,
+  bills and simulation results are unchanged, including on days when the
+  clocks change (#543).
+
 - Inputs that ran while being ignored or cut are now refused (#525):
   - `n_modules` that differs from the module count of `pv_arrays`. The
     arrays set the count; drop `n_modules` or make it match.
