@@ -907,6 +907,10 @@ def _validate_schedule_resolution(
         )
 
 
+class HolidayCoverageError(ValueError):
+    """A schedule's holiday calendar does not cover a year it is asked to classify."""
+
+
 def _holiday_dates(
     identifier: str, holidays: HolidayCalendar | None, years: set[int], touched: set[int]
 ) -> frozenset[date]:
@@ -922,7 +926,7 @@ def _holiday_dates(
             try:
                 found |= dates_of_year(year)
             except ValueError as exc:
-                raise ValueError(
+                raise HolidayCoverageError(
                     f"Schedule {identifier!r} treats national holidays as {holidays.day_type}s: {exc}"
                 ) from exc
         return frozenset(found)
@@ -930,7 +934,7 @@ def _holiday_dates(
         missing = sorted(years - holidays.years)
         if missing:
             known = ", ".join(str(year) for year in sorted(holidays.years))
-            raise ValueError(
+            raise HolidayCoverageError(
                 f"Schedule {identifier!r} treats national holidays as {holidays.day_type}s, but BREOS has no "
                 f"holiday calendar for {', '.join(map(str, missing))} (it has {known}). The calendar is published "
                 "every year; simulate a year it covers."

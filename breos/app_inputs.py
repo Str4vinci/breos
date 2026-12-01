@@ -128,7 +128,9 @@ def restamped_source_labels(
     labels = pd.DataFrame({"source_s": epoch_seconds(raw_index)}, index=raw_index)
     labels.attrs[WEATHER_METADATA_KEY] = dict(metadata)
     labels = relabel_right_labeled_interval_means(labels)
-    label_shift_s = -int(weather_metadata(labels).get("timestamp_relabel_shift_seconds", 0))
+    # The shift this call applied, not one a saved file may record from an
+    # earlier conversion: a left-labelled file keeps its labels.
+    label_shift_s = int(epoch_seconds(raw_index)[0] - epoch_seconds(pd.DatetimeIndex(labels.index))[0])
     restamped = remap_tmy_year(labels, target_year)
     calendar_s = epoch_seconds(pd.DatetimeIndex(restamped.index)) + label_shift_s
     return calendar_s, restamped["source_s"].to_numpy(dtype=np.int64)
