@@ -515,26 +515,32 @@ def test_household_input_errors_name_site(offline_deps, bad):
 
 
 def test_battery_export_is_refused_until_settlement_can_price_it():
-    participant = {"id": "exporter", "n_modules": 8, "annual_consumption_kwh": 4000, "battery_kwh": 5}
-    participant["tariff"] = deepcopy(TOU)
-    participant["smart_charging"] = {
-        "mode": "discharge_only",
-        "discharge_periods": ["peak"],
-        "export_periods": ["peak"],
+    shared = {"location": "porto", "start_date": "2026-01-01", "resolution": "15min"}
+    participant = {
+        "n_modules": 8,
+        "annual_consumption_kwh": 4000,
+        "battery_kwh": 5,
+        "tariff": deepcopy(TOU),
+        "export": {"prices": {"peak": 0.2}},
+        "smart_charging": {
+            "mode": "discharge_only",
+            "discharge_periods": ["peak"],
+            "export_periods": ["peak"],
+        },
     }
+    App({**shared, **participant})
+
     raw = {
         "community": {
-            "location": "porto",
-            "start_date": "2026-01-01",
-            "resolution": "15min",
+            **shared,
             "allocation": "proportional",
             "shared_energy_price": 0,
             "shared_network_charge": 0,
             "surplus_price": 0,
         },
-        "participants": [participant],
+        "participants": [{"id": "exporter", **participant}],
     }
-    with pytest.raises(ValueError, match="export_periods is not supported in community sites"):
+    with pytest.raises(ValueError, match=r"smart_charging\.export_periods is not supported in community sites yet"):
         parse_community_config(raw)
 
 
