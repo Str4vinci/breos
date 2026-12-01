@@ -284,6 +284,12 @@ def _site_payload(row: dict[str, Any], *, asset: bool) -> dict[str, Any]:
         raise ValueError(f"shared key(s) {', '.join(repeated)} belong in [community], even when values agree")
     if "vehicle" in payload:
         raise ValueError("[vehicle] is not supported in community sites yet; its ACC semantics need maintainer review")
+    controls = payload.get("smart_charging")
+    if isinstance(controls, Mapping) and ({"export_periods", "export_min_soc"} & set(controls)):
+        raise ValueError(
+            "smart_charging.export_periods is not supported in community sites yet: settlement bills a site's "
+            "export at its PV tariff price, not at [export].prices"
+        )
     for key in ("period", "montecarlo", "sweep"):
         if key in payload:
             raise ValueError(f"'{key}' is not supported in community sites")

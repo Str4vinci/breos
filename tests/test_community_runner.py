@@ -514,45 +514,38 @@ def test_household_input_errors_name_site(offline_deps, bad):
         run_community(parse_community_config(raw), deps=replace(offline_deps, load_profile=corrupt))
 
 
-def test_battery_export_reaches_the_community_meter(offline_deps):
-    # A participant's battery exporting in its export periods settles beside
-    # its PV export, netted against import in the same step as the bill nets it.
-    from breos.battery import _METER_EXPORT_FLOWS, _net_billing_columns
-
-    participant = {
-        "id": "exporter",
-        "n_modules": 8,
-        "annual_consumption_kwh": 4000,
-        "battery_kwh": 5,
-        "tariff": deepcopy(TOU),
-        "export": {"prices": {"peak": 0.2}},
-        "smart_charging": {
-            "mode": "fixed_target",
-            "charge_periods": ["off_peak"],
-            "discharge_periods": ["peak"],
-            "export_periods": ["peak"],
-            "target_usable_fraction": 0.8,
-            "grid_charge_efficiency": 0.95,
-        },
+def test_battery_export_is_refused_until_settlement_can_price_it():
+    participant = {"id": "exporter", "n_modules": 8, "annual_consumption_kwh": 4000, "battery_kwh": 5}
+    participant["tariff"] = deepcopy(TOU)
+    participant["smart_charging"] = {
+        "mode": "discharge_only",
+        "discharge_periods": ["peak"],
+        "export_periods": ["peak"],
     }
     raw = {
         "community": {
             "location": "porto",
             "start_date": "2026-01-01",
             "resolution": "15min",
-            "projection_years": 1,
             "allocation": "proportional",
-            "pool_participant_export": False,
             "shared_energy_price": 0,
             "shared_network_charge": 0,
             "surplus_price": 0,
         },
         "participants": [participant],
     }
-    run = run_community(parse_community_config(raw), deps=offline_deps, retain_settlement_frames=True)
-    flows = run.sites["exporter"].projection.priced_flows[0]
-    assert flows["Battery_AC_Export"].sum() > 0.0
-    billed = {**flows, **_net_billing_columns(flows)}
-    expected = sum(billed[name] for name in _METER_EXPORT_FLOWS if name in billed) * 0.25
-    metered = run.settlements[1].xs("participant", level="site_type")["Metered_Export"]
-    assert_bits(metered, expected)
+    with pytest.raises(ValueError, match="export_periods is not supported in community sites"):
+        parse_community_config(raw)
+
+
+def test_the_site_meter_nets_simultaneous_import_and_export_as_the_bill_does():
+    from breos.community.runner import _site_meter
+
+    flows = {
+        "Import_From_Grid": np.array([400.0, 0.0, 100.0]),
+        "PV_AC_Export": np.array([100.0, 300.0, 0.0]),
+        "Netted_At_Meter": np.array([100.0, 0.0, 0.0]),
+    }
+    meter = _site_meter(flows)
+    assert_bits(np.asarray(meter.import_wh), np.array([300.0, 0.0, 100.0]) * 0.25)
+    assert_bits(np.asarray(meter.export_wh), np.array([0.0, 300.0, 0.0]) * 0.25)
