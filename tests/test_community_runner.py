@@ -512,3 +512,64 @@ def test_household_input_errors_name_site(offline_deps, bad):
     }
     with pytest.raises(ValueError, match="bad-load.*" + ("calendar" if bad == "missing" else "nonnegative")):
         run_community(parse_community_config(raw), deps=replace(offline_deps, load_profile=corrupt))
+
+
+def test_battery_export_is_refused_until_settlement_can_price_it():
+    shared = {"location": "porto", "start_date": "2026-01-01", "resolution": "15min"}
+    participant = {
+        "n_modules": 8,
+        "annual_consumption_kwh": 4000,
+        "battery_kwh": 5,
+        "tariff": deepcopy(TOU),
+        "export": {"prices": {"peak": 0.2}},
+        "smart_charging": {
+            "mode": "discharge_only",
+            "discharge_periods": ["peak"],
+            "export_periods": ["peak"],
+        },
+    }
+    App({**shared, **participant})
+
+    raw = {
+        "community": {
+            **shared,
+            "allocation": "proportional",
+            "shared_energy_price": 0,
+            "shared_network_charge": 0,
+            "surplus_price": 0,
+        },
+        "participants": [{"id": "exporter", **participant}],
+    }
+    with pytest.raises(ValueError, match=r"smart_charging\.export_periods is not supported in community sites yet"):
+        parse_community_config(raw)
+
+
+@pytest.mark.parametrize("limit", ["site_import_limit_kva", "site_export_limit_kva"])
+def test_community_sites_refuse_connection_limits(community_case, limit):
+    community_case["participants"][1]["export"] = {limit: 0.5}
+    with pytest.raises(ValueError, match=r"Site connection limits .* are not supported in community sites"):
+        parse_community_config(community_case)
+
+
+def test_the_site_meter_nets_simultaneous_import_and_export_once_for_flat_billing(community_case):
+    from breos.community.money import _bill_row
+    from breos.community.runner import SiteRun, _site_meter
+
+    flows = {
+        "Import_From_Grid": np.array([400.0, 0.0, 100.0]),
+        "PV_AC_Export": np.array([100.0, 300.0, 0.0]),
+        "Netted_At_Meter": np.array([100.0, 0.0, 0.0]),
+    }
+    meter = _site_meter(flows)
+    assert_bits(np.asarray(meter.import_wh), np.array([300.0, 0.0, 100.0]) * 0.25)
+    assert_bits(np.asarray(meter.export_wh), np.array([0.0, 300.0, 0.0]) * 0.25)
+
+    parsed = parse_community_config(community_case)
+    config = next(participant.site for participant in parsed.participants if participant.id == "dc")
+    index = pd.date_range("2026-01-01", periods=3, freq="15min", tz="UTC")
+    site = SiteRun(config, index, None, (meter,), pd.Series(400.0, index=index), None, None, {})
+    physics = pd.DataFrame({"Load_kWh": [0.3], "Netted_At_Meter_kWh": [0.025]})
+    costs = {"electricity_cost": 0.2, "electricity_sold_cost": 0.1, "daily_power_cost": 0.0}
+    billed = _bill_row(site, 1, physics, costs, np.asarray(meter.import_wh), np.asarray(meter.export_wh), asset=False)
+    assert billed["Import_Cost"].iloc[0] == pytest.approx(0.1 * costs["electricity_cost"])
+    assert billed["Export_Revenue"].iloc[0] == pytest.approx(0.075 * costs["electricity_sold_cost"])

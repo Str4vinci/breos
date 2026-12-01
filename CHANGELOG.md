@@ -13,7 +13,12 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 - Stationary battery export in `fixed_target` and `discharge_only` modes,
   after serving the remaining load and subject to its export SOC floor.
   `[export].prices` applies to both storage sources, while direct PV keeps
-  its tariff price (#465).
+  its tariff price (#465). Energy communities and the optimizer refuse
+  `smart_charging.export_periods` for now, because they cannot yet price
+  storage export at `[export].prices`.
+
+- Energy communities refuse site connection limits until settlement can
+  report unserved demand and curtailment and price a like-for-like baseline.
 
 - Vehicle-to-grid (`vehicle.mode = "v2g"`) in App and Monte Carlo. The vehicle
   can export in named tariff periods, after serving the remaining house load

@@ -30,7 +30,7 @@ from breos.app_inputs import (
     reuse_prepared_inputs,
     unknown_source_metadata,
 )
-from breos.battery import align_simulation_inputs
+from breos.battery import _METER_EXPORT_FLOWS, _net_billing_columns, align_simulation_inputs
 from breos.community.config import CommunityConfig, HouseholdConfig, _thaw
 from breos.community.settlement import SETTLEMENT_SCHEMA_VERSION, MeterBalances, settle_meter_balances
 from breos.degradation.results import DegradationEngineName, build_degradation_summary_from_state
@@ -152,6 +152,15 @@ def _meter_balances(import_w: np.ndarray, export_w: np.ndarray) -> MeterBalances
     return MeterBalances(import_w * 0.25, export_w * 0.25)
 
 
+def _site_meter(flows: Mapping[str, np.ndarray]) -> MeterBalances:
+    """One year's meter: every export, with simultaneous import and export offset as the bill offsets them."""
+    billed = {**flows, **_net_billing_columns(flows)}
+    exports = sum(
+        (billed[name] for name in _METER_EXPORT_FLOWS if name in billed), np.zeros_like(billed["PV_AC_Export"])
+    )
+    return _meter_balances(billed["Import_From_Grid"], exports)
+
+
 def _check_calendar(index: pd.DatetimeIndex, expected: pd.DatetimeIndex) -> None:
     if index.tz is None or not index.tz_convert(expected.tz).equals(expected):
         raise ValueError("site does not cover the community's full 15-minute calendar")
@@ -250,7 +259,7 @@ def _run_pv_site(site: ResolvedAppConfig, deps: AppRuntimeDependencies, *, retai
     _check_calendar(local_datetime_index(first_frame["Datetime"]), index)
     load_w = first_frame["Houseload"].copy()
     load_w.index = index
-    meters = tuple(_meter_balances(year["Import_From_Grid"], year["PV_AC_Export"]) for year in projection.priced_flows)
+    meters = tuple(_site_meter(year) for year in projection.priced_flows)
     # Capture the same small provenance blocks as App while preparation and
     # first-year state are available; retain no weather/PV/dispatch arrays.
     extra_provenance: dict[str, Any] = {

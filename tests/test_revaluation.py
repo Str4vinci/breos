@@ -356,3 +356,24 @@ def test_revalue_that_resimulates_uses_the_original_array_modules(monkeypatch):
 
     assert revalued["provenance"]["revaluation"]["method"] == "resimulated"
     assert_fields_close(result_fields(revalued), result_fields(fresh))
+
+
+@pytest.mark.parametrize(
+    ("smart_charging", "method"),
+    [(SMART, "resimulated"), ({"mode": "disabled"}, "repriced_by_step")],
+    ids=["fixed_target", "disabled"],
+)
+def test_a_site_limited_run_is_revalued_on_a_new_schedule(smart_charging, method):
+    # A site limit keeps step flows for billing. Fixed-target charging uses
+    # the tariff schedule for dispatch and needs a fresh simulation.
+    config = {
+        **BASE,
+        "resolution": "15min",
+        "tariff": TOU,
+        "smart_charging": smart_charging,
+        # Below the load's 1.08 kW peak, so the limit binds on some steps.
+        "export": {"site_import_limit_kva": 0.75},
+    }
+    revalued = revalue_offline(simulate_offline(config), {"tariff": WEEKLY_BI})
+    assert revalued["provenance"]["revaluation"]["method"] == method
+    assert result_fields(revalued) == result_fields(simulate_offline({**config, "tariff": WEEKLY_BI}).result())

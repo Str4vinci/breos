@@ -183,6 +183,9 @@ energy. `drive_unserved_kwh` is requested driving the pack could not supply.
 `departure_shortfall_kwh` and `departures_short` report missed home targets.
 An away charge can make a trip possible without curing its departure miss.
 `away_purchased_kwh` is energy bought away, before away-charging losses.
+Under a site import limit, each household's yearly records and totals also
+give `site_load_unserved_kwh`: the house demand the limit left unserved,
+which its bill does not pay for.
 
 ### The two vehicle comparisons
 

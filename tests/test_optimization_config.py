@@ -358,6 +358,23 @@ def test_a_battery_bound_of_zero_or_at_least_one_kwh_is_accepted(bound):
     assert resolved["constraints"]["max_battery_kwh"] == bound
 
 
+@pytest.mark.parametrize("export", [{"export_periods": ["peak"]}, {"export_periods": ["peak"], "export_min_soc": 0.3}])
+def test_the_optimizer_refuses_battery_export_it_cannot_price(export):
+    from tests.offline_app import TOU
+
+    controls = {
+        "mode": "fixed_target",
+        "charge_periods": ["off_peak"],
+        "discharge_periods": ["peak"],
+        "target_usable_fraction": 0.8,
+        "grid_charge_efficiency": 0.95,
+    }
+    base = {"location": {"latitude": 41.15, "longitude": -8.61}, "tariff": TOU}
+    resolve_optimization_config({**base, "smart_charging": controls})
+    with pytest.raises(ValueError, match=r"export_periods' runs in breos\.App only"):
+        resolve_optimization_config({**base, "smart_charging": {**controls, **export}})
+
+
 def test_a_typo_is_not_steered_to_the_removed_objective_basis():
     with pytest.raises(ValueError, match="Unknown key 'optimization.objective_basi'") as error:
         resolve_optimization_config(

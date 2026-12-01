@@ -336,3 +336,12 @@ def test_v2g_trajectory_matches_app_revenue_and_export_sources(weather, monkeypa
     assert "vehicle_r1_export_kwh" not in result.runs
     assert result.yearly["Vehicle_Export_kWh"].tolist() == [year["export_kwh"] for year in study["yearly"]]
     assert result.provenance["vehicle"]["export"] == app.result()["provenance"]["vehicle"]["export"]
+
+
+def test_provenance_records_the_resolved_site_limits(weather):
+    # As App records them: the ratings and the limits in W they resolve to.
+    cfg = config(export={"site_import_limit_kva": 0.2, "site_export_limit_kva": 1.5, "site_power_factor": 0.9})
+    result = mc.run_montecarlo(cfg, settings(weather))
+    record = result.provenance["site_connection"]
+    assert record == resolve_app_config(cfg).export.site_limit_record()
+    assert record["import_limit_w"] == pytest.approx(180.0) and record["export_limit_w"] == pytest.approx(1350.0)

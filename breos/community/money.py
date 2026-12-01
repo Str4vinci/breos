@@ -238,6 +238,9 @@ def _bill_row(
 ) -> pd.DataFrame:
     """Reuse App's weighted-power arithmetic, including its flat-price order."""
     row = rows.iloc[[year - 1]].copy()
+    # Settlement works from net meters. App's flat pricing uses this offset
+    # to convert gross physics totals to net totals, so drop it before pricing.
+    row = row.drop(columns="Netted_At_Meter_kWh", errors="ignore")
     supplier_w, own_export_w = supplier_wh * 4.0, own_export_wh * 4.0
     row["Import_kWh"] = float(np.sum(supplier_w)) / 1000.0 * 0.25
     row["Export_kWh"] = float(np.sum(own_export_w)) / 1000.0 * 0.25
