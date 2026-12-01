@@ -16,7 +16,6 @@ module) are checked and defaulted the way the App does.
 from __future__ import annotations
 
 import math
-import warnings
 from copy import deepcopy
 from dataclasses import fields
 from typing import Any, Mapping
@@ -94,6 +93,10 @@ _REMOVED_KEYS = {
         "constraints.budget_eur was renamed to constraints.budget in 0.7.0; the budget is in the run's currency."
     ),
     ("costs", "panel_wp"): PANEL_WP_REMOVED,
+    ("optimization", "objective_basis"): (
+        "optimization.objective_basis was removed in 0.9.0: candidates are always scored over "
+        "the projected lifetime. Remove the key."
+    ),
 }
 
 
@@ -175,23 +178,6 @@ def _max_tilt(value: Any, where: str) -> Any:
             return "adjust"
         raise ValueError(f"Unsupported {where} value: {value!r}. Use a number or 'adjust'.")
     return number(minimum=0, maximum=90)(value, where)
-
-
-def _objective_basis(value: Any, where: str) -> str:
-    if isinstance(value, str) and value.strip().lower() == "steady_state":
-        raise ValueError(
-            "optimization.objective_basis = 'steady_state' was removed in 0.7.0: candidates are "
-            "scored over the projected lifetime only. Use 'projected' or omit the key."
-        )
-    if not (isinstance(value, str) and value.strip().lower() == DEFAULT_OBJECTIVE_BASIS):
-        raise ValueError("optimization.objective_basis must be 'projected'")
-    warnings.warn(
-        "optimization.objective_basis is deprecated and will be refused in BREOS 0.9.0: "
-        "'projected' is the only basis, so remove the key",
-        DeprecationWarning,
-        stacklevel=2,
-    )
-    return DEFAULT_OBJECTIVE_BASIS
 
 
 def _early_stop(value: Any, where: str) -> Any:
@@ -367,7 +353,6 @@ EARLY_STOP_TABLE = TableSpec(
 OPTIMIZATION_TABLE = TableSpec(
     "optimization",
     keys={
-        "objective_basis": _objective_basis,
         "early_stop": _early_stop,
         "pop_size": _integer(1),
         "n_gen": _integer(1),
@@ -712,9 +697,6 @@ def resolve_optimization_config(config: Mapping[str, Any], *, battery_kwh: float
 
     optimization = resolved.setdefault("optimization", {}) or {}
     resolved["optimization"] = optimization
-    # The key is deprecated: drop it once validated, so that resolving the
-    # resolved config again (as worker processes do) does not warn again.
-    optimization.pop("objective_basis", None)
     optimization.setdefault("early_stop", None)
     for key in ("emissions", "tariff", "reference_tariff", "smart_charging"):
         resolved.setdefault(key, None)

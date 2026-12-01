@@ -21,7 +21,6 @@ from breos.pv.temperature import DEFAULT_MODULE_EFFICIENCY, calculate_cell_tempe
 
 # Every public entry point that accepts the shared PV model-option block.
 MODEL_OPTION_ENTRY_POINTS = (
-    solar.calculate_pv_production_breakdown,
     solar.calculate_pv_production_dc,
     solar.calculate_pv_production_dc_tracking,
     solar.calculate_pv_production_ac,

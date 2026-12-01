@@ -954,7 +954,7 @@ Other keys keep the spelling you configured.
 | `load_profile = "bdew_h0"` without `rlp_directory` | `bdew_h0` now reads the BDEW publication file you supply; use `"demandlib_h0"` for the bundled profile |
 | `[montecarlo] preserve_irradiance_energy`, `breos montecarlo --preserve-irradiance-energy` | Top-level `irradiance_resampling`, `--irradiance-resampling`; see [Hourly weather at 15-minute resolution](configuration.md#hourly-weather-at-15-minute-resolution) |
 | Optimizer `constraints.budget_eur` | `constraints.budget` |
-| Optimizer `optimization.objective_basis = "steady_state"` | Remove; `"projected"` is the only basis |
+| Optimizer `optimization.objective_basis` | Remove; `"projected"` is the only basis, and 0.9.0 refuses the key |
 | Optimizer `pv.params` `T_Pmax`, `T_Voc`, `T_Isc` | `T_Pmax_pct`, `T_Voc_pct`, `T_Isc_pct` |
 | Optimizer `name`, `[load]`, `[pv_specs]`, `simulation.weather_file`, `optimization.algorithm`, `costs.panel_wp`, `battery.battery_type` | Remove; the weather and load are function arguments, see [Optimization](optimization.md) |
 | Optimizer top-level `execution_backend` | Pass `execution_backend=` to the function |

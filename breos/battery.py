@@ -10,7 +10,6 @@ This module handles battery energy storage simulation including:
 
 import dataclasses
 import math
-import warnings
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple, Union
@@ -53,7 +52,6 @@ from breos.degradation.native import (  # noqa: F401  -- the documented primitiv
     update_battery_resistance_calendar,
     update_battery_resistance_cyclewise,
     update_battery_soh_calendar,
-    update_battery_soh_cyclewise,
 )
 from breos.degradation.protocol import (
     BlastDegradationAdapter,
@@ -3304,28 +3302,3 @@ def simulate_energy_balance_summary(
         inverter_units=inverter_units,
     )
     return _build_simulation_summary(core, return_degradation_state=return_degradation_state, weights=weights)
-
-
-def __getattr__(name: str) -> Any:
-    # breos.battery.lfp_capacity_factor is deprecated in 0.8.0 and goes in 0.9.0;
-    # the function itself stays in breos._dispatch, where the dispatch step uses it.
-    if name == "lfp_capacity_factor":
-        from breos._dispatch import lfp_capacity_factor
-
-        warnings.warn(
-            "breos.battery.lfp_capacity_factor is deprecated and will be removed in BREOS 0.9.0",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        return lfp_capacity_factor
-    if name == "apply_indoor_temperature_model":
-        from breos.weather import apply_indoor_temperature_model
-
-        warnings.warn(
-            "breos.battery.apply_indoor_temperature_model is deprecated and will be removed in BREOS 0.9.0; "
-            "import it from breos.weather",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        return apply_indoor_temperature_model
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

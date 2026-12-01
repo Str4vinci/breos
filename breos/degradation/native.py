@@ -10,11 +10,9 @@ documented names stay importable from ``breos.battery``.
 from __future__ import annotations
 
 import math
-import warnings
-from typing import Any, Dict, List, Mapping, Sequence, Tuple, cast
+from typing import Any, Dict, List, Mapping, Sequence, Tuple
 
 import numpy as np
-import pandas as pd
 
 from breos._rainflow import extract_cycles as _extract_rainflow_cycles
 from breos.constants import (
@@ -52,7 +50,6 @@ from breos.constants import (
     Z_Q,
     Z_R,
 )
-from breos.utils import _datetime_index_ticks
 
 _FIELD_CALIBRATED_V1 = (
     NAUMANN_LAM_FIELD_CALIBRATED_K0_FRAC,
@@ -311,78 +308,6 @@ def _update_battery_soh_from_cycles(
 ) -> Tuple[float, float, float]:
     qloss_cycle_fraction, fec_cum = _cycle_fade(cycles, fec_cum, min_DoD_fraction, _CAPACITY_CYCLE_COEFFICIENTS)
     return max(0.0, soh_start_fraction - qloss_cycle_fraction), qloss_cycle_fraction, fec_cum
-
-
-def _update_battery_soh_cyclewise_arrays(
-    soh_start_fraction: float,
-    soc_values: np.ndarray,
-    time_ticks: np.ndarray,
-    ticks_per_second: float,
-    *,
-    fec_cum: float = 0.0,
-    min_DoD_fraction: float = 0.01,
-) -> Tuple[float, float, float]:
-    """Run native rainflow degradation without constructing pandas objects."""
-    if len(soc_values) < 2:
-        return soh_start_fraction, 0.0, fec_cum
-    cycles = _detect_cycles_rainflow_arrays(
-        soc_values,
-        time_ticks,
-        ticks_per_second,
-        min_doc_fraction=min_DoD_fraction,
-    )
-    return _update_battery_soh_from_cycles(
-        soh_start_fraction,
-        cycles,
-        fec_cum=fec_cum,
-        min_DoD_fraction=min_DoD_fraction,
-    )
-
-
-def update_battery_soh_cyclewise(
-    soh_start_fraction: float,
-    soc_series_absolute: pd.Series,
-    *,
-    fec_cum: float = 0.0,
-    min_DoD_fraction: float = 0.01,
-) -> Tuple[float, float, float]:
-    """
-    Calculate cycle-induced degradation using Naumann's semi-empirical model.
-
-    Implements Equation 5-6 from Naumann 2020 paper with the LFP cycle aging
-    coefficients. Cycles are counted with rainflow (ASTM E1049) over the
-    whole series, and the series' own ends close them.
-
-    Args:
-        soh_start_fraction: Starting SOH as fraction (0-1)
-        soc_series_absolute: SOC time series
-        fec_cum: Cumulative full equivalent cycles
-        min_DoD_fraction: Minimum DoD to count as cycle
-
-    Returns:
-        Tuple of (soh_after, qloss_cycle_fraction, fec_cum)
-
-    .. deprecated:: 0.8.0
-       The simulation ages the battery through its own incremental rainflow
-       counter and never calls this function; it will be removed in 0.9.0.
-    """
-    warnings.warn(
-        "breos.battery.update_battery_soh_cyclewise is deprecated and will be removed in BREOS 0.9.0",
-        DeprecationWarning,
-        stacklevel=2,
-    )
-    if len(soc_series_absolute) < 2:
-        return soh_start_fraction, 0.0, fec_cum
-
-    time_ticks, ticks_per_second = _datetime_index_ticks(cast(pd.DatetimeIndex, soc_series_absolute.index))
-    return _update_battery_soh_cyclewise_arrays(
-        soh_start_fraction,
-        soc_series_absolute.to_numpy(),
-        time_ticks,
-        ticks_per_second,
-        fec_cum=fec_cum,
-        min_DoD_fraction=min_DoD_fraction,
-    )
 
 
 def update_battery_soh_calendar(

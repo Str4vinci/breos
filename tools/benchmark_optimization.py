@@ -487,7 +487,6 @@ def study_configs(
     costs["dc_ac_ratio"] = cfg["inverter_loading_ratio"]
     optimizer_config: dict[str, Any] = {
         "location": deepcopy(cfg["location"]),
-        "optimization": {"objective_basis": "projected"},
         "constraints": dict(CONSTRAINTS),
         "mode": {"fixed_azimuth": AZIMUTH},
         "simulation": {"resolution": resolution, "years_projection": projection_years},
