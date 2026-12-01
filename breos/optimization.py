@@ -7,7 +7,6 @@ This module provides the NSGA-II multi-objective design search
 """
 
 import threading
-import warnings
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Mapping, Optional, Sequence, Tuple, Union, cast
@@ -86,36 +85,6 @@ class OptimizationResult:
 
     iterations: int
     details: Dict[str, Any]
-
-    @property
-    def optimal_value(self) -> float:
-        """Always NaN: a multi-objective search has no single optimum.
-
-        .. deprecated:: 0.8.0
-           Read the front in ``details["pareto"]``; removed in 0.9.0.
-        """
-        warnings.warn(
-            "OptimizationResult.optimal_value is deprecated and will be removed in BREOS 0.9.0; "
-            "read the front in details['pareto']",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        return float("nan")
-
-    @property
-    def objective_value(self) -> float:
-        """Always NaN: a multi-objective search has no single objective value.
-
-        .. deprecated:: 0.8.0
-           Read the front in ``details["pareto"]``; removed in 0.9.0.
-        """
-        warnings.warn(
-            "OptimizationResult.objective_value is deprecated and will be removed in BREOS 0.9.0; "
-            "read the front in details['pareto']",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        return float("nan")
 
 
 class NoFeasibleDesignError(RuntimeError):

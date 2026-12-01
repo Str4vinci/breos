@@ -155,6 +155,20 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   the plane of Open-Meteo's `global_tilted_irradiance`, which BREOS never
   read, and that field is no longer requested or saved. Drop the two
   arguments from calls; saved files lose the unused column (#515).
+- The names deprecated in 0.8.0 are gone:
+  - `breos.battery.update_battery_soh_cyclewise`. The simulation ages the
+    battery through its own incremental rainflow counter.
+  - `breos.battery.lfp_capacity_factor`. Import it from `breos._dispatch`.
+  - `breos.battery.apply_indoor_temperature_model`. Import it from
+    `breos.weather` or `breos`.
+  - `breos.utils.format_years_months`.
+  - `breos.solar.calculate_pv_production_breakdown`. Call
+    `calculate_array_breakdowns` with one array.
+  - `OptimizationResult.optimal_value` and `objective_value`. Read the front
+    in `details["pareto"]`.
+- An optimizer config that sets `optimization.objective_basis` is now
+  refused, whatever its value. `"projected"` is the only basis, so remove
+  the key.
 
 ### Fixed
 

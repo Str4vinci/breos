@@ -18,14 +18,12 @@ from breos.battery import (
     simulate_energy_balance,
     simulate_energy_balance_summary,
     update_battery_resistance_cyclewise,
-    update_battery_soh_cyclewise,
 )
 from breos.constants import DEFAULT_STANDBY_LOSS_WH, LAM_EA_J_MOL, LAM_SOC_EXPONENT_N, RESISTANCE_FADE_MIN_EFFICIENCY
 from breos.degradation.engine import BlastEngine
 from breos.degradation.native import (
     _detect_cycles_rainflow_arrays,
     _get_degradation_params,
-    _update_battery_soh_cyclewise_arrays,
     _update_battery_soh_from_cycles,
 )
 from breos.inverter import calculate_dc_ac_power
@@ -176,44 +174,6 @@ class TestBatteryConfig:
         with pytest.raises(ValueError, match=match):
             BatteryConfig(**kwargs)
 
-    @pytest.mark.parametrize(
-        "removed", [{"nominal_energy_Wh": 5000.0}, {"battery_type": "lfp"}, {"use_rainflow": True}, {"debug": False}]
-    )
-    def test_cycle_aging_takes_no_removed_arguments(self, removed):
-        # Capacity was deleted on entry, the chemistry could only be LFP, the
-        # extrema counter was never used, and debug only printed.
-        soc = pd.Series([0.1, 0.8, 0.2], index=pd.date_range("2025-01-01", periods=3, freq="h"))
-
-        with pytest.raises(TypeError, match=next(iter(removed))):
-            update_battery_soh_cyclewise(1.0, soc, **removed)
-
-    @pytest.mark.parametrize("freq", ["5min", "15min", "h"])
-    @pytest.mark.parametrize("unit", ["s", "ms", "us", "ns"])
-    def test_array_cycle_aging_is_bit_identical_to_public_series_path(self, freq, unit):
-        index = pd.date_range("2025-01-01", periods=48, freq=freq, tz="Europe/Lisbon").as_unit(unit)
-        values = np.asarray(
-            [0.1, 0.8, 0.7, 0.2, 0.9, 0.85, 0.3, 0.6] * 6,
-            dtype=np.float64,
-        )
-        series = pd.Series(values, index=index)
-        with pytest.warns(DeprecationWarning, match="update_battery_soh_cyclewise"):
-            expected = update_battery_soh_cyclewise(
-                0.93,
-                series,
-                fec_cum=12.5,
-            )
-        time_ticks, ticks_per_second = _datetime_index_ticks(index)
-
-        actual = _update_battery_soh_cyclewise_arrays(
-            0.93,
-            values,
-            time_ticks,
-            ticks_per_second,
-            fec_cum=12.5,
-        )
-
-        assert actual == expected
-
     def test_unversioned_field_calibrated_name_is_v1(self):
         assert _get_degradation_params("naumann_lam_field_calibrated") == _get_degradation_params(
             "naumann_lam_field_calibrated_v1"
@@ -285,13 +245,6 @@ class TestRemovedBatteryApi:
         # Without keyword-only arguments, an old call would have passed its
         # capacity as fec_cum and its results directory as initial_fec.
         idx = pd.date_range("2025-01-01", periods=24, freq="h", tz="UTC")
-        soc = pd.Series([0.1, 0.8, 0.2], index=idx[:3])
-        with pytest.raises(TypeError, match="positional"):
-            update_battery_soh_cyclewise(1.0, soc, 5000.0)
-        # The private cycle steps lost the same capacity slot before fec_cum.
-        time_ticks, ticks_per_second = _datetime_index_ticks(soc.index)
-        with pytest.raises(TypeError, match="positional"):
-            _update_battery_soh_cyclewise_arrays(1.0, soc.to_numpy(), time_ticks, ticks_per_second, 5000.0)
         with pytest.raises(TypeError, match="positional"):
             _update_battery_soh_from_cycles(1.0, [], 5000.0)
         with pytest.raises(TypeError, match="positional"):
