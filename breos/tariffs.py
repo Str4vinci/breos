@@ -907,6 +907,10 @@ def _validate_schedule_resolution(
         )
 
 
+class HolidayCoverageError(ValueError):
+    """A schedule's holiday calendar does not cover a year it is asked to classify."""
+
+
 def _holiday_dates(
     identifier: str, holidays: HolidayCalendar | None, years: set[int], touched: set[int]
 ) -> frozenset[date]:
@@ -922,7 +926,7 @@ def _holiday_dates(
             try:
                 found |= dates_of_year(year)
             except ValueError as exc:
-                raise ValueError(
+                raise HolidayCoverageError(
                     f"Schedule {identifier!r} treats national holidays as {holidays.day_type}s: {exc}"
                 ) from exc
         return frozenset(found)
@@ -930,7 +934,7 @@ def _holiday_dates(
         missing = sorted(years - holidays.years)
         if missing:
             known = ", ".join(str(year) for year in sorted(holidays.years))
-            raise ValueError(
+            raise HolidayCoverageError(
                 f"Schedule {identifier!r} treats national holidays as {holidays.day_type}s, but BREOS has no "
                 f"holiday calendar for {', '.join(map(str, missing))} (it has {known}). The calendar is published "
                 "every year; simulate a year it covers."
@@ -1115,10 +1119,12 @@ def _classify_steps(
     """Check the index against the schedule, then label each step with its period and season."""
     metadata = definition.schedule
     local_index = resolved_index.tz_convert(zone)
-    # The clock changes that matter are those in the years the index touches.
-    touched_years = range(local_index[0].year, local_index[-1].year + 1) if len(local_index) else ()
-    required_minutes = schedule_resolution_minutes(definition, touched_years)
-    _validate_schedule_resolution(resolved_index, metadata.identifier, required_minutes, zone)
+    # A single instant has no cadence. For a series, use the clock changes in
+    # the years the index touches.
+    if len(local_index) > 1:
+        touched_years = range(local_index[0].year, local_index[-1].year + 1)
+        required_minutes = schedule_resolution_minutes(definition, touched_years)
+        _validate_schedule_resolution(resolved_index, metadata.identifier, required_minutes, zone)
     _validate_study_date(metadata, resolved_index, study_date, zone)
 
     holidays = definition.holidays

@@ -27,11 +27,10 @@ from breos._planner_forecast import (
     source_times,
 )
 from breos.app_config import resolve_app_config
-from breos.app_inputs import remap_tmy_year
 from breos.smart_charging import DEFAULT_PUBLICATION_DELAY_HOURS, SmartChargingSpec
 from breos.weather import IRRADIANCE_RESAMPLING_POLICIES, WEATHER_METADATA_KEY, save_weather_csv
 from tests.conftest import _build_synthetic_weather
-from tests.offline_app import TOU
+from tests.offline_app import CUSTOM_SCHEDULE, TOU
 from tests.test_weather import _install_fake_openmeteo
 
 DAILY = {
@@ -236,8 +235,10 @@ def test_neighbour_decomposition_counts_only_for_the_lead_that_reads_it(site, mo
 
 def _restamped(raw: pd.DatetimeIndex, year: int) -> tuple[np.ndarray, np.ndarray]:
     """Raw right-labelled hours restamped onto ``year`` by the App: their calendar and source seconds."""
-    frame = remap_tmy_year(pd.DataFrame({"source_s": epoch_seconds(raw)}, index=raw), year)
-    return epoch_seconds(pd.DatetimeIndex(frame.index)), frame["source_s"].to_numpy(dtype=np.int64)
+    from breos.app_inputs import restamped_source_labels
+
+    metadata = {"radiation_time_basis": "interval_mean", "timestamp_label_basis": "right"}
+    return restamped_source_labels(raw, metadata, year)
 
 
 def _leads_on(raw, year, steps, start, freq="15min", delay_h=6.0):
@@ -266,8 +267,10 @@ def test_ages_count_a_day_the_calendar_drops_even_at_a_period_edge():
     decided = steps.get_loc(pd.Timestamp("2026-02-28", tz="UTC"))
     leads = _leads_on(raw, 2026, steps, decided)
     times = steps[decided:]
-    # Evening steps of 28 February are shaped by 1 March hours, issued a source day later.
-    evening = (times >= pd.Timestamp("2026-02-28 20:00", tz="UTC")) & (times < pd.Timestamp("2026-03-01", tz="UTC"))
+    # Evening steps of 28 February are shaped by 1 March hours, issued a source day later. The raw
+    # hour labelled 29 February 00:00 is still 28 February's last mean, so the jump starts with the
+    # first step whose reach takes in 1 March 01:00.
+    evening = (times >= pd.Timestamp("2026-02-28 20:45", tz="UTC")) & (times < pd.Timestamp("2026-03-01", tz="UTC"))
     assert (leads[evening] >= 3).all()
     plain = _forecast(days=3).leads(0, 96)
     morning = times < pd.Timestamp("2026-02-28 12:00", tz="UTC")
@@ -291,8 +294,9 @@ def test_ages_follow_the_weathers_own_clock():
     decided = steps.get_loc(pd.Timestamp("2026-02-28", tz="UTC"))
     leads = _leads_on(raw, 2026, steps, decided, freq="h")
     times = steps[decided:]
-    # The hourly step from 13:00 reads the raw hour labelled 14:00 UTC, local 1 March 00:00: a source day on.
-    jump = times >= pd.Timestamp("2026-02-28 13:00", tz="UTC")
+    # The raw hour labelled 14:00 UTC, local 1 March 00:00, closes local 29 February's last hour and is dropped
+    # with it. The hourly step from 14:00 reads the hour labelled 15:00 UTC, local 1 March 01:00: a source day on.
+    jump = times >= pd.Timestamp("2026-02-28 14:00", tz="UTC")
     # Before it, a day's lead; from it, one more for the same calendar distance.
     assert leads[(times >= pd.Timestamp("2026-02-28 10:00", tz="UTC")) & ~jump].max() == 1
     assert leads[jump & (times < pd.Timestamp("2026-02-28 18:00", tz="UTC"))].min() == 2
@@ -538,3 +542,94 @@ def test_a_truncated_year_is_refused(monkeypatch):
     monkeypatch.setattr("breos.weather.openmeteo_requests.Client", Short)
     with pytest.raises(ValueError, match="returned 8737 hours for 2025, not the 8760"):
         fetch_forecast_archive(41.15, -8.63, 2025, leads=1, save_to_file=False)
+
+
+def test_a_filled_leap_day_keeps_the_source_labels_of_the_pv_input():
+    # Right-labelled hours of 2023 on a 2024 calendar. PV preparation moves each
+    # mean to its interval start before filling 29 February, so the interval
+    # 28 February 23:00-24:00 holds the reading labelled 1 March 00:00. The
+    # lead timing must name that reading, not the one a day earlier.
+    from breos.app_inputs import remap_tmy_year, restamped_source_labels
+
+    raw = pd.date_range("2023-01-01 01:00", periods=8760, freq="h", tz="UTC")
+    metadata = {"radiation_time_basis": "interval_mean", "timestamp_label_basis": "right"}
+    calendar, source = restamped_source_labels(raw, metadata, 2024)
+    by_calendar = dict(zip(calendar.tolist(), source.tolist(), strict=True))
+
+    def seconds(text):
+        return int(pd.Timestamp(text, tz="UTC").timestamp())
+
+    assert by_calendar[seconds("2024-02-29 00:00")] == seconds("2023-03-01 00:00")
+    assert by_calendar[seconds("2024-03-01 00:00")] == seconds("2023-03-01 00:00")
+    assert by_calendar[seconds("2024-02-29 01:00")] == seconds("2023-02-28 01:00")
+
+    # Without a leap day to fill, the labels are the plain year shift.
+    calendar, source = restamped_source_labels(raw, metadata, 2025)
+    shifted = remap_tmy_year(pd.DataFrame({"source_s": epoch_seconds(raw)}, index=raw), 2025)
+    assert np.array_equal(calendar, epoch_seconds(pd.DatetimeIndex(shifted.index)))
+    assert np.array_equal(source, shifted["source_s"].to_numpy())
+
+    # A file saved after an earlier conversion is left-labelled and records
+    # that shift; its labels stay where they are.
+    left = raw - pd.Timedelta(hours=1)
+    saved = {"radiation_time_basis": "interval_mean", "timestamp_label_basis": "left"}
+    saved["timestamp_relabel_shift_seconds"] = -3600.0
+    calendar, _source = restamped_source_labels(left, saved, 2025)
+    shifted = remap_tmy_year(pd.DataFrame({"source_s": epoch_seconds(left)}, index=left), 2025)
+    assert np.array_equal(calendar, epoch_seconds(pd.DatetimeIndex(shifted.index)))
+
+
+@pytest.mark.parametrize("end", ["2004-01-02", "2004-01-03"])
+@pytest.mark.parametrize("forecast", ["perfect", "persistence"])
+@pytest.mark.parametrize(
+    "calendar",
+    [
+        pytest.param({"calendar": "pt_national"}, id="named"),
+        pytest.param({"dates": {"2004": ["2004-01-01"]}}, id="explicit"),
+    ],
+)
+def test_a_standalone_period_on_the_holiday_calendars_first_day_plans_at_its_start(
+    site, monkeypatch, forecast, end, calendar
+):
+    # Neither calendar covers the step before 1 January 2004. It counts as
+    # outside every charge period, so a run opening in off-peak plans at its
+    # first step, whatever the window's end.
+    calls = []
+    series = PlannerForecast.series
+
+    def record(planner_forecast, day, *args):
+        calls.append(day.project_step_ordinal)
+        return series(planner_forecast, day, *args)
+
+    monkeypatch.setattr(PlannerForecast, "series", record)
+    tariff = {k: v for k, v in TOU.items() if k != "schedule"}
+    tariff["custom_schedule"] = {**CUSTOM_SCHEDULE, "holidays": {"day_type": "sunday", **calendar}}
+    _run(
+        {"forecast": forecast, "decision_boundary": "charge_window_start"},
+        {"start": "2004-01-01", "end": end},
+        tariff=tariff,
+        start_date="2004-01-01",
+    )
+    if forecast == "perfect":
+        assert calls[0] == 0
+
+
+def test_a_standalone_period_uses_its_own_year_for_tariff_resolution(site):
+    # Pyongyang's 30-minute clock change in 2018 must not constrain an hourly
+    # run in 2019. The 23:00 lookback still belongs to the opening charge window.
+    timezone = "Asia/Pyongyang"
+    weather = site.weather.copy()
+    weather.index = site.weather.index.tz_localize(None).tz_localize(timezone)
+    weather.attrs[WEATHER_METADATA_KEY]["timestamp_timezone"] = timezone
+    save_weather_csv(weather, site.path / "actual.csv")
+    tariff = {k: v for k, v in TOU.items() if k != "schedule"}
+    tariff["custom_schedule"] = {**CUSTOM_SCHEDULE, "timezone": timezone}
+    result = _run(
+        {"forecast": "perfect", "decision_boundary": "charge_window_start"},
+        {"start": "2019-01-01", "end": "2019-01-02"},
+        tariff=tariff,
+        start_date="2019-01-01",
+        resolution="h",
+        location={"latitude": 39.03, "longitude": 125.75, "timezone": timezone, "altitude": 30},
+    )
+    assert result["provenance"]["smart_charging"]["planner_forecast"]["decisions"] == 1

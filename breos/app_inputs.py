@@ -9,7 +9,7 @@ from copy import deepcopy
 from dataclasses import asdict, dataclass, replace
 from datetime import timedelta, timezone
 from pathlib import Path
-from typing import Any, Callable, Iterator, NamedTuple, TypeVar, cast
+from typing import Any, Callable, Iterator, Mapping, NamedTuple, TypeVar, cast
 
 import numpy as np
 import pandas as pd
@@ -51,6 +51,7 @@ from breos.weather import (
     read_weather_csv,
     relabel_right_labeled_interval_means,
     warn_if_naive_weather_timestamps,
+    weather_metadata,
 )
 
 FrameT = TypeVar("FrameT", pd.DataFrame, pd.Series)
@@ -110,6 +111,29 @@ def _leap_day_clock(tz: Any, year: int) -> timezone:
         tz, ambiguous=True, nonexistent="shift_forward"
     )
     return timezone(cast(timedelta, noon.utcoffset()))
+
+
+def restamped_source_labels(
+    raw_index: pd.DatetimeIndex, metadata: Mapping[str, Any], target_year: int
+) -> tuple[np.ndarray, np.ndarray]:
+    """Each raw weather row's label on the simulated calendar and in the weather's own time, in seconds.
+
+    Rows are restamped as PV preparation restamps the weather, including dropped
+    or filled leap days. Right-labelled interval means move to their interval
+    start first, so a filled 29 February copies the same rows as the PV input.
+    The calendar labels then go back to the interval end.
+    """
+    from breos._planner_forecast import epoch_seconds
+
+    labels = pd.DataFrame({"source_s": epoch_seconds(raw_index)}, index=raw_index)
+    labels.attrs[WEATHER_METADATA_KEY] = dict(metadata)
+    labels = relabel_right_labeled_interval_means(labels)
+    # The shift this call applied, not one a saved file may record from an
+    # earlier conversion: a left-labelled file keeps its labels.
+    label_shift_s = int(epoch_seconds(raw_index)[0] - epoch_seconds(pd.DatetimeIndex(labels.index))[0])
+    restamped = remap_tmy_year(labels, target_year)
+    calendar_s = epoch_seconds(pd.DatetimeIndex(restamped.index)) + label_shift_s
+    return calendar_s, restamped["source_s"].to_numpy(dtype=np.int64)
 
 
 def remap_tmy_year(df: pd.DataFrame, target_year: int) -> pd.DataFrame:
@@ -972,13 +996,11 @@ def prepare_planner_forecast(
             interval = weather_step(raw_index)
             if interval is not None:
                 reach += int(interval.total_seconds())
-        # Preserve the source label of each raw row through calendar restamping,
-        # including dropped or filled leap days. Each lead can use a different split.
-        labels = pd.DataFrame({"source_s": epoch_seconds(raw_index)}, index=raw_index)
-        restamped = remap_tmy_year(labels, start_year)
+        # Each lead can use a different split.
+        calendar_s, source_s = restamped_source_labels(raw_index, weather_metadata(raw), start_year)
         support, decision = source_times(
-            epoch_seconds(pd.DatetimeIndex(restamped.index)),
-            restamped["source_s"].to_numpy(dtype=np.int64),
+            calendar_s,
+            source_s,
             epoch,
             step_s,
             reach,

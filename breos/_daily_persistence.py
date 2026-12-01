@@ -81,12 +81,14 @@ from breos._planner_forecast import PlannerForecast
 from breos.battery import BatteryConfig
 from breos.dispatch_instructions import DispatchInstructions
 from breos.smart_charging import TERMINAL_CONVENTION, SmartChargingSpec, check_tariff_periods, period_layout
-from breos.tariffs import ResolvedTariff, TariffSpec, classify_tariff_periods
+from breos.tariffs import HolidayCoverageError, ResolvedTariff, TariffSpec, classify_tariff_periods
 from breos.utils import get_hours_per_step
 
 # Version identifiers of the policy and of the planner it solves, recorded in
 # provenance. A change to either's decisions bumps its version.
 CONTROLLER_VERSION = "1"
+# The period label of a step no schedule could classify; no charge period has it.
+_UNCLASSIFIED_PERIOD = ""
 PLANNER_VERSION = "1"
 FORECAST_POLICY = "repeat_previous_complete_local_day"
 WARM_START_POLICY = "no_grid_until_one_complete_local_day"
@@ -210,16 +212,23 @@ class DailyPersistenceController:
         preceding = None
         if standalone_tariff is not None and spec.decision_boundary == "charge_window_start" and len(tariff.index):
             start = tariff.index[0]
-            # Classify the preceding instant using the same calendar, holiday
-            # rules and study date, even when the period begins on New Year's Day.
-            boundary = pd.DatetimeIndex([start - pd.Timedelta(hours=hours), start])
-            preceding = classify_tariff_periods(
-                boundary,
-                standalone_tariff.schedule,
-                timezone=tariff.timezone,
-                study_date=standalone_tariff.study_date or start.tz_convert(tariff.timezone).date(),
-                boundary_policy=standalone_tariff.boundary_policy,
-            )[0]
+            # The run index already passed the resolution check. Classify just
+            # the lookback instant, which requires holiday coverage for its year.
+            lookback = pd.DatetimeIndex([start - pd.Timedelta(hours=hours)])
+            try:
+                preceding = classify_tariff_periods(
+                    lookback,
+                    standalone_tariff.schedule,
+                    timezone=tariff.timezone,
+                    study_date=standalone_tariff.study_date or start.tz_convert(tariff.timezone).date(),
+                    boundary_policy=standalone_tariff.boundary_policy,
+                )[0]
+            except HolidayCoverageError:
+                # A holiday calendar can start on the run's first day, so the
+                # step before it has no day type. Count it as outside every
+                # charge period: a run that opens in one plans at its first
+                # step, whatever the window's end.
+                preceding = _UNCLASSIFIED_PERIOD
         return cls(spec, hours, execution_backend, forecast, preceding)
 
     def _forecast(
