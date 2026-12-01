@@ -290,6 +290,12 @@ def _site_payload(row: dict[str, Any], *, asset: bool) -> dict[str, Any]:
             "smart_charging.export_periods is not supported in community sites yet: settlement bills a site's "
             "export at its PV tariff price, not at [export].prices"
         )
+    export = payload.get("export")
+    if isinstance(export, Mapping) and ({"site_import_limit_kva", "site_export_limit_kva"} & set(export)):
+        raise ValueError(
+            "Site connection limits (export.site_import_limit_kva and export.site_export_limit_kva) are not "
+            "supported in community sites yet: settlement does not account for unserved load and site curtailment"
+        )
     for key in ("period", "montecarlo", "sweep"):
         if key in payload:
             raise ValueError(f"'{key}' is not supported in community sites")

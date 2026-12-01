@@ -17,6 +17,9 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   `smart_charging.export_periods` for now, because they cannot yet price
   storage export at `[export].prices`.
 
+- Energy communities refuse site connection limits until settlement can
+  report unserved demand and curtailment and price a like-for-like baseline.
+
 - Vehicle-to-grid (`vehicle.mode = "v2g"`) in App and Monte Carlo. The vehicle
   can export in named tariff periods, after serving the remaining house load
   and while respecting its departure reserve. `[export].prices` values its
