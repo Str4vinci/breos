@@ -372,7 +372,7 @@
   "provenance.resolved_config.battery_max_discharge_power_w": null,
   "provenance.resolved_config.battery_max_soc": 0.9,
   "provenance.resolved_config.battery_min_soc": 0.1,
-  "provenance.resolved_config.battery_power_limit_c_rate": null,
+  "provenance.resolved_config.battery_power_limit_c_rate": 0.5,
   "provenance.resolved_config.battery_replacement_cost": null,
   "provenance.resolved_config.battery_replacement_decision": "threshold",
   "provenance.resolved_config.battery_replacement_min_remaining_years": 0.0,
@@ -598,11 +598,11 @@
   "yearly[2].year": 3
  },
  "generated_with": {
-  "breos_commit": "e5fb0e725eefd3eadd5f4ff3e50e914d1331f0ab",
+  "breos_commit": "67323dcdcd4bb8816edead1bb7128f590ece811f",
   "numpy": "2.4.6",
   "pandas": "3.0.5",
   "pvlib": "0.15.2",
-  "python": "3.12.13"
+  "python": "3.13.14"
  },
  "scenario": "native_h_replacement",
  "schema": "breos-app-golden-v1"

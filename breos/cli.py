@@ -29,6 +29,7 @@ from breos.app_config import (
     validate_montecarlo_config,
 )
 from breos.app_inputs import _input_cache_key, reuse_prepared_inputs
+from breos.app_results import _infinity_as_text
 from breos.config_schema import MappingOf, unknown_keys_message
 from breos.constants import _ROUND_TRIP_EFFICIENCY
 from breos.degradation import get_battery_model_profile, list_battery_models
@@ -165,8 +166,9 @@ def _config_summary(resolved: ResolvedAppConfig) -> dict[str, Any]:
             section, key = field.summary.split(".")
             summary[section][key] = cfg.get(name)
     # A table can hold values JSON has no type for, such as a TOML date in
-    # [tariff]; they are written as text, as in the result's provenance.
-    summary = json.loads(json.dumps(summary, default=str))
+    # [tariff], or an unbounded limit; they are written as text, as in the
+    # result's provenance.
+    summary = json.loads(json.dumps(_infinity_as_text(summary), default=str))
 
     # A config is valid before its external profile file is in place, so a
     # missing file is reported rather than raised; several matches still raise.

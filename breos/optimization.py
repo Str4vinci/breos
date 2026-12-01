@@ -6,6 +6,7 @@ This module provides the NSGA-II multi-objective design search
 (:func:`evaluate_projected_design`) behind it.
 """
 
+import math
 import threading
 import warnings
 from collections import OrderedDict
@@ -17,6 +18,7 @@ import pandas as pd
 
 from breos.app_inputs import require_hourly_weather_on_local_hours, resample_hourly_weather
 from breos.battery import AlignedSimulationInputs, BatteryConfig, align_simulation_inputs
+from breos.constants import default_power_limit_c_rate
 from breos.dispatch_instructions import DispatchInstructions
 from breos.economics import (
     calculate_costs,
@@ -287,6 +289,24 @@ _PROJECTED_END_OF_LIFE_METRICS = {
     "first_end_of_life_reason": "Projected_First_End_Of_Life_Reason",
     "first_end_of_life_soh_pct": "Projected_First_End_Of_Life_SOH_%",
 }
+
+
+def _battery_power_limit(battery: Mapping[str, Any]) -> Dict[str, Any]:
+    """The power limits every candidate's battery runs with; an unbounded C-rate is written "inf"."""
+    rate = battery.get("power_limit_c_rate")
+    if rate is not None:
+        rate = float(rate)
+    rate = default_power_limit_c_rate(
+        rate,
+        str(battery.get("coupling", "dc")),
+        battery.get("max_charge_power_w"),
+        battery.get("max_discharge_power_w"),
+    )
+    return {
+        "power_limit_c_rate": "inf" if rate is not None and math.isinf(rate) else rate,
+        "max_charge_power_w": battery.get("max_charge_power_w"),
+        "max_discharge_power_w": battery.get("max_discharge_power_w"),
+    }
 
 
 def _battery_degradation_model(battery: Mapping[str, Any]) -> Dict[str, Any]:
@@ -1185,6 +1205,7 @@ class _DesignStudy:
             "solar_position": dict(self.solar_position),
             **({"weather_by_year": [weather_metadata(frame) for frame in frames]} if frames is not None else {}),
             "battery_degradation_model": _battery_degradation_model(config.get("battery") or {}),
+            "battery_power_limit": _battery_power_limit(config.get("battery") or {}),
             **extra,
             "battery_replacement_treatment": dict(self.battery_replacement_treatment),
         }

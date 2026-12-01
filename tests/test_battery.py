@@ -1,5 +1,7 @@
 """Tests for the battery module."""
 
+import dataclasses
+import math
 from copy import deepcopy
 
 import numpy as np
@@ -20,7 +22,13 @@ from breos.battery import (
     update_battery_resistance_cyclewise,
     update_battery_soh_cyclewise,
 )
-from breos.constants import DEFAULT_STANDBY_LOSS_WH, LAM_EA_J_MOL, LAM_SOC_EXPONENT_N, RESISTANCE_FADE_MIN_EFFICIENCY
+from breos.constants import (
+    DEFAULT_POWER_LIMIT_C_RATE,
+    DEFAULT_STANDBY_LOSS_WH,
+    LAM_EA_J_MOL,
+    LAM_SOC_EXPONENT_N,
+    RESISTANCE_FADE_MIN_EFFICIENCY,
+)
 from breos.degradation.engine import BlastEngine
 from breos.degradation.native import (
     _detect_cycles_rainflow_arrays,
@@ -149,10 +157,44 @@ class TestBatteryConfig:
         with pytest.raises(ValueError, match="power_limit_c_rate"):
             BatteryConfig(nominal_energy_wh=5000, power_limit_c_rate=1.0, **{field: 4352.0})
 
-    @pytest.mark.parametrize("value", [0.0, -1.0, float("inf"), float("nan")])
-    def test_c_rate_limit_must_be_positive_and_finite(self, value):
+    @pytest.mark.parametrize("value", [0.0, -1.0, float("-inf"), float("nan"), True, "fast"])
+    def test_c_rate_limit_must_be_positive(self, value):
         with pytest.raises(ValueError, match="power_limit_c_rate"):
             BatteryConfig(nominal_energy_wh=5000, power_limit_c_rate=value)
+
+    def test_a_dc_battery_without_a_limit_gets_the_default_c_rate(self):
+        config = BatteryConfig(nominal_energy_wh=5000)
+        assert config.power_limit_c_rate == DEFAULT_POWER_LIMIT_C_RATE == 0.5
+        assert config.stored_power_limit_w == 2500.0
+
+    @pytest.mark.parametrize("field", ["max_charge_power_w", "max_discharge_power_w"])
+    def test_an_absolute_limit_replaces_the_default_c_rate(self, field):
+        config = BatteryConfig(nominal_energy_wh=5000, **{field: 4000.0})
+        assert config.power_limit_c_rate is None
+        assert config.stored_power_limit_w is None
+
+    def test_an_ac_coupled_battery_gets_no_default_c_rate(self):
+        config = BatteryConfig(
+            nominal_energy_wh=5000,
+            coupling="ac",
+            battery_inverter_ac_capacity_w=4000.0,
+            battery_inverter_efficiency=0.96,
+        )
+        assert config.power_limit_c_rate is None
+
+    def test_an_infinite_c_rate_removes_the_limit_and_allows_absolute_limits(self):
+        assert BatteryConfig(nominal_energy_wh=5000, power_limit_c_rate=math.inf).stored_power_limit_w is None
+        config = BatteryConfig(nominal_energy_wh=5000, power_limit_c_rate=math.inf, max_charge_power_w=3000.0)
+        assert config.power_limit_c_rate == math.inf
+        assert config.max_charge_power_w == 3000.0
+
+    @pytest.mark.parametrize(
+        "kwargs",
+        [{}, {"max_charge_power_w": 3000.0}, {"power_limit_c_rate": math.inf}, {"power_limit_c_rate": 0.8}],
+    )
+    def test_the_resolved_c_rate_survives_a_copy(self, kwargs):
+        config = BatteryConfig(nominal_energy_wh=5000, **kwargs)
+        assert BatteryConfig(**dataclasses.asdict(config)) == config
 
     @pytest.mark.parametrize(
         "kwargs,match",
@@ -681,6 +723,7 @@ class TestSimulateEnergyBalance:
             inverter_ac_capacity_w=1000.0,
             standby_loss_wh=0.0,
             enable_replacement=False,
+            power_limit_c_rate=math.inf,
         )
 
         results_df, *_ = _simulate([0.0, 3000.0], [2000.0, 0.0], config)

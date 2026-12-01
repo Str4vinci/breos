@@ -83,14 +83,20 @@ battery has not crossed the inverter and is never classified as clipping.
 
 `max_charge_power_w` limits DC input to the battery path before charge loss.
 `max_discharge_power_w` limits battery AC delivered to load after cell and
-inverter losses. Both limits scale with the timestep. `None` means unlimited
-for backward compatibility; users should configure product nameplate limits.
+inverter losses. Both limits scale with the timestep. Set them to the
+product's nameplate powers.
 
 `power_limit_c_rate` replaces both with one limit on the stored energy, the
 way a cell current rating works. At 1 C a 5 kWh pack stores or releases at
 most 5 kW in either direction. Its DC input while charging is higher by the
 charge loss, and its AC output while discharging is lower by the discharge and
 inverter losses.
+
+A DC-coupled battery with none of the three set is limited to 0.5 C
+(`DEFAULT_POWER_LIMIT_C_RATE`), the continuous rating of most home batteries.
+Either absolute limit replaces that default. An AC-coupled battery gets no
+default, because its battery inverter rating limits it. `power_limit_c_rate =
+math.inf` removes the limit.
 
 ### AC coupling
 

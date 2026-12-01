@@ -22,12 +22,12 @@
   "chemistry": "LFP/graphite",
   "cell_capacity_ah": null,
   "basis": "field calendar fit, laboratory cycle model",
-  "first_end_of_life_years": 15.2904,
+  "first_end_of_life_years": 15.2932,
   "battery_soh_end_pct": 64.21,
   "experimental_range_warnings": [],
   "input_ranges": null,
   "aging_horizon_days": null,
-  "imposed_first_end_of_life_years": 14.8247
+  "imposed_first_end_of_life_years": 14.8301
  },
  {
   "model": "lfp_gr_250ah_prismatic",
@@ -40,7 +40,6 @@
   "first_end_of_life_years": null,
   "battery_soh_end_pct": 83.2,
   "experimental_range_warnings": [
-   "c_rate_charge",
    "dod"
   ],
   "input_ranges": [
@@ -49,12 +48,12 @@
     "limit_min": null,
     "limit_max": 0.65,
     "run_min": null,
-    "run_max": 0.791,
-    "periods_outside": 41,
+    "run_max": 0.5995,
+    "periods_outside": 0,
     "periods": 7300,
-    "first_year_outside": 1,
-    "run_max_nominal": 0.6647,
-    "periods_outside_nominal": 21
+    "first_year_outside": null,
+    "run_max_nominal": 0.5,
+    "periods_outside_nominal": 0
    },
    {
     "input": "dod",
@@ -104,11 +103,11 @@
     "limit_min": null,
     "limit_max": 1.0,
     "run_min": null,
-    "run_max": 0.791,
+    "run_max": 0.6018,
     "periods_outside": 0,
     "periods": 7300,
     "first_year_outside": null,
-    "run_max_nominal": 0.6647,
+    "run_max_nominal": 0.5,
     "periods_outside_nominal": 0
    },
    {
@@ -158,11 +157,11 @@
     "limit_min": null,
     "limit_max": 1.75,
     "run_min": null,
-    "run_max": 0.791,
+    "run_max": 0.6585,
     "periods_outside": 0,
     "periods": 7300,
     "first_year_outside": null,
-    "run_max_nominal": 0.6647,
+    "run_max_nominal": 0.5,
     "periods_outside_nominal": 0
    },
    {

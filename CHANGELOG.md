@@ -66,6 +66,17 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 
 ### Changed
 
+- A DC-coupled battery without a power limit is now limited to 0.5 C
+  (`battery_power_limit_c_rate = 0.5`), the continuous rating of most home
+  batteries. It was unlimited, so a small battery could absorb a whole PV
+  surplus in one step and discharge up to the inverter rating, which made
+  small batteries look better than they are in a capacity sweep. Battery
+  results change, most for small batteries beside large PV arrays.
+  `battery_max_charge_power_w` or `battery_max_discharge_power_w` replaces
+  the default instead of conflicting with it; an AC-coupled battery keeps no
+  default, as its battery inverter rating limits it. `inf` (`math.inf` in
+  `BatteryConfig`) removes the limit and reproduces earlier runs. The resolved
+  config and the optimizer's provenance record the limit each battery ran with.
 - The default battery calendar model is now the v2 field fit,
   `naumann_lam_field_calibrated_v2`, for the home battery and the vehicle.
   The v1 fit's activation energy (11.9 kJ/mol) and state-of-charge exponent

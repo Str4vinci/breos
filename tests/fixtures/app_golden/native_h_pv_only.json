@@ -527,11 +527,11 @@
   "yearly[2].year": 3
  },
  "generated_with": {
-  "breos_commit": "e5fb0e725eefd3eadd5f4ff3e50e914d1331f0ab",
+  "breos_commit": "67323dcdcd4bb8816edead1bb7128f590ece811f",
   "numpy": "2.4.6",
   "pandas": "3.0.5",
   "pvlib": "0.15.2",
-  "python": "3.12.13"
+  "python": "3.13.14"
  },
  "scenario": "native_h_pv_only",
  "schema": "breos-app-golden-v1"

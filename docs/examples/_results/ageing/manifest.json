@@ -2,9 +2,9 @@
  "case": "ageing",
  "title": "Battery ageing with different degradation models",
  "breos_version": "0.8.1",
- "git_describe": "v0.8.1-97-ge2347c4",
- "generated_utc": "2026-11-30T22:42:54+00:00",
- "runtime_s": 21.0,
+ "git_describe": "v0.8.1-150-g67323dcd-dirty",
+ "generated_utc": "2026-12-01T14:21:23+00:00",
+ "runtime_s": 16.4,
  "cheap": false,
  "configs": {
   "configs/examples/quickstart.toml": "f6c4bca0d4c3b28c126e5eb3bd8e41f12fb0f144297447dfe7b530202c759156"
@@ -16,7 +16,7 @@
   }
  },
  "dependencies": {
-  "python": "3.12.13",
+  "python": "3.13.14",
   "numpy": "2.4.6",
   "pandas": "3.0.5",
   "pvlib": "0.15.2",
@@ -37,13 +37,13 @@
  ],
  "imposed_stress": {
   "source": "native_v1",
-  "mean_soc_pct": 44.56,
+  "mean_soc_pct": 44.55,
   "mean_cell_temperature_c": 20.5,
   "fec_per_year": 273.77
  },
  "files": {
-  "models.json": "2eaf900d35a215968d9f93fc4078ad24817f68821ffcc13959ebee81738dde1b",
-  "simulated.csv": "abd85c6e8ac304b48ca76383bfa41e64449a538b0092534f3f7aeaa6de0ff229",
-  "imposed.csv": "631e0c8a878d9bbe2267d9ee5eaeba6c9cc3cb7f282143ed7e1335161d007e29"
+  "models.json": "ada48b5700865758df3a56d375a97935535522c243e4340ba1c89fb2e51fc64a",
+  "simulated.csv": "d927640854aa9f235050f8728aa79f4de6aeef132140acec59e44b59711511fc",
+  "imposed.csv": "c55dd64671c4fb6713e96c43be62fdffcde61df86e57acf3fd6da0b8a1dd946e"
  }
 }
