@@ -93,6 +93,10 @@ _REMOVED_KEYS = {
         "constraints.budget_eur was renamed to constraints.budget in 0.7.0; the budget is in the run's currency."
     ),
     ("costs", "panel_wp"): PANEL_WP_REMOVED,
+    ("optimization", "objective_basis"): (
+        "optimization.objective_basis was removed in 0.9.0: candidates are always scored over "
+        "the projected lifetime. Remove the key."
+    ),
 }
 
 
@@ -174,13 +178,6 @@ def _max_tilt(value: Any, where: str) -> Any:
             return "adjust"
         raise ValueError(f"Unsupported {where} value: {value!r}. Use a number or 'adjust'.")
     return number(minimum=0, maximum=90)(value, where)
-
-
-def _objective_basis(value: Any, where: str) -> str:
-    raise ValueError(
-        "optimization.objective_basis was removed in 0.9.0: candidates are always scored over "
-        "the projected lifetime. Remove the key."
-    )
 
 
 def _early_stop(value: Any, where: str) -> Any:
@@ -356,7 +353,6 @@ EARLY_STOP_TABLE = TableSpec(
 OPTIMIZATION_TABLE = TableSpec(
     "optimization",
     keys={
-        "objective_basis": _objective_basis,
         "early_stop": _early_stop,
         "pop_size": _integer(1),
         "n_gen": _integer(1),
