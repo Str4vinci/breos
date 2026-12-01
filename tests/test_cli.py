@@ -809,3 +809,27 @@ n_modules = [8, 10]
     payload = json.loads(capsys.readouterr().out)
     assert payload["sweep"] == {"points": 2, "summary_of": "the first point"}
     assert payload["pv"]["n_modules"] == 8
+
+
+def test_sweep_json_keeps_an_unbounded_c_rate_as_text(monkeypatch, tmp_path, capsys):
+    seen_configs = _fake_sweep_app(monkeypatch)
+    config_path = tmp_path / "c-rate-sweep.toml"
+    config_path.write_text(
+        """
+location = "porto"
+n_modules = 8
+annual_consumption_kwh = 3500
+battery_kwh = 5
+
+[sweep]
+battery_power_limit_c_rate = [0.5, inf]
+""".strip(),
+        encoding="utf-8",
+    )
+    output_path = tmp_path / "c-rate-sweep.csv"
+
+    assert cli.main(["sweep", "--config", str(config_path), "--output", str(output_path), "--json"]) == 0
+
+    assert [config["battery_power_limit_c_rate"] for config in seen_configs] == [0.5, float("inf")]
+    rows = json.loads(capsys.readouterr().out)["rows"]
+    assert [row["param_battery_power_limit_c_rate"] for row in rows] == [0.5, "inf"]

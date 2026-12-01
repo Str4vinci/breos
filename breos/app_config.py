@@ -372,7 +372,10 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         cli_flags=("--battery-max-charge-power-w",),
         cli_type=float,
         cli_help="Maximum DC power entering the battery charge path in W (default: unlimited).",
-        doc="Maximum DC power entering the battery charge path; `None` is unlimited",
+        doc=(
+            "Maximum DC power entering the battery charge path. `None` leaves it unlimited; with both absolute limits "
+            "unset a DC-coupled battery runs at the default `battery_power_limit_c_rate`"
+        ),
         summary="battery.max_charge_power_w",
     ),
     "battery_max_discharge_power_w": AppConfigField(
@@ -382,7 +385,10 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         cli_flags=("--battery-max-discharge-power-w",),
         cli_type=float,
         cli_help="Maximum battery AC power delivered to load in W (default: unlimited).",
-        doc="Maximum battery AC power delivered to load; `None` is unlimited",
+        doc=(
+            "Maximum battery AC power delivered to load. `None` leaves it unlimited; with both absolute limits unset "
+            "a DC-coupled battery runs at the default `battery_power_limit_c_rate`"
+        ),
         summary="battery.max_discharge_power_w",
     ),
     "battery_power_limit_c_rate": AppConfigField(
@@ -3658,7 +3664,11 @@ def _resolve_power_limit_c_rate(cfg: dict[str, Any]) -> None:
     rate = cfg["battery_power_limit_c_rate"]
     if isinstance(rate, str):
         cfg["battery_power_limit_c_rate"] = math.inf
-    elif cfg["battery_kwh"]:
+        return
+    if rate is not None:
+        rate = float(rate)
+        cfg["battery_power_limit_c_rate"] = rate
+    if cfg["battery_kwh"]:
         cfg["battery_power_limit_c_rate"] = default_power_limit_c_rate(
             rate, cfg["battery_coupling"], cfg["battery_max_charge_power_w"], cfg["battery_max_discharge_power_w"]
         )

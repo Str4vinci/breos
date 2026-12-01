@@ -250,8 +250,8 @@ class BatteryConfig:
     # nominal_energy_wh`` per hour in either direction, so a sizing sweep keeps
     # one C-rate instead of one wattage across capacities. The absolute limits
     # apply at other boundaries, so setting either with a finite rate raises.
-    # None resolves to DEFAULT_POWER_LIMIT_C_RATE for a DC-coupled battery
-    # without an absolute limit, and stays None otherwise; inf removes the limit.
+    # None runs at DEFAULT_POWER_LIMIT_C_RATE on a DC-coupled battery without
+    # an absolute limit (effective_power_limit_c_rate); inf removes the limit.
     power_limit_c_rate: Optional[float] = None
     # In-dispatch derate applied to inverter AC output after the part-load
     # curve and every inverter limit. It stands in for AC-side shortfall the
@@ -394,11 +394,9 @@ class BatteryConfig:
                     raise ValueError(f"{name} must be a finite non-negative number or None")
                 setattr(self, name, value)
         absolute_limit = self.max_charge_power_w is not None or self.max_discharge_power_w is not None
-        if self.power_limit_c_rate is None:
-            self.power_limit_c_rate = default_power_limit_c_rate(
-                None, self.coupling, self.max_charge_power_w, self.max_discharge_power_w
-            )
-        else:
+        # An unset rate stays None, so a copy or dataclasses.replace with a
+        # watt limit or AC coupling resolves the default afresh.
+        if self.power_limit_c_rate is not None:
             rate = self.power_limit_c_rate
             if isinstance(rate, (bool, np.bool_)):
                 raise ValueError("power_limit_c_rate must be a number greater than 0, inf or None")
@@ -431,11 +429,19 @@ class BatteryConfig:
         return as_inverter_conversion(self.inverter_conversion)
 
     @property
+    def effective_power_limit_c_rate(self) -> Optional[float]:
+        """The C-rate limit the battery runs with: the set one, or the default when unset."""
+        return default_power_limit_c_rate(
+            self.power_limit_c_rate, self.coupling, self.max_charge_power_w, self.max_discharge_power_w
+        )
+
+    @property
     def stored_power_limit_w(self) -> Optional[float]:
         """The C-rate limit on stored-energy change (W), or None without one."""
-        if self.power_limit_c_rate is None or math.isinf(self.power_limit_c_rate):
+        rate = self.effective_power_limit_c_rate
+        if rate is None or math.isinf(rate):
             return None
-        return self.power_limit_c_rate * self.nominal_energy_wh
+        return rate * self.nominal_energy_wh
 
 
 def _require_complete_series(values: pd.Series, name: str) -> None:

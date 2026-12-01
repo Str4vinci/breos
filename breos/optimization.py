@@ -302,10 +302,10 @@ def _battery_power_limit(battery: Mapping[str, Any]) -> Dict[str, Any]:
         battery.get("max_charge_power_w"),
         battery.get("max_discharge_power_w"),
     )
+    limits = {key: battery.get(key) for key in ("max_charge_power_w", "max_discharge_power_w")}
     return {
         "power_limit_c_rate": "inf" if rate is not None and math.isinf(rate) else rate,
-        "max_charge_power_w": battery.get("max_charge_power_w"),
-        "max_discharge_power_w": battery.get("max_discharge_power_w"),
+        **{key: None if value is None else float(value) for key, value in limits.items()},
     }
 
 

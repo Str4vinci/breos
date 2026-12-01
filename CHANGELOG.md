@@ -75,8 +75,12 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   `battery_max_charge_power_w` or `battery_max_discharge_power_w` replaces
   the default instead of conflicting with it; an AC-coupled battery keeps no
   default, as its battery inverter rating limits it. `inf` (`math.inf` in
-  `BatteryConfig`) removes the limit and reproduces earlier runs. The resolved
-  config and the optimizer's provenance record the limit each battery ran with.
+  `BatteryConfig`) removes the limit and reproduces earlier runs; a saved
+  config or result provenance with `battery_power_limit_c_rate = null` now
+  runs at 0.5 C, so set `inf` to replay it unchanged. The resolved config and
+  the optimizer's provenance record the limit each battery ran with;
+  `BatteryConfig.power_limit_c_rate` keeps what was set, and
+  `effective_power_limit_c_rate` gives the rate the battery runs with.
 - The default battery calendar model is now the v2 field fit,
   `naumann_lam_field_calibrated_v2`, for the home battery and the vehicle.
   The v1 fit's activation energy (11.9 kJ/mol) and state-of-charge exponent

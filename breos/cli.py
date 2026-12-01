@@ -549,7 +549,8 @@ def _sweep_row(
         # Every money column of the row is in this currency.
         "currency": resolved["economics"]["currency"],
     }
-    row.update({f"param_{key}": value for key, value in varied.items()})
+    # An unbounded value is "inf", which the JSON summary keeps and replays.
+    row.update({f"param_{key}": _infinity_as_text(value) for key, value in varied.items()})
     row.update(
         {
             "resolved_location": resolved["location"]["key"] or "custom",

@@ -154,3 +154,22 @@ def test_validate_config_reads_an_infinite_c_rate_from_toml(tmp_path, capsys):
     )
     assert cli.main(["validate-config", str(config_path), "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["battery"]["power_limit_c_rate"] == "inf"
+
+
+def test_a_result_with_an_unbounded_c_rate_replays_unbounded():
+    from breos.app import App
+
+    app = App({**BATTERY, "battery_power_limit_c_rate": "inf"})
+    app.simulate()
+    recorded = app.result()["provenance"]["resolved_config"]
+    assert recorded["battery_power_limit_c_rate"] == "inf"
+    json.dumps(app.result(), allow_nan=False)
+    replayed = cli.resolve_app_config({**BATTERY, "battery_power_limit_c_rate": recorded["battery_power_limit_c_rate"]})
+    assert replayed.cfg["battery_power_limit_c_rate"] == float("inf")
+
+
+def test_a_numpy_c_rate_is_recorded_as_a_float():
+    import numpy as np
+
+    resolved = cli.resolve_app_config({**BATTERY, "battery_power_limit_c_rate": np.float32(0.75)})
+    assert type(resolved.cfg["battery_power_limit_c_rate"]) is float

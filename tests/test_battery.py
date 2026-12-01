@@ -164,13 +164,14 @@ class TestBatteryConfig:
 
     def test_a_dc_battery_without_a_limit_gets_the_default_c_rate(self):
         config = BatteryConfig(nominal_energy_wh=5000)
-        assert config.power_limit_c_rate == DEFAULT_POWER_LIMIT_C_RATE == 0.5
+        assert config.power_limit_c_rate is None
+        assert config.effective_power_limit_c_rate == DEFAULT_POWER_LIMIT_C_RATE == 0.5
         assert config.stored_power_limit_w == 2500.0
 
     @pytest.mark.parametrize("field", ["max_charge_power_w", "max_discharge_power_w"])
     def test_an_absolute_limit_replaces_the_default_c_rate(self, field):
         config = BatteryConfig(nominal_energy_wh=5000, **{field: 4000.0})
-        assert config.power_limit_c_rate is None
+        assert config.effective_power_limit_c_rate is None
         assert config.stored_power_limit_w is None
 
     def test_an_ac_coupled_battery_gets_no_default_c_rate(self):
@@ -180,7 +181,7 @@ class TestBatteryConfig:
             battery_inverter_ac_capacity_w=4000.0,
             battery_inverter_efficiency=0.96,
         )
-        assert config.power_limit_c_rate is None
+        assert config.effective_power_limit_c_rate is None
 
     def test_an_infinite_c_rate_removes_the_limit_and_allows_absolute_limits(self):
         assert BatteryConfig(nominal_energy_wh=5000, power_limit_c_rate=math.inf).stored_power_limit_w is None
@@ -195,6 +196,15 @@ class TestBatteryConfig:
     def test_the_resolved_c_rate_survives_a_copy(self, kwargs):
         config = BatteryConfig(nominal_energy_wh=5000, **kwargs)
         assert BatteryConfig(**dataclasses.asdict(config)) == config
+
+    def test_replace_resolves_the_default_afresh(self):
+        config = BatteryConfig(nominal_energy_wh=5000)
+        limited = dataclasses.replace(config, max_charge_power_w=3000.0)
+        assert limited.effective_power_limit_c_rate is None
+        ac = dataclasses.replace(
+            config, coupling="ac", battery_inverter_ac_capacity_w=4000.0, battery_inverter_efficiency=0.96
+        )
+        assert ac.effective_power_limit_c_rate is None
 
     @pytest.mark.parametrize(
         "kwargs,match",
