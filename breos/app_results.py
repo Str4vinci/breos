@@ -73,6 +73,9 @@ def monthly_to_dicts(
     timezone: Any = None,
     *,
     vehicle: bool = False,
+    vehicle_export: bool = False,
+    battery_export: bool = False,
+    site_limited: bool = False,
     irradiance: pd.DataFrame | None = None,
     system_kwp: float | None = None,
 ) -> list[dict[str, Any]]:
@@ -109,6 +112,13 @@ def monthly_to_dicts(
     ]
     if vehicle:
         columns += ["PV_Origin_Vehicle_AC_To_Load", "PV_AC_To_Vehicle", "Grid_AC_To_Vehicle", "Vehicle_AC_To_Load"]
+    export_sources = tuple(
+        name for name, enabled in (("Battery", battery_export), ("Vehicle", vehicle_export)) if enabled
+    )
+    for source in export_sources:
+        columns += [f"{source}_AC_Export", f"PV_Origin_{source}_AC_Export"]
+    if site_limited:
+        columns += ["Site_Load_Unserved", "Site_PV_DC_Curtailed"]
     if irradiance is not None:
         columns += ["GHI", "POA_STC_DC"]
     # Group on the wall clock: resampling a zone-aware index normalises its
@@ -129,7 +139,22 @@ def monthly_to_dicts(
             usable_pv += vehicle_pv
         consumption = float(row["Houseload"])
         export = float(row["PV_AC_Export"])
+        export_breakdown = {"pv_export_kwh": round(export, 2)} if export_sources else {}
+        for source in export_sources:
+            storage_kwh = float(row[f"{source}_AC_Export"])
+            export_breakdown[f"{source.lower()}_export_kwh"] = round(storage_kwh, 2)
+            export += storage_kwh
+            usable_pv += float(row[f"PV_Origin_{source}_AC_Export"])
         imported = float(row["Import_From_Grid"])
+        unserved = float(row["Site_Load_Unserved"]) if site_limited else 0.0
+        site_fields = (
+            {
+                "site_load_unserved_kwh": round(unserved, 2),
+                "site_pv_dc_curtailed_kwh": round(float(row["Site_PV_DC_Curtailed"]), 2),
+            }
+            if site_limited
+            else {}
+        )
         demand = consumption
         if vehicle:
             # The home meter also serves the vehicle charger (#503).
@@ -151,7 +176,9 @@ def monthly_to_dicts(
                 "self_consumption_kwh": round(self_consumption, 2),
                 "grid_import_kwh": round(imported, 2),
                 "grid_export_kwh": round(export, 2),
-                "grid_independence_pct": round((1 - imported / demand) * 100, 2) if demand > 0 else 0.0,
+                **export_breakdown,
+                **site_fields,
+                "grid_independence_pct": round((1 - (imported + unserved) / demand) * 100, 2) if demand > 0 else 0.0,
                 **irradiance_fields(
                     usable_pv,
                     float(row["GHI"]) if irradiance is not None else None,
@@ -338,6 +365,22 @@ def degradation_history_to_dicts(
     return rows
 
 
+def _export_by_source(row: pd.Series) -> dict[str, float]:
+    return {
+        f"{source.lower()}_export_kwh": round(float(row[column]), 2)
+        for source in ("PV", "Battery", "Vehicle")
+        if (column := f"{source}_Export_kWh") in row
+    }
+
+
+def _site_fields(row: pd.Series) -> dict[str, float]:
+    return {
+        f"{name.lower()}_kwh": round(float(row[column]), 2)
+        for name in ("Site_Load_Unserved", "Site_PV_DC_Curtailed", "Site_Baseline_Grid_Import")
+        if (column := f"{name}_kWh") in row
+    }
+
+
 def yearly_to_dicts(yearly_df: pd.DataFrame, period: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """Convert yearly summary DataFrame to a list of plain dicts.
 
@@ -358,8 +401,18 @@ def yearly_to_dicts(yearly_df: pd.DataFrame, period: dict[str, Any] | None = Non
             "self_consumption_kwh": round(float(row["Self_Consumption_kWh"]), 2),
             "grid_import_kwh": round(float(row["Import_kWh"]), 2),
             "grid_export_kwh": round(float(row["Export_kWh"]), 2),
+            **_export_by_source(row),
+            **_site_fields(row),
             "grid_independence_pct": round(float(row["Grid_Independence_%"]), 2),
         }
+        if row.get("Netted_At_Meter_kWh", 0.0) > 0.0:
+            item["netted_at_meter_kwh"] = round(float(row["Netted_At_Meter_kWh"]), 2)
+        if "Battery_Export_kWh" in row:
+            item["battery_export"] = {
+                "pv_origin_kwh": round(float(row["PV_Origin_Battery_AC_Export_kWh"]), 2),
+                "grid_origin_kwh": round(float(row["Grid_Origin_Battery_AC_Export_kWh"]), 2),
+                "revenue_year1_prices": _round2(row["Battery_Export_Revenue"]),
+            }
         if row["Battery_SOH_%"] is not None:
             item["soh_pct"] = round(float(row["Battery_SOH_%"]), 2)
         if "Vehicle_SOH" in row:
@@ -437,6 +490,8 @@ def _provenance(
     }
     # Only runs given repair reports carry the key, so existing results are
     # unchanged. An empty list is recorded as given.
+    if resolved.export is not None and resolved.export.has_site_limit:
+        provenance["site_connection"] = resolved.export.site_limit_record()
     if input_repairs is not None:
         provenance["input_repairs"] = deepcopy(input_repairs)
     # Flat-price runs carry no tariff block, so their results are unchanged.
@@ -560,6 +615,8 @@ def build_result(
         "self_consumption_kwh": round(float(self_consumption_kwh), 2),
         "grid_import_kwh": round(float(yr1_import), 2),
         "grid_export_kwh": round(float(yr1_export), 2),
+        **_export_by_source(year1),
+        **_site_fields(year1),
         "grid_independence_pct": round(float(grid_indep_y1), 2),
         "self_consumption_pct": round(float(self_consumption_pct), 2),
         **_year_irradiance_fields(float(yr1_pv), artifacts.irradiance, cfg["resolution"], resolved.system_kwp),
@@ -578,6 +635,9 @@ def build_result(
             cfg["resolution"],
             timezone=_monthly_clock(artifacts, resolved, cfg),
             vehicle=resolved.vehicle is not None,
+            vehicle_export="Vehicle_Export_kWh" in year1,
+            battery_export="Battery_Export_kWh" in year1,
+            site_limited="Site_Load_Unserved_kWh" in year1,
             irradiance=artifacts.irradiance,
             system_kwp=resolved.system_kwp,
         ),
@@ -611,6 +671,11 @@ def build_result(
             "no_system_fixed_charge_year1_prices": _round2(year1["Baseline_Fixed_Charge"]),
         }
     )
+    if year1.get("Netted_At_Meter_kWh", 0.0) > 0.0:
+        result["netted_at_meter_kwh"] = round(float(year1["Netted_At_Meter_kWh"]), 2)
+    for source in ("PV", "Battery", "Vehicle"):
+        if (column := f"{source}_Export_Revenue") in year1:
+            result[f"{source.lower()}_export_revenue_year1_prices"] = _round2(year1[column])
     # Only a household with an annual network credit reports it, so other
     # results are unchanged.
     result.update(

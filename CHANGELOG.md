@@ -6,6 +6,22 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 
 ### Added
 
+- Independent site import and export limits in kVA under `[export]`. Optional
+  `site_power_factor` converts the ratings to W. PV, the stationary battery
+  and the vehicle share the export rating. Results report curtailed PV and
+  unserved household demand under a binding rating (#520).
+- Stationary battery export in `fixed_target` and `discharge_only` modes,
+  after serving the remaining load and subject to its export SOC floor.
+  `[export].prices` applies to both storage sources, while direct PV keeps
+  its tariff price (#465).
+
+- Vehicle-to-grid (`vehicle.mode = "v2g"`) in App and Monte Carlo. The vehicle
+  can export in named tariff periods, after serving the remaining house load
+  and while respecting its departure reserve. `[export].prices` values its
+  exports separately from direct PV. The results report export by source,
+  the vehicle's energy origins, and the extra investment and wear in the
+  comparison with V2H (#465, ADR 0010).
+
 - `battery_replacement_decision = "economic"` (App, Monte Carlo, and
   `[battery] replacement_decision` in the projected optimizer) decides each
   end-of-life replacement on NPV: at every crossing of
@@ -141,6 +157,11 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   arguments from calls; saved files lose the unused column (#515).
 
 ### Fixed
+
+- When a step has grid import and export at the same time, billing prices
+  the net exchange at the meter. `Netted_At_Meter` records the offset and
+  the remaining billed exports keep their source proportions. Dispatch and
+  energy reporting still show the gross flows (#465, ADR 0010).
 
 - The weather planner waits for the neighbouring GHI reading used by DIRINT
   and DIRINDEX before using a lead file at a smart-charging decision.

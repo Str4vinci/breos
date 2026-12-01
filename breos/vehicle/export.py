@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import math
+from dataclasses import asdict
 from typing import Any, Mapping, cast
 
-from breos.tariffs import ExportSpec, TariffSpec, _is_seasonal
+from breos.tariffs import ExportSpec, TariffSpec, storage_export_margins
 from breos.vehicle.config import AwayChargingConfig, VehicleConfig
 
 # What provenance.vehicle records for a "v2g" vehicle without charge_periods.
@@ -32,33 +33,12 @@ def vehicle_margin_table(config: VehicleConfig, tariff: TariffSpec, export: Expo
     """
     if not config.charge_periods:
         return None
-    definition = tariff.definition
-    efficiency = vehicle_round_trip_efficiency(config)
-    # Only the two lists in the formula decide; the PV export list is not one of them.
-    by_season = definition.seasons is not None and (_is_seasonal(tariff.prices.import_prices) or export.is_seasonal)
-    seasons: tuple[str | None, ...] = definition.season_names if by_season else (None,)
-    rows = []
-    for season in seasons:
-        used = definition.season_periods(season) if season is not None else frozenset(definition.schedule.periods)
-        for export_period in config.export_periods:
-            for charge_period in config.charge_periods:
-                if export_period not in used or charge_period not in used:
-                    continue
-                export_price = export.price(export_period, season)
-                import_price = tariff.prices.import_price(charge_period, season)
-                if export_price is None or import_price is None:
-                    continue
-                rows.append(
-                    {
-                        "season": season,
-                        "export_period": export_period,
-                        "charge_period": charge_period,
-                        "export_price": export_price,
-                        "import_price": import_price,
-                        "margin": export_price * efficiency - import_price,
-                    }
-                )
-    return rows
+    return [
+        asdict(row)
+        for row in storage_export_margins(
+            tariff, export, config.export_periods, config.charge_periods, vehicle_round_trip_efficiency(config)
+        )
+    ]
 
 
 def vehicle_export_record(
@@ -99,7 +79,12 @@ def vehicle_export_warnings(
             "of them, so energy bought to export loses money. The result reports the loss; "
             "provenance.vehicle.export.margin_table lists each pair (ADR 0010 G2)"
         )
-    if grid_import_limit_w is not None and math.isfinite(grid_import_limit_w):
+    if export.site_import_limit_kva is not None:
+        messages.append(
+            "vehicle.mode = 'v2g' with export.site_import_limit_kva: available charging power can be lower "
+            "than the export bound assumes. The results report any short departures and unserved driving"
+        )
+    elif grid_import_limit_w is not None and math.isfinite(grid_import_limit_w):
         messages.append(
             "vehicle.mode = 'v2g' with smart_charging.grid_import_limit_w: a charge-period step can then store "
             "less than the export bound counts on, so a departure after an export can be short. Short departures "

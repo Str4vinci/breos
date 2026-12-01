@@ -186,7 +186,7 @@ def test_q1_q2_q3_q4_stationary_and_unplugged_bit_identity(backend, freq, kind):
         kwargs.update(battery_retired=True, initial_energy_wh=0.0)
     baseline = _simulate_core(**kwargs)
     before = baseline.buffers.to_frame(baseline.rng)
-    assert LEDGER_SCHEMA_VERSION == "3.1"
+    assert LEDGER_SCHEMA_VERSION == "3.2"
     assert (before[list(VEHICLE_COLUMNS)] == 0.0).all().all()
     cfg_v = vehicle()
     resolved = resolve_vehicle_schedule(cfg_v, pv.index, timezone="UTC", reference_year=2025)

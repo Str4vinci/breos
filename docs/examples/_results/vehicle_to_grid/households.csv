@@ -1,0 +1,3 @@
+mode,grid_import_kwh,grid_export_kwh,vehicle_export_kwh,vehicle_export_revenue,departures_short,drive_unserved_kwh
+V2H,4157.220071543963,4474.182592845477,0.0,0.0,0,0.0
+V2G,5697.622550457087,5873.011413504785,613.264301901692,134.91814641837223,0,0.0

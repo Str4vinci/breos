@@ -118,11 +118,25 @@ the two no-system keys match its `no_system_cost_import` and
 `no_system_cost_fixed_charge`; the later rows escalate. `breos sweep` copies every top-level scalar key into its
 CSV, so the sweep CSV carries these columns too.
 
+## Site connection results
+
+A run with site limits records the kVA and resolved W in
+`provenance.site_connection`. `site_load_unserved_kwh` counts requested house
+energy the system could not supply. It remains in the demand denominator and
+lowers grid independence. `site_pv_dc_curtailed_kwh` is the part of DC
+curtailment caused by the site's export limit. `site_baseline_grid_import_kwh`
+is the house import the same connection could deliver without the system.
+
+The ledger reports gross flows by source. If import and export occur in the
+same step, `Netted_At_Meter` records their offset for billing. The bill uses
+only the remaining direction. Each export source receives its proportional
+share of the billed export.
+
 ## Vehicle results
 
 With `[vehicle]`, `vehicle` contains separate results for R0, R1 and R2.
 R0 has no PV or stationary storage and charges the vehicle uncontrolled.
-R1 has the configured system and the reference vehicle mode, usually V1G.
+R1 has the configured system and the reference vehicle mode. For V2G, R1 defaults to V2H.
 R2 has the configured system and study vehicle mode. R1 is absent with
 `reference_mode = "none"`. All households serve the same scheduled trips
 but can leave different amounts unserved. See
@@ -145,8 +159,18 @@ and model assumptions.
 | `household_adjusted_npv` | R2/R0 comparison, with NPV, wear, cost differences and `comparable` |
 | `vehicle_benefit` | R2/R1 comparison, with NPV, operating savings, charger premium, wear, `study_mode`, `reference_mode` and `comparable`; null without R1 |
 
-The R0 and R1 records use the same fields as R2. Energy reductions are kWh;
-`onboard_energy_end_wh` is Wh. Health is a fraction, not percent. Money uses
+For V2G, R2 also reports `export_kwh`, PV, home-grid, away and unattributed
+origin shares, and `vehicle_export_revenue_year1_prices`. These origin shares
+come from proportional mixing in the pack. They describe the simulation's
+energy account. The timeseries grid-origin column includes the away share,
+while the household result reports home-grid and away shares separately.
+`households.R2.vehicle_export_revenue_npv` is the discounted value of vehicle
+export alone. `grid_export_kwh` includes both PV and vehicle export, with
+`pv_export_kwh` and `vehicle_export_kwh` beside it in the main result and
+its monthly and annual rows.
+
+Energy reductions are kWh and `onboard_energy_end_wh` is Wh. Health is a
+fraction. Money uses
 the run's currency. Detailed vehicle amounts retain full precision;
 top-level headline NPVs follow the usual two-decimal convention. Partial
 `[period]` runs report energy and year-1-price costs, without lifetime NPVs
@@ -164,7 +188,8 @@ An away charge can make a trip possible without curing its departure miss.
 
 `npv_savings` remains the system NPV. Its no-system home bill includes R0's
 actual vehicle charging, on the reference tariff when supplied. It counts
-the installed charger premium once in system CAPEX. It excludes vehicle pack
+the installed charger premium in system CAPEX, including `v2g_cost` in V2G
+mode. It excludes vehicle pack
 invoices, credits, away purchases and unserved-driving penalties.
 
 Household-adjusted NPV starts from that system NPV, subtracts R2 minus R0
@@ -176,7 +201,9 @@ Vehicle benefit compares R2 with R1 on the same PV/storage system. It takes R1
 minus R2 operating costs, subtracts the installed charger premium once,
 and subtracts W₂₋₁. It separates the vehicle control change from the benefit
 of having PV or a stationary battery. For V2H against V1G it measures V2H;
-for V1G against uncontrolled it measures smart charging. `study_mode` and
+for V1G against uncontrolled it measures smart charging. With V2G against
+V2H it includes only the V2G equipment premium and reports discounted vehicle
+export revenue and wear per kWh exported. `study_mode` and
 `reference_mode` name that comparison. A negative benefit means the study
 mode costs more under the stated inputs. The system's existing terminal-value
 sensitivity remains separate.

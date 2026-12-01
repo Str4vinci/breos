@@ -812,7 +812,7 @@
   "unit": "kWh",
   "flow_unit": "kWh per year",
   "state_unit": "kWh at period boundary",
-  "ledger_schema_version": "3.1",
+  "ledger_schema_version": "3.2",
   "stages": [
    {
     "key": "horizontal_reference_dc",
@@ -956,7 +956,7 @@
  },
  "provenance": {
   "breos_version": "0.8.1",
-  "ledger_schema_version": "3.1",
+  "ledger_schema_version": "3.2",
   "currency": "EUR",
   "resolved_config": {
    "battery_kwh": 5.0,
@@ -1139,7 +1139,7 @@
   "execution": {
    "execution_backend": "python",
    "requested_execution_backend": "python",
-   "python": "3.12.13",
+   "python": "3.13.14",
    "numpy": "2.4.6",
    "pandas": "3.0.5"
   },

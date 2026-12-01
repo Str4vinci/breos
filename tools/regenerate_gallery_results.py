@@ -747,6 +747,68 @@ def vehicle_to_home(ctx: Context) -> Output:
     )
 
 
+@case("vehicle_to_grid", "Vehicle export on a bi-hourly tariff in Porto", cheap=True)
+def vehicle_to_grid(ctx: Context) -> Output:
+    config = ctx.config("configs/examples/vehicle-to-grid-portugal.toml")
+    result = ctx.simulate(config).result()
+    vehicle = result["vehicle"]
+    ref = vehicle["households"]["R1"]["yearly"][0]
+    study = vehicle["households"]["R2"]["yearly"][0]
+    rows = pd.DataFrame(
+        [
+            {
+                "mode": mode,
+                "grid_import_kwh": row["grid_import_kwh"],
+                "grid_export_kwh": row["grid_export_kwh"],
+                "vehicle_export_kwh": row.get("export_kwh", 0.0),
+                "vehicle_export_revenue": row.get("vehicle_export_revenue_year1_prices", 0.0),
+                "departures_short": row["departures_short"],
+                "drive_unserved_kwh": row["drive_unserved_kwh"],
+            }
+            for mode, row in (("V2H", ref), ("V2G", study))
+        ]
+    )
+    return Output(
+        {"households.csv": rows, "comparison.json": vehicle["vehicle_benefit"]},
+        {"projection_years": config["projection_years"], "storage_export_prices": config["export"]["prices"]},
+    )
+
+
+@case("site_connection", "Site import and export ratings in Porto", cheap=True)
+def site_connection(ctx: Context) -> Output:
+    smart_charging = {"mode": "discharge_only", "discharge_periods": ["peak"], "export_periods": ["peak"]}
+    base = with_overrides(
+        ctx.config("configs/examples/vehicle-to-grid-portugal.toml"),
+        {"resolution": "15min", "projection_years": 1, "smart_charging": smart_charging},
+    )
+    ratings = {"site_import_limit_kva": 3.5, "site_export_limit_kva": 1.5, "site_power_factor": 0.9}
+    rows = []
+    for label, config in (
+        ("Unrestricted", base),
+        ("With site ratings", with_overrides(base, {"export": {**base["export"], **ratings}})),
+    ):
+        app = ctx.simulate(config)
+        frame = first_year_frame(app)
+        result = app.result()
+        export = frame[["PV_AC_Export", "Battery_AC_Export", "Vehicle_AC_Export"]].sum(axis=1)
+        rows.append(
+            {
+                "connection": label,
+                "peak_import_kw": frame["Import_From_Grid"].max() / 1000,
+                "peak_export_kw": export.max() / 1000,
+                "grid_export_kwh": result["grid_export_kwh"],
+                "battery_export_kwh": result["battery_export_kwh"],
+                "vehicle_export_kwh": result["vehicle"]["households"]["R2"]["yearly"][0]["export_kwh"],
+                "site_pv_dc_curtailed_kwh": result.get("site_pv_dc_curtailed_kwh", 0.0),
+                "site_load_unserved_kwh": result.get("site_load_unserved_kwh", 0.0),
+            }
+        )
+    return Output(
+        {"connections.csv": pd.DataFrame(rows)},
+        {"resolution": base["resolution"], "smart_charging": smart_charging, **ratings},
+    )
+
+
 # The ageing page's degradation models: the native engine's two field fits and
 # three BLAST cell models, by key, label and the config keys that select them.
 AGEING_MODELS = (

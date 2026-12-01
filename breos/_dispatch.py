@@ -42,6 +42,8 @@ PVWATTS_CURVE_CONSTANT = -0.0059
 
 # Empty schedules use the resolved schedule's readonly array types too, so
 # toggling a vehicle does not introduce another Numba signature.
+_EMPTY_EXPORT_FLOORS = np.empty(0, dtype=np.float64)
+_EMPTY_EXPORT_FLOORS.setflags(write=False)
 _EMPTY_VEHICLE_MASK: np.ndarray = np.empty(0, dtype=np.bool_)
 _EMPTY_VEHICLE_COUNTDOWN: np.ndarray = np.empty(0, dtype=np.int64)
 _EMPTY_VEHICLE_MASK.setflags(write=False)
@@ -394,7 +396,14 @@ def _dc_for_ac(
 # inverter takes in and that inverter's charging loss on it (ADR 0004 C8);
 # both are zero in a DC-coupled or PV-only run. Vehicle states, home,
 # boundary, away and origin flows also join unreleased 3.1 (ADR 0005 A2).
-LEDGER_SCHEMA_VERSION = "3.1"
+# 3.2 adds, without renaming or removing a column: the vehicle's export to
+# the grid in "v2g", Vehicle_AC_Export, with its PV-, grid- and away-origin
+# shares; and the away origin, a part of the grid origin, as the state
+# Vehicle_Away_Origin_Energy_End and the Away_Origin_ part of each grid-origin
+# vehicle removal (ADR 0010 G4). Every added column is zero without "v2g",
+# except the away origin, which is zero without away charging. Stationary
+# export adds Battery_AC_Export and its two origin shares (ADR 0010 G4).
+LEDGER_SCHEMA_VERSION = "3.2"
 
 # Per-step state columns, by results-frame name, in their row order inside the
 # shared buffer matrix. Stored-energy columns are Wh, SOC is a fraction,
@@ -485,6 +494,8 @@ _VEHICLE_STATE_COLUMNS: Tuple[str, ...] = (
     "Vehicle_SOH",
     "Vehicle_PV_Origin_Energy_End",
     "Vehicle_Grid_Origin_Energy_End",
+    # Away-charged energy, a part of the grid origin (ADR 0010 G4).
+    "Vehicle_Away_Origin_Energy_End",
 )
 _VEHICLE_LEDGER_COLUMNS: Tuple[str, ...] = (
     "PV_AC_To_Vehicle",
@@ -518,6 +529,25 @@ _VEHICLE_LEDGER_COLUMNS: Tuple[str, ...] = (
     "Grid_Origin_Vehicle_Charge_Stored",
     "PV_Origin_Vehicle_Discharge_DC",
     "Grid_Origin_Vehicle_Discharge_DC",
+    # Export to the grid in "v2g" (ADR 0010 G4): charger AC through the meter
+    # and its origin shares. The away origin is a part of the grid origin, in
+    # these columns and in the away-origin removals after them.
+    "Vehicle_AC_Export",
+    "PV_Origin_Vehicle_AC_Export",
+    "Grid_Origin_Vehicle_AC_Export",
+    "Away_Origin_Vehicle_AC_Export",
+    "Away_Origin_Vehicle_Discharge_DC",
+    "Away_Origin_Vehicle_AC_To_Load",
+    "Away_Origin_Vehicle_Drive_Energy",
+    "Away_Origin_Vehicle_Capacity_Window_Loss",
+    "Away_Origin_Vehicle_Replacement_Energy_Removed",
+    "Battery_AC_Export",
+    "PV_Origin_Battery_AC_Export",
+    "Grid_Origin_Battery_AC_Export",
+    "Netted_At_Meter",
+    "Site_Load_Unserved",
+    "Site_PV_DC_Curtailed",
+    "Site_Baseline_Grid_Import",
 )
 
 _STATE_COLUMNS += _VEHICLE_STATE_COLUMNS
@@ -589,6 +619,7 @@ R_VEHICLE_SOC_ABSOLUTE = _ROW["Vehicle_SOC_Absolute"]
 R_VEHICLE_SOH = _ROW["Vehicle_SOH"]
 R_VEHICLE_PV_ORIGIN_ENERGY_END = _ROW["Vehicle_PV_Origin_Energy_End"]
 R_VEHICLE_GRID_ORIGIN_ENERGY_END = _ROW["Vehicle_Grid_Origin_Energy_End"]
+R_VEHICLE_AWAY_ORIGIN_ENERGY_END = _ROW["Vehicle_Away_Origin_Energy_End"]
 L_PV_AC_TO_VEHICLE = _ROW["PV_AC_To_Vehicle"]
 L_GRID_AC_TO_VEHICLE = _ROW["Grid_AC_To_Vehicle"]
 L_VEHICLE_CHARGE_CONVERSION_LOSS = _ROW["Vehicle_Charge_Conversion_Loss"]
@@ -620,6 +651,22 @@ L_PV_ORIGIN_VEHICLE_CHARGE_STORED = _ROW["PV_Origin_Vehicle_Charge_Stored"]
 L_GRID_ORIGIN_VEHICLE_CHARGE_STORED = _ROW["Grid_Origin_Vehicle_Charge_Stored"]
 L_PV_ORIGIN_VEHICLE_DISCHARGE_DC = _ROW["PV_Origin_Vehicle_Discharge_DC"]
 L_GRID_ORIGIN_VEHICLE_DISCHARGE_DC = _ROW["Grid_Origin_Vehicle_Discharge_DC"]
+L_VEHICLE_AC_EXPORT = _ROW["Vehicle_AC_Export"]
+L_PV_ORIGIN_VEHICLE_AC_EXPORT = _ROW["PV_Origin_Vehicle_AC_Export"]
+L_GRID_ORIGIN_VEHICLE_AC_EXPORT = _ROW["Grid_Origin_Vehicle_AC_Export"]
+L_AWAY_ORIGIN_VEHICLE_AC_EXPORT = _ROW["Away_Origin_Vehicle_AC_Export"]
+L_BATTERY_AC_EXPORT = _ROW["Battery_AC_Export"]
+L_PV_ORIGIN_BATTERY_AC_EXPORT = _ROW["PV_Origin_Battery_AC_Export"]
+L_GRID_ORIGIN_BATTERY_AC_EXPORT = _ROW["Grid_Origin_Battery_AC_Export"]
+L_NETTED_AT_METER = _ROW["Netted_At_Meter"]
+L_SITE_LOAD_UNSERVED = _ROW["Site_Load_Unserved"]
+L_SITE_PV_DC_CURTAILED = _ROW["Site_PV_DC_Curtailed"]
+L_SITE_BASELINE_GRID_IMPORT = _ROW["Site_Baseline_Grid_Import"]
+L_AWAY_ORIGIN_VEHICLE_DISCHARGE_DC = _ROW["Away_Origin_Vehicle_Discharge_DC"]
+L_AWAY_ORIGIN_VEHICLE_AC_TO_LOAD = _ROW["Away_Origin_Vehicle_AC_To_Load"]
+L_AWAY_ORIGIN_VEHICLE_DRIVE_ENERGY = _ROW["Away_Origin_Vehicle_Drive_Energy"]
+L_AWAY_ORIGIN_VEHICLE_CAPACITY_WINDOW_LOSS = _ROW["Away_Origin_Vehicle_Capacity_Window_Loss"]
+L_AWAY_ORIGIN_VEHICLE_REPLACEMENT_ENERGY_REMOVED = _ROW["Away_Origin_Vehicle_Replacement_Energy_Removed"]
 
 
 def lfp_capacity_factor(T_C: float) -> float:
@@ -866,6 +913,75 @@ def _combined_conversion(
     return pv_ac, battery_ac, conversion_loss
 
 
+def _shared_inverter_export_dc(
+    pv_dc: float,
+    max_battery_dc: float,
+    cap_discharge_ac: float,
+    inverter_cap: float,
+    inverter_rating: float,
+    inverter_eff: float,
+    ac_scale: float,
+    pow_two: float,
+    curve_ac: np.ndarray,
+    curve_eff: np.ndarray,
+    curve_row: float,
+    cable_k: float,
+    total_ac_target: float,
+) -> float:
+    """Find the DC the battery can add while preserving all of the PV input."""
+    gross_cap = min(inverter_cap, 0.5 / cable_k) if cable_k > 0.0 else inverter_cap
+    ac_cap = (gross_cap - cable_k * gross_cap * gross_cap) if cable_k > 0.0 else gross_cap
+    total_dc_cap = _dc_for_ac(
+        min(ac_cap * ac_scale, total_ac_target),
+        inverter_rating,
+        inverter_eff,
+        ac_scale,
+        curve_ac,
+        curve_eff,
+        curve_row,
+        cable_k,
+        gross_cap,
+    )
+    dc = min(max_battery_dc, max(0.0, total_dc_cap - pv_dc))
+    if math.isfinite(cap_discharge_ac):
+        _, delivered, _ = _combined_conversion(
+            pv_dc,
+            dc,
+            inverter_cap,
+            inverter_eff,
+            ac_scale,
+            pow_two,
+            curve_ac,
+            curve_eff,
+            curve_row,
+            cable_k,
+            inverter_rating,
+        )
+        if delivered > cap_discharge_ac:
+            lower, upper = 0.0, dc
+            for _iteration in range(40):
+                midpoint = (lower + upper) / 2.0
+                _, delivered, _ = _combined_conversion(
+                    pv_dc,
+                    midpoint,
+                    inverter_cap,
+                    inverter_eff,
+                    ac_scale,
+                    pow_two,
+                    curve_ac,
+                    curve_eff,
+                    curve_row,
+                    cable_k,
+                    inverter_rating,
+                )
+                if delivered <= cap_discharge_ac:
+                    lower = midpoint
+                else:
+                    upper = midpoint
+            dc = lower
+    return dc
+
+
 def _dispatch_dc_step(
     pv_dc: float,
     load: float,
@@ -891,8 +1007,26 @@ def _dispatch_dc_step(
     curve_row: float,
     cable_k: float,
     inv_rating_ac_wh: float,
+    export_floor: float = math.nan,
+    site_export_cap: float = math.inf,
 ) -> Tuple[
-    float, float, float, float, float, float, float, float, float, float, float, float, float, float, float, float
+    float,
+    float,
+    float,
+    float,
+    float,
+    float,
+    float,
+    float,
+    float,
+    float,
+    float,
+    float,
+    float,
+    float,
+    float,
+    float,
+    float,
 ]:
     """Dispatch one DC-coupled timestep; inputs and outputs are Wh.
 
@@ -917,11 +1051,14 @@ def _dispatch_dc_step(
     pv_ac_to_load, pv_ac_export, battery_charge_input, battery_discharge_dc,
     battery_ac_to_load, battery_charge_loss, battery_discharge_loss,
     pv_direct_inverter_loss, battery_inverter_loss, grid_import, grid_ac,
-    grid_dc)``. ``grid_import`` includes ``grid_ac``, and
+    grid_dc)`` with ``battery_ac_export`` immediately before ``grid_ac``. ``grid_import`` includes ``grid_ac``, and
     ``battery_charge_input`` includes ``grid_dc``.
     """
     pv_dc_curtailed = 0.0
     pv_ac_export = 0.0
+    battery_ac_export = 0.0
+    energy_before_dispatch = battery_energy
+    exporting = not math.isnan(export_floor)
     battery_discharge_dc = 0.0
     battery_ac_to_load = 0.0
     battery_discharge_loss = 0.0
@@ -950,7 +1087,10 @@ def _dispatch_dc_step(
             load, inv_rating_ac_wh, inv_eff, ac_output_scale, curve_ac, curve_eff, curve_row, cable_k, inv_cap_ac_wh
         )
         surplus_dc = max(0.0, pv_dc - dc_to_load)
-        battery_energy, drawn = _charge(surplus_dc, battery_energy, emax, eff_charge, cap_charge_in_wh, cap_stored_wh)
+        chargeable_dc = min(surplus_dc, pv_clipping_dc) if exporting else surplus_dc
+        battery_energy, drawn = _charge(
+            chargeable_dc, battery_energy, emax, eff_charge, cap_charge_in_wh, cap_stored_wh
+        )
         remaining_dc = surplus_dc - drawn
         direct_ac, direct_conversion_loss, direct_clipping_dc = _dc_ac(
             dc_to_load + remaining_dc,
@@ -1096,6 +1236,53 @@ def _dispatch_dc_step(
             else:
                 grid_import = deficit
 
+    if exporting and drawn == 0.0 and pv_clipping_dc == 0.0:
+        exportable = min(cap_stored_wh - battery_discharge_dc, battery_energy - export_floor)
+        if exportable > 0.0 and eff_discharge > 0.0:
+            max_draw = battery_discharge_dc + exportable
+            battery_dc = _shared_inverter_export_dc(
+                pv_dc_to_inverter,
+                max_draw * eff_discharge,
+                cap_discharge_ac_wh,
+                inv_cap_ac_wh,
+                inv_rating_ac_wh,
+                inv_eff,
+                ac_output_scale,
+                pow_two,
+                curve_ac,
+                curve_eff,
+                curve_row,
+                cable_k,
+                load + site_export_cap,
+            )
+            if battery_dc > battery_discharge_dc * eff_discharge:
+                pv_ac, battery_ac, loss = _combined_conversion(
+                    pv_dc_to_inverter,
+                    battery_dc,
+                    inv_cap_ac_wh,
+                    inv_eff,
+                    ac_output_scale,
+                    pow_two,
+                    curve_ac,
+                    curve_eff,
+                    curve_row,
+                    cable_k,
+                    inv_rating_ac_wh,
+                )
+                pv_to_load = min(load, pv_ac)
+                battery_to_load = min(battery_ac, load - pv_to_load)
+                if battery_ac - battery_to_load > 1e-12:
+                    draw = min(max_draw, battery_dc / eff_discharge)
+                    battery_energy = max(export_floor, energy_before_dispatch - draw)
+                    battery_discharge_dc = energy_before_dispatch - battery_energy
+                    battery_discharge_loss = max(0.0, battery_discharge_dc - battery_dc)
+                    battery_inverter_loss = loss * battery_dc / (pv_dc_to_inverter + battery_dc)
+                    pv_direct_inverter_loss = loss - battery_inverter_loss
+                    pv_ac_to_load, battery_ac_to_load = pv_to_load, battery_to_load
+                    pv_ac_export = max(0.0, pv_ac - pv_ac_to_load)
+                    battery_ac_export = battery_ac - battery_ac_to_load
+                    grid_import = max(0.0, load - pv_ac_to_load - battery_ac_to_load)
+
     battery_charge_input = drawn
     if not math.isnan(grid_target_energy) and pv_ac_export <= 0.0 and battery_discharge_dc <= 0.0:
         # PV keeps priority on every limit the two sources share (ADR 0002 A6): grid
@@ -1132,6 +1319,7 @@ def _dispatch_dc_step(
         pv_direct_inverter_loss,
         battery_inverter_loss,
         grid_import,
+        battery_ac_export,
         grid_ac,
         grid_dc,
     )
@@ -1179,7 +1367,10 @@ def _dispatch_ac_step(
     grid_import_cap_wh: float,
     flat_ac: np.ndarray,
     flat_eff: np.ndarray,
+    export_floor: float = math.nan,
+    site_export_cap: float = math.inf,
 ) -> Tuple[
+    float,
     float,
     float,
     float,
@@ -1221,11 +1412,12 @@ def _dispatch_ac_step(
     ``flat_ac`` and ``flat_eff`` are empty curve arrays, which select the
     PVWatts curve for the battery inverter.
 
-    Returns the sixteen values of :func:`_dispatch_dc_step`, with
-    ``pv_dc_to_battery`` always 0, followed by ``pv_ac_to_battery`` and
-    ``pv_dc_charge``, the DC that PV AC became in the battery inverter.
-    ``battery_charge_input`` is ``pv_dc_charge + grid_dc``.
+    Returns the house and battery flows of :func:`_dispatch_dc_step`, with
+    ``pv_dc_to_battery`` zero and two extra charge flows before the battery
+    export. ``battery_charge_input`` is ``pv_dc_charge + grid_dc``.
     """
+    battery_ac_export = 0.0
+    exporting = not math.isnan(export_floor)
     battery_discharge_dc = 0.0
     battery_ac_to_load = 0.0
     battery_discharge_loss = 0.0
@@ -1245,7 +1437,7 @@ def _dispatch_ac_step(
 
     # 1. PV surplus charges through the battery inverter.
     room = max(0.0, emax - battery_energy)
-    if surplus_ac > 0.0 and room > 0.0 and eff_charge > 0.0:
+    if not exporting and surplus_ac > 0.0 and room > 0.0 and eff_charge > 0.0:
         dc_wanted = min(room / eff_charge, cap_charge_in_wh, cap_stored_wh / eff_charge)
         if dc_wanted > 0.0:
             pv_ac_to_battery = min(
@@ -1288,6 +1480,29 @@ def _dispatch_ac_step(
         battery_discharge_dc = draw
         battery_discharge_loss = draw - battery_dc
         battery_inverter_loss = battery_dc - battery_ac_to_load
+    if exporting and eff_discharge > 0.0:
+        exportable = min(cap_stored_wh - battery_discharge_dc, battery_energy - export_floor)
+        if exportable > 0.0:
+            max_draw = battery_discharge_dc + exportable
+            headroom = max(0.0, site_export_cap - pv_ac_export)
+            ac_target = min(cap_discharge_ac_wh, battery_inverter_wh, deficit + headroom)
+            battery_dc = min(
+                max_draw * eff_discharge,
+                _dc_for_ac(ac_target, battery_inverter_wh, battery_inverter_eff, 1.0, flat_ac, flat_eff, 0.0, 0.0),
+            )
+            ac = min(
+                ac_target,
+                _dc_ac(
+                    battery_dc, battery_inverter_wh, battery_inverter_eff, 1.0, pow_two, flat_ac, flat_eff, 0.0, 0.0
+                )[0],
+            )
+            if ac - deficit > 1e-12:
+                battery_energy = max(export_floor, energy_before_charge - min(max_draw, battery_dc / eff_discharge))
+                battery_discharge_dc = energy_before_charge - battery_energy
+                battery_discharge_loss = max(0.0, battery_discharge_dc - battery_dc)
+                battery_inverter_loss = battery_dc - ac
+                battery_ac_to_load = deficit
+                battery_ac_export = ac - battery_ac_to_load
     grid_import = max(0.0, deficit - battery_ac_to_load)
     if night > 0.0:
         grid_import = grid_import + (night - pv_to_night)
@@ -1351,6 +1566,7 @@ def _dispatch_ac_step(
         grid_dc,
         pv_ac_to_battery,
         pv_dc_charge,
+        battery_ac_export,
     )
 
 
@@ -1372,21 +1588,35 @@ def _dispatch_vehicle_step(
     charge_period: bool,
     discharge_period: bool,
     charge_ahead: bool,
+    export_step: bool,
+    charge_steps: int,
+    export_floor: float,
     pow_two: float,
     flat_ac: np.ndarray,
     flat_eff: np.ndarray,
-) -> tuple[float, float, float, float, float, float, float, float, float, float]:
-    """Home dispatch in Wh, after the stationary store (ADR 0005 V4/V5).
+    export_cap: float = math.inf,
+) -> tuple[float, float, float, float, float, float, float, float, float, float, float]:
+    """Home dispatch in Wh, after the stationary store (ADR 0005 V4/V5, ADR 0010 G2).
 
-    Modes are 0 uncontrolled, 1 V1G, 2 V2H. A zero departure countdown
+    Modes are 0 uncontrolled, 1 V1G, 2 V2H, 3 V2G. A zero departure countdown
     means no scheduled departure: PV/period charging may still run, but
     neither mandatory charging nor the discharge deadline binds.
     Without a charge-period step before the departure (``charge_ahead``
-    false), V2H does not discharge below the departure target.
+    false), V2H and V2G do not discharge below the departure target.
+
+    ``export_step`` is a V2G step in an export period without stationary
+    grid charge. It stores PV only toward the mandatory charge, and a step
+    that does not charge serves the house deficit first, then exports with
+    the charger rating left, down to ``max(export_floor, the house bound,
+    target - charge_steps * s_max)``. ``charge_steps`` counts the
+    charge-period steps after this one and before the departure; ``s_max``
+    already holds the site import limit, so it is the most one of them can
+    return. An export the bound limits lands on it exactly.
 
     Returns ending energy, PV AC in, grid AC in, DC charge input, battery
     charge loss, stored-energy discharge draw, battery discharge loss,
-    charger discharge loss, AC to load, and PV-origin charge stored.
+    charger discharge loss, AC to load, PV-origin charge stored, and AC
+    exported.
     """
     need = max(0.0, target - energy)
     future = max(0, steps_to_departure - 1) * s_max
@@ -1399,6 +1629,9 @@ def _dispatch_vehicle_step(
     full_charge = rating_wh * charger_eff * eff_c
     desired = min(room, full_charge, max(mandatory, need if charge_period else 0.0))
     total_ac_needed = _battery_inverter_charge_input(desired / eff_c, rating_wh, charger_eff, flat_ac, flat_eff)
+    if export_step:
+        # The rest of the surplus stays PV export (ADR 0010 G2).
+        pv_ac = min(pv_ac, total_ac_needed)
     grid_needed = max(0.0, total_ac_needed - pv_ac)
     grid_ac = min(grid_needed, max(0.0, rating_wh - pv_ac), site_room)
     ac_in = pv_ac + grid_ac
@@ -1410,6 +1643,7 @@ def _dispatch_vehicle_step(
     discharge_loss = 0.0
     charger_loss = 0.0
     ac_out = 0.0
+    ac_export = 0.0
     if ac_in > 0.0:
         end = energy + stored
         # Reached target and capacity bounds are exact, like hold_target.
@@ -1426,27 +1660,80 @@ def _dispatch_vehicle_step(
         stored = end - energy
         pv_stored = stored * pv_ac / ac_in
         energy = end
-    elif mode == 2 and discharge_period:
+    elif (mode >= 2 and discharge_period) or export_step:
         guard = (target - future if charge_ahead else target) if steps_to_departure > 0 else floor
         bound = max(floor, guard)
         available = max(0.0, energy - bound)
-        ac_target = min(deficit, rating_wh)
-        dc_needed = _dc_for_ac(ac_target, rating_wh, charger_eff, 1.0, flat_ac, flat_eff, 0.0, 0.0)
-        dc_out = min(available * eff_d, dc_needed)
-        draw = dc_out / eff_d
-        ac_out = min(ac_target, _dc_ac(dc_out, rating_wh, charger_eff, 1.0, pow_two, flat_ac, flat_eff, 0.0, 0.0)[0])
-        if ac_out > 0.0:
-            end = energy - draw
-            if available > 0.0 and dc_out >= available * eff_d:
-                end = bound
-                draw = energy - end
-            energy = end
-            discharge_loss = draw - dc_out
-            charger_loss = dc_out - ac_out
-        else:
-            # A draw too small for the charger to deliver AC is not taken.
-            draw = 0.0
-    return energy, pv_ac, grid_ac, dc_in, dc_in - stored, draw, discharge_loss, charger_loss, ac_out, pv_stored
+        ac_target = min(deficit, rating_wh) if discharge_period else 0.0
+        exported = False
+        dc_out = 0.0
+        bound_g = bound
+        above = 0.0
+        export_target = min(rating_wh, ac_target + export_cap)
+        if export_step and available > 0.0 and ac_target < export_target:
+            # House first, then export with the rating left (ADR 0010 G2).
+            bound_g = max(export_floor, bound)
+            if steps_to_departure > 0:
+                bound_g = max(bound_g, target - charge_steps * s_max)
+            above = max(0.0, energy - bound_g) * eff_d
+            dc_full = _dc_for_ac(export_target, rating_wh, charger_eff, 1.0, flat_ac, flat_eff, 0.0, 0.0)
+            if dc_full <= above:
+                # (a) The charger at full load leaves the pack above the bound.
+                dc_out = dc_full
+                exported = True
+            elif above > 0.0:
+                # (b) All energy above the bound, if it gives the house more
+                # than its deficit: the excess is exported.
+                ac_above = _dc_ac(above, rating_wh, charger_eff, 1.0, pow_two, flat_ac, flat_eff, 0.0, 0.0)[0]
+                if ac_above > ac_target:
+                    dc_out = above
+                    exported = True
+            if exported:
+                ac_total = min(
+                    export_target, _dc_ac(dc_out, rating_wh, charger_eff, 1.0, pow_two, flat_ac, flat_eff, 0.0, 0.0)[0]
+                )
+                draw = dc_out / eff_d
+                end = energy - draw
+                if dc_out >= above:
+                    end = bound_g
+                    draw = energy - end
+                energy = end
+                ac_out = min(ac_target, ac_total)
+                ac_export = ac_total - ac_out
+                discharge_loss = draw - dc_out
+                charger_loss = dc_out - ac_total
+        if not exported:
+            # (c) No export: V2H's discharge to the load, down to its bound.
+            dc_needed = _dc_for_ac(ac_target, rating_wh, charger_eff, 1.0, flat_ac, flat_eff, 0.0, 0.0)
+            dc_out = min(available * eff_d, dc_needed)
+            draw = dc_out / eff_d
+            ac_out = min(
+                ac_target, _dc_ac(dc_out, rating_wh, charger_eff, 1.0, pow_two, flat_ac, flat_eff, 0.0, 0.0)[0]
+            )
+            if ac_out > 0.0:
+                end = energy - draw
+                if available > 0.0 and dc_out >= available * eff_d:
+                    end = bound
+                    draw = energy - end
+                energy = end
+                discharge_loss = draw - dc_out
+                charger_loss = dc_out - ac_out
+            else:
+                # A draw too small for the charger to deliver AC is not taken.
+                draw = 0.0
+    return (
+        energy,
+        pv_ac,
+        grid_ac,
+        dc_in,
+        dc_in - stored,
+        draw,
+        discharge_loss,
+        charger_loss,
+        ac_out,
+        pv_stored,
+        ac_export,
+    )
 
 
 def _vehicle_charge_ahead(steps_to_departure: np.ndarray, charge_period: np.ndarray | None) -> np.ndarray:
@@ -1467,26 +1754,61 @@ def _vehicle_charge_ahead(steps_to_departure: np.ndarray, charge_period: np.ndar
     return (after <= last) | (last >= n)
 
 
+def _vehicle_charge_steps_ahead(steps_to_departure: np.ndarray, charge_period: np.ndarray | None) -> np.ndarray:
+    """The number of charge-period steps after each step and before its departure (ADR 0010 G2).
+
+    This is ``c`` of the export bound ``T - c * s_ret``. None means no
+    configured charge periods, and every count is 0: export then takes only
+    energy above the departure target. Unlike :func:`_vehicle_charge_ahead`,
+    steps past the arrays are not counted, so a departure after the run's
+    last step can recharge only in the charge-period steps the run holds.
+    A zero countdown (no departure) gives 0.
+    """
+    n = len(steps_to_departure)
+    if charge_period is None:
+        return np.zeros(n, dtype=np.int64)
+    # counted[j] is the number of charge-period steps before position j.
+    counted = np.concatenate((np.zeros(1, dtype=np.int64), np.cumsum(charge_period, dtype=np.int64)))
+    positions = np.arange(n, dtype=np.int64)
+    countdown = np.asarray(steps_to_departure, dtype=np.int64)
+    first = np.minimum(positions + 1, n)
+    last = np.clip(positions + countdown, first, n)
+    return np.where(countdown > 0, counted[last] - counted[first], 0).astype(np.int64)
+
+
 def _vehicle_drive(
     energy: float,
     pv_origin: float,
     grid_origin: float,
+    away_origin: float,
     requested: float,
     floor: float,
-) -> tuple[float, float, float, float, float, float]:
+) -> tuple[float, float, float, float, float, float, float, float]:
     """Withdraw one driving leg in Wh, proportionally, never below min_soc."""
     served = min(requested, max(0.0, energy - floor))
     pv_used = served * (pv_origin / energy) if energy > 0.0 else 0.0
     grid_used = served * (grid_origin / energy) if energy > 0.0 else 0.0
+    away_used = served * (away_origin / energy) if energy > 0.0 else 0.0
     # A reserve is a withdrawal limit, never a source of energy.
     end = energy - served
-    return end, max(0.0, pv_origin - pv_used), max(0.0, grid_origin - grid_used), served, pv_used, grid_used
+    grid_end = max(0.0, grid_origin - grid_used)
+    return (
+        end,
+        max(0.0, pv_origin - pv_used),
+        grid_end,
+        min(grid_end, max(0.0, away_origin - away_used)),
+        served,
+        pv_used,
+        grid_used,
+        away_used,
+    )
 
 
 def _dispatch_vehicle_away_step(
     energy: float,
     pv_origin: float,
     grid_origin: float,
+    away_origin: float,
     floor: float,
     drive_first: float,
     park_hours: float,
@@ -1494,12 +1816,16 @@ def _dispatch_vehicle_away_step(
     away_target: float,
     away_power_w: float,
     away_efficiency: float,
-) -> tuple[float, float, float, float, float, float, float, float, float]:
-    """Drive, charge while parked, then drive; away purchases never cross the site meter."""
-    energy, pv_origin, grid_origin, first, pv_first, grid_first = _vehicle_drive(
+) -> tuple[float, float, float, float, float, float, float, float, float, float, float]:
+    """Drive, charge while parked, then drive; away purchases never cross the site meter.
+
+    The stored away charge joins the grid origin and its away part.
+    """
+    energy, pv_origin, grid_origin, away_origin, first, pv_first, grid_first, away_first = _vehicle_drive(
         energy,
         pv_origin,
         grid_origin,
+        away_origin,
         drive_first,
         floor,
     )
@@ -1511,10 +1837,12 @@ def _dispatch_vehicle_away_step(
         end = away_target
     stored = end - energy
     grid_origin += stored
-    energy, pv_origin, grid_origin, second, pv_second, grid_second = _vehicle_drive(
+    away_origin += stored
+    energy, pv_origin, grid_origin, away_origin, second, pv_second, grid_second, away_second = _vehicle_drive(
         end,
         pv_origin,
         grid_origin,
+        away_origin,
         drive_second,
         floor,
     )
@@ -1523,13 +1851,48 @@ def _dispatch_vehicle_away_step(
         energy,
         pv_origin,
         grid_origin,
+        away_origin,
         served,
         max(0.0, drive_first - first) + max(0.0, drive_second - second),
         purchased,
         purchased - stored,
         pv_first + pv_second,
         grid_first + grid_second,
+        away_first + away_second,
     )
+
+
+def _apply_site_limits(matrix: np.ndarray, step: int, import_cap_w: float, export_cap_w: float) -> None:
+    """Apply the final meter limits after allocating the house and store flows."""
+    matrix[L_SITE_BASELINE_GRID_IMPORT, step] = min(matrix[R_LOAD, step], import_cap_w)
+    pv_export = matrix[L_PV_AC_EXPORT, step]
+    storage_export = matrix[L_BATTERY_AC_EXPORT, step] + matrix[L_VEHICLE_AC_EXPORT, step]
+    cut_ac = max(0.0, pv_export - max(0.0, export_cap_w - storage_export))
+    pv_dc = matrix[L_PV_DC_TO_INVERTER, step]
+    pv_loss = matrix[L_PV_DIRECT_INVERTER_LOSS, step]
+    pv_ac = max(0.0, pv_dc - pv_loss)
+    if cut_ac > 0.0 and pv_ac > 0.0:
+        # Attribute the withheld AC and its proportional conversion loss to
+        # curtailed DC, keeping the aggregate inverter energy balance exact.
+        share = min(1.0, cut_ac / pv_ac)
+        cut_dc, cut_loss = pv_dc * share, pv_loss * share
+        matrix[L_PV_AC_EXPORT, step] = pv_export - cut_ac
+        matrix[L_PV_DC_TO_INVERTER, step] = pv_dc - cut_dc
+        matrix[L_PV_DC_CURTAILED, step] += cut_dc
+        matrix[L_SITE_PV_DC_CURTAILED, step] = cut_dc
+        matrix[L_PV_DIRECT_INVERTER_LOSS, step] = pv_loss - cut_loss
+        matrix[L_INVERTER_LOSS, step] -= cut_loss
+        matrix[R_PV_PRODUCTION, step] -= cut_ac
+        matrix[R_PV_DELTA, step] -= cut_ac
+    imported = matrix[R_GRID_IMPORT, step]
+    if imported > import_cap_w:
+        excess = imported - import_cap_w
+        night = matrix[L_INVERTER_NIGHT_CONSUMPTION, step]
+        night_import = max(0.0, night - max(0.0, pv_ac - matrix[L_PV_AC_TO_LOAD, step]))
+        cut_night = min(excess, night_import)
+        matrix[L_INVERTER_NIGHT_CONSUMPTION, step] = night - cut_night
+        matrix[L_SITE_LOAD_UNSERVED, step] = excess - cut_night
+        matrix[R_GRID_IMPORT, step] = import_cap_w
 
 
 def _dispatch_day(
@@ -1561,8 +1924,11 @@ def _dispatch_day(
     discharge_allowed: np.ndarray,
     reserve_fraction: np.ndarray,
     grid_target_fraction: np.ndarray,
+    export_soc_floor: np.ndarray,
     grid_eff: float,
     grid_import_cap_wh: float,
+    site_import_cap_w: float,
+    site_export_cap_w: float,
     curve_ac: np.ndarray,
     curve_eff: np.ndarray,
     curve_rows: np.ndarray,
@@ -1581,11 +1947,13 @@ def _dispatch_day(
     vehicle_energy: float,
     vehicle_pv_origin: float,
     vehicle_grid_origin: float,
+    vehicle_away_origin: float,
     vehicle_mode: int,
     vehicle_capacity: float,
     vehicle_target: float,
     vehicle_ceiling: float,
     vehicle_floor: float,
+    vehicle_export_floor: float,
     vehicle_rating_wh: float,
     vehicle_charger_eff: float,
     vehicle_eff_c: float,
@@ -1596,6 +1964,8 @@ def _dispatch_day(
     vehicle_charge_period: np.ndarray,
     vehicle_discharge_period: np.ndarray,
     vehicle_charge_ahead: np.ndarray,
+    vehicle_export_period: np.ndarray,
+    vehicle_charge_steps: np.ndarray,
     vehicle_was_plugged: bool,
     vehicle_minimum: float,
     vehicle_drive_first: np.ndarray,
@@ -1638,7 +2008,7 @@ def _dispatch_day(
     Nothing is returned: the state the next window and the day-close
     replacement path need is the final step's row of *matrix*.
     """
-    matrix[R_VEHICLE_PLUGGED : R_VEHICLE_GRID_ORIGIN_ENERGY_END + 1, lo:hi] = 0.0
+    matrix[R_VEHICLE_PLUGGED : R_VEHICLE_AWAY_ORIGIN_ENERGY_END + 1, lo:hi] = 0.0
     matrix[L_PV_AC_TO_VEHICLE:, lo:hi] = 0.0
     soh_percent = soh_fraction * 100.0
     # Empty curve arrays of the right types: the battery inverter's PVWatts curve.
@@ -1722,6 +2092,9 @@ def _dispatch_day(
                 if energy_before_dispatch > 0.0
                 else 0.0
             )
+            export_floor = math.nan
+            if len(export_soc_floor) and not math.isnan(export_soc_floor[i]):
+                export_floor = max(discharge_floor, min(emax, emax * (export_soc_floor[i] / max_soc)))
             if ac_coupled:
                 (
                     battery_energy,
@@ -1742,6 +2115,7 @@ def _dispatch_day(
                     grid_dc,
                     pv_ac_to_battery,
                     pv_dc_charge,
+                    battery_ac_export,
                 ) = _dispatch_ac_step(
                     pv_dc_power,
                     pv_chain_ac[i],
@@ -1765,6 +2139,8 @@ def _dispatch_day(
                     grid_import_cap_wh,
                     flat_ac,
                     flat_eff,
+                    export_floor,
+                    site_export_cap_w * hours_per_step,
                 )
                 pv_charge_conversion_loss = pv_ac_to_battery - pv_dc_charge
             else:
@@ -1783,6 +2159,7 @@ def _dispatch_day(
                     pv_direct_inverter_loss,
                     battery_inverter_loss,
                     grid_import,
+                    battery_ac_export,
                     grid_ac,
                     grid_dc,
                 ) = _dispatch_dc_step(
@@ -1810,6 +2187,8 @@ def _dispatch_day(
                     curve_rows[i],
                     cable_k,
                     inv_cap_ac_wh,
+                    export_floor,
+                    site_export_cap_w * hours_per_step,
                 )
                 pv_ac_to_battery = 0.0
                 pv_charge_conversion_loss = 0.0
@@ -1896,6 +2275,9 @@ def _dispatch_day(
             matrix[L_PV_CHARGE_CONVERSION_LOSS, i] = pv_charge_conversion_loss / hours_per_step
             matrix[L_BATTERY_DISCHARGE_DC, i] = battery_discharge_dc / hours_per_step
             matrix[L_BATTERY_AC_TO_LOAD, i] = battery_ac_to_load / hours_per_step
+            matrix[L_BATTERY_AC_EXPORT, i] = battery_ac_export / hours_per_step
+            matrix[L_PV_ORIGIN_BATTERY_AC_EXPORT, i] = battery_ac_export * origin_fraction / hours_per_step
+            matrix[L_GRID_ORIGIN_BATTERY_AC_EXPORT, i] = battery_ac_export * grid_fraction / hours_per_step
             matrix[L_PV_DIRECT_INVERTER_LOSS, i] = pv_direct_inverter_loss / hours_per_step
             matrix[L_BATTERY_INVERTER_LOSS, i] = battery_inverter_loss / hours_per_step
             matrix[L_INVERTER_LOSS, i] = (pv_direct_inverter_loss + battery_inverter_loss) / hours_per_step
@@ -1940,12 +2322,15 @@ def _dispatch_day(
                 before = vehicle_energy
                 pv_fraction = vehicle_pv_origin / before if before > 0.0 else 0.0
                 grid_fraction = vehicle_grid_origin / before if before > 0.0 else 0.0
+                away_fraction = vehicle_away_origin / before if before > 0.0 else 0.0
                 surplus = matrix[L_PV_AC_EXPORT, i] * hours_per_step
                 imported = matrix[R_GRID_IMPORT, i] * hours_per_step
                 stationary_grid = matrix[L_GRID_AC_TO_BATTERY, i] * hours_per_step
                 night = matrix[L_INVERTER_NIGHT_CONSUMPTION, i] * hours_per_step
                 deficit = max(0.0, imported - stationary_grid - night)
                 site_room = max(0.0, vehicle_import_cap_wh - imported)
+                # No export beside stationary grid charging (ADR 0010 G2).
+                export_step = vehicle_mode == 3 and bool(vehicle_export_period[i]) and stationary_grid <= 0.0
                 (
                     vehicle_energy,
                     pv_ac,
@@ -1957,6 +2342,7 @@ def _dispatch_day(
                     charger_loss_v,
                     ac_out,
                     pv_stored,
+                    ac_export,
                 ) = _dispatch_vehicle_step(
                     vehicle_energy,
                     surplus,
@@ -1975,17 +2361,25 @@ def _dispatch_day(
                     vehicle_charge_period[i],
                     vehicle_discharge_period[i],
                     vehicle_charge_ahead[i],
+                    export_step,
+                    vehicle_charge_steps[i] if export_step else 0,
+                    vehicle_export_floor,
                     pow_two,
                     flat_ac,
                     flat_eff,
+                    max(0.0, site_export_cap_w - matrix[L_PV_AC_EXPORT, i] - matrix[L_BATTERY_AC_EXPORT, i])
+                    * hours_per_step,
                 )
                 grid_stored = dc_in - charge_loss_v - pv_stored
                 pv_draw = draw * pv_fraction
                 grid_draw = draw * grid_fraction
+                away_draw = draw * away_fraction
                 vehicle_pv_origin = min(vehicle_energy, max(0.0, vehicle_pv_origin - pv_draw + pv_stored))
                 vehicle_grid_origin = min(
                     vehicle_energy - vehicle_pv_origin, max(0.0, vehicle_grid_origin - grid_draw + grid_stored)
                 )
+                # Home charging adds no away origin; it is a part of the grid origin.
+                vehicle_away_origin = min(vehicle_grid_origin, max(0.0, vehicle_away_origin - away_draw))
                 # No arithmetic on an unchanged residual: Q3 also pins signed zeros.
                 if pv_ac > 0.0:
                     matrix[L_PV_AC_EXPORT, i] = (surplus - pv_ac) / hours_per_step
@@ -2006,21 +2400,30 @@ def _dispatch_day(
                 matrix[L_GRID_ORIGIN_VEHICLE_CHARGE_STORED, i] = grid_stored / hours_per_step
                 matrix[L_PV_ORIGIN_VEHICLE_DISCHARGE_DC, i] = pv_draw / hours_per_step
                 matrix[L_GRID_ORIGIN_VEHICLE_DISCHARGE_DC, i] = grid_draw / hours_per_step
+                matrix[L_AWAY_ORIGIN_VEHICLE_DISCHARGE_DC, i] = away_draw / hours_per_step
+                matrix[L_AWAY_ORIGIN_VEHICLE_AC_TO_LOAD, i] = (ac_out * away_fraction) / hours_per_step
+                matrix[L_VEHICLE_AC_EXPORT, i] = ac_export / hours_per_step
+                matrix[L_PV_ORIGIN_VEHICLE_AC_EXPORT, i] = (ac_export * pv_fraction) / hours_per_step
+                matrix[L_GRID_ORIGIN_VEHICLE_AC_EXPORT, i] = (ac_export * grid_fraction) / hours_per_step
+                matrix[L_AWAY_ORIGIN_VEHICLE_AC_EXPORT, i] = (ac_export * away_fraction) / hours_per_step
             else:
                 (
                     vehicle_energy,
                     vehicle_pv_origin,
                     vehicle_grid_origin,
+                    vehicle_away_origin,
                     drive_served,
                     drive_unserved,
                     away_purchased,
                     away_loss,
                     pv_drive,
                     grid_drive,
+                    away_drive,
                 ) = _dispatch_vehicle_away_step(
                     vehicle_energy,
                     vehicle_pv_origin,
                     vehicle_grid_origin,
+                    vehicle_away_origin,
                     vehicle_minimum,
                     vehicle_drive_first[i],
                     vehicle_park_hours[i],
@@ -2035,6 +2438,7 @@ def _dispatch_day(
                 matrix[L_VEHICLE_AWAY_CHARGE_LOSS, i] = away_loss / hours_per_step
                 matrix[L_PV_ORIGIN_VEHICLE_DRIVE_ENERGY, i] = pv_drive / hours_per_step
                 matrix[L_GRID_ORIGIN_VEHICLE_DRIVE_ENERGY, i] = grid_drive / hours_per_step
+                matrix[L_AWAY_ORIGIN_VEHICLE_DRIVE_ENERGY, i] = away_drive / hours_per_step
             vehicle_was_plugged = plugged
             matrix[R_VEHICLE_PLUGGED, i] = 1.0 if plugged else 0.0
             matrix[R_VEHICLE_ENERGY, i] = vehicle_energy if plugged else 0.0
@@ -2043,6 +2447,17 @@ def _dispatch_day(
             matrix[R_VEHICLE_SOH, i] = vehicle_soh_fraction
             matrix[R_VEHICLE_PV_ORIGIN_ENERGY_END, i] = vehicle_pv_origin
             matrix[R_VEHICLE_GRID_ORIGIN_ENERGY_END, i] = vehicle_grid_origin
+            matrix[R_VEHICLE_AWAY_ORIGIN_ENERGY_END, i] = vehicle_away_origin
+
+        if math.isfinite(site_import_cap_w) or math.isfinite(site_export_cap_w):
+            _apply_site_limits(matrix, i, site_import_cap_w, site_export_cap_w)
+        matrix[L_NETTED_AT_METER, i] = max(
+            0.0,
+            min(
+                matrix[R_GRID_IMPORT, i],
+                matrix[L_PV_AC_EXPORT, i] + matrix[L_BATTERY_AC_EXPORT, i] + matrix[L_VEHICLE_AC_EXPORT, i],
+            ),
+        )
 
 
 def _dispatch_day_candidates(
@@ -2074,8 +2489,11 @@ def _dispatch_day_candidates(
     discharge_allowed: np.ndarray,
     reserve_levels: np.ndarray,
     target_levels: np.ndarray,
+    export_soc_floor: np.ndarray,
     grid_eff: float,
     grid_import_cap_wh: float,
+    site_import_cap_w: float,
+    site_export_cap_w: float,
     curve_ac: np.ndarray,
     curve_eff: np.ndarray,
     curve_rows: np.ndarray,
@@ -2094,11 +2512,13 @@ def _dispatch_day_candidates(
     vehicle_energy: float,
     vehicle_pv_origin: float,
     vehicle_grid_origin: float,
+    vehicle_away_origin: float,
     vehicle_mode: int,
     vehicle_capacity: float,
     vehicle_target: float,
     vehicle_ceiling: float,
     vehicle_floor: float,
+    vehicle_export_floor: float,
     vehicle_rating_wh: float,
     vehicle_charger_eff: float,
     vehicle_eff_c: float,
@@ -2109,6 +2529,8 @@ def _dispatch_day_candidates(
     vehicle_charge_period: np.ndarray,
     vehicle_discharge_period: np.ndarray,
     vehicle_charge_ahead: np.ndarray,
+    vehicle_export_period: np.ndarray,
+    vehicle_charge_steps: np.ndarray,
     vehicle_was_plugged: bool,
     vehicle_minimum: float,
     vehicle_drive_first: np.ndarray,
@@ -2173,8 +2595,11 @@ def _dispatch_day_candidates(
             discharge_allowed,
             reserve_levels[level],
             target_levels[level],
+            export_soc_floor,
             grid_eff,
             grid_import_cap_wh,
+            site_import_cap_w,
+            site_export_cap_w,
             curve_ac,
             curve_eff,
             curve_rows,
@@ -2193,11 +2618,13 @@ def _dispatch_day_candidates(
             vehicle_energy,
             vehicle_pv_origin,
             vehicle_grid_origin,
+            vehicle_away_origin,
             vehicle_mode,
             vehicle_capacity,
             vehicle_target,
             vehicle_ceiling,
             vehicle_floor,
+            vehicle_export_floor,
             vehicle_rating_wh,
             vehicle_charger_eff,
             vehicle_eff_c,
@@ -2208,6 +2635,8 @@ def _dispatch_day_candidates(
             vehicle_charge_period,
             vehicle_discharge_period,
             vehicle_charge_ahead,
+            vehicle_export_period,
+            vehicle_charge_steps,
             vehicle_was_plugged,
             vehicle_minimum,
             vehicle_drive_first,
@@ -2256,9 +2685,12 @@ def _day_arguments(
     vehicle_energy_wh: float = 0.0,
     vehicle_pv_origin_wh: float = 0.0,
     vehicle_grid_origin_wh: float = 0.0,
+    vehicle_away_origin_wh: float = 0.0,
     vehicle_charge_period: Optional[np.ndarray] = None,
     vehicle_discharge_period: Optional[np.ndarray] = None,
     vehicle_charge_ahead: Optional[np.ndarray] = None,
+    vehicle_export_period: Optional[np.ndarray] = None,
+    vehicle_charge_steps: Optional[np.ndarray] = None,
     grid_import_limit_w: float = math.inf,
     vehicle_was_plugged: bool = True,
     vehicle_soh_fraction: float = 1.0,
@@ -2361,8 +2793,11 @@ def _day_arguments(
         instructions.discharge_allowed,
         instructions.reserve_fraction,
         instructions.grid_target_fraction,
+        _EMPTY_EXPORT_FLOORS if instructions.export_soc_floor is None else instructions.export_soc_floor,
         math.nan if instructions.grid_charge_efficiency is None else float(instructions.grid_charge_efficiency),
-        float(instructions.grid_import_limit_w * hours_per_step),
+        float(min(instructions.grid_import_limit_w, battery_config.site_import_limit_w) * hours_per_step),
+        battery_config.site_import_limit_w,
+        battery_config.site_export_limit_w,
         curve_ac,
         curve_eff,
         curve_rows,
@@ -2378,23 +2813,31 @@ def _day_arguments(
         float(vehicle_energy_wh),
         float(vehicle_pv_origin_wh),
         float(vehicle_grid_origin_wh),
-        0 if vehicle_config is None else {"uncontrolled": 0, "v1g": 1, "v2h": 2}[vehicle_config.mode],
+        float(vehicle_away_origin_wh),
+        0 if vehicle_config is None else {"uncontrolled": 0, "v1g": 1, "v2h": 2, "v2g": 3}[vehicle_config.mode],
         float(vehicle_capacity_wh),
         0.0 if vehicle_config is None else float(vehicle_config.departure_soc * vehicle_capacity_wh),
         0.0 if vehicle_config is None else float(vehicle_config.max_soc * vehicle_capacity_wh),
         0.0
         if vehicle_config is None
         else float(max(vehicle_config.min_soc, vehicle_config.v2h_min_soc or 0.0) * vehicle_capacity_wh),
+        # F_g = v2g_min_soc x capacity (ADR 0010 G2); read only on export steps.
+        0.0 if vehicle_config is None else float((vehicle_config.v2g_min_soc or 0.0) * vehicle_capacity_wh),
         1.0 if vehicle_config is None else float(vehicle_config.charger_ac_rating_kw * 1000.0 * hours_per_step),
         1.0 if vehicle_config is None else float(vehicle_config.charger_efficiency),
         1.0 if vehicle_config is None else float(vehicle_config.charge_efficiency),
         1.0 if vehicle_config is None else float(vehicle_config.discharge_efficiency),
-        float(min(grid_import_limit_w, instructions.grid_import_limit_w) * hours_per_step),
+        float(
+            min(grid_import_limit_w, instructions.grid_import_limit_w, battery_config.site_import_limit_w)
+            * hours_per_step
+        ),
         _EMPTY_VEHICLE_MASK if vehicle_schedule is None else vehicle_schedule.plugged,
         _EMPTY_VEHICLE_COUNTDOWN if vehicle_schedule is None else vehicle_schedule.steps_to_departure,
         _EMPTY_VEHICLE_MASK if vehicle_charge_period is None else vehicle_charge_period,
         _EMPTY_VEHICLE_MASK if vehicle_discharge_period is None else vehicle_discharge_period,
         _EMPTY_VEHICLE_MASK if vehicle_charge_ahead is None else vehicle_charge_ahead,
+        _EMPTY_VEHICLE_MASK if vehicle_export_period is None else vehicle_export_period,
+        _EMPTY_VEHICLE_COUNTDOWN if vehicle_charge_steps is None else vehicle_charge_steps,
         bool(vehicle_was_plugged),
         0.0 if vehicle_config is None else float(vehicle_config.min_soc * vehicle_capacity_wh),
         _EMPTY_VEHICLE_FLOAT if vehicle_schedule is None else vehicle_schedule.drive_first_wh,

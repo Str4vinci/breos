@@ -387,8 +387,8 @@ def test_a_community_site_cannot_decide_on_its_own_npv():
 
 
 def test_the_limit_comes_after_every_released_field():
-    # A caller passing the released fields by position is not shifted.
-    names = [field.name for field in dataclasses.fields(BatteryConfig)]
+    # A caller passing the released fields by position keeps the same signature.
+    names = [field.name for field in dataclasses.fields(BatteryConfig) if field.init and not field.kw_only]
     assert names[-2:] == ["replacement_limit", "replacement_limit_action"]
 
 

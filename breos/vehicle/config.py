@@ -381,12 +381,3 @@ def validate_vehicle(value: Any, *, periods: tuple[str, ...] | None, montecarlo:
     if montecarlo and config.degradation_engine == "blast":
         raise ValueError("'vehicle.degradation_engine=blast' is not supported with Monte Carlo yet")
     return config
-
-
-def refuse_v2g_dispatch(config: VehicleConfig | None) -> None:
-    """Refuse to simulate a "v2g" vehicle: its configuration validates, but its dispatch is not built yet."""
-    if config is not None and config.mode == "v2g":
-        raise NotImplementedError(
-            "vehicle.mode = 'v2g' passes validation, but its dispatch is not built yet: the vehicle export step "
-            "of ADR 0010 G2 is the next V2G change. Use mode = 'v2h' to simulate this vehicle until then"
-        )

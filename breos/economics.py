@@ -513,11 +513,14 @@ def price_year_rows(yearly_summary_df: pd.DataFrame, costs: Dict[str, float]) ->
         days = priced["Billed_Days"]
     else:
         days = priced["Simulated_Hours"] / 24 if "Simulated_Hours" in priced.columns else 365
+    netted = priced.get("Netted_At_Meter_kWh", 0.0)
     computed = {
-        "Import_Cost": lambda: priced["Import_kWh"] * costs["electricity_cost"],
-        "Export_Revenue": lambda: priced["Export_kWh"] * costs["electricity_sold_cost"],
+        "Import_Cost": lambda: (priced["Import_kWh"] - netted) * costs["electricity_cost"],
+        "Export_Revenue": lambda: (priced["Export_kWh"] - netted) * costs["electricity_sold_cost"],
         "Fixed_Charge": lambda: days * costs["daily_power_cost"],
-        "Baseline_Import_Cost": lambda: priced["Load_kWh"] * costs["electricity_cost"],
+        "Baseline_Import_Cost": lambda: (
+            priced.get("Site_Baseline_Grid_Import_kWh", priced["Load_kWh"]) * costs["electricity_cost"]
+        ),
         # After Fixed_Charge: without a reference tariff the household pays
         # the same fixed charge with or without the system.
         "Baseline_Fixed_Charge": lambda: priced["Fixed_Charge"],
@@ -928,11 +931,32 @@ def add_co2_projection(proj: pd.DataFrame, year_rows: pd.DataFrame, emissions_pa
                 - year_rows["Grid_Origin_Battery_AC_Load_kWh"]
             ).to_numpy(),
         }
+    elif "Site_Baseline_Grid_Import_kWh" in year_rows:
+        zeros = np.zeros(len(year_rows))
+        vehicle_inputs = {
+            "yearly_baseline_import_kwh": year_rows["Site_Baseline_Grid_Import_kWh"].to_numpy(),
+            "yearly_baseline_away_kwh": zeros,
+            "yearly_import_kwh": year_rows["Import_kWh"].to_numpy(),
+            "yearly_away_kwh": zeros,
+            "yearly_unattributed_battery_kwh": (
+                year_rows["Battery_AC_To_Load_kWh"]
+                - year_rows["PV_Origin_Battery_AC_Load_kWh"]
+                - year_rows["Grid_Origin_Battery_AC_Load_kWh"]
+            ).to_numpy(),
+        }
+    pv_export = None
+    if "PV_Export_kWh" in year_rows:
+        pv_export = year_rows["PV_Export_kWh"].to_numpy(copy=True)
+        for source in ("Battery", "Vehicle"):
+            column = f"PV_Origin_{source}_AC_Export_kWh"
+            if column in year_rows:
+                pv_export += year_rows[column].to_numpy()
     co2_proj = calculate_co2_projection(
         proj["PV_Production_kWh"].to_numpy(),
         proj["Export_kWh"].to_numpy(),
         emissions_params,
         _grid_shift_kwh(year_rows),
+        yearly_pv_export_kwh=pv_export,
         **vehicle_inputs,
     )
     for col in (

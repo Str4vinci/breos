@@ -9,7 +9,6 @@ import numpy as np
 import pandas as pd
 import pytest
 
-import breos
 from breos.app import _check_currency_change, _revalued_config
 from breos.app_config import merge_defaults, resolve_app_config, resolve_app_revaluation, validate_config
 from breos.community.config import _site_payload
@@ -278,6 +277,8 @@ def test_v2g_without_charge_periods_warns_and_records_the_cap_but_no_table():
 def test_v2g_with_a_site_import_limit_warns():
     messages = warned(smart_charging={"mode": "disabled", "grid_import_limit_w": 7400})
     assert len(messages) == 1 and "smart_charging.grid_import_limit_w" in messages[0]
+    messages = warned(export={**EXPORT, "site_import_limit_kva": 3.5})
+    assert len(messages) == 1 and "export.site_import_limit_kva" in messages[0]
 
 
 def test_away_charging_cheaper_than_export_warns():
@@ -405,22 +406,16 @@ def test_tariff_record_carries_the_export_prices_only_with_export():
     assert "storage_export_prices" not in tariff_records(plain, tariff, None, calendar_year=2026)["tariff"]
 
 
-# --- simulate refuses until the dispatch exists ----------------------------------
+# --- simulate ---------------------------------------------------------------------
 
 
-def test_v2g_validates_but_simulate_and_montecarlo_refuse_before_any_input(monkeypatch):
-    def unexpected(*args, **kwargs):
-        pytest.fail("the v2g refusal must come before inputs are read")
+def test_v2g_app_simulates_and_exports_from_the_vehicle():
+    from tests.test_vehicle_app import simulate_offline
 
-    monkeypatch.setattr("breos.app_inputs.load_consumption_profile", unexpected)
-    monkeypatch.setattr("breos.montecarlo._weather_years", unexpected)
-    app = breos.App(config())
-    assert app._resolved.vehicle.mode == "v2g"
-    with pytest.raises(NotImplementedError, match="vehicle.mode = 'v2g' passes validation, but its dispatch"):
-        app.simulate()
-    settings = breos.MonteCarloSettings(weather_file="nonexistent.csv", n_runs=1)
-    with pytest.raises(NotImplementedError, match="dispatch is not built yet"):
-        breos.run_montecarlo(config(), settings)
+    app = simulate_offline(config(projection_years=1))
+    frame = app.timeseries()
+    assert frame["Vehicle_AC_Export"].sum() > 0.0
+    assert app.result()["provenance"]["ledger_schema_version"] == "3.2"
 
 
 # --- review fixes --------------------------------------------------------------

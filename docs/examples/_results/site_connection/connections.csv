@@ -1,0 +1,3 @@
+connection,peak_import_kw,peak_export_kw,grid_export_kwh,battery_export_kwh,vehicle_export_kwh,site_pv_dc_curtailed_kwh,site_load_unserved_kwh
+Unrestricted,8.052743964949581,8.252787926716662,7179.47,12.96,570.7989544421525,0.0,0.0
+With site ratings,3.15,1.3500000000000096,4039.56,12.08,437.41265634856967,3126.69,0.0

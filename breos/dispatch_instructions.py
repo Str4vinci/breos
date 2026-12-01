@@ -54,6 +54,7 @@ class DispatchInstructions:
     # (ADR 0004 C7); only an AC-coupled run accepts it.
     grid_charge_efficiency: float | None
     grid_import_limit_w: float  # > 0; math.inf = no site limit
+    export_soc_floor: np.ndarray | None = None  # absolute SOC, NaN where export is disabled
 
     def __post_init__(self) -> None:
         raw = np.asarray(self.discharge_allowed)
@@ -101,6 +102,19 @@ class DispatchInstructions:
         if math.isnan(limit) or limit <= 0.0:
             raise ValueError("'grid_import_limit_w' must be greater than 0, or math.inf for no site limit")
 
+        export = None
+        if self.export_soc_floor is not None:
+            export = _frozen_array(self.export_soc_floor, np.float64, "export_soc_floor") + 0.0
+            if len(export) != n:
+                raise ValueError(f"'export_soc_floor' has {len(export)} steps but 'discharge_allowed' has {n}")
+            exporting = ~np.isnan(export)
+            if ((export[exporting] < 0.0) | (export[exporting] > 1.0)).any():
+                raise ValueError("'export_soc_floor' must be between 0 and 1, or NaN for no export")
+            if np.any(exporting & (~discharge | ~idle)):
+                raise ValueError("battery export needs discharge permission and no grid-charge target")
+            export[~exporting] = np.nan
+            export.setflags(write=False)
+        object.__setattr__(self, "export_soc_floor", export)
         for array in (discharge, reserve, target):
             array.setflags(write=False)
         object.__setattr__(self, "discharge_allowed", discharge)
@@ -144,6 +158,7 @@ class DispatchInstructions:
             grid_target_fraction=self.grid_target_fraction[index],
             grid_charge_efficiency=self.grid_charge_efficiency,
             grid_import_limit_w=self.grid_import_limit_w,
+            export_soc_floor=None if self.export_soc_floor is None else self.export_soc_floor[index],
         )
 
     def instruction_hash(self) -> str:
@@ -159,6 +174,8 @@ class DispatchInstructions:
             digest.update(b"none" + struct.pack("<d", self.grid_import_limit_w))
         else:
             digest.update(struct.pack("<dd", self.grid_charge_efficiency, self.grid_import_limit_w))
+        if self.export_soc_floor is not None:
+            digest.update(b"export" + self.export_soc_floor.astype("<f8").tobytes())
         return digest.hexdigest()
 
     def __eq__(self, other: object) -> bool:
@@ -177,6 +194,7 @@ class DispatchInstructions:
             self.grid_target_fraction,
             self.grid_charge_efficiency,
             self.grid_import_limit_w,
+            self.export_soc_floor,
         )
 
 
