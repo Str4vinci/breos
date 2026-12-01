@@ -97,3 +97,12 @@ def test_zero_counts_are_in_the_python_result_and_cli_json(tmp_path, monkeypatch
     expected = json.loads(json.dumps(result.solver))
     assert payload["solver"] == expected
     assert json.loads((tmp_path / "runs.provenance.json").read_text())["solver"] == expected
+
+
+def test_an_unbounded_c_rate_is_written_as_text_in_the_provenance(tmp_path, write_multiyear_weather):
+    weather = write_multiyear_weather(tmp_path / "weather.csv")
+    config = {**_base_config(), "battery_kwh": 2.0, "battery_power_limit_c_rate": "inf"}
+    settings = mc.MonteCarloSettings(weather_file=str(weather), n_runs=1, years_per_run=1, seed=11)
+    result = mc.run_montecarlo(config, settings)
+    assert result.provenance["resolved_config"]["battery_power_limit_c_rate"] == "inf"
+    json.dumps(result.provenance, allow_nan=False, default=str)

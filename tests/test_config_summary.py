@@ -102,3 +102,74 @@ study_date = 2027-07-01
     tariff = json.loads(capsys.readouterr().out)["economics"]["tariff"]
     assert tariff["study_date"] == "2027-07-01"
     assert tariff["schedule"] == "pt_mainland_2027_daily_tri"
+
+
+BATTERY = {**BASE, "battery_kwh": 5.0}
+AC_BATTERY = {
+    **BATTERY,
+    "battery_coupling": "ac",
+    "battery_inverter_ac_rating_kw": 3.0,
+    "battery_inverter_efficiency": 0.96,
+    "costs": {"battery_inverter_cost_per_kw": 0.0},
+}
+
+
+@pytest.mark.parametrize(
+    ("config", "rate"),
+    [
+        (BATTERY, 0.5),
+        ({**BATTERY, "battery_max_charge_power_w": 3000.0}, None),
+        ({**BATTERY, "battery_max_discharge_power_w": 3000.0}, None),
+        (AC_BATTERY, None),
+        ({**BATTERY, "battery_power_limit_c_rate": 0.8}, 0.8),
+        (BASE, None),
+    ],
+)
+def test_the_resolved_config_records_the_c_rate_the_battery_runs_with(config, rate):
+    resolved = cli.resolve_app_config(dict(config))
+    assert resolved.cfg["battery_power_limit_c_rate"] == rate
+    assert cli._resolved_config_summary(dict(config))["battery"]["power_limit_c_rate"] == rate
+
+
+@pytest.mark.parametrize("value", ["inf", "INF", float("inf")])
+def test_an_infinite_c_rate_removes_the_limit_and_is_written_as_text(value):
+    config = {**BATTERY, "battery_power_limit_c_rate": value}
+    assert cli.resolve_app_config(dict(config)).cfg["battery_power_limit_c_rate"] == float("inf")
+    assert cli._resolved_config_summary(dict(config))["battery"]["power_limit_c_rate"] == "inf"
+    with_limit = {**config, "battery_max_charge_power_w": 3000.0}
+    assert cli.resolve_app_config(with_limit).cfg["battery_power_limit_c_rate"] == float("inf")
+
+
+def test_a_finite_c_rate_with_an_absolute_limit_is_refused():
+    with pytest.raises(ValueError, match="battery_power_limit_c_rate"):
+        cli.resolve_app_config({**BATTERY, "battery_power_limit_c_rate": 0.5, "battery_max_charge_power_w": 3000.0})
+
+
+def test_validate_config_reads_an_infinite_c_rate_from_toml(tmp_path, capsys):
+    config_path = tmp_path / "unlimited.toml"
+    config_path.write_text(
+        'location = "porto"\nn_modules = 10\nannual_consumption_kwh = 4000\n'
+        "battery_kwh = 5\nbattery_power_limit_c_rate = inf\n",
+        encoding="utf-8",
+    )
+    assert cli.main(["validate-config", str(config_path), "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["battery"]["power_limit_c_rate"] == "inf"
+
+
+def test_a_result_with_an_unbounded_c_rate_replays_unbounded():
+    from breos.app import App
+
+    app = App({**BATTERY, "battery_power_limit_c_rate": "inf"})
+    app.simulate()
+    recorded = app.result()["provenance"]["resolved_config"]
+    assert recorded["battery_power_limit_c_rate"] == "inf"
+    json.dumps(app.result(), allow_nan=False)
+    replayed = cli.resolve_app_config({**BATTERY, "battery_power_limit_c_rate": recorded["battery_power_limit_c_rate"]})
+    assert replayed.cfg["battery_power_limit_c_rate"] == float("inf")
+
+
+def test_a_numpy_c_rate_is_recorded_as_a_float():
+    import numpy as np
+
+    resolved = cli.resolve_app_config({**BATTERY, "battery_power_limit_c_rate": np.float32(0.75)})
+    assert type(resolved.cfg["battery_power_limit_c_rate"]) is float

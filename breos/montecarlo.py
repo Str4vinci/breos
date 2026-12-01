@@ -47,6 +47,7 @@ from breos.app_inputs import (
     resample_hourly_weather,
     weather_input_frequency,
 )
+from breos.app_results import _infinity_as_text
 from breos.battery import (
     LEDGER_SCHEMA_VERSION,
     AlignedSimulationInputs,
@@ -1425,7 +1426,8 @@ def run_montecarlo(
             "currency": currency,
             # The config's own request, "auto" by default; settings and the
             # execution block name the backend that ran.
-            "resolved_config": {**cfg, "execution_backend": resolved.requested_execution_backend},
+            # An unbounded limit is written "inf", as JSON has no infinity.
+            "resolved_config": _infinity_as_text({**cfg, "execution_backend": resolved.requested_execution_backend}),
             "settings": asdict(settings),
             "available_weather_years": [int(y) for y in available_years],
             "solver": deepcopy(solver),

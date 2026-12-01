@@ -2,9 +2,9 @@
  "case": "sun_prices_carbon",
  "title": "Porto and Berlin compared",
  "breos_version": "0.8.1",
- "git_describe": "v0.8.1-97-ge2347c4",
- "generated_utc": "2026-11-30T22:38:40+00:00",
- "runtime_s": 5.1,
+ "git_describe": "v0.8.1-150-g67323dcd-dirty",
+ "generated_utc": "2026-12-01T14:18:16+00:00",
+ "runtime_s": 4.8,
  "cheap": true,
  "configs": {
   "configs/examples/quickstart.toml": "f6c4bca0d4c3b28c126e5eb3bd8e41f12fb0f144297447dfe7b530202c759156"
@@ -20,7 +20,7 @@
   }
  },
  "dependencies": {
-  "python": "3.12.13",
+  "python": "3.13.14",
   "numpy": "2.4.6",
   "pandas": "3.0.5",
   "pvlib": "0.15.2",
@@ -41,6 +41,6 @@
   }
  },
  "files": {
-  "sites.json": "db315fc87be2252d1ca2c34e0c4e57c343f3e19f9452793edb38f500f1fe2a8f"
+  "sites.json": "d4b2aaba9b85bb84674900735d80763fe52a4a6311a727caebb6f0f80d6bebf1"
  }
 }

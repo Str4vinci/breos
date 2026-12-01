@@ -158,6 +158,7 @@ def test_floor_and_target_use_exactly_the_same_temperature_and_health_mapping(fr
         thermal_resistance_k_per_w=0.0,
         enable_replacement=False,
         inverter_ac_capacity_w=20_000.0,
+        power_limit_c_rate=math.inf,
     )
     instructions = DispatchInstructions(
         discharge_allowed=np.ones(3, dtype=bool),

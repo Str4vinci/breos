@@ -13,9 +13,10 @@ data. `naumann_lam_field_calibrated_v1` and the unversioned
 BREOS models stationary batteries, DC-coupled behind a hybrid inverter or
 AC-coupled with their own inverter (see
 [Energy balance](energy-balance.md#physical-boundary-and-coupling)).
-Optional charge and discharge nameplate limits default to unlimited;
-configure them for realistic sizing studies. Charge power is measured at the
-DC charge-path input. Discharge power is measured as AC delivered to load.
+Without a power limit, a DC-coupled battery is limited to 0.5 C on its stored
+energy; set the product's charge and discharge nameplate limits, or its
+C-rate, once a product is chosen. Charge power is measured at the DC
+charge-path input. Discharge power is measured as AC delivered to load.
 
 ```{eval-rst}
 .. autosummary::

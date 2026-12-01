@@ -43,6 +43,7 @@ from breos.constants import (
     DEFAULT_THERMAL_RESISTANCE_K_PER_W,
     SKIPPED_REPLACEMENT_ACTIONS,
     THERMAL_RESISTANCE_REFERENCE_PACK_KWH,
+    default_power_limit_c_rate,
 )
 from breos.degradation.native import (  # noqa: F401  -- the documented primitives stay importable here
     _get_degradation_params,
@@ -119,7 +120,10 @@ class BatteryConfig:
     which is what a capacity sweep normally wants. It limits the stored
     energy, like a cell current rating: at 1 C a 5 kWh pack stores or releases
     at most 5 kW in either direction, so its DC input while charging and its AC
-    output while discharging differ from that by the conversion losses.
+    output while discharging differ from that by the conversion losses. A
+    DC-coupled battery with none of the three set is limited to 0.5 C
+    (``DEFAULT_POWER_LIMIT_C_RATE``); ``power_limit_c_rate=math.inf`` removes
+    the limit, and either absolute limit replaces the default.
 
     ``ac_output_scale`` derates AC delivery for shortfall the chain does not
     model and is bounded to ``(0, 1]``. It applies inside dispatch, not to a
@@ -239,11 +243,13 @@ class BatteryConfig:
     inverter_ac_capacity_w: Optional[float] = None
     max_charge_power_w: Optional[float] = None
     max_discharge_power_w: Optional[float] = None
-    # Capacity-proportional alternative to the two absolute limits above. When
-    # set, the stored energy changes by at most ``power_limit_c_rate *
+    # Capacity-proportional alternative to the two absolute limits above: the
+    # stored energy changes by at most ``power_limit_c_rate *
     # nominal_energy_wh`` per hour in either direction, so a sizing sweep keeps
     # one C-rate instead of one wattage across capacities. The absolute limits
-    # apply at other boundaries, so setting either with it raises.
+    # apply at other boundaries, so setting either with a finite rate raises.
+    # None runs at DEFAULT_POWER_LIMIT_C_RATE on a DC-coupled battery without
+    # an absolute limit (effective_power_limit_c_rate); inf removes the limit.
     power_limit_c_rate: Optional[float] = None
     # In-dispatch derate applied to inverter AC output after the part-load
     # curve and every inverter limit. It stands in for AC-side shortfall the
@@ -385,15 +391,24 @@ class BatteryConfig:
                 if not math.isfinite(value) or value < 0.0:
                     raise ValueError(f"{name} must be a finite non-negative number or None")
                 setattr(self, name, value)
+        absolute_limit = self.max_charge_power_w is not None or self.max_discharge_power_w is not None
+        # An unset rate stays None, so a copy or dataclasses.replace with a
+        # watt limit or AC coupling resolves the default afresh.
         if self.power_limit_c_rate is not None:
-            if self.max_charge_power_w is not None or self.max_discharge_power_w is not None:
+            rate = self.power_limit_c_rate
+            if isinstance(rate, (bool, np.bool_)):
+                raise ValueError("power_limit_c_rate must be a number greater than 0, inf or None")
+            try:
+                rate = float(rate)
+            except (TypeError, ValueError) as exc:
+                raise ValueError("power_limit_c_rate must be a number greater than 0, inf or None") from exc
+            if math.isnan(rate) or rate <= 0.0:
+                raise ValueError("power_limit_c_rate must be a number greater than 0, inf or None")
+            if math.isfinite(rate) and absolute_limit:
                 raise ValueError(
                     "power_limit_c_rate limits both directions from capacity; do not also set "
                     "max_charge_power_w or max_discharge_power_w"
                 )
-            rate = _finite("power_limit_c_rate", self.power_limit_c_rate)
-            if rate <= 0.0:
-                raise ValueError("power_limit_c_rate must be greater than 0")
             self.power_limit_c_rate = rate
         if self.inverter_conversion is not None:
             self.inverter_conversion = as_inverter_conversion(self.inverter_conversion)
@@ -412,11 +427,19 @@ class BatteryConfig:
         return as_inverter_conversion(self.inverter_conversion)
 
     @property
+    def effective_power_limit_c_rate(self) -> Optional[float]:
+        """The C-rate limit the battery runs with: the set one, or the default when unset."""
+        return default_power_limit_c_rate(
+            self.power_limit_c_rate, self.coupling, self.max_charge_power_w, self.max_discharge_power_w
+        )
+
+    @property
     def stored_power_limit_w(self) -> Optional[float]:
         """The C-rate limit on stored-energy change (W), or None without one."""
-        if self.power_limit_c_rate is None:
+        rate = self.effective_power_limit_c_rate
+        if rate is None or math.isinf(rate):
             return None
-        return self.power_limit_c_rate * self.nominal_energy_wh
+        return rate * self.nominal_energy_wh
 
 
 def _require_complete_series(values: pd.Series, name: str) -> None:

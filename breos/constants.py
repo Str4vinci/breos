@@ -121,3 +121,25 @@ DEGRADATION_ENGINES = ("native", "blast")
 # Battery topologies (ADR 0004): a hybrid inverter on the DC bus, or a battery
 # inverter of its own on the AC bus.
 BATTERY_COUPLINGS = ("dc", "ac")
+
+# The C-rate limit of a DC-coupled battery with no power limit set: the
+# continuous rating of most home batteries, which their power electronics,
+# cooling and warranty set rather than the cells.
+DEFAULT_POWER_LIMIT_C_RATE = 0.5
+
+
+def default_power_limit_c_rate(
+    power_limit_c_rate: float | None,
+    coupling: str,
+    max_charge_power_w: float | None,
+    max_discharge_power_w: float | None,
+) -> float | None:
+    """The C-rate limit a battery runs with: the default replaces an unset one on a DC-coupled battery.
+
+    An absolute limit replaces the default, and an AC-coupled battery is
+    limited by its own inverter's rating, so both keep None. A set rate,
+    ``math.inf`` included, is returned as it is.
+    """
+    if power_limit_c_rate is None and coupling == "dc" and max_charge_power_w is None and max_discharge_power_w is None:
+        return DEFAULT_POWER_LIMIT_C_RATE
+    return power_limit_c_rate

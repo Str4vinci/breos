@@ -536,3 +536,26 @@ def test_a_projected_design_records_its_battery_ageing_model(tariff_case, batter
         weather, load, config, n_modules=4, battery_kwh=4.0, tilt=30.0, azimuth=180.0
     )
     assert design.provenance["battery_degradation_model"] == expected
+
+
+@pytest.mark.parametrize(
+    ("battery", "expected"),
+    [
+        ({}, {"power_limit_c_rate": 0.5, "max_charge_power_w": None, "max_discharge_power_w": None}),
+        (
+            {"power_limit_c_rate": "inf"},
+            {"power_limit_c_rate": "inf", "max_charge_power_w": None, "max_discharge_power_w": None},
+        ),
+        (
+            {"max_discharge_power_w": 2000.0},
+            {"power_limit_c_rate": None, "max_charge_power_w": None, "max_discharge_power_w": 2000.0},
+        ),
+    ],
+)
+def test_a_projected_design_records_its_battery_power_limit(tariff_case, battery, expected):
+    weather, load, config = tariff_case
+    config = {**config, "battery": {**(config.get("battery") or {}), **battery}}
+    design = optimization.evaluate_projected_design(
+        weather, load, config, n_modules=4, battery_kwh=4.0, tilt=30.0, azimuth=180.0
+    )
+    assert design.provenance["battery_power_limit"] == expected

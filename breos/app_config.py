@@ -47,10 +47,12 @@ from breos.constants import (
     DEFAULT_INDOOR_SETPOINT_C,
     DEFAULT_MAX_SOC,
     DEFAULT_MIN_SOC,
+    DEFAULT_POWER_LIMIT_C_RATE,
     DEGRADATION_ENGINES,
     REPLACEMENT_DECISIONS,
     RESOLUTIONS,
     SKIPPED_REPLACEMENT_ACTIONS,
+    default_power_limit_c_rate,
 )
 from breos.degradation.native import CALENDAR_PARAMETERS
 from breos.degradation.profiles import ENABLED_BLAST_MODEL_KEYS
@@ -370,7 +372,10 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         cli_flags=("--battery-max-charge-power-w",),
         cli_type=float,
         cli_help="Maximum DC power entering the battery charge path in W (default: unlimited).",
-        doc="Maximum DC power entering the battery charge path; `None` is unlimited",
+        doc=(
+            "Maximum DC power entering the battery charge path. `None` leaves it unlimited; with both absolute limits "
+            "unset a DC-coupled battery runs at the default `battery_power_limit_c_rate`"
+        ),
         summary="battery.max_charge_power_w",
     ),
     "battery_max_discharge_power_w": AppConfigField(
@@ -380,24 +385,30 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         cli_flags=("--battery-max-discharge-power-w",),
         cli_type=float,
         cli_help="Maximum battery AC power delivered to load in W (default: unlimited).",
-        doc="Maximum battery AC power delivered to load; `None` is unlimited",
+        doc=(
+            "Maximum battery AC power delivered to load. `None` leaves it unlimited; with both absolute limits unset "
+            "a DC-coupled battery runs at the default `battery_power_limit_c_rate`"
+        ),
         summary="battery.max_discharge_power_w",
     ),
     "battery_power_limit_c_rate": AppConfigField(
         affects_inputs=False,
-        check=number(minimum=0, min_exclusive=True, allow_none=True),
+        check=number(minimum=0, min_exclusive=True, allow_none=True, allow_inf=True),
         default=None,
         cli_flags=("--battery-power-limit-c-rate",),
         cli_type=float,
         cli_help=(
             "Symmetric charge and discharge limit on the stored energy as a multiple of capacity, "
-            "for example 1.0 for 1 C. Scales with battery_kwh; cannot be combined with the absolute "
-            "battery_max_charge_power_w or battery_max_discharge_power_w."
+            f"for example 1.0 for 1 C (default: {DEFAULT_POWER_LIMIT_C_RATE:g} for a DC-coupled battery "
+            "without an absolute limit; inf for none). Scales with battery_kwh; a finite rate cannot be "
+            "combined with battery_max_charge_power_w or battery_max_discharge_power_w, which replace the default."
         ),
         doc=(
             "Charge and discharge limit on the stored energy, as a multiple of capacity (1.0 = 1 C). It scales with "
-            "`battery_kwh` and cannot be combined with `battery_max_charge_power_w` or "
-            "`battery_max_discharge_power_w`"
+            f"`battery_kwh`. Unset, a DC-coupled battery is limited to {DEFAULT_POWER_LIMIT_C_RATE:g} C, the "
+            "continuous rating of most home batteries, unless `battery_max_charge_power_w` or "
+            "`battery_max_discharge_power_w` replaces it; an AC-coupled battery is limited by its inverter. "
+            "`inf` removes the limit. A finite rate cannot be combined with the two absolute limits"
         ),
         summary="battery.power_limit_c_rate",
     ),
@@ -3177,7 +3188,8 @@ def _validate_battery_and_degradation(cfg: dict[str, Any]) -> None:
             "'battery_min_soc' and 'battery_max_soc' must satisfy 0 <= min < max <= 1; "
             f"got {shown(cfg['battery_min_soc'])} and {shown(cfg['battery_max_soc'])}{percent}"
         )
-    if cfg["battery_power_limit_c_rate"] is not None:
+    c_rate = cfg["battery_power_limit_c_rate"]
+    if c_rate is not None and c_rate != math.inf and not (isinstance(c_rate, str) and c_rate.lower() == "inf"):
         if cfg["battery_max_charge_power_w"] is not None or cfg["battery_max_discharge_power_w"] is not None:
             raise ValueError(
                 "'battery_power_limit_c_rate' limits both directions from capacity; do not also "
@@ -3643,6 +3655,25 @@ def _check_one_inverter_sizing(config: Mapping[str, Any]) -> None:
         raise ValueError("'inverter_ac_rating_kw' and 'inverter_loading_ratio' both size the inverter; set one of them")
 
 
+def _resolve_power_limit_c_rate(cfg: dict[str, Any]) -> None:
+    """Write the C-rate limit the battery runs with, so the result records it and replays it.
+
+    Unset, a DC-coupled battery without an absolute limit gets the default
+    rating; "inf" (JSON has no infinity) becomes ``math.inf``.
+    """
+    rate = cfg["battery_power_limit_c_rate"]
+    if isinstance(rate, str):
+        cfg["battery_power_limit_c_rate"] = math.inf
+        return
+    if rate is not None:
+        rate = float(rate)
+        cfg["battery_power_limit_c_rate"] = rate
+    if cfg["battery_kwh"]:
+        cfg["battery_power_limit_c_rate"] = default_power_limit_c_rate(
+            rate, cfg["battery_coupling"], cfg["battery_max_charge_power_w"], cfg["battery_max_discharge_power_w"]
+        )
+
+
 def resolve_app_config(config: dict[str, Any]) -> ResolvedAppConfig:
     """Merge, validate, and resolve App configuration."""
     module_catalogue = catalogue_snapshot()
@@ -3655,6 +3686,7 @@ def resolve_app_config(config: dict[str, Any]) -> ResolvedAppConfig:
         cfg["inverter_loading_ratio"] = None
     _normalise_config_values(cfg)
     specs = validate_config(cfg)
+    _resolve_power_limit_c_rate(cfg)
     # Resolved once, before anything runs: every later reader of cfg sees
     # "python" or "numba", and the request is kept for the provenance.
     requested_execution_backend = cfg["execution_backend"]
