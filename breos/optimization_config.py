@@ -592,6 +592,11 @@ def resolve_optimization_config(config: Mapping[str, Any], *, battery_kwh: float
                 "optimizer shares one set of static instructions across candidate designs. Use "
                 "mode = 'fixed_target' or 'discharge_only'."
             )
+        if key == "smart_charging" and (checked.get("export_periods") or checked.get("export_min_soc") is not None):
+            raise ValueError(
+                "'smart_charging.export_periods' runs in breos.App only: the optimizer has no [export] prices, "
+                "so it would dispatch battery export without counting its energy or revenue. Remove the key."
+            )
         resolved[key] = deepcopy(dict(value)) if key in ("tariff", "reference_tariff", "smart_charging") else checked
 
     location = resolved["location"]

@@ -350,13 +350,15 @@ transfer is the same at arrival. The whole-site balance is:
 ```text
 PV_DC + Import_From_Grid + Battery_Replacement_Energy_Added
     + Vehicle_Arrival_Energy + plugged × Vehicle_Replacement_Energy_Added
-  = Houseload + PV_AC_Export + Vehicle_AC_Export + PV_DC_Curtailed
+  = Houseload − Site_Load_Unserved
+    + PV_AC_Export + Battery_AC_Export + Vehicle_AC_Export + PV_DC_Curtailed
     + L_stationary + L_vehicle
     + Battery_Energy_Delta + ΔVehicle_Energy / h + Vehicle_Departure_Energy
     + plugged × (Vehicle_Capacity_Window_Loss + Vehicle_Replacement_Energy_Removed)
 ```
 
-Here `plugged` is 0 or 1. `L_stationary` sums `Inverter_Loss`,
+Here `plugged` is 0 or 1. `Houseload` is the requested demand, so the part
+a site import limit leaves unserved comes off it. `L_stationary` sums `Inverter_Loss`,
 `Inverter_Night_Consumption`, `Battery_Charge_Loss`, `Battery_Discharge_Loss`,
 `Grid_Charge_Conversion_Loss`, `PV_Charge_Conversion_Loss`, `Standby_Loss`,
 `Capacity_Window_Loss` and `Battery_Replacement_Energy_Removed`.

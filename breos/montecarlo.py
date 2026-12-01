@@ -1447,6 +1447,12 @@ def run_montecarlo(
                 else {}
             ),
             "ledger_schema_version": LEDGER_SCHEMA_VERSION,
+            # As App records it: the resolved import and export limits in W.
+            **(
+                {"site_connection": resolved.export.site_limit_record()}
+                if resolved.export is not None and resolved.export.has_site_limit
+                else {}
+            ),
             **(
                 {
                     "vehicle": {

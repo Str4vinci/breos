@@ -425,8 +425,12 @@ def assert_vehicle_conservation(
             "Vehicle_Departure_Energy",
         )
     )
+    # Ledger 3.2: the stationary battery exports too, and Houseload stays the
+    # requested demand while a site import limit leaves part of it unserved.
     outputs = (
         outputs
+        + _column(results, "Battery_AC_Export")
+        - _column(results, "Site_Load_Unserved")
         + losses
         + delta_site / hours_per_step
         + (col("Vehicle_Capacity_Window_Loss") + col("Vehicle_Replacement_Energy_Removed")) * plugged
@@ -464,9 +468,13 @@ def assert_vehicle_conservation(
         assert (col(name) >= -atol).all(), f"negative {name}"
         if name in away_columns:
             _assert_balanced(col(name)[plugged], 0.0, 0.0, f"home away flow {name}")
-        elif name not in boundaries and not any(
-            part in name for part in ("Capacity_Window_Loss", "Replacement_Energy")
+        elif (
+            "Vehicle" in name
+            and name not in boundaries
+            and not any(part in name for part in ("Capacity_Window_Loss", "Replacement_Energy"))
         ):
+            # Stationary and site columns ride in the same ledger but run
+            # while the vehicle is away.
             _assert_balanced(col(name)[~plugged], 0.0, 0.0, f"away home flow {name}")
 
     expected_first = None

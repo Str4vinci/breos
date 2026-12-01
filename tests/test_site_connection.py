@@ -3,7 +3,7 @@
 import pytest
 
 from tests.backend_parity import BACKENDS
-from tests.energy_conservation import assert_energy_conservation
+from tests.energy_conservation import assert_energy_conservation, assert_vehicle_conservation
 from tests.offline_app import BASE, simulate_offline
 from tests.test_battery_export_config import TARGET, config
 from tests.test_vehicle_v2g_config import V2G
@@ -72,3 +72,18 @@ def test_site_limit_is_shared_by_pv_stationary_battery_and_vehicle(backend, coup
     from breos.projection import build_battery_config
 
     assert_energy_conservation(frame, build_battery_config(app._resolved.cfg, app._resolved, initial_soh=100.0))
+    # The whole-site identity counts stationary export and unserved load.
+    from breos.utils import get_hours_per_step
+
+    assert_vehicle_conservation(frame, app._resolved.vehicle, get_hours_per_step(app._resolved.cfg["resolution"]))
+    # Each household's bill shows the demand its site limit left unserved.
+    result = app.result()
+    households = result["vehicle"]["households"]
+    assert set(households) == {"R0", "R1", "R2"}
+    for household in households.values():
+        assert household["totals"]["site_load_unserved_kwh"] == sum(
+            year["site_load_unserved_kwh"] for year in household["yearly"]
+        )
+    assert households["R2"]["totals"]["site_load_unserved_kwh"] == pytest.approx(
+        result["site_load_unserved_kwh"], abs=0.01
+    )

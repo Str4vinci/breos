@@ -512,3 +512,47 @@ def test_household_input_errors_name_site(offline_deps, bad):
     }
     with pytest.raises(ValueError, match="bad-load.*" + ("calendar" if bad == "missing" else "nonnegative")):
         run_community(parse_community_config(raw), deps=replace(offline_deps, load_profile=corrupt))
+
+
+def test_battery_export_reaches_the_community_meter(offline_deps):
+    # A participant's battery exporting in its export periods settles beside
+    # its PV export, netted against import in the same step as the bill nets it.
+    from breos.battery import _METER_EXPORT_FLOWS, _net_billing_columns
+
+    participant = {
+        "id": "exporter",
+        "n_modules": 8,
+        "annual_consumption_kwh": 4000,
+        "battery_kwh": 5,
+        "tariff": deepcopy(TOU),
+        "export": {"prices": {"peak": 0.2}},
+        "smart_charging": {
+            "mode": "fixed_target",
+            "charge_periods": ["off_peak"],
+            "discharge_periods": ["peak"],
+            "export_periods": ["peak"],
+            "target_usable_fraction": 0.8,
+            "grid_charge_efficiency": 0.95,
+        },
+    }
+    raw = {
+        "community": {
+            "location": "porto",
+            "start_date": "2026-01-01",
+            "resolution": "15min",
+            "projection_years": 1,
+            "allocation": "proportional",
+            "pool_participant_export": False,
+            "shared_energy_price": 0,
+            "shared_network_charge": 0,
+            "surplus_price": 0,
+        },
+        "participants": [participant],
+    }
+    run = run_community(parse_community_config(raw), deps=offline_deps, retain_settlement_frames=True)
+    flows = run.sites["exporter"].projection.priced_flows[0]
+    assert flows["Battery_AC_Export"].sum() > 0.0
+    billed = {**flows, **_net_billing_columns(flows)}
+    expected = sum(billed[name] for name in _METER_EXPORT_FLOWS if name in billed) * 0.25
+    metered = run.settlements[1].xs("participant", level="site_type")["Metered_Export"]
+    assert_bits(metered, expected)

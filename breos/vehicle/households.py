@@ -283,6 +283,9 @@ def value_vehicle_households(
                 fixed_charge_year1_prices=float(year["Fixed_Charge"]),
                 network_credit_year1_prices=float(year.get("Network_Credit", 0.0)),
             )
+            if "Site_Load_Unserved_kWh" in year:
+                # ADR 0011: a bill under a site import limit shows the demand it left unserved.
+                record["site_load_unserved_kwh"] = float(year["Site_Load_Unserved_kWh"])
             if co2 is not None:
                 record["avoided_co2_kg"] = float(co2.iloc[record["year"] - 1]["CO2_Avoided_Total_kg"])
             events = [event for event in pack["replacement_history"] if event["year"] == record["year"]]
@@ -296,6 +299,8 @@ def value_vehicle_households(
         )
         if co2 is not None:
             totals["avoided_co2_kg"] = float(co2["CO2_Avoided_Total_kg"].sum())
+        if "Site_Load_Unserved_kWh" in row:
+            totals["site_load_unserved_kwh"] = sum(record["site_load_unserved_kwh"] for record in year_records)
         vehicle_export = {}
         if configs[key].mode == "v2g":
             totals.update(

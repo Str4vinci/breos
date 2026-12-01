@@ -1127,9 +1127,13 @@ def revalue_app_simulation(
 
     # A new schedule, or a first one, gives the stored energy by period no
     # meaning; only a run whose dispatch never read a tariff can be priced
-    # on it, step by step.
+    # on it, step by step. Battery export and a site limit keep step flows
+    # for billing, so their presence alone does not show the dispatch was
+    # price-blind: any smart charging reads the schedule's periods.
     new_schedule = tariff is not None and (old_tariff is None or tariff.schedule_hash != old_tariff.schedule_hash)
-    if new_schedule and run.priced_flows is None:
+    if new_schedule and (
+        run.priced_flows is None or resolved.smart_charging is not None or artifacts.smart_charging is not None
+    ):
         return run_app_simulation(resolved, deps), "resimulated"
 
     instructions = None
