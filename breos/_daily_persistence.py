@@ -213,13 +213,19 @@ class DailyPersistenceController:
             # Classify the preceding instant using the same calendar, holiday
             # rules and study date, even when the period begins on New Year's Day.
             boundary = pd.DatetimeIndex([start - pd.Timedelta(hours=hours), start])
-            preceding = classify_tariff_periods(
-                boundary,
-                standalone_tariff.schedule,
-                timezone=tariff.timezone,
-                study_date=standalone_tariff.study_date or start.tz_convert(tariff.timezone).date(),
-                boundary_policy=standalone_tariff.boundary_policy,
-            )[0]
+            try:
+                preceding = classify_tariff_periods(
+                    boundary,
+                    standalone_tariff.schedule,
+                    timezone=tariff.timezone,
+                    study_date=standalone_tariff.study_date or start.tz_convert(tariff.timezone).date(),
+                    boundary_policy=standalone_tariff.boundary_policy,
+                )[0]
+            except ValueError:
+                # The run's own steps classified, so only the earlier instant
+                # failed: a holiday calendar can start on the run's first day.
+                # Follow the calendar's last step, as replayed years do.
+                preceding = None
         return cls(spec, hours, execution_backend, forecast, preceding)
 
     def _forecast(

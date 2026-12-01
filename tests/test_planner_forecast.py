@@ -538,3 +538,46 @@ def test_a_truncated_year_is_refused(monkeypatch):
     monkeypatch.setattr("breos.weather.openmeteo_requests.Client", Short)
     with pytest.raises(ValueError, match="returned 8737 hours for 2025, not the 8760"):
         fetch_forecast_archive(41.15, -8.63, 2025, leads=1, save_to_file=False)
+
+
+def test_a_filled_leap_day_keeps_the_source_labels_of_the_pv_input():
+    # Right-labelled hours of 2023 on a 2024 calendar. PV preparation moves each
+    # mean to its interval start before filling 29 February, so the interval
+    # 28 February 23:00-24:00 holds the reading labelled 1 March 00:00. The
+    # lead timing must name that reading, not the one a day earlier.
+    from breos.app_inputs import remap_tmy_year, restamped_source_labels
+
+    raw = pd.date_range("2023-01-01 01:00", periods=8760, freq="h", tz="UTC")
+    metadata = {"radiation_time_basis": "interval_mean", "timestamp_label_basis": "right"}
+    calendar, source = restamped_source_labels(raw, metadata, 2024)
+    by_calendar = dict(zip(calendar.tolist(), source.tolist(), strict=True))
+
+    def seconds(text):
+        return int(pd.Timestamp(text, tz="UTC").timestamp())
+
+    assert by_calendar[seconds("2024-02-29 00:00")] == seconds("2023-03-01 00:00")
+    assert by_calendar[seconds("2024-03-01 00:00")] == seconds("2023-03-01 00:00")
+    assert by_calendar[seconds("2024-02-29 01:00")] == seconds("2023-02-28 01:00")
+
+    # Without a leap day to fill, the labels are the plain year shift.
+    calendar, source = restamped_source_labels(raw, metadata, 2025)
+    shifted = remap_tmy_year(pd.DataFrame({"source_s": epoch_seconds(raw)}, index=raw), 2025)
+    assert np.array_equal(calendar, epoch_seconds(pd.DatetimeIndex(shifted.index)))
+    assert np.array_equal(source, shifted["source_s"].to_numpy())
+
+
+@pytest.mark.parametrize("forecast", ["perfect", "persistence"])
+def test_a_standalone_period_on_the_holiday_calendars_first_day_runs(site, forecast):
+    # pt_national starts in 2004, so the step before 1 January 2004 has no
+    # holiday list. The window opening then follows the calendar's last step.
+    from tests.offline_app import CUSTOM_SCHEDULE
+
+    tariff = {k: v for k, v in TOU.items() if k != "schedule"}
+    tariff["custom_schedule"] = {**CUSTOM_SCHEDULE, "holidays": {"day_type": "sunday", "calendar": "pt_national"}}
+    result = _run(
+        {"forecast": forecast, "decision_boundary": "charge_window_start"},
+        {"start": "2004-01-01", "end": "2004-01-03"},
+        tariff=tariff,
+        start_date="2004-01-01",
+    )
+    assert result["provenance"]["smart_charging"]["decision_boundary"] == "charge_window_start"

@@ -198,6 +198,9 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 - In the lower-level battery simulation, configuring an AC cable with an
   unrated inverter now accounts for its loss on PV output and battery
   discharge. A full battery could previously leave the entire load to the grid.
+  The cable delivers the most power at a gross AC output of `1 / (2 k)`, where
+  `k` is the cable's loss coefficient. PV beyond that output is now reported as
+  curtailed, because more DC would only heat the cable.
 
 
 - Perez transposition no longer emits a NumPy `RuntimeWarning: divide by zero`
