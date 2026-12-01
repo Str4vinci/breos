@@ -212,12 +212,12 @@ class DailyPersistenceController:
         preceding = None
         if standalone_tariff is not None and spec.decision_boundary == "charge_window_start" and len(tariff.index):
             start = tariff.index[0]
-            # Classify the preceding instant using the same calendar, holiday
-            # rules and study date, even when the period begins on New Year's Day.
-            boundary = pd.DatetimeIndex([start - pd.Timedelta(hours=hours), start])
+            # The run index already passed the resolution check. Classify just
+            # the lookback instant, which requires holiday coverage for its year.
+            lookback = pd.DatetimeIndex([start - pd.Timedelta(hours=hours)])
             try:
                 preceding = classify_tariff_periods(
-                    boundary,
+                    lookback,
                     standalone_tariff.schedule,
                     timezone=tariff.timezone,
                     study_date=standalone_tariff.study_date or start.tz_convert(tariff.timezone).date(),

@@ -1119,10 +1119,12 @@ def _classify_steps(
     """Check the index against the schedule, then label each step with its period and season."""
     metadata = definition.schedule
     local_index = resolved_index.tz_convert(zone)
-    # The clock changes that matter are those in the years the index touches.
-    touched_years = range(local_index[0].year, local_index[-1].year + 1) if len(local_index) else ()
-    required_minutes = schedule_resolution_minutes(definition, touched_years)
-    _validate_schedule_resolution(resolved_index, metadata.identifier, required_minutes, zone)
+    # A single instant has no cadence. For a series, use the clock changes in
+    # the years the index touches.
+    if len(local_index) > 1:
+        touched_years = range(local_index[0].year, local_index[-1].year + 1)
+        required_minutes = schedule_resolution_minutes(definition, touched_years)
+        _validate_schedule_resolution(resolved_index, metadata.identifier, required_minutes, zone)
     _validate_study_date(metadata, resolved_index, study_date, zone)
 
     holidays = definition.holidays

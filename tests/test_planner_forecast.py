@@ -30,7 +30,7 @@ from breos.app_config import resolve_app_config
 from breos.smart_charging import DEFAULT_PUBLICATION_DELAY_HOURS, SmartChargingSpec
 from breos.weather import IRRADIANCE_RESAMPLING_POLICIES, WEATHER_METADATA_KEY, save_weather_csv
 from tests.conftest import _build_synthetic_weather
-from tests.offline_app import TOU
+from tests.offline_app import CUSTOM_SCHEDULE, TOU
 from tests.test_weather import _install_fake_openmeteo
 
 DAILY = {
@@ -581,12 +581,19 @@ def test_a_filled_leap_day_keeps_the_source_labels_of_the_pv_input():
 
 @pytest.mark.parametrize("end", ["2004-01-02", "2004-01-03"])
 @pytest.mark.parametrize("forecast", ["perfect", "persistence"])
-def test_a_standalone_period_on_the_holiday_calendars_first_day_plans_at_its_start(site, monkeypatch, forecast, end):
-    # pt_national starts in 2004, so the step before 1 January 2004 has no day
-    # type. It counts as outside every charge period, so a run opening in
-    # off-peak plans at its first step, whatever the window's end.
-    from tests.offline_app import CUSTOM_SCHEDULE
-
+@pytest.mark.parametrize(
+    "calendar",
+    [
+        pytest.param({"calendar": "pt_national"}, id="named"),
+        pytest.param({"dates": {"2004": ["2004-01-01"]}}, id="explicit"),
+    ],
+)
+def test_a_standalone_period_on_the_holiday_calendars_first_day_plans_at_its_start(
+    site, monkeypatch, forecast, end, calendar
+):
+    # Neither calendar covers the step before 1 January 2004. It counts as
+    # outside every charge period, so a run opening in off-peak plans at its
+    # first step, whatever the window's end.
     calls = []
     series = PlannerForecast.series
 
@@ -596,7 +603,7 @@ def test_a_standalone_period_on_the_holiday_calendars_first_day_plans_at_its_sta
 
     monkeypatch.setattr(PlannerForecast, "series", record)
     tariff = {k: v for k, v in TOU.items() if k != "schedule"}
-    tariff["custom_schedule"] = {**CUSTOM_SCHEDULE, "holidays": {"day_type": "sunday", "calendar": "pt_national"}}
+    tariff["custom_schedule"] = {**CUSTOM_SCHEDULE, "holidays": {"day_type": "sunday", **calendar}}
     _run(
         {"forecast": forecast, "decision_boundary": "charge_window_start"},
         {"start": "2004-01-01", "end": end},
@@ -605,3 +612,24 @@ def test_a_standalone_period_on_the_holiday_calendars_first_day_plans_at_its_sta
     )
     if forecast == "perfect":
         assert calls[0] == 0
+
+
+def test_a_standalone_period_uses_its_own_year_for_tariff_resolution(site):
+    # Pyongyang's 30-minute clock change in 2018 must not constrain an hourly
+    # run in 2019. The 23:00 lookback still belongs to the opening charge window.
+    timezone = "Asia/Pyongyang"
+    weather = site.weather.copy()
+    weather.index = site.weather.index.tz_localize(None).tz_localize(timezone)
+    weather.attrs[WEATHER_METADATA_KEY]["timestamp_timezone"] = timezone
+    save_weather_csv(weather, site.path / "actual.csv")
+    tariff = {k: v for k, v in TOU.items() if k != "schedule"}
+    tariff["custom_schedule"] = {**CUSTOM_SCHEDULE, "timezone": timezone}
+    result = _run(
+        {"forecast": "perfect", "decision_boundary": "charge_window_start"},
+        {"start": "2019-01-01", "end": "2019-01-02"},
+        tariff=tariff,
+        start_date="2019-01-01",
+        resolution="h",
+        location={"latitude": 39.03, "longitude": 125.75, "timezone": timezone, "altitude": 30},
+    )
+    assert result["provenance"]["smart_charging"]["planner_forecast"]["decisions"] == 1
