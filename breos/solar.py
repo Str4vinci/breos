@@ -60,7 +60,7 @@ from breos.pv.model_options import (
 from breos.pv.model_options import (
     TRANSPOSITION_MODELS as TRANSPOSITION_MODELS,
 )
-from breos.pv.shading import CIRCUMSOLAR_MODELS, ArrayShading, ModuleMeanShading, ShadingTable, as_shading_table
+from breos.pv.shading import CIRCUMSOLAR_MODELS, ArrayShading, ModuleMeanShading, as_shading_table
 from breos.pv.temperature import calculate_cell_temperature
 from breos.pv_modules import PVModuleParams, get_module
 from breos.utils import (
@@ -996,70 +996,6 @@ def _one_array_breakdown(
         current_year=current_year,
         start_year=start_year,
         loss_overrides=loss_overrides,
-    )
-
-
-def calculate_pv_production_breakdown(
-    weather_data: pd.DataFrame,
-    location: Location,
-    tilt: float,
-    surface_azimuth: float,
-    n_modules: int,
-    pv_params: Optional[PVModuleParams] = None,
-    freq: str = "h",
-    degradation_rate: float = 0.0,
-    current_year: Optional[int] = None,
-    start_year: Optional[int] = None,
-    loss_overrides: Optional[Dict[str, float]] = None,
-    transposition_model: str = DEFAULT_TRANSPOSITION_MODEL,
-    albedo: Optional[float] = None,
-    surface_type: Optional[str] = None,
-    model_perez: str = DEFAULT_PEREZ_MODEL,
-    solar_position: str = DEFAULT_SOLAR_POSITION,
-    iam_model: str = DEFAULT_IAM_MODEL,
-    diffuse_iam: str = DEFAULT_DIFFUSE_IAM,
-    temperature_model: str = DEFAULT_TEMPERATURE_MODEL,
-    bifacial_model: str = DEFAULT_BIFACIAL_MODEL,
-    gcr: float = 0.35,
-    pvrow_height: Optional[float] = None,
-    pvrow_pitch: Optional[float] = None,
-    shading: Optional[ShadingTable | Dict[str, Any]] = None,
-) -> PVProductionBreakdown:
-    """Calculate fixed-tilt PV production with intermediate loss stages.
-
-    Module age is counted at the start of ``current_year``: ``current_year -
-    start_year`` full years of compound ``degradation_rate``, and none in the
-    installation year. See :func:`calculate_pv_production_dc` for the
-    parameters. ``shading`` is the array's near-shading table, a
-    :class:`breos.pv.shading.ShadingTable` or its mapping; it reduces the
-    front plane-of-array irradiance before the incidence-angle modifier.
-    With a table, the flat ``"shading"`` loss defaults to 0 instead of 3 %;
-    a ``"shading"`` entry in ``loss_overrides`` still applies on top.
-
-    .. deprecated:: 0.8.0
-       Use :func:`calculate_array_breakdowns` with one array; this function
-       will be removed in 0.9.0.
-    """
-    warnings.warn(
-        "breos.solar.calculate_pv_production_breakdown is deprecated and will be removed in BREOS 0.9.0; "
-        "use calculate_array_breakdowns with one array",
-        DeprecationWarning,
-        stacklevel=2,
-    )
-    return _one_array_breakdown(
-        weather_data,
-        location,
-        freq,
-        _model_option_kwargs(locals()),
-        n_modules=n_modules,
-        pv_params=pv_params,
-        degradation_rate=degradation_rate,
-        current_year=current_year,
-        start_year=start_year,
-        loss_overrides=loss_overrides,
-        tilt=tilt,
-        azimuth=surface_azimuth,
-        shading=shading,
     )
 
 

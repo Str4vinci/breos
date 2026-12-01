@@ -217,8 +217,8 @@ def test_whole_numbers_may_be_written_as_floats():
         ),
         ({"constraints": {"min_tilt_deg": 50.0, "max_tilt_deg": 40.0}}, "min_tilt_deg"),
         ({"constraints": {"min_tilt_deg": 80.0, "max_tilt_deg": "adjust"}}, "above the maximum tilt \\(60\\)"),
-        ({"optimization": {"objective_basis": "steady_state"}}, "'steady_state' was removed"),
-        ({"optimization": {"objective_basis": "annual"}}, "must be 'projected'"),
+        ({"optimization": {"objective_basis": "projected"}}, r"objective_basis was removed in 0\.9\.0"),
+        ({"optimization": {"objective_basis": "steady_state"}}, r"objective_basis was removed in 0\.9\.0"),
     ],
 )
 def test_the_resolver_refuses_what_the_search_would(changes, error):

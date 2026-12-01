@@ -46,22 +46,14 @@ def test_projected_scoring_is_the_default_with_two_objectives_and_an_optional_ze
     assert problem.n_ieq_constr == 3
 
 
-def test_steady_state_objective_basis_was_removed(tiny_inputs):
-    """The annual basis is gone, and naming it fails instead of falling back."""
+@pytest.mark.parametrize("basis", ["projected", "steady_state"])
+def test_objective_basis_is_refused(tiny_inputs, basis):
+    """0.9.0 refuses the key: the projected lifetime is the only basis."""
     _idx, tmy_data, houseload = tiny_inputs
-    config = _config(optimization={"objective_basis": "steady_state"})
+    config = _config(optimization={"objective_basis": basis})
 
-    with pytest.raises(ValueError, match=r"'steady_state' was removed in 0\.7\.0.*Use 'projected'"):
+    with pytest.raises(ValueError, match=r"objective_basis was removed in 0\.9\.0.*Remove the key"):
         SolarDesignProblem(tmy_data, houseload, config)
-
-
-def test_projected_objective_basis_rejects_unknown_value(tiny_inputs):
-    _idx, tmy_data, houseload = tiny_inputs
-
-    with pytest.raises(ValueError, match="objective_basis"):
-        SolarDesignProblem(
-            tmy_data, houseload, {"location": LOCATION, "optimization": {"objective_basis": "lifetime-ish"}}
-        )
 
 
 # The four metrics candidate scoring reads, for tests that stub the projection.
