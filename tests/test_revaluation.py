@@ -371,7 +371,8 @@ def test_a_site_limited_run_is_revalued_on_a_new_schedule(smart_charging, method
         "resolution": "15min",
         "tariff": TOU,
         "smart_charging": smart_charging,
-        "export": {"site_import_limit_kva": 2.0},
+        # Below the load's 1.08 kW peak, so the limit binds on some steps.
+        "export": {"site_import_limit_kva": 0.75},
     }
     revalued = revalue_offline(simulate_offline(config), {"tariff": WEEKLY_BI})
     assert revalued["provenance"]["revaluation"]["method"] == method
