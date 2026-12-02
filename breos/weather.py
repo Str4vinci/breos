@@ -723,8 +723,7 @@ def fetch_tmy_weather_data(
             .tz_localize(timezone, nonexistent="shift_forward", ambiguous=True)
             .utcoffset()
         )
-        assert utc_offset is not None  # a localized timestamp always has an offset
-        offset_hours = utc_offset.total_seconds() / 3600
+        offset_hours = cast(timedelta, utc_offset).total_seconds() / 3600
         if not float(offset_hours).is_integer():
             raise ValueError(
                 "PVGIS TMY coercion cannot safely roll a fractional-hour timezone "
@@ -1173,7 +1172,7 @@ _QUADRATURE_DARK_ZENITH = 95.0  # degrees; a step centred at a larger zenith is 
 
 def _quadrature_irradiance(
     df_hourly: pd.DataFrame,
-    irrad_col_map: dict[str, str],
+    irrad_col_map: dict[Hashable, str],
     site: Location,
     source_offset: pd.Timedelta,
     cs_hourly: pd.DataFrame,
@@ -1398,7 +1397,8 @@ def resample_to_15min(
     x_target = _datetime_index_seconds(target_index)
 
     # Map column names to irradiance type (supports TMY and Open-Meteo conventions)
-    irrad_col_map = {}  # column_name -> clear-sky component ('ghi', 'dni', 'dhi')
+    irrad_col_map: dict[Hashable, str] = {}  # column_name -> clear-sky component ('ghi', 'dni', 'dhi')
+    col: Hashable
     for col in df_hourly.columns:
         component = irradiance_component(col)
         if component is not None:

@@ -139,6 +139,11 @@ def _result_instants(results_df: pd.DataFrame) -> pd.DatetimeIndex:
 _Frame = TypeVar("_Frame", pd.DataFrame, pd.Series)
 
 
+def _values(series: pd.Series) -> np.ndarray:
+    """``series.values``, typed as the NumPy array a float column gives."""
+    return cast(np.ndarray, series.values)
+
+
 def _index_months(frame: pd.Series | pd.DataFrame) -> pd.Index:
     """The month number of each row of ``frame``, whose index holds timestamps."""
     return cast(pd.DatetimeIndex, frame.index).month
@@ -1045,11 +1050,11 @@ def plot_cell_temperature(
 
     fig, ax = plt.subplots(figsize=(12, 5))
     ax.fill_between(
-        months, min_by_month.to_numpy(), max_by_month.to_numpy(), alpha=0.25, color="red", label="Min–Max range"
+        months, _values(min_by_month), _values(max_by_month), alpha=0.25, color="red", label="Min–Max range"
     )
-    ax.plot(months, mean_by_month.to_numpy(), "r-o", linewidth=1.5, markersize=5, label="Mean")
-    ax.plot(months, min_by_month.to_numpy(), "b--", linewidth=1, alpha=0.7, label="Min")
-    ax.plot(months, max_by_month.to_numpy(), "r--", linewidth=1, alpha=0.7, label="Max")
+    ax.plot(months, _values(mean_by_month), "r-o", linewidth=1.5, markersize=5, label="Mean")
+    ax.plot(months, _values(min_by_month), "b--", linewidth=1, alpha=0.7, label="Min")
+    ax.plot(months, _values(max_by_month), "r--", linewidth=1, alpha=0.7, label="Max")
 
     ax.set_xticks(months)
     ax.set_xticklabels(month_names)
@@ -1134,9 +1139,7 @@ def plot_breakeven(
 
     # Break-even with month precision, by the same interpolation Monte Carlo
     # and the optimizer report.
-    savings = pd.DataFrame(
-        {"Year": years.to_numpy(), "Savings_Cumulative_NPV": no_sys.to_numpy() - with_sys.to_numpy()}
-    )
+    savings = pd.DataFrame({"Year": years.to_numpy(), "Savings_Cumulative_NPV": _values(no_sys) - _values(with_sys)})
     be_year_interpolated = find_payback_year_interpolated(savings, initial_investment=initial_investment)
     be_text = "Not reached"
     if be_year_interpolated is not None:
@@ -2011,11 +2014,11 @@ def plot_weather_monthly_comparison(
     monthly_stats = _weather_monthly_stats(historical_years, variable)
 
     x = np.arange(12)
-    hist_mean = monthly_stats["mean"].to_numpy()
-    hist_ci_low = monthly_stats["ci_low"].to_numpy()
-    hist_ci_high = monthly_stats["ci_high"].to_numpy()
-    hist_min = monthly_stats["min"].to_numpy()
-    hist_max = monthly_stats["max"].to_numpy()
+    hist_mean = _values(monthly_stats["mean"])
+    hist_ci_low = _values(monthly_stats["ci_low"])
+    hist_ci_high = _values(monthly_stats["ci_high"])
+    hist_min = _values(monthly_stats["min"])
+    hist_max = _values(monthly_stats["max"])
 
     fig, ax = plt.subplots(figsize=(14, 7))
 
@@ -2114,7 +2117,7 @@ def plot_weather_annual_ghi_distribution(
     n_years = len(annual_ghi_per_year)
     fig, ax = plt.subplots(figsize=(10, 6))
     ax.hist(
-        annual_ghi_per_year.to_numpy(),
+        _values(annual_ghi_per_year),
         bins=10,
         color="steelblue",
         edgecolor="black",
@@ -2141,8 +2144,8 @@ def plot_weather_annual_ghi_distribution(
     ax.legend(loc="upper left", frameon=True)
 
     # Ensure TMY and mean lines are always visible with padding
-    data_min = annual_ghi_per_year.to_numpy().min()
-    data_max = annual_ghi_per_year.to_numpy().max()
+    data_min = _values(annual_ghi_per_year).min()
+    data_max = _values(annual_ghi_per_year).max()
     x_min = min(data_min, tmy_annual_ghi, hist_annual_ghi_mean)
     x_max = max(data_max, tmy_annual_ghi, hist_annual_ghi_mean)
     span = (x_max - x_min) or 1.0
@@ -2709,7 +2712,7 @@ def plot_orientation_landscape(
         best = int(pick(profile.to_numpy()))
 
         fig, ax = plt.subplots(figsize=(10, 6))
-        ax.plot(profile.index, profile.to_numpy(), "b-", marker="o", linewidth=2)
+        ax.plot(profile.index, _values(profile), "b-", marker="o", linewidth=2)
         ax.plot(
             profile.index[best],
             profile.iloc[best],

@@ -490,7 +490,7 @@ def _align_ac_derate(inverter_ac_derate: Optional[pd.Series], rng: pd.DatetimeIn
         return None
     values = inverter_ac_derate.reindex(rng)
     _require_complete_series(values, "inverter_ac_derate")
-    array = values.to_numpy(dtype=np.float64, copy=True)
+    array = cast(np.ndarray, values.values.astype(np.float64))
     if (array < 0.0).any() or (array > 1.0).any():
         raise ValueError("inverter_ac_derate must be a fraction in [0, 1] at every step")
     return array
@@ -512,7 +512,7 @@ def _align_pv_dc(pv_dc: pd.Series, rng: pd.DatetimeIndex) -> np.ndarray:
     """Reindex PV DC power onto ``rng`` as float64, refusing a step without a finite value."""
     pv_values = pv_dc.reindex(rng)
     _require_complete_series(pv_values, "pv_dc")
-    return pv_values.to_numpy(dtype=np.float64, copy=True)
+    return cast(np.ndarray, pv_values.values.astype(np.float64))
 
 
 def _align_input_arrays(
@@ -589,8 +589,8 @@ def _align_input_arrays(
 
     return (
         pv_values,
-        houseload_series.to_numpy(dtype=np.float64, copy=True),
-        temperature_series.to_numpy(dtype=np.float64, copy=True),
+        cast(np.ndarray, houseload_series.values.astype(np.float64)),
+        cast(np.ndarray, temperature_series.values.astype(np.float64)),
     )
 
 
@@ -1343,7 +1343,7 @@ def _apply_battery_replacement(
     aging: _AgingState,
     battery_config: BatteryConfig,
     lifecycle: DegradationLifecycle,
-    out: Union["_ResultBuffers", "_PvOnlySummaryBuffers"],
+    out: _ResultBuffers,
     *,
     step_index: int,
     hours_per_step: float,
@@ -1414,7 +1414,7 @@ def _settle_terminal_cycles(aging: _AgingState, lifecycle: DegradationLifecycle)
 
 def _apply_battery_retirement(
     aging: _AgingState,
-    out: Union["_ResultBuffers", "_PvOnlySummaryBuffers"],
+    out: _ResultBuffers,
     *,
     step_index: int,
     hours_per_step: float,
@@ -1617,7 +1617,7 @@ def _apply_daily_degradation(
     aging: _AgingState,
     lifecycle: DegradationLifecycle,
     battery_config: BatteryConfig,
-    out: Union["_ResultBuffers", "_PvOnlySummaryBuffers"],
+    out: _ResultBuffers,
     degradation_tracking: List[Dict[str, Any]],
     *,
     step_index: int,
@@ -3017,7 +3017,8 @@ def _simulate_core(
             aging,
             degradation_lifecycle,
             battery_config,
-            out,
+            # A PV-only run returns before this loop, so a battery run's buffers are full.
+            cast(_ResultBuffers, out),
             degradation_tracking,
             step_index=last_step,
             # The timestamp is read only for a record or an end-of-life
