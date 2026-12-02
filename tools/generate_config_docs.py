@@ -149,8 +149,8 @@ TABLES: tuple[tuple[str, TableSpec, str], ...] = (
         '`mode = "v2g"`, or the stationary battery through `smart_charging.export_periods`. The site limits need '
         "no tariff. PV exported directly keeps `tariff.export_prices`. The prices have the shape of "
         "`tariff.export_prices`, but only the export periods need one.\n\n"
-        "Storage export and the site limits run in `breos.App` and Monte Carlo. The sizing optimizer refuses "
-        "`smart_charging.export_periods`, `export_min_soc` and the whole `[export]` table. A community site "
+        "Storage export and the site limits run in `breos.App` and Monte Carlo. The sizing optimizer supports "
+        "stationary battery export and the site limits. A community site "
         "refuses `smart_charging.export_periods`, `export_min_soc` and both site limits.",
     ),
     (

@@ -25,7 +25,7 @@ dictionary of keys such as `n_modules` and `cost_preset`. The optimizer takes a
 nested dictionary grouped into tables: `location` (required), `pv`,
 `battery`, `costs`, `financials`, `constraints`, `mode`, `optimization`,
 `simulation`, `inverter` and `emissions`, plus the App's `tariff`,
-`reference_tariff`, `smart_charging` and `terminal_value`. The two shapes are
+`reference_tariff`, `smart_charging`, `export` and `terminal_value`. The two shapes are
 not interchangeable. Every table takes a fixed set of keys, so a
 flat `App` config passed to the optimizer, or a misspelt key, raises before
 any design is scored; the [API reference](../api/optimization.md#configuration-keys)
@@ -225,6 +225,19 @@ per search; a candidate without a battery ignores them. Results record them
 in `provenance["smart_charging"]`. The experimental `daily_persistence` mode
 plans each day while a single run goes, so the optimizer refuses it before
 any candidate runs. See [Smart charging](configuration.md#smart-charging).
+
+With either supported smart-charging mode, set `export_periods` and give each
+period a storage export price in `[export].prices`. The battery serves the load
+first and can export down to `export_min_soc`, which defaults to `battery.min_soc`.
+Direct PV export keeps the tariff's export price.
+
+Set `site_import_limit_kva` or `site_export_limit_kva` in `[export]` to apply
+the same connection limits to every candidate, including PV-only designs.
+Limits can be used without a tariff. Grid independence counts unserved load
+alongside imported energy. When `[export]` is configured, the design metrics
+report year-one PV exports, battery exports and battery export revenue. With
+a site limit, they also report year-one unserved load and site PV curtailment.
+Results record the ratings and resolved limits in `provenance["site_connection"]`.
 
 Fixed-design results record the schedule, prices, calendar and hashes in
 `result.provenance["tariff"]`. Search results record the same fields in

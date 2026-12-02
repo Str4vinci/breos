@@ -8,10 +8,11 @@ import pandas as pd
 import pytest
 
 from breos import optimization
+from breos.app_config import resolve_app_config
 from breos.result_schema import RESULT_SCHEMA_VERSION
 from breos.utils import package_version
 from tests.conftest import declare_instant_at_labels
-from tests.offline_app import serve_app_inputs
+from tests.offline_app import MONTH_REFERENCE, serve_app_inputs
 
 TARIFF = {
     "schedule": "pt_mainland_2026_daily_bi",
@@ -26,6 +27,16 @@ FIXED_TARGET = {
     "charge_periods": ["off_peak"],
     "discharge_periods": ["peak"],
     "grid_charge_efficiency": 0.95,
+}
+BATTERY_EXPORT = {"mode": "discharge_only", "discharge_periods": ["peak"], "export_periods": ["peak"]}
+EXPORT_METRICS = {
+    "Projected_PV_Export_Year1_kWh": "PV_Export_kWh",
+    "Projected_Battery_Export_Year1_kWh": "Battery_Export_kWh",
+    "Projected_Battery_Export_Revenue_Year1": "Battery_Export_Revenue",
+}
+SITE_METRICS = {
+    "Projected_Site_Load_Unserved_Year1_kWh": "Site_Load_Unserved_kWh",
+    "Projected_Site_PV_DC_Curtailed_Year1_kWh": "Site_PV_DC_Curtailed_kWh",
 }
 CUSTOM_TARIFF = {
     "custom_schedule": {
@@ -137,6 +148,103 @@ def test_optimizer_checks_conflicts_and_unsupported_dispatch(tariff_case, monkey
     )
     with pytest.raises(ValueError, match=message):
         evaluate((weather, load, config), battery_kwh=5.0)
+
+
+@pytest.mark.parametrize(
+    ("tariff", "controls", "export", "message"),
+    [
+        (TARIFF, BATTERY_EXPORT, None, r"export_periods.*needs.*\[export\].prices"),
+        (TARIFF, BATTERY_EXPORT, {"prices": {"off_peak": 0.2}}, "does not price"),
+        (MONTH_REFERENCE, BATTERY_EXPORT, {"prices": {"q1": {"peak": 0.2}}}, r"does not price in season\(s\)"),
+        (None, None, {"prices": {"all": 0.2}}, r"'\[export\]' needs a \[tariff\]"),
+        (None, BATTERY_EXPORT, {"prices": {"peak": 0.2}}, r"smart_charging.mode.*needs a \[tariff\]"),
+        (TARIFF, None, {"prices": {"peak": 0.2}}, "no store names export_periods"),
+        (None, None, {"site_power_factor": 0.9}, "needs a site import or export limit"),
+        (None, None, {}, "needs prices or a site connection limit"),
+        (TARIFF, {**BATTERY_EXPORT, "export_min_soc": 0.15}, {"prices": {"peak": 0.2}}, "must be between"),
+        (TARIFF, {**BATTERY_EXPORT, "export_min_soc": 0.80}, {"prices": {"peak": 0.2}}, "must be between"),
+        (TARIFF, {**BATTERY_EXPORT, "export_periods": ["off_peak"]}, {"prices": {"all": 0.2}}, "must lie within"),
+        (TARIFF, {"mode": "disabled", "export_periods": ["peak"]}, {"prices": {"peak": 0.2}}, "takes no other keys"),
+        (
+            TARIFF,
+            {"mode": "discharge_only", "discharge_periods": ["peak"], "export_min_soc": 0.35},
+            None,
+            "needs 'smart_charging.export_periods'",
+        ),
+    ],
+)
+def test_optimizer_reuses_apps_export_validation(tariff_case, monkeypatch, tariff, controls, export, message):
+    _, _, config = tariff_case
+    config.update(tariff=tariff, smart_charging=controls, export=export)
+    config["battery"].update(min_soc=0.25, max_soc=0.75)
+    if tariff is MONTH_REFERENCE:
+        # The reference tariff only defines import prices.
+        config["tariff"] = tariff = {**tariff, "export_prices": {"all": 0.03}}
+    with pytest.raises(ValueError, match=message) as app_error:
+        resolve_app_config(
+            {
+                "location": config["location"],
+                "start_date": "2026-01-01",
+                "annual_consumption_kwh": 4000,
+                "n_modules": 4,
+                "battery_kwh": 5.0,
+                "battery_min_soc": 0.25,
+                "battery_max_soc": 0.75,
+                "tariff": tariff,
+                "smart_charging": controls,
+                "export": export,
+            }
+        )
+    monkeypatch.setattr(
+        optimization, "calculate_pv_production_dc", lambda **kwargs: pytest.fail("PV ran before export validation")
+    )
+    with pytest.raises(ValueError, match=message) as optimizer_error:
+        evaluate(tariff_case, battery_kwh=5.0)
+    assert str(optimizer_error.value) == str(app_error.value)
+
+
+@pytest.mark.parametrize("export_min_soc", [None, 0.35])
+def test_optimizer_export_floor_uses_the_designs_soc_window(tariff_case, export_min_soc):
+    pytest.importorskip("pymoo")
+    weather, load, config = tariff_case
+    config["battery"].update(min_soc=0.25, max_soc=0.75)
+    config["export"] = {"prices": {"peak": 0.30}}
+    config["smart_charging"] = dict(BATTERY_EXPORT)
+    if export_min_soc is not None:
+        config["smart_charging"]["export_min_soc"] = export_min_soc
+
+    problem = optimization.SolarDesignProblem(weather, load, config)
+    floors = problem.pricing.instructions.export_soc_floor
+    peak = np.asarray(problem.pricing.tariff.period_labels) == "peak"
+    expected = 0.25 if export_min_soc is None else export_min_soc
+    assert peak.any() and (~peak).any()
+    np.testing.assert_array_equal(floors[peak], expected)
+    assert np.isnan(floors[~peak]).all()
+    assert problem.pricing.provenance()["smart_charging"]["export_min_soc"] == expected
+
+
+@pytest.mark.parametrize("coupling", ["ac", "dc"])
+def test_optimizer_warns_about_export_margin_using_the_designs_efficiencies(tariff_case, coupling):
+    _, _, config = tariff_case
+    config["smart_charging"] = {**FIXED_TARGET, "export_periods": ["peak"]}
+    config["battery"].update(charge_efficiency=0.8, discharge_efficiency=0.75)
+    config["export"] = {"prices": {"peak": 0.15}}
+    if coupling == "ac":
+        config["battery"].update(coupling="ac", inverter_kw_per_kwh=0.5, inverter_efficiency=0.9)
+        config["costs"] = {"battery_inverter_cost_per_kw": 120.0}
+        del config["smart_charging"]["grid_charge_efficiency"]
+        efficiency = 0.8 * 0.75 * 0.9**2
+    else:
+        config["inverter_efficiency"] = 0.96
+        efficiency = 0.8 * 0.75 * FIXED_TARGET["grid_charge_efficiency"] * 0.96
+    with pytest.warns(UserWarning, match=r"No pair of smart_charging.export_periods.*positive margin") as warnings:
+        fixed = evaluate(tariff_case, battery_kwh=5.0)
+    assert f"nominal round-trip efficiency is {efficiency:.6g}" in str(warnings[0].message)
+    margin = fixed.provenance["smart_charging"]["export_margin_table"][0]
+    assert margin["margin"] == pytest.approx(0.15 * efficiency - TARIFF["import_prices"]["off_peak"], abs=1e-14)
+    assert set(EXPORT_METRICS) <= fixed.metrics.keys()
+    assert set(SITE_METRICS).isdisjoint(fixed.metrics)
+    assert "site_connection" not in fixed.provenance
 
 
 @pytest.mark.parametrize("overlap", [False, True])
@@ -324,15 +432,18 @@ def test_optimizer_worker_reuses_cached_pv_dc_across_designs(tariff_case, monkey
     assert hits == [False, True]
 
 
-@pytest.mark.parametrize(
-    "smart_charging",
-    [None, {**FIXED_TARGET, "target_usable_fraction": 1.0}, {"mode": "discharge_only", "discharge_periods": ["peak"]}],
-    ids=["greedy", "fixed-target", "discharge-only"],
-)
-@pytest.mark.parametrize(("freq", "backend"), [("h", "python"), ("15min", "numba")])
-@pytest.mark.parametrize("coupling", ["dc", "ac"])
-def test_three_year_tariff_design_reproduces_through_app(
-    monkeypatch, open_meteo_weather, freq, backend, smart_charging, coupling
+def _evaluate_with_app(
+    monkeypatch,
+    open_meteo_weather,
+    freq,
+    backend,
+    smart_charging,
+    coupling,
+    *,
+    export=None,
+    economic=False,
+    battery_kwh=5.0,
+    use_tariff=True,
 ):
     import breos.app as app_module
     from breos import App
@@ -342,8 +453,9 @@ def test_three_year_tariff_design_reproduces_through_app(
         pytest.importorskip("numba")
     index = pd.date_range("2026-01-01", "2027-01-01", inclusive="left", freq=freq, tz="Europe/Lisbon")
     weather = open_meteo_weather(index)
-    load = pd.DataFrame({"Load": 500.0}, index=index)
-    tariff = deepcopy(TARIFF)
+    demand = np.where(index.hour < 8, 200.0, 650.0) if export is not None else 500.0
+    load = pd.DataFrame({"Load": demand}, index=index)
+    tariff = deepcopy(TARIFF) if use_tariff else None
     if freq == "15min":
         tariff.update(
             schedule="pt_mainland_2026_weekly_tri", import_prices={"off_peak": 0.10, "mid_peak": 0.25, "peak": 0.50}
@@ -356,7 +468,7 @@ def test_three_year_tariff_design_reproduces_through_app(
         "location": {"latitude": 41.15, "longitude": -8.61, "timezone": "Europe/Lisbon"},
         "n_modules": 8,
         "annual_consumption_kwh": 4380,
-        "battery_kwh": 5.0,
+        "battery_kwh": battery_kwh,
         "tilt": 30.0,
         "azimuth": 180.0,
         "start_date": "2026-01-01",
@@ -368,6 +480,8 @@ def test_three_year_tariff_design_reproduces_through_app(
         "execution_backend": backend,
         "tariff": tariff,
         **({"smart_charging": smart_charging} if smart_charging else {}),
+        **({"export": export} if export is not None else {}),
+        **({"battery_replacement_decision": "economic"} if economic else {}),
         **(
             {
                 "battery_coupling": "ac",
@@ -394,7 +508,7 @@ def test_three_year_tariff_design_reproduces_through_app(
     costs = {
         key: getattr(params, field)
         for key, field in COST_CONFIG_KEY_TO_PARAM.items()
-        if key not in ("electricity_cost", "electricity_sold_cost", "daily_power_cost")
+        if (tariff is None or key not in ("electricity_cost", "electricity_sold_cost", "daily_power_cost"))
         and getattr(params, field) is not None
     }
     costs["dc_ac_ratio"] = cfg["inverter_loading_ratio"]
@@ -406,6 +520,7 @@ def test_three_year_tariff_design_reproduces_through_app(
             "temperature": 20.0,
             "eol_percentage": 0.99,
             "enable_resistance_fade": True,
+            **({"replacement_decision": "economic"} if economic else {}),
             **({"coupling": "ac", "inverter_kw_per_kwh": 0.5, "inverter_efficiency": 0.95} if ac else {}),
         },
         "costs": costs,
@@ -417,14 +532,31 @@ def test_three_year_tariff_design_reproduces_through_app(
         "inverter_efficiency": cfg["inverter_efficiency"],
         "tariff": tariff,
         **({"smart_charging": smart_charging} if smart_charging else {}),
+        **({"export": export} if export is not None else {}),
     }
     fixed = optimization.evaluate_projected_design(
-        weather, load, config, n_modules=8, battery_kwh=5.0, tilt=30.0, azimuth=180.0, execution_backend=backend
+        weather, load, config, n_modules=8, battery_kwh=battery_kwh, tilt=30.0, azimuth=180.0, execution_backend=backend
     )
     app.simulate()
-    result = app.result()
+    return fixed, app.result(), artifacts[0]
+
+
+@pytest.mark.parametrize(
+    "smart_charging",
+    [None, {**FIXED_TARGET, "target_usable_fraction": 1.0}, {"mode": "discharge_only", "discharge_periods": ["peak"]}],
+    ids=["greedy", "fixed-target", "discharge-only"],
+)
+@pytest.mark.parametrize(("freq", "backend"), [("h", "python"), ("15min", "numba")])
+@pytest.mark.parametrize("coupling", ["dc", "ac"])
+def test_three_year_tariff_design_reproduces_through_app(
+    monkeypatch, open_meteo_weather, freq, backend, smart_charging, coupling
+):
+    fixed, result, artifacts = _evaluate_with_app(
+        monkeypatch, open_meteo_weather, freq, backend, smart_charging, coupling
+    )
+    ac = coupling == "ac"
     pd.testing.assert_frame_equal(
-        artifacts[0].yearly_df[fixed.yearly.columns], fixed.yearly, check_exact=False, rtol=1e-12, atol=1e-10
+        artifacts.yearly_df[fixed.yearly.columns], fixed.yearly, check_exact=False, rtol=1e-12, atol=1e-10
     )
     assert fixed.metrics["Projected_Total_Replacements"] > 0
     assert result["npv_savings"] == pytest.approx(fixed.metrics["Projected_NPV"], abs=0.0051, rel=0)
@@ -450,6 +582,114 @@ def test_three_year_tariff_design_reproduces_through_app(
             ("cost_replacement", "Cost_Replacement"),
         ):
             assert app_row[app_key] == pytest.approx(opt_row[column], abs=0.0051, rel=0)
+
+
+def _assert_financial_and_grid_independence_parity(fixed, artifacts):
+    yearly = artifacts.yearly_df
+    lifetime_gi = 100.0 * (
+        1.0 - (yearly["Import_kWh"] + yearly["Site_Load_Unserved_kWh"]).sum() / yearly["Load_kWh"].sum()
+    )
+    assert fixed.metrics["Projected_NPV"] == pytest.approx(
+        artifacts.cost_projection["Savings_Cumulative_NPV"].iloc[-1], abs=1e-9, rel=1e-12
+    )
+    assert fixed.metrics["Projected_Grid_Independence_%"] == pytest.approx(lifetime_gi, abs=1e-12, rel=0)
+    assert fixed.metrics["Projected_Grid_Independence_Year1_%"] == pytest.approx(
+        yearly["Grid_Independence_%"].iloc[0], abs=1e-12, rel=0
+    )
+
+
+@pytest.mark.parametrize(
+    ("coupling", "backend", "controls", "economic"),
+    [
+        ("dc", "python", {**FIXED_TARGET, "export_periods": ["peak"]}, False),
+        ("ac", "numba", {**BATTERY_EXPORT, "discharge_periods": ["off_peak"], "export_periods": ["off_peak"]}, True),
+    ],
+)
+def test_three_year_storage_export_with_binding_site_limits_matches_app(
+    monkeypatch, open_meteo_weather, coupling, backend, controls, economic
+):
+    export = {
+        "prices": {"all": 0.6},
+        "site_import_limit_kva": 0.5,
+        "site_export_limit_kva": 0.8,
+        "site_power_factor": 0.8,
+    }
+    fixed, result, artifacts = _evaluate_with_app(
+        monkeypatch, open_meteo_weather, "h", backend, controls, coupling, export=export, economic=economic
+    )
+    columns = [*EXPORT_METRICS.values(), *SITE_METRICS.values(), "Export_Revenue", "Grid_Independence_%"]
+    pd.testing.assert_frame_equal(fixed.yearly[columns], artifacts.yearly_df[columns], rtol=1e-12, atol=1e-10)
+    for metric, column in {**EXPORT_METRICS, **SITE_METRICS}.items():
+        assert fixed.yearly[column].gt(0.0).all(), column
+        assert fixed.metrics[metric] == fixed.yearly[column].iloc[0]
+    np.testing.assert_allclose(
+        fixed.yearly["Export_Revenue"],
+        fixed.yearly["PV_Export_kWh"] * TARIFF["export_prices"]["all"] + fixed.yearly["Battery_Export_Revenue"],
+        rtol=1e-12,
+    )
+    if economic:
+        assert fixed.metrics["Projected_Replacement_Decision_Projections"] > 1
+    _assert_financial_and_grid_independence_parity(fixed, artifacts)
+    for key in ("smart_charging", "tariff", "site_connection"):
+        assert fixed.provenance[key] == result["provenance"][key]
+
+
+def test_flat_price_pv_only_design_with_zero_export_limit_matches_app(monkeypatch, open_meteo_weather):
+    fixed, result, artifacts = _evaluate_with_app(
+        monkeypatch,
+        open_meteo_weather,
+        "h",
+        "python",
+        None,
+        "dc",
+        export={"site_import_limit_kva": 0.4, "site_export_limit_kva": 0.0},
+        battery_kwh=0.0,
+        use_tariff=False,
+    )
+    columns = ["Export_kWh", *SITE_METRICS.values(), "Grid_Independence_%"]
+    pd.testing.assert_frame_equal(fixed.yearly[columns], artifacts.yearly_df[columns], rtol=1e-12, atol=1e-10)
+    assert (fixed.yearly["Export_kWh"] == 0.0).all()
+    for metric in EXPORT_METRICS:
+        assert fixed.metrics[metric] == 0.0
+    for metric, column in SITE_METRICS.items():
+        assert fixed.yearly[column].gt(0.0).all(), column
+        assert fixed.metrics[metric] == fixed.yearly[column].iloc[0]
+    _assert_financial_and_grid_independence_parity(fixed, artifacts)
+    assert fixed.provenance["site_connection"] == result["provenance"]["site_connection"]
+    assert "tariff" not in fixed.provenance
+
+
+def test_parallel_export_search_keeps_float_columns_for_pv_only_candidates(tariff_case, monkeypatch):
+    import multiprocessing
+
+    pytest.importorskip("pymoo")
+    weather, load, config = tariff_case
+    load["Load"] = np.where(load.index.hour < 16, 200.0, 1600.0)
+    config["smart_charging"] = {**FIXED_TARGET, "export_periods": ["peak"]}
+    config["export"] = {"prices": {"peak": 0.30}, "site_import_limit_kva": 1.1, "site_export_limit_kva": 0.6}
+    config["constraints"].update(max_battery_kwh=2, max_modules=6)
+    run = {"pop_size": 6, "n_gen": 2, "seed": 2, "execution_backend": "python"}
+    serial = optimization.optimize_system_multi_objective(weather, load, config, **run)
+    # Round-trip the worker inputs even on platforms whose default pool forks.
+    pool = multiprocessing.Pool
+
+    def pickled_pool(processes, *, initargs, **options):
+        return pool(processes, initargs=pickle.loads(pickle.dumps(initargs)), **options)
+
+    monkeypatch.setattr(multiprocessing, "Pool", pickled_pool)
+    parallel = optimization.optimize_system_multi_objective(weather, load, config, n_procs=2, **run)
+
+    for table in ("evaluated", "pareto"):
+        pd.testing.assert_frame_equal(parallel.details[table], serial.details[table], check_exact=True)
+        assert parallel.details[table][[*EXPORT_METRICS, *SITE_METRICS]].dtypes.eq(np.dtype("float64")).all()
+    scored = parallel.details["evaluated"]
+    pv_only = scored.loc[scored["Battery_kWh"] == 0.0]
+    assert not pv_only.empty
+    assert pv_only["Projected_Battery_Export_Year1_kWh"].eq(0.0).all()
+    assert pv_only["Projected_Battery_Export_Revenue_Year1"].eq(0.0).all()
+    assert pv_only["Projected_PV_Export_Year1_kWh"].gt(0.0).any()
+    assert scored["Projected_Battery_Export_Revenue_Year1"].gt(0.0).any()
+    assert parallel.details["provenance"]["tariff"]["storage_export_prices"] == {"peak": 0.30}
 
 
 def test_search_records_its_resolved_bounds_and_scores_emissions(tariff_case):

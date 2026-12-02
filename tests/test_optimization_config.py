@@ -358,21 +358,21 @@ def test_a_battery_bound_of_zero_or_at_least_one_kwh_is_accepted(bound):
     assert resolved["constraints"]["max_battery_kwh"] == bound
 
 
-@pytest.mark.parametrize("export", [{"export_periods": ["peak"]}, {"export_periods": ["peak"], "export_min_soc": 0.3}])
-def test_the_optimizer_refuses_battery_export_it_cannot_price(export):
+def test_optimizer_keeps_the_app_export_table_and_defaults_to_none():
     from tests.offline_app import TOU
 
+    export = {"prices": {"peak": 0.30}, "site_import_limit_kva": 2}
     controls = {
-        "mode": "fixed_target",
-        "charge_periods": ["off_peak"],
+        "mode": "discharge_only",
         "discharge_periods": ["peak"],
-        "target_usable_fraction": 0.8,
-        "grid_charge_efficiency": 0.95,
+        "export_periods": ["peak"],
+        "export_min_soc": 0.30,
     }
-    base = {"location": {"latitude": 41.15, "longitude": -8.61}, "tariff": TOU}
-    resolve_optimization_config({**base, "smart_charging": controls})
-    with pytest.raises(ValueError, match=r"export_periods' runs in breos\.App only"):
-        resolve_optimization_config({**base, "smart_charging": {**controls, **export}})
+    resolved = resolve_optimization_config({**MINIMAL, "tariff": TOU, "export": export, "smart_charging": controls})
+    assert resolved["export"] == export
+    assert resolved["export"] is not export
+    assert resolved["smart_charging"] == controls
+    assert resolve_optimization_config(MINIMAL)["export"] is None
 
 
 def test_a_typo_is_not_steered_to_the_removed_objective_basis():

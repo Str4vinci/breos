@@ -1067,7 +1067,8 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         doc=(
             'Prices of energy exported from storage, by the vehicle in `"v2g"` mode or the stationary battery, and '
             "the site connection limits. Prices are required when a store names `export_periods`, and need a "
-            "`[tariff]`. PV exported directly keeps `tariff.export_prices`. See [`[export]`](#export)"
+            "`[tariff]`. PV exported directly keeps `tariff.export_prices`. The sizing optimizer supports "
+            "stationary battery export and site connection limits. See [`[export]`](#export)"
         ),
         default_doc="*unset*",
     ),
@@ -2084,7 +2085,7 @@ def validate_config(cfg: dict[str, Any]) -> ValidatedSpecs:
     _validate_battery_and_degradation(cfg)
     _validate_battery_coupling(cfg)
     _validate_period(cfg)
-    smart_charging, vehicle, export = _validate_tariff_controls(cfg, tariff_spec)
+    smart_charging, vehicle, export = resolve_tariff_controls(cfg, tariff_spec)
     _validate_replacement_decision(cfg)
     _electrical_inputs(cfg)
     if cfg["electrical_fidelity"] == "string" and cfg.get("inverters") is None:
@@ -2124,10 +2125,10 @@ def _validate_pricing(cfg: dict[str, Any], timezone: str) -> tuple[TariffSpec | 
     return tariff_spec, reference_spec, currency
 
 
-def _validate_tariff_controls(
-    cfg: dict[str, Any], tariff_spec: TariffSpec | None
+def resolve_tariff_controls(
+    cfg: dict[str, Any], tariff_spec: TariffSpec | None, battery_key: str = "battery_kwh"
 ) -> tuple[SmartChargingSpec | None, VehicleConfig | None, ExportSpec | None]:
-    """Validate controller settings, and the prices of export from storage, against the active tariff's periods."""
+    """Resolve dispatch controls and storage export for App or an adapted optimizer config."""
     vehicle = None
     if "vehicle" in cfg:
         periods = tuple(tariff_spec.definition.schedule.periods) if tariff_spec is not None else None
@@ -2135,7 +2136,7 @@ def _validate_tariff_controls(
         smart = cfg.get("smart_charging")
         if isinstance(smart, Mapping) and str(smart.get("mode")).strip().lower() == "daily_persistence":
             raise ValueError("'smart_charging.mode' = 'daily_persistence' is not supported with [vehicle]")
-    smart_charging = resolve_smart_charging_spec(cfg, tariff_spec)
+    smart_charging = resolve_smart_charging_spec(cfg, tariff_spec, battery_key)
     export = _validate_export(cfg, tariff_spec, vehicle, smart_charging)
     if smart_charging is not None and smart_charging.charge_periods and smart_charging.export_periods:
         assert tariff_spec is not None and export is not None
@@ -2818,12 +2819,11 @@ SMART_CHARGING_TABLE = TableSpec(
         ),
         "export_periods": (
             "Tariff periods in which the stationary battery can export. Requires `fixed_target` or `discharge_only` "
-            "and a price for each export period in `[export].prices`. Refused by the sizing optimizer and in a "
-            "community site"
+            "and a price for each export period in `[export].prices`. Refused in a community site"
         ),
         "export_min_soc": (
-            "Stationary battery SOC floor during export. Defaults to `battery_min_soc`. Refused by the sizing "
-            "optimizer and in a community site"
+            "Stationary battery SOC floor during export. Defaults to `battery_min_soc` in App and `battery.min_soc` "
+            "in sizing optimization. Refused in a community site"
         ),
         "grid_charge_efficiency": (
             "AC-to-DC conversion efficiency of the grid-charging path, before the battery's own charge efficiency. "
@@ -3835,7 +3835,7 @@ def resolve_app_revaluation(
         if check is not None and key in config:
             check(cfg[key], key)
     tariff, reference_tariff, currency = _validate_pricing(cfg, original.timezone)
-    smart_charging, vehicle, export = _validate_tariff_controls(cfg, tariff)
+    smart_charging, vehicle, export = resolve_tariff_controls(cfg, tariff)
     cost_params = replace(resolve_costs(cfg), dc_ac_ratio=original.cost_params.dc_ac_ratio)
     _check_battery_inverter_cost(cost_params, original.battery_inverter_ac_capacity_w)
     return replace(
