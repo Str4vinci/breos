@@ -594,14 +594,19 @@ def test_a_standalone_period_on_the_holiday_calendars_first_day_plans_at_its_sta
     # Neither calendar covers the step before 1 January 2004. It counts as
     # outside every charge period, so a run opening in off-peak plans at its
     # first step, whatever the window's end.
+    from breos._daily_persistence import DailyPersistenceController
+
+    # Persistence has no observed day to plan from at the first step, so the
+    # opening decision sets no target; record where each charge window opens.
     calls = []
-    series = PlannerForecast.series
+    decide_window = DailyPersistenceController._decide_window
 
-    def record(planner_forecast, day, *args):
-        calls.append(day.project_step_ordinal)
-        return series(planner_forecast, day, *args)
+    def record(controller, day, *args):
+        if day.decision_start:
+            calls.append(day.project_step_ordinal)
+        return decide_window(controller, day, *args)
 
-    monkeypatch.setattr(PlannerForecast, "series", record)
+    monkeypatch.setattr(DailyPersistenceController, "_decide_window", record)
     tariff = {k: v for k, v in TOU.items() if k != "schedule"}
     tariff["custom_schedule"] = {**CUSTOM_SCHEDULE, "holidays": {"day_type": "sunday", **calendar}}
     _run(
@@ -610,8 +615,7 @@ def test_a_standalone_period_on_the_holiday_calendars_first_day_plans_at_its_sta
         tariff=tariff,
         start_date="2004-01-01",
     )
-    if forecast == "perfect":
-        assert calls[0] == 0
+    assert calls[0] == 0
 
 
 def test_a_standalone_period_uses_its_own_year_for_tariff_resolution(site):
@@ -630,6 +634,30 @@ def test_a_standalone_period_uses_its_own_year_for_tariff_resolution(site):
         tariff=tariff,
         start_date="2019-01-01",
         resolution="h",
+        location={"latitude": 39.03, "longitude": 125.75, "timezone": timezone, "altitude": 30},
+    )
+    assert result["provenance"]["smart_charging"]["planner_forecast"]["decisions"] == 1
+
+
+@pytest.mark.filterwarnings("ignore:smart_charging mode = .daily_persistence. re-plans every day:UserWarning")
+def test_a_standalone_period_looks_back_across_a_clock_change(site):
+    # Pyongyang moved from UTC+08:30 to UTC+09:00 at 23:30 on 4 May 2018. A run
+    # from the next midnight looks back to a step on the old offset, which
+    # still belongs to the opening charge window. The schedule takes effect on
+    # the run's first day, so that step is resolved on the run's date, not its own.
+    timezone = "Asia/Pyongyang"
+    weather = site.weather.copy()
+    weather.index = site.weather.index.tz_localize(None).tz_localize(timezone)
+    weather.attrs[WEATHER_METADATA_KEY]["timestamp_timezone"] = timezone
+    save_weather_csv(weather, site.path / "actual.csv")
+    tariff = {k: v for k, v in TOU.items() if k != "schedule"}
+    tariff["custom_schedule"] = {**CUSTOM_SCHEDULE, "timezone": timezone, "effective_from": "2018-05-05"}
+    result = _run(
+        {"forecast": "perfect", "decision_boundary": "charge_window_start"},
+        {"start": "2018-05-05", "end": "2018-05-06"},
+        tariff=tariff,
+        start_date="2018-01-01",
+        resolution="15min",
         location={"latitude": 39.03, "longitude": 125.75, "timezone": timezone, "altitude": 30},
     )
     assert result["provenance"]["smart_charging"]["planner_forecast"]["decisions"] == 1
