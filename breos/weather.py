@@ -287,6 +287,11 @@ def _is_missing_leap_day(before: pd.Timestamp, after: pd.Timestamp, step: pd.Tim
     )
 
 
+def _timestamps(frame: pd.Series | pd.DataFrame) -> pd.DatetimeIndex:
+    """``frame``'s index, which the caller has already checked holds timestamps."""
+    return cast(pd.DatetimeIndex, frame.index)
+
+
 def relabel_right_labeled_interval_means(weather: pd.DataFrame) -> pd.DataFrame:
     """Move right-labeled interval means to the start of their source interval.
 
@@ -497,7 +502,7 @@ def load_weather(
         file_start = int(best["year_start"])
         file_end = int(best["year_end"])
         if file_start < start_year or file_end > end_year:
-            starts = relabel_right_labeled_interval_means(df).index if len(df) > 1 else df.index
+            starts = cast(pd.DatetimeIndex, relabel_right_labeled_interval_means(df).index if len(df) > 1 else df.index)
             mask = (starts.year >= start_year) & (starts.year <= end_year)
             df = df.loc[mask]
             logger.info("Subset to %s-%s (%d rows)", start_year, end_year, len(df))
@@ -640,7 +645,7 @@ def fill_leap_day(weather: pd.DataFrame) -> pd.DataFrame:
     index = weather.index
     if not isinstance(index, pd.DatetimeIndex) or index.empty:
         return weather
-    year = int(index.year.value_counts().idxmax())
+    year = int(cast(int, index.year.value_counts().idxmax()))
     february = index.month == 2
     if not is_leap_year(year) or (february & (index.day == 29)).any():
         return weather
@@ -718,6 +723,7 @@ def fetch_tmy_weather_data(
             .tz_localize(timezone, nonexistent="shift_forward", ambiguous=True)
             .utcoffset()
         )
+        assert utc_offset is not None  # a localized timestamp always has an offset
         offset_hours = utc_offset.total_seconds() / 3600
         if not float(offset_hours).is_integer():
             raise ValueError(
@@ -760,7 +766,7 @@ def fetch_tmy_weather_data(
         },
     }
 
-    if coerce_year != sample_year:
+    if sample_year is not None and coerce_year is not None and coerce_year != sample_year:
         attrs = deepcopy(tmy_data.attrs)
         tmy_data = tmy_data.copy()
         tmy_data.index = tmy_data.index + pd.DateOffset(years=sample_year - coerce_year)
@@ -1167,7 +1173,7 @@ _QUADRATURE_DARK_ZENITH = 95.0  # degrees; a step centred at a larger zenith is 
 
 def _quadrature_irradiance(
     df_hourly: pd.DataFrame,
-    irrad_col_map: dict[Hashable, str],
+    irrad_col_map: dict[str, str],
     site: Location,
     source_offset: pd.Timedelta,
     cs_hourly: pd.DataFrame,
@@ -1218,7 +1224,7 @@ def _quadrature_irradiance(
     for component in ("dni", "dhi"):
         clear_sky[component] = np.zeros(len(sample_times))
         clear_sky[component][lit] = lit_clear_sky[component].to_numpy(dtype=float)
-    x_source = _datetime_index_seconds(df_hourly.index + source_offset)
+    x_source = _datetime_index_seconds(cast(pd.DatetimeIndex, df_hourly.index) + source_offset)
     x_samples = _datetime_index_seconds(sample_times)
 
     def step_means(values: np.ndarray) -> np.ndarray:
@@ -1385,7 +1391,10 @@ def resample_to_15min(
     # labels; for instant samples the difference is zero.
     source_offset = _representative_time_offset(weather_metadata, pd.Timedelta(hours=1), require_metadata=False)
     target_offset = _representative_time_offset(weather_metadata, pd.Timedelta(minutes=15), require_metadata=False)
-    x_original = _datetime_index_seconds(df_hourly.index) + (source_offset - target_offset).total_seconds()
+    x_original = (
+        _datetime_index_seconds(cast(pd.DatetimeIndex, df_hourly.index))
+        + (source_offset - target_offset).total_seconds()
+    )
     x_target = _datetime_index_seconds(target_index)
 
     # Map column names to irradiance type (supports TMY and Open-Meteo conventions)
@@ -1410,7 +1419,7 @@ def resample_to_15min(
         site = Location(latitude, longitude, altitude=altitude)
         # Kept for reuse: Monte Carlo restamps every weather year onto one
         # calendar, so each year's resample asks for the same instants.
-        source_times = df_hourly.index + source_offset
+        source_times = cast(pd.DatetimeIndex, df_hourly.index) + source_offset
         cs_hourly = sun_frame("clear_sky", site, source_times, lambda: site.get_clearsky(source_times))
         # One solar position serves the clear-sky model and the closure diagnostic.
         target_times = target_index + target_offset
@@ -1457,7 +1466,7 @@ def resample_to_15min(
     numeric_df = df_hourly.select_dtypes(include=[np.number])
 
     for col in numeric_df.columns:
-        y_original = numeric_df[col].values
+        y_original = cast(np.ndarray, numeric_df[col].values)
 
         if col in quadrature_columns:
             df_15min[col] = quadrature_columns[col]
@@ -1592,16 +1601,17 @@ def _complete_weather_years(csv_file_path: str) -> Tuple[Dict[int, pd.DataFrame]
         raise ValueError(f"Weather file {csv_file_path}: {exc}") from exc
 
     metadata = weather_file_metadata(csv_file_path)
-    warn_if_naive_weather_timestamps(df.index, metadata, f"Weather file {csv_file_path}")
+    warn_if_naive_weather_timestamps(cast(pd.DatetimeIndex, df.index), metadata, f"Weather file {csv_file_path}")
     df.attrs[WEATHER_METADATA_KEY] = metadata
     df = relabel_right_labeled_interval_means(df)
     metadata = weather_metadata(df)
-    keep = ~((df.index.month == 2) & (df.index.day == 29))
+    calendar = cast(pd.DatetimeIndex, df.index)
+    keep = ~((calendar.month == 2) & (calendar.day == 29))
     df = df[keep]
     # Keep the original CSV labels for diagnostics even if the index moved.
     source_dates = source_dates[keep]
 
-    step = df.index.to_series().diff().median()
+    step = cast(pd.Timedelta, df.index.to_series().diff().median())
     if len(df) < 2 or pd.isna(step) or step <= pd.Timedelta(0):
         logger.warning("Weather file %s has no usable timestep, so it has no complete year", csv_file_path)
         return {}, metadata
@@ -1622,7 +1632,7 @@ def _complete_weather_years(csv_file_path: str) -> Tuple[Dict[int, pd.DataFrame]
     for column in pv_columns:
         df[column] = pd.to_numeric(df[column], errors="coerce")
 
-    years = df.index.year
+    years = _timestamps(df).year
     complete: Dict[int, pd.DataFrame] = {}
     incomplete: List[str] = []
     has_short_year = False
@@ -1635,7 +1645,7 @@ def _complete_weather_years(csv_file_path: str) -> Tuple[Dict[int, pd.DataFrame]
             continue
         # Keep a regular file's label offset, such as hourly samples on the
         # half-hour, while checking both ends and every intervening step.
-        index = year_data.index
+        index = _timestamps(year_data)
         first = index[0]
         phase = (first - first.normalize()) % step
         expected = pd.date_range(
@@ -1838,12 +1848,12 @@ def _align_temperature_to_index(
         # land on an hour a clock change skips.
         from breos.app_inputs import remap_tmy_year
 
-        source_year = int(pd.Series(values.index.year).mode().iloc[0])
+        source_year = int(pd.Series(_timestamps(values).year).mode().iloc[0])
         target_year = int(pd.Series(index.year).mode().iloc[0])
         if source_year != target_year:
             values = remap_tmy_year(values.to_frame(), target_year).iloc[:, 0]
     # Naive timestamps are read as UTC, as naive weather timestamps are.
-    own = values.index
+    own = _timestamps(values)
     if index.tz is not None:
         stamps = own if own.tz is not None else own.tz_localize("UTC")
         values.index = stamps.tz_convert(index.tz)
@@ -1859,9 +1869,9 @@ def _align_temperature_to_index(
         # neighbouring year on the source's clock (a civil year east or west of
         # a UTC year) takes the same instant one year later or earlier. The
         # source's own readings win, so a gap inside it still fails below.
-        utc = values.tz_convert("UTC") if values.index.tz is not None else values
+        utc = values.tz_convert("UTC") if _timestamps(values).tz is not None else values
         parts = [utc]
-        start, end = (index.tz_convert("UTC"), values.index.tz) if index.tz is not None else (index, None)
+        start, end = (index.tz_convert("UTC"), _timestamps(values).tz) if index.tz is not None else (index, None)
         if start[0] < utc.index[0]:
             parts.append(remap_datetime_index_years(utc, -1))
         if start[-1] > utc.index[-1]:
@@ -1871,15 +1881,16 @@ def _align_temperature_to_index(
             combined = combined[~combined.index.duplicated(keep="first")].sort_index()
             values = combined.tz_convert(end) if end is not None else combined
 
-    source_years = values.index.year.unique()
+    source_years = _timestamps(values).year.unique()
     index_years = index.year.unique()
     years_differ = len(source_years) == 1 and len(index_years) == 1 and source_years[0] != index_years[0]
 
-    stamps = values.index
-    step = (stamps[1:] - stamps[:-1]).median() if len(stamps) > 1 else pd.Timedelta(0)
+    stamps = _timestamps(values)
+    # pandas-stubs lacks TimedeltaIndex.median.
+    step = cast(Any, stamps[1:] - stamps[:-1]).median() if len(stamps) > 1 else pd.Timedelta(0)
     position = stamps.searchsorted(index, side="right") - 1
     held_from = stamps[np.clip(position, 0, None)]
-    lag = index - held_from
+    lag: pd.TimedeltaIndex = index - held_from
     covered = (position >= 0) & ((lag < step) | (lag == pd.Timedelta(0)))
     if not covered.all():
         first = index[int(np.argmin(covered))]
