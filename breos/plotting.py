@@ -553,7 +553,8 @@ def plot_pv_loss_waterfall(
                 weight="bold",
             )
             # A band too narrow for its label gets it beside the band, in ink.
-            text_px = mark.get_window_extent(renderer=fig.canvas.get_renderer()).width
+            # No renderer argument: only Agg canvases have get_renderer().
+            text_px = mark.get_window_extent().width
             band_px = ax.transData.transform((width, 0))[0] - ax.transData.transform((0, 0))[0]
             if text_px + 0.2 * scale * fig.dpi > band_px:
                 mark.set(x=x0 + width + 0.12, ha="left", color=_FLOW_INK)

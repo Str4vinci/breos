@@ -81,10 +81,15 @@ def test_power_frame_to_energy_kwh_applies_timestep_duration():
     assert energy["Load"].sum() == pytest.approx(1.0)
 
 
-def test_plot_pv_loss_waterfall_writes_png(tmp_path):
+@pytest.mark.parametrize(("backend", "suffix"), [("agg", "png"), ("svg", "svg"), ("pdf", "pdf")])
+def test_plot_pv_loss_waterfall_writes_on_each_backend(tmp_path, backend, suffix):
     pytest.importorskip("matplotlib")
+    import matplotlib.pyplot as plt
 
     from breos.plotting import plot_pv_loss_waterfall
+
+    previous = plt.get_backend()
+    plt.switch_backend(backend)
 
     waterfall = {
         "basis": "year_1",
@@ -146,9 +151,12 @@ def test_plot_pv_loss_waterfall_writes_png(tmp_path):
             },
         },
     }
-    output = tmp_path / "pv_loss_waterfall.png"
+    output = tmp_path / f"pv_loss_waterfall.{suffix}"
 
-    fig = plot_pv_loss_waterfall(waterfall, output_path=str(output))
+    try:
+        fig = plot_pv_loss_waterfall(waterfall, output_path=str(output))
+    finally:
+        plt.switch_backend(previous)
 
     assert fig is not None
     assert output.exists()
