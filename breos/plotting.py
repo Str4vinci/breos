@@ -1625,7 +1625,7 @@ def plot_breakeven_distribution(
     edges = np.arange(min_be - 0.05, max_be + 0.15, bin_width)
 
     n, bins, patches = ax.hist(
-        paid_back, bins=edges.tolist(), color="skyblue", edgecolor="black", alpha=0.7, linewidth=1
+        paid_back, bins=cast(Sequence[float], edges), color="skyblue", edgecolor="black", alpha=0.7, linewidth=1
     )
 
     achieved = len(paid_back)

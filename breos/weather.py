@@ -1466,7 +1466,7 @@ def resample_to_15min(
     numeric_df = df_hourly.select_dtypes(include=[np.number])
 
     for col in numeric_df.columns:
-        y_original = cast(np.ndarray, numeric_df[col].values)
+        y_original = numeric_df[col].to_numpy(dtype=float, na_value=np.nan)
 
         if col in quadrature_columns:
             df_15min[col] = quadrature_columns[col]
