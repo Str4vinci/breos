@@ -712,8 +712,28 @@ def test_community_battery_export_is_priced_once(pool_pv, pool_battery, limited_
         assert bill["PV_Export_Revenue"] == pytest.approx(pv_revenue.sum())
         assert bill["Battery_Export_Revenue"] == pytest.approx(battery_revenue.sum())
         assert bill["Export_Revenue"] == bill["PV_Export_Revenue"] + bill["Battery_Export_Revenue"]
-        assert "PV_Origin_Battery_AC_Export_kWh" not in bill
-        assert "Grid_Origin_Battery_AC_Export_kWh" not in bill
+        app_year = app._artifacts.yearly_df.iloc[year - 1]
+        assert bill["PV_Production_kWh"] == app_year["PV_Production_kWh"]
+        app_flows = app._artifacts.projection.priced_flows[year - 1]
+        assert not app_flows["Netted_At_Meter"][app_flows["Battery_AC_Export"] > 0].any()
+        pv_origin = app_year["PV_Origin_Battery_AC_Export_kWh"]
+        grid_origin = app_year["Grid_Origin_Battery_AC_Export_kWh"]
+        assert pv_origin > 0 and grid_origin > 0
+        unattributed = app_year["Battery_Export_kWh"] - (pv_origin + grid_origin)
+        if year == 1:
+            assert unattributed > 0
+        else:
+            assert unattributed == pytest.approx(0, rel=0, abs=1e-10)
+        for origin, expected_kwh in (
+            ("PV", pv_origin + unattributed),
+            ("Grid", grid_origin),
+        ):
+            assert rows[f"Pooled_Battery_{origin}_Origin"].sum() / 1000 == pytest.approx(
+                expected_kwh if pool_battery else 0, rel=0, abs=1e-10
+            )
+            settled_kwh = rows[f"Own_Battery_{origin}_Origin"].sum() / 1000
+            assert bill[f"{origin}_Origin_Battery_AC_Export_kWh"] == settled_kwh
+            assert settled_kwh == pytest.approx(0 if pool_battery else expected_kwh, rel=0, abs=1e-10)
         cashflow = producer.cashflows.iloc[year - 1]
         sell_factor = 1.03 ** (year - 1)
         assert cashflow["Revenue_Export"] == bill["Export_Revenue"] * sell_factor

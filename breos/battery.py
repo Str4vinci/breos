@@ -2045,6 +2045,7 @@ def frame_replaced_capacity_wh(results_df: pd.DataFrame) -> float:
 
 _BILLED_PREFIX = "billed:"
 _METER_EXPORT_FLOWS = ("PV_AC_Export", "Battery_AC_Export", "Vehicle_AC_Export")
+_BATTERY_EXPORT_ORIGIN_FLOWS = ("PV_Origin_Battery_AC_Export", "Grid_Origin_Battery_AC_Export")
 
 
 def _net_billing_columns(columns: Mapping[str, np.ndarray] | pd.DataFrame) -> dict[str, np.ndarray]:
@@ -2060,6 +2061,9 @@ def _net_billing_columns(columns: Mapping[str, np.ndarray] | pd.DataFrame) -> di
     export_net = np.maximum(0.0, total_export - netted)
     share = np.divide(export_net, total_export, out=np.ones_like(export_net), where=total_export > 0.0)
     billed = {name: power * share for name, power in exports.items()}
+    for name in _BATTERY_EXPORT_ORIGIN_FLOWS:
+        if name in columns:
+            billed[name] = np.asarray(columns[name], dtype=float) * share
     billed["Import_From_Grid"] = np.maximum(0.0, imports - netted)
     if "Grid_AC_To_Battery" in columns:
         import_share = np.divide(billed["Import_From_Grid"], imports, out=np.ones_like(imports), where=imports > 0.0)

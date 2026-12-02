@@ -1,7 +1,6 @@
 """Independent ADR 0006 K6 closure checks, per interval and calendar year.
 
-Only settlement identities (Closure 1–5) apply here. Dispatch and money
-closure belong to the community runner and pricing PRs respectively.
+Dispatch and money closure are checked separately.
 """
 
 from collections.abc import Mapping
@@ -59,6 +58,25 @@ def assert_settlement_closure(
     balanced(totals["Attributed_Surplus"], community["Community_Surplus"], "surplus attribution")
     balanced(sites["Metered_Export"], sites["Pooled_Injection"] + sites["Own_Export"], "export split")
     balanced(sites["Own_Export"], sites["Own_PV_Export"] + sites["Own_Battery_Export"], "own export split")
+    balanced(
+        sites["Own_Battery_Export"],
+        sites["Own_Battery_PV_Origin"] + sites["Own_Battery_Grid_Origin"],
+        "own battery origins",
+    )
+    for total, prefix in (
+        ("Pooled_Injection", "Pooled"),
+        ("Attributed_Shared_Used", "Attributed_Shared_Used"),
+        ("Attributed_Surplus", "Attributed_Surplus"),
+    ):
+        balanced(
+            sites[total],
+            sites[f"{prefix}_PV"] + sites[f"{prefix}_Battery_PV_Origin"] + sites[f"{prefix}_Battery_Grid_Origin"],
+            f"{prefix} sources",
+        )
+    for source in ("PV", "Battery_PV_Origin", "Battery_Grid_Origin"):
+        fraction = (sites[f"Pooled_{source}"] / sites["Pooled_Injection"].replace(0, np.nan)).fillna(0.0)
+        for attributed in ("Attributed_Shared_Used", "Attributed_Surplus"):
+            np.testing.assert_allclose(sites[f"{attributed}_{source}"], sites[attributed] * fraction, rtol=0, atol=atol)
     assert (sites["Shared_Used"] <= np.minimum(sites["Shared_Allocated"], sites["Metered_Import"])).all()
 
     receivers = participants["Metered_Export"] == 0
@@ -90,3 +108,9 @@ def assert_settlement_closure(
         np.testing.assert_array_equal(
             rows[["Coefficient", "Shared_Allocated", "Shared_Used", "Participant_Surplus", "Own_Export"]], 0.0
         )
+        for total, pv in (
+            ("Pooled_Injection", "Pooled_PV"),
+            ("Attributed_Shared_Used", "Attributed_Shared_Used_PV"),
+            ("Attributed_Surplus", "Attributed_Surplus_PV"),
+        ):
+            np.testing.assert_array_equal(rows[total], rows[pv])

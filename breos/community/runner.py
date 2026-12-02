@@ -149,7 +149,10 @@ def _config_hash(site: ResolvedAppConfig | HouseholdConfig) -> str:
 
 
 def _meter_balances(
-    import_w: np.ndarray, export_w: np.ndarray, battery_export_w: np.ndarray | None = None
+    import_w: np.ndarray,
+    export_w: np.ndarray,
+    battery_export_w: np.ndarray | None = None,
+    battery_grid_origin_export_w: np.ndarray | None = None,
 ) -> MeterBalances:
     # ADR 0006 A4: dispatch powers become interval energies exactly once. Do
     # not net imports/exports or remove inverter draw or grid charging here.
@@ -157,6 +160,9 @@ def _meter_balances(
         import_w * 0.25,
         export_w * 0.25,
         battery_export_wh=battery_export_w * 0.25 if battery_export_w is not None else None,
+        battery_grid_origin_export_wh=(
+            battery_grid_origin_export_w * 0.25 if battery_grid_origin_export_w is not None else None
+        ),
     )
 
 
@@ -166,7 +172,12 @@ def _site_meter(flows: Mapping[str, np.ndarray]) -> MeterBalances:
     exports = sum(
         (billed[name] for name in _METER_EXPORT_FLOWS if name in billed), np.zeros_like(billed["PV_AC_Export"])
     )
-    return _meter_balances(billed["Import_From_Grid"], exports, billed.get("Battery_AC_Export"))
+    return _meter_balances(
+        billed["Import_From_Grid"],
+        exports,
+        billed.get("Battery_AC_Export"),
+        billed.get("Grid_Origin_Battery_AC_Export"),
+    )
 
 
 def _check_calendar(index: pd.DatetimeIndex, expected: pd.DatetimeIndex) -> None:

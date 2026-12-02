@@ -515,18 +515,25 @@ def test_household_input_errors_name_site(offline_deps, bad):
 
 
 def test_site_meter_keeps_battery_share_of_net_export():
+    from breos.battery import _net_billing_columns
     from breos.community.runner import _site_meter
 
     flows = {
         "Import_From_Grid": np.array([200.0, 0.0, 150.0]),
         "PV_AC_Export": np.array([300.0, 0.0, 40.0]),
         "Battery_AC_Export": np.array([100.0, 200.0, 60.0]),
+        "PV_Origin_Battery_AC_Export": np.array([60.0, 150.0, 30.0]),
+        "Grid_Origin_Battery_AC_Export": np.array([40.0, 50.0, 30.0]),
         "Netted_At_Meter": np.array([200.0, 0.0, 100.0]),
     }
     meter = _site_meter(flows)
     assert_bits(meter.import_wh, [0.0, 0.0, 12.5])
     assert_bits(meter.export_wh, [50.0, 50.0, 0.0])
     assert_bits(meter.battery_export_wh, [12.5, 50.0, 0.0])
+    assert_bits(meter.battery_grid_origin_export_wh, [5.0, 12.5, 0.0])
+    billed = _net_billing_columns(flows)
+    assert_bits(billed["PV_Origin_Battery_AC_Export"], [30.0, 150.0, 0.0])
+    assert_bits(billed["Grid_Origin_Battery_AC_Export"], [20.0, 50.0, 0.0])
 
 
 def test_the_site_meter_nets_simultaneous_import_and_export_once_for_flat_billing(community_case):

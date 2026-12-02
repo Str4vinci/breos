@@ -34,6 +34,17 @@ SETTLEMENT_COLUMNS = (
     "Community_Surplus",
     "Own_PV_Export",
     "Own_Battery_Export",
+    "Own_Battery_PV_Origin",
+    "Own_Battery_Grid_Origin",
+    "Pooled_PV",
+    "Pooled_Battery_PV_Origin",
+    "Pooled_Battery_Grid_Origin",
+    "Attributed_Shared_Used_PV",
+    "Attributed_Shared_Used_Battery_PV_Origin",
+    "Attributed_Shared_Used_Battery_Grid_Origin",
+    "Attributed_Surplus_PV",
+    "Attributed_Surplus_Battery_PV_Origin",
+    "Attributed_Surplus_Battery_Grid_Origin",
 )
 
 
@@ -42,26 +53,33 @@ class MeterBalances:
     """One site's aligned 1-D import and export arrays, in Wh per 15 minutes.
 
     Import and total export are mutually exclusive in each interval. Optional
-    battery export is part of total export and defaults to zero. All values
-    must be finite and nonnegative. Assets may import but never receive a share.
+    battery export is part of total export, and its optional grid-origin
+    portion is part of battery export; both default to zero. The PV-origin remainder includes any unattributed
+    opening charge. All values must be finite and nonnegative. Assets may
+    import but never receive a share.
     """
 
     import_wh: ArrayLike
     export_wh: ArrayLike
     battery_export_wh: ArrayLike | None = None
+    battery_grid_origin_export_wh: ArrayLike | None = None
 
 
 def _meter_arrays(
     balances: MeterBalances, n: int, site_id: str
-) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]]:
+) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]]:
     battery = balances.battery_export_wh
     if battery is None:
         battery = np.zeros(n)
+    grid_origin = balances.battery_grid_origin_export_wh
+    if grid_origin is None:
+        grid_origin = np.zeros(n)
     arrays = []
     for name, values in (
         ("import", balances.import_wh),
         ("export", balances.export_wh),
         ("battery export", battery),
+        ("grid-origin battery export", grid_origin),
     ):
         array = np.asarray(values, dtype=np.float64)
         if array.shape != (n,):
@@ -69,12 +87,21 @@ def _meter_arrays(
         if not np.all(np.isfinite(array)) or np.any(array < 0):
             raise ValueError(f"{site_id}: {name} must be finite and nonnegative")
         arrays.append(array)
-    imports, exports, battery_exports = arrays
+    imports, exports, battery_exports, grid_exports = arrays
     if np.any((imports > 0) & (exports > 0)):
         raise ValueError(f"{site_id}: simultaneous metered import and export")
     if np.any(battery_exports > exports):
         raise ValueError(f"{site_id}: battery export must not exceed metered export")
-    return imports, exports, battery_exports
+    if np.any(grid_exports > battery_exports):
+        raise ValueError(f"{site_id}: grid-origin battery export must not exceed battery export")
+    return imports, exports, battery_exports, grid_exports
+
+
+def _export_sources(
+    total: NDArray[np.float64], battery: NDArray[np.float64], grid: NDArray[np.float64]
+) -> NDArray[np.float64]:
+    """Partition total and battery subtotals by subtraction to absorb roundoff."""
+    return np.stack((np.maximum(total - battery, 0.0), np.maximum(battery - grid, 0.0), grid), axis=-1)
 
 
 def _sum_in_id_order(values: NDArray[np.float64]) -> NDArray[np.float64]:
@@ -157,7 +184,7 @@ def settle_meter_balances(
     participant_positions = np.array([site_ids.index(key) for key in participant_ids])
     n = len(index)
     meters = [_meter_arrays(participants[key] if key in participants else assets[key], n, key) for key in site_ids]
-    imports, exports, battery_exports = (np.stack(columns) for columns in zip(*meters, strict=True))
+    imports, exports, battery_exports, grid_exports = (np.stack(columns) for columns in zip(*meters, strict=True))
     is_participant = np.array([key in participants for key in site_ids])
     if np.any(battery_exports[~is_participant]):
         raise ValueError("PV-only assets refuse battery export")
@@ -213,6 +240,19 @@ def settle_meter_balances(
     values[:, -1, 11:14] = np.stack((energy, used_total, surplus), axis=1)
     sites[:, :, 14] = own_pv.T
     sites[:, :, 15] = own_battery.T
+    if pool_battery_export:
+        sites[:, :, 18:21] = _export_sources(pooled.T, battery_exports.T, grid_exports.T)
+        battery_share = np.divide(battery_exports, pooled, out=np.zeros_like(pooled), where=pooled > 0).T
+        grid_share = np.divide(grid_exports, pooled, out=np.zeros_like(pooled), where=pooled > 0).T
+        for total_column, source_columns in ((9, slice(21, 24)), (10, slice(24, 27))):
+            total = sites[:, :, total_column]
+            sites[:, :, source_columns] = _export_sources(total, total * battery_share, total * grid_share)
+    else:
+        sites[:, :, 16] = (own_battery - grid_exports).T
+        sites[:, :, 17] = grid_exports.T
+        sites[:, :, 18] = sites[:, :, 2]
+        sites[:, :, 21] = sites[:, :, 9]
+        sites[:, :, 24] = sites[:, :, 10]
 
     types = ["participant" if key in participants else "asset" for key in site_ids] + ["community"]
     frame_index = pd.MultiIndex.from_arrays(

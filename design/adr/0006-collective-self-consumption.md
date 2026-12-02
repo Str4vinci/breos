@@ -407,8 +407,9 @@ always pool. Portugal counts the net injection of consumer installations
 with integrated storage or PV as energy for sharing
 ([ERSE Regulamento n.º 815/2023, Article 28(3)](https://diariodarepublica.pt/dr/detalhe/regulamento/815-2023-216251911)).
 Its amendment of Article 28 by Regulamento n.º 8/2026 was not read
-(ADR 0010). BREOS does not test the origin of pooled battery energy, so
-grid-charged energy is pooled like PV-charged energy.
+(ADR 0010). Grid-charged and PV-charged battery export follow the same
+pooling and pricing rules. The settlement ledger (K6) reports their
+origins separately.
 
 ### K6. Settlement ledger
 
@@ -429,14 +430,19 @@ site, with a schema version of its own (`SETTLEMENT_SCHEMA_VERSION =
 | `Own_Export` | `Own_PV_Export + Own_Battery_Export` | 0 |
 | `Attributed_Shared_Used` | `u` attributed to this injector | the same |
 | `Attributed_Surplus` | surplus attributed to this injector | the same |
-
-Schema 1.1 appends `Own_PV_Export` and `Own_Battery_Export`. They record
-unpooled net PV and battery export, and are zero on asset and community
-rows.
+| `Own_PV_Export`, `Own_Battery_Export` | unpooled net PV and battery export | 0 |
+| `Own_Battery_PV_Origin`, `Own_Battery_Grid_Origin` | own battery export by charging source | 0 |
+| `Pooled_PV`, `Pooled_Battery_PV_Origin`, `Pooled_Battery_Grid_Origin` | pooled export by source | direct PV only |
+| `Attributed_Shared_Used_PV`, `Attributed_Shared_Used_Battery_PV_Origin`, `Attributed_Shared_Used_Battery_Grid_Origin` | attributed shared use by source | direct PV only |
+| `Attributed_Surplus_PV`, `Attributed_Surplus_Battery_PV_Origin`, `Attributed_Surplus_Battery_Grid_Origin` | attributed surplus by source | direct PV only |
 
 Attribution to injectors is in proportion to each one's pooled injection in
-the interval (Articles 29(4), 30(2)). Community rows per interval:
-`Energy_For_Sharing` `S`, `Shared_Used_Total`, `Community_Surplus`.
+the interval (Articles 29(4), 30(2)). Each injector's attribution is split
+in proportion to its pooled sources and sums to its total attribution to
+floating-point precision. The battery PV-origin columns are the remainder
+after grid-origin export and include any exported opening charge whose
+origin App leaves untracked. Each interval's community row contains
+`Energy_For_Sharing` (`S`), `Shared_Used_Total` and `Community_Surplus`.
 `Community.settlement()` returns the first project year's frame; each later
 year keeps its totals, as App keeps its later years.
 

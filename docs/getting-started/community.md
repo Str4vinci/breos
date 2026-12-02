@@ -153,9 +153,11 @@ default, the participant sells its battery export at its own
 `pool_battery_export = true` to pool its full net export. Pooled energy
 earns `shared_energy_price` where receivers use it and `surplus_price`
 where it becomes surplus. Any PV export kept outside the pool uses the
-participant's supplier export price. BREOS does not check where pooled
-battery energy came from: energy the battery charged from the grid is
-pooled like energy it charged from PV.
+participant's supplier export price. The settlement ledger reports direct PV, PV-charged battery and
+grid-charged battery export separately. The PV-origin battery figure is
+the remainder after grid-origin export and includes any exported opening
+charge whose origin App leaves untracked. Both battery origins follow the
+same pooling and pricing rules.
 
 ### Allocation
 
