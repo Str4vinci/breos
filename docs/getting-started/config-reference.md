@@ -59,7 +59,7 @@ is a `breos run` option that overrides the config file.
 | `emissions_country` | `None` | `--emissions-country` | Country code for CO2 calculations (`"PT"`, `"DE"`, `"ES"`, ...); see [Packaged options](options.md#emissions-factors) |
 | `enable_resistance_fade` | `False` | — | Grow the battery's internal resistance as it ages (Naumann). The charge and discharge losses grow in proportion to the resistance, treating the whole loss as ohmic. Native engine only: it cannot be combined with `degradation_engine = "blast"` |
 | `execution_backend` | `"auto"` | `--execution-backend` | Within-day dispatch implementation. `"auto"` runs `"numba"` when Numba is installed and `"python"` otherwise; `"python"` is the numerical reference; `"numba"` is the optional compiled path that reproduces it bit for bit and needs `pip install "breos[fast]"`. Results do not depend on the choice. One of `"auto"`, `"python"`, `"numba"` |
-| `export` | *unset* | — | Prices of energy exported from storage, by the vehicle in `"v2g"` mode; required when a store names `export_periods`, and needs a `[tariff]`. PV exported directly keeps `tariff.export_prices`. See [`[export]`](#export) |
+| `export` | *unset* | — | Prices of energy exported from storage, by the vehicle in `"v2g"` mode or the stationary battery; required when a store names `export_periods`, and needs a `[tariff]`. Also holds the site connection limits. PV exported directly keeps `tariff.export_prices`. See [`[export]`](#export) |
 | `export_emissions_factor_gco2_kwh` | `None` | `--export-emissions-factor-gco2-kwh` | Displacement factor for exported PV, in gCO2/kWh. `None` uses the preset's avoided-grid factor and reports that fallback |
 | `gcr` | `0.35` | `--gcr` | Ground coverage ratio for single-axis tracking and infinite-sheds bifacial geometry |
 | `horizon_profile` | `None` | — | Far-horizon profile as `[[azimuth_deg, elevation_deg], ...]`. Points are circularly interpolated; direct beam is removed while the sun is on or below the terrain line. Needs weather explicitly marked as unshaded |
@@ -305,7 +305,9 @@ An annual reduction of a household's network charges, capped at what it paid for
 
 ## export
 
-Prices of energy exported from storage, as `[export]` in TOML (ADR 0010). It needs a `[tariff]` and is required when a store names `export_periods`: so far the vehicle, in `mode = "v2g"`. PV exported directly keeps `tariff.export_prices`. The prices have the shape of `tariff.export_prices`, but only the export periods need one.
+Prices of energy exported from storage, as `[export]` in TOML (ADR 0010). It needs a `[tariff]` and is required when a store names `export_periods`: the vehicle in `mode = "v2g"`, or the stationary battery through `smart_charging.export_periods`. PV exported directly keeps `tariff.export_prices`. The prices have the shape of `tariff.export_prices`, but only the export periods need one.
+
+Storage export and the site limits run in `breos.App` and Monte Carlo. The sizing optimizer refuses `smart_charging.export_periods`, and a community site refuses `smart_charging.export_periods`, `export_min_soc` and both site limits.
 
 | Key | Required | Description |
 |---|---|---|
@@ -335,7 +337,7 @@ Battery dispatch by tariff period, as `[smart_charging]` in TOML; see [Smart cha
 | `target_usable_fraction` | `fixed_target` | Grid-charging target as a fraction of the usable window: 0 is `battery_min_soc`, 1 is `battery_max_soc`. `fixed_target` only |
 | `decision_boundary` |  | `daily_persistence` only: when the planner decides a target. `civil_day` (default) decides one per civil day at local midnight; `charge_window_start` decides one per charge window at its start, held until the next window starts. A window is a run of consecutive steps in `charge_periods`; it may cross midnight or span a weekend. Needs a tariff period outside `charge_periods` |
 | `export_min_soc` |  | Stationary battery SOC floor during export. Defaults to `battery_min_soc` |
-| `export_periods` |  | Tariff periods in which the stationary battery can export. Requires `fixed_target` or `discharge_only` and a price for each export period in `[export].prices` |
+| `export_periods` |  | Tariff periods in which the stationary battery can export. Requires `fixed_target` or `discharge_only` and a price for each export period in `[export].prices`. Refused by the sizing optimizer and in a community site |
 | `forecast` |  | `daily_persistence` only (experimental): what the planner forecasts PV with. `persistence` (default) repeats the day before the decision; `weather` reads day-ahead forecast weather from `forecast_weather_files` and takes, for each planned step, the youngest forecast published before the decision, keeping persistence beyond the last lead; `perfect` plans on the run's own PV, load and temperature, a perfect-information reference no controller can have. Load and temperature are persistence under `persistence` and `weather` |
 | `forecast_horizon_days` |  | `daily_persistence` only: civil days the planner looks ahead, today included; under `charge_window_start`, the windows that start within that many days. An integer of at least 1; default 2 |
 | `forecast_publication_delay_hours` |  | `forecast = "weather"` only: hours between a forecast's nominal issue (its valid hour less one day per lead day) and the first decision that may use it. At least 0; default 6 |

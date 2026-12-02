@@ -1087,6 +1087,8 @@ def _summarize(runs: pd.DataFrame) -> dict[str, dict[str, float]]:
         "mean_pv_export_kwh",
         "mean_battery_export_kwh",
         "mean_vehicle_export_kwh",
+        "mean_site_load_unserved_kwh",
+        "mean_site_pv_dc_curtailed_kwh",
     ):
         if col not in runs.columns:
             continue
