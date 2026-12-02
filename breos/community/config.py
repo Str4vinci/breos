@@ -26,6 +26,7 @@ from breos.app_config import (
     _normalise_config_values,
     _validate_battery_and_degradation,
     _validate_economics,
+    _validate_export,
     _validate_load_profile,
     _validate_time_and_weather,
     check_cost_currency,
@@ -39,7 +40,7 @@ from breos.app_config import (
 )
 from breos.config_schema import boolean, choice, number
 from breos.economics import CostParams
-from breos.tariffs import PriceList, ReferenceTariffSpec, ScheduleDefinition, TariffSpec, run_currency
+from breos.tariffs import ExportSpec, PriceList, ReferenceTariffSpec, ScheduleDefinition, TariffSpec, run_currency
 
 # The keys every site must share are set once in [community] and refused in a
 # site (ADR 0006 K3): location includes the timezone; weather is selected once. Equipment's
@@ -83,7 +84,8 @@ _BATTERY_KEYS = frozenset(key for key in ALLOWED_CONFIG_KEYS if key.startswith("
     "enable_resistance_fade",
     "terminal_value",
 }
-_HOUSEHOLD_KEYS = _LOAD_KEYS | {"costs", "cost_preset", "tariff", "reference_tariff"}
+_HOUSEHOLD_KEYS = _LOAD_KEYS | {"costs", "cost_preset", "tariff", "reference_tariff", "export"}
+_HOUSEHOLD_EXPORT_KEYS = frozenset({"site_import_limit_kva", "site_power_factor"})
 
 
 def _freeze(value: Any) -> Any:
@@ -165,8 +167,8 @@ class CommunitySettings:
 class HouseholdConfig:
     """A load-only site, with no synthetic PV system or battery dispatch.
 
-    ``cfg`` contains shared and load/billing keys only. The runner builds the
-    15-minute load from it, and uses that load as import with zero export.
+    The runner builds the 15-minute load from ``cfg`` and applies the optional
+    import limit. The site has zero export.
     """
 
     cfg: Mapping[str, Any]
@@ -174,6 +176,7 @@ class HouseholdConfig:
     reference_tariff: ReferenceTariffSpec | None
     cost_params: CostParams
     timezone: str
+    export: ExportSpec | None
 
 
 @dataclass(frozen=True)
@@ -290,12 +293,6 @@ def _site_payload(row: dict[str, Any], *, asset: bool) -> dict[str, Any]:
             "smart_charging.export_periods is not supported in community sites yet: settlement bills a site's "
             "export at its PV tariff price, not at [export].prices"
         )
-    export = payload.get("export")
-    if isinstance(export, Mapping) and ({"site_import_limit_kva", "site_export_limit_kva"} & set(export)):
-        raise ValueError(
-            "Site connection limits (export.site_import_limit_kva and export.site_export_limit_kva) are not "
-            "supported in community sites yet: settlement does not account for unserved load and site curtailment"
-        )
     for key in ("period", "montecarlo", "sweep"):
         if key in payload:
             raise ValueError(f"'{key}' is not supported in community sites")
@@ -326,6 +323,14 @@ def _household(payload: dict[str, Any], shared: SharedSettings) -> HouseholdConf
     _unknown(payload, _HOUSEHOLD_KEYS, "load-only household (no PV)")
     if "annual_consumption_kwh" not in payload:
         raise ValueError("load-only household needs annual_consumption_kwh")
+    if "export" in payload:
+        table = _table(payload["export"], "load-only household [export]")
+        forbidden = sorted(set(table) - _HOUSEHOLD_EXPORT_KEYS)
+        if forbidden:
+            raise ValueError(
+                f"load-only household [export] does not support {', '.join(forbidden)}. "
+                "Set site_import_limit_kva and optionally site_power_factor."
+            )
     cfg = _normalise_config_values(merge_defaults({**shared.app_payload(), **payload}))
     _check_fields(cfg)
     _validate_load_profile(cfg)
@@ -357,6 +362,7 @@ def _household(payload: dict[str, Any], shared: SharedSettings) -> HouseholdConf
         reference,
         resolve_costs(cfg),
         timezone,
+        _validate_export(cfg, tariff, None, None),
     )
 
 

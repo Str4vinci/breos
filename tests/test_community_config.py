@@ -470,6 +470,13 @@ def test_load_only_households_refuse_equipment(config, key):
         parse_community_config(config)
 
 
+@pytest.mark.parametrize("key,value", [("prices", {"all": 0.1}), ("site_export_limit_kva", 0)])
+def test_load_only_export_table_refuses_storage_prices_and_export_limit(config, key, value):
+    config["participants"][0]["export"] = {"site_import_limit_kva": 0.5, key: value}
+    with pytest.raises(ValueError, match=rf"apt-1.*load-only household \[export\].*{key}"):
+        parse_community_config(config)
+
+
 @pytest.mark.parametrize(
     "changes,match",
     [

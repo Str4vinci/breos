@@ -59,7 +59,7 @@ is a `breos run` option that overrides the config file.
 | `emissions_country` | `None` | `--emissions-country` | Country code for CO2 calculations (`"PT"`, `"DE"`, `"ES"`, ...); see [Packaged options](options.md#emissions-factors) |
 | `enable_resistance_fade` | `False` | — | Grow the battery's internal resistance as it ages (Naumann). The charge and discharge losses grow in proportion to the resistance, treating the whole loss as ohmic. Native engine only: it cannot be combined with `degradation_engine = "blast"` |
 | `execution_backend` | `"auto"` | `--execution-backend` | Within-day dispatch implementation. `"auto"` runs `"numba"` when Numba is installed and `"python"` otherwise; `"python"` is the numerical reference; `"numba"` is the optional compiled path that reproduces it bit for bit and needs `pip install "breos[fast]"`. Results do not depend on the choice. One of `"auto"`, `"python"`, `"numba"` |
-| `export` | *unset* | — | Storage export prices (for the vehicle in `"v2g"` mode or the stationary battery) and site connection limits. `prices` needs a `[tariff]` and is required when a store names `export_periods`. PV exported directly keeps `tariff.export_prices`. The sizing optimizer supports stationary battery export and site connection limits. See [`[export]`](#export) |
+| `export` | *unset* | — | Storage export prices (for the vehicle in `"v2g"` mode or the stationary battery) and site connection limits. `prices` needs a `[tariff]` and is required when a store names `export_periods`. PV exported directly keeps `tariff.export_prices`. The sizing optimizer supports stationary battery export and site connection limits. Energy communities support site connection limits. Load-only community households can set an import limit and an optional power factor, which needs a limit. See [`[export]`](#export) |
 | `export_emissions_factor_gco2_kwh` | `None` | `--export-emissions-factor-gco2-kwh` | Displacement factor for exported PV, in gCO2/kWh. `None` uses the preset's avoided-grid factor and reports that fallback |
 | `gcr` | `0.35` | `--gcr` | Ground coverage ratio for single-axis tracking and infinite-sheds bifacial geometry |
 | `horizon_profile` | `None` | — | Far-horizon profile as `[[azimuth_deg, elevation_deg], ...]`. Points are circularly interpolated; direct beam is removed while the sun is on or below the terrain line. Needs weather explicitly marked as unshaded |
@@ -279,7 +279,7 @@ Time-of-use prices, as `[tariff]` in TOML; see [Time-of-use tariffs](configurati
 
 ## reference_tariff
 
-What the household would pay without the system, as `[reference_tariff]` in TOML; see [No-system reference tariff](configuration.md#no-system-reference-tariff). It prices the whole household load and its own fixed charge for the no-system cost, and nothing else: no export, and no effect on the dispatch. Without a `schedule` or `custom_schedule` it is one flat price, `import_prices = { all = <price> }`.
+What the household would pay without the system, as `[reference_tariff]` in TOML; see [No-system reference tariff](configuration.md#no-system-reference-tariff). It prices household load up to the site import limit and adds its own fixed charge. It has no effect on dispatch. Without a `schedule` or `custom_schedule` it is one flat price, `import_prices = { all = <price> }`.
 
 | Key | Required | Description |
 |---|---|---|
@@ -307,12 +307,12 @@ An annual reduction of a household's network charges, capped at what it paid for
 
 Storage export prices (ADR 0010) and site connection limits (ADR 0011), as `[export]` in TOML. `prices` needs a `[tariff]` and is required when a store names `export_periods`: the vehicle in `mode = "v2g"`, or the stationary battery through `smart_charging.export_periods`. Site limits need no tariff. PV exported directly keeps `tariff.export_prices`. `prices` has the shape of `tariff.export_prices`, but only the export periods need a price.
 
-Storage export and site limits run in `breos.App` and Monte Carlo. The sizing optimizer supports stationary battery export and site limits. A community site refuses `smart_charging.export_periods`, `smart_charging.export_min_soc` and both site limits.
+Storage export and site limits run in `breos.App` and Monte Carlo. The sizing optimizer supports stationary battery export and site limits. Energy communities support site limits on participants and PV-only assets. A load-only household can set `site_import_limit_kva` and optionally `site_power_factor`. Community sites refuse `smart_charging.export_periods` and `smart_charging.export_min_soc`.
 
 | Key | Required | Description |
 |---|---|---|
 | `prices` |  | Price per kWh of energy exported from storage, by tariff period name, at year-1 prices; `all` prices every period. With month seasons, a table of period prices per season instead. Not negative. Only the periods a store names in `export_periods` need a price; there is no default |
-| `site_export_limit_kva` |  | Absolute site export rating in kVA. Zero disables export |
+| `site_export_limit_kva` |  | Absolute site export rating in kVA. Zero disables export. Load-only community households refuse this key |
 | `site_import_limit_kva` |  | Absolute site import rating in kVA. Omit for unlimited import |
 | `site_power_factor` |  | Power factor used to convert site ratings to W. Defaults to 1 |
 

@@ -128,9 +128,9 @@ TABLES: tuple[tuple[str, TableSpec, str], ...] = (
         "reference_tariff",
         REFERENCE_TARIFF_TABLE,
         "What the household would pay without the system, as `[reference_tariff]` in TOML; see "
-        "[No-system reference tariff](configuration.md#no-system-reference-tariff). It prices the whole household "
-        "load and its own fixed charge for the no-system cost, and nothing else: no export, and no effect on the "
-        "dispatch. Without a `schedule` or `custom_schedule` it is one flat price, `import_prices = { all = <price> }`.",
+        "[No-system reference tariff](configuration.md#no-system-reference-tariff). It prices household load up to "
+        "the site import limit and adds its own fixed charge. It has no effect on dispatch. Without a `schedule` or "
+        "`custom_schedule` it is one flat price, `import_prices = { all = <price> }`.",
     ),
     (
         "annual_network_credit",
@@ -150,8 +150,9 @@ TABLES: tuple[tuple[str, TableSpec, str], ...] = (
         "no tariff. PV exported directly keeps `tariff.export_prices`. `prices` has the shape of "
         "`tariff.export_prices`, but only the export periods need a price.\n\n"
         "Storage export and site limits run in `breos.App` and Monte Carlo. The sizing optimizer supports "
-        "stationary battery export and site limits. A community site refuses `smart_charging.export_periods`, "
-        "`smart_charging.export_min_soc` and both site limits.",
+        "stationary battery export and site limits. Energy communities support site limits on participants and "
+        "PV-only assets. A load-only household can set `site_import_limit_kva` and optionally `site_power_factor`. "
+        "Community sites refuse `smart_charging.export_periods` and `smart_charging.export_min_soc`.",
     ),
     (
         "terminal_value",

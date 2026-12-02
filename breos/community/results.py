@@ -109,6 +109,8 @@ def _site_provenance(site: SiteRun, account: ParticipantAccount | AssetAccount) 
             calendar_year=year,
             import_price_escalation=record["economics"]["import_price_escalation"],
         )
+    if resolved.export is not None and resolved.export.has_site_limit:
+        record["site_connection"] = resolved.export.site_limit_record()
     if isinstance(resolved, ResolvedAppConfig):
         record["ledger_schema_version"] = LEDGER_SCHEMA_VERSION
         record["weather"].setdefault("latitude", lat)

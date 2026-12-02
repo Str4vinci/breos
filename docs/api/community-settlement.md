@@ -141,6 +141,12 @@ Community `yearly` includes `Cost_System_Annual`, `Cost_Alone_Annual`,
 `community_cost_npv`, `external_asset_net_present_cost`,
 `terminal_health_credit_npv` and `terminal_adjusted_npv`.
 
+When any site has a connection limit, every site's `energy` and the
+community `yearly` include `Site_Load_Unserved_Wh` and
+`Site_PV_DC_Curtailed_Wh`; sites without a limit show zero. The community
+figures sum every site, assets included. The project `totals` include
+`site_load_unserved_wh` and `site_pv_dc_curtailed_wh`.
+
 ### Money ledger and closure
 
 `interval_money` columns, in the community currency at year-1 prices, are:
@@ -197,7 +203,9 @@ bifacial, degradation, execution/toolchain, economics, supported
 smart-charging and optional terminal-credit provenance. They also record
 resolved electrical topology. Load-only households record their load,
 supplier/reference tariff and economics without invented PV/weather or
-dispatch records. Provenance is JSON-safe, including `"inf"` for unlimited
+dispatch records. A site with a connection limit, with or without PV, also
+records its ratings and resolved limits in watts under `site_connection`, as
+in App. Provenance is JSON-safe, including `"inf"` for unlimited
 equipment bounds; the account object itself is not a JSON dict.
 
 The facade keeps first-year settlement/money/residual frames and every

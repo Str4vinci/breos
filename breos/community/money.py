@@ -44,6 +44,7 @@ _TRANSFERS = {
     "Shared_Energy_Receipt": ("Revenue_Shared_Energy", "import"),
     "Surplus_Revenue": ("Revenue_Surplus", "sell"),
 }
+_SITE_LIMIT_ENERGY = ("Site_Load_Unserved", "Site_PV_DC_Curtailed")
 
 
 @dataclass(frozen=True)
@@ -212,7 +213,7 @@ def _physical_rows(site: SiteRun) -> pd.DataFrame:
     if site.projection is not None:
         return site.projection.yearly_df.copy()
     load = float(site.load_w.sum()) / 1000.0 * 0.25
-    return pd.DataFrame(
+    rows = pd.DataFrame(
         {
             "Year": np.arange(1, len(site.meters) + 1),
             "Load_kWh": load,
@@ -224,6 +225,14 @@ def _physical_rows(site: SiteRun) -> pd.DataFrame:
             "Replacements": 0,
         }
     )
+    if site.config.export is not None:
+        import_w = np.asarray(site.meters[0].import_wh) * 4.0
+        imported = float(np.sum(import_w)) / 1000.0 * 0.25
+        rows["Import_kWh"] = imported
+        rows["Site_Baseline_Grid_Import_kWh"] = imported
+        rows["Site_Load_Unserved_kWh"] = site.household_unserved_kwh
+        rows["Site_PV_DC_Curtailed_kWh"] = 0.0
+    return rows
 
 
 def _bill_row(
@@ -244,29 +253,30 @@ def _bill_row(
     supplier_w, own_export_w = supplier_wh * 4.0, own_export_wh * 4.0
     row["Import_kWh"] = float(np.sum(supplier_w)) / 1000.0 * 0.25
     row["Export_kWh"] = float(np.sum(own_export_w)) / 1000.0 * 0.25
+    priced_flows = site.projection.priced_flows[year - 1] if site.projection and site.projection.priced_flows else {}
+    load_w = site.load_w.to_numpy()
+    baseline_w = load_w
+    site_limited = "Site_Baseline_Grid_Import_kWh" in row
+    if site_limited:
+        baseline_w = (
+            priced_flows["Site_Baseline_Grid_Import"]
+            if site.projection is not None
+            else np.asarray(site.meters[year - 1].import_wh) * 4.0
+        )
     if site.tariff is not None:
-        grid_charge = (
-            site.projection.priced_flows[year - 1]["Grid_AC_To_Battery"]
-            if site.projection is not None and site.projection.priced_flows
-            else np.zeros(len(site.index))
-        )
-        row = price_tariff_year_rows_by_step(
-            row,
-            [
-                {
-                    "Import_From_Grid": supplier_w,
-                    "PV_AC_Export": own_export_w,
-                    "Houseload": site.load_w.to_numpy(),
-                    "Grid_AC_To_Battery": grid_charge,
-                }
-            ],
-            site.tariff,
-            "15min",
-        )
+        flows = {
+            "Import_From_Grid": supplier_w,
+            "PV_AC_Export": own_export_w,
+            "Houseload": load_w,
+            "Grid_AC_To_Battery": priced_flows["Grid_AC_To_Battery"] if priced_flows else np.zeros(len(site.index)),
+        }
+        if site_limited:
+            flows["Site_Baseline_Grid_Import"] = baseline_w
+        row = price_tariff_year_rows_by_step(row, [flows], site.tariff, "15min")
     else:
         row = row.drop(columns=[key for key in ("Import_Cost", "Export_Revenue", "Fixed_Charge") if key in row])
     if site.reference_tariff is not None and not asset:
-        row = price_reference_year_rows(row, site.load_w.to_numpy(), site.reference_tariff, "15min")
+        row = price_reference_year_rows(row, baseline_w, site.reference_tariff, "15min")
     row = price_year_rows(row, costs)
     if asset:
         # These zeros are only the valuer's mechanical input; no asset
@@ -367,6 +377,7 @@ def price_community(run: CommunityRun, *, retain_year_frames: bool = False) -> C
     years = shared.projection_years
     costs = {key: _costs(run.sites[key]) for key in ids}
     physical = {key: _physical_rows(run.sites[key]) for key in ids}
+    site_limited = any("Site_Load_Unserved_kWh" in rows for rows in physical.values())
     references = {p.id: _alone(run.sites[p.id], costs[p.id]) for p in sorted(config.participants, key=lambda p: p.id)}
     asset_ids = {asset.id for asset in config.assets}
     billed: dict[str, list[pd.DataFrame]] = {key: [] for key in ids}
@@ -403,12 +414,17 @@ def price_community(run: CommunityRun, *, retain_year_frames: bool = False) -> C
             )
             billed[key].append(row)
             sums = {str(name): float(site_frame[name].sum()) for name in site_frame.columns if name != "Coefficient"}
+            year_physics = physical[key].iloc[year - 1]
+            if site_limited:
+                sums.update(
+                    {f"{name}_Wh": float(year_physics.get(f"{name}_kWh", 0.0)) * 1000 for name in _SITE_LIMIT_ENERGY}
+                )
             energy[key].append(
                 {
                     "Year": year,
                     **sums,
-                    "Load_Wh": float(physical[key].iloc[year - 1]["Load_kWh"]) * 1000,
-                    "Own_PV_Production_Wh": float(physical[key].iloc[year - 1]["PV_Production_kWh"]) * 1000,
+                    "Load_Wh": float(year_physics["Load_kWh"]) * 1000,
+                    "Own_PV_Production_Wh": float(year_physics["PV_Production_kWh"]) * 1000,
                 }
             )
         del invoice, frame, site_frame, money
@@ -586,6 +602,11 @@ def price_community(run: CommunityRun, *, retain_year_frames: bool = False) -> C
         "external_asset_net_present_cost": sum(assets[key].net_present_cost for key in external_ids),
     }
     totals["terminal_adjusted_npv"] = npv + totals["terminal_health_credit_npv"]
+    if site_limited:
+        for name in _SITE_LIMIT_ENERGY:
+            column = f"{name}_Wh"
+            annual[column] = sum((all_accounts[key].energy[column].to_numpy() for key in ids), np.zeros(years))
+            totals[column.lower()] = float(annual[column].sum())
     annual.attrs.update(currency=shared.currency, money_schema_version=MONEY_SCHEMA_VERSION, price_basis="nominal_year")
     return CommunityMoney(
         config,

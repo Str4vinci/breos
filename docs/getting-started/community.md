@@ -98,8 +98,9 @@ flat `[participants.costs]` prices or `[participants.tariff]`. It may also
 have `[participants.reference_tariff]`, own PV, a home battery, inverter
 details, costs and supported smart charging using App's site keys. A household
 without PV omits PV keys and supplies `annual_consumption_kwh` plus supported
-load-profile and billing keys; its metered import is its prepared load and
-its export is zero. A household with a battery but no PV is deferred to 0.9.
+load-profile and billing keys. Its metered import is the prepared load up to
+any site import limit. Its export is zero. A household with a battery but
+no PV is not supported yet.
 App's [key reference](config-reference.md) describes the reused site keys;
 it does not describe community tables.
 
@@ -116,6 +117,27 @@ Ids are unique across assets and participants and match
 `^[a-z0-9][a-z0-9_-]{0,63}$`. Results, ownership and provenance preserve
 hyphens and underscores. Sites and community sums use sorted id order, so
 reordering the configuration does not change the results.
+
+### Site connection limits
+
+Set `site_import_limit_kva` or `site_export_limit_kva` in
+`[participants.export]` or `[assets.export]`. The optional
+`site_power_factor` defaults to 1. An export limit of zero stops export.
+A load-only household can set `site_import_limit_kva` and optionally
+`site_power_factor`, and no other `[export]` key. No community site takes
+`[export].prices`, because community sites refuse battery export.
+
+Sharing offsets delivered metered import. Load left unserved by the site
+limit stays unserved. A site limit can also curtail PV before settlement.
+Bills price only delivered energy.
+
+When any site has a limit, every site's annual `energy` table and the
+community's `yearly` table report `Site_Load_Unserved_Wh` and
+`Site_PV_DC_Curtailed_Wh`; sites without a limit show zero. The community
+figures sum every site, assets included. The `totals` mapping sums these
+quantities over the project in `site_load_unserved_wh` and
+`site_pv_dc_curtailed_wh`. Each limited site's provenance records its
+configured ratings and resolved limits in watts under `site_connection`.
 
 ### Allocation
 
@@ -136,10 +158,11 @@ in proportion to each one's pooled injection. Assets never receive shares.
 
 Each participant has two comparisons:
 
-- **Alone:** the same equipment and physical flows, its own supplier tariff
-  and export prices, no sharing and no ownership of any shared asset.
-- **No system:** its entire load billed at its reference tariff, or its own
-  tariff/flat prices if there is no reference tariff.
+- **Alone** uses the same equipment, site limits, supplier tariff and
+  export prices. It excludes sharing and shared asset ownership.
+- **No system** buys the requested load up to the site import limit each
+  interval. It uses the reference tariff if set, and the participant's own
+  prices otherwise.
 
 `npv_savings` is against the no-system baseline. `community_benefit` is
 `npv_savings - npv_alone`, with separate supplier savings, export changes,
@@ -175,9 +198,9 @@ coverage field.
 This release shares PV only. It has no community storage, hierarchical or
 dynamic allocation, time-varying fixed coefficients, peer-to-peer trading,
 community `revalue`, Monte Carlo or optimizer. `[vehicle]` in a community
-site and households with a battery but no PV are deferred to 0.9 (issues
-to be filed). Assets refuse battery, load, smart-charging and reference-tariff
-keys. Shared keys inside sites are refused rather than silently overridden.
+site and households with a battery but no PV are not supported yet. Community sites refuse battery export. Assets refuse battery,
+load, smart-charging and reference-tariff keys. Shared keys inside sites
+are refused rather than silently overridden.
 
 Regulatory context is dated **2026-10-06**, following ADR 0006; it has not
 been refreshed for this implementation. Portugal's Decreto-Lei n.º 15/2022,
