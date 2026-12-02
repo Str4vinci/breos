@@ -607,6 +607,15 @@ def test_a_standalone_period_on_the_holiday_calendars_first_day_plans_at_its_sta
         return decide_window(controller, day, *args)
 
     monkeypatch.setattr(DailyPersistenceController, "_decide_window", record)
+    # The perfect forecast also solves at that step.
+    solves = []
+    series = PlannerForecast.series
+
+    def record_solve(planner_forecast, day, *args):
+        solves.append(day.project_step_ordinal)
+        return series(planner_forecast, day, *args)
+
+    monkeypatch.setattr(PlannerForecast, "series", record_solve)
     tariff = {k: v for k, v in TOU.items() if k != "schedule"}
     tariff["custom_schedule"] = {**CUSTOM_SCHEDULE, "holidays": {"day_type": "sunday", **calendar}}
     _run(
@@ -616,6 +625,8 @@ def test_a_standalone_period_on_the_holiday_calendars_first_day_plans_at_its_sta
         start_date="2004-01-01",
     )
     assert calls[0] == 0
+    if forecast == "perfect":
+        assert solves[0] == 0
 
 
 def test_a_standalone_period_uses_its_own_year_for_tariff_resolution(site):
@@ -651,7 +662,25 @@ def test_a_standalone_period_looks_back_across_a_clock_change(site):
     weather.attrs[WEATHER_METADATA_KEY]["timestamp_timezone"] = timezone
     save_weather_csv(weather, site.path / "actual.csv")
     tariff = {k: v for k, v in TOU.items() if k != "schedule"}
-    tariff["custom_schedule"] = {**CUSTOM_SCHEDULE, "timezone": timezone, "effective_from": "2018-05-05"}
+    # Off-peak ends at 23:30, so the lookback (23:15) is in the charge window
+    # but the run's last step (23:45) is not: a controller that skipped the
+    # lookback and took the last step would also decide at the first step.
+    rules = [
+        {
+            "days": "all",
+            "season": "all",
+            "intervals": {
+                "off_peak": [["00:00", "08:00"], ["22:00", "23:30"]],
+                "peak": [["08:00", "22:00"], ["23:30", "24:00"]],
+            },
+        }
+    ]
+    tariff["custom_schedule"] = {
+        **CUSTOM_SCHEDULE,
+        "timezone": timezone,
+        "effective_from": "2018-05-05",
+        "rules": rules,
+    }
     result = _run(
         {"forecast": "perfect", "decision_boundary": "charge_window_start"},
         {"start": "2018-05-05", "end": "2018-05-06"},
