@@ -307,7 +307,7 @@ An annual reduction of a household's network charges, capped at what it paid for
 
 Prices of energy exported from storage, as `[export]` in TOML (ADR 0010). It needs a `[tariff]` and is required when a store names `export_periods`: the vehicle in `mode = "v2g"`, or the stationary battery through `smart_charging.export_periods`. PV exported directly keeps `tariff.export_prices`. The prices have the shape of `tariff.export_prices`, but only the export periods need one.
 
-Storage export and the site limits run in `breos.App` and Monte Carlo. The sizing optimizer refuses `smart_charging.export_periods`, and a community site refuses `smart_charging.export_periods`, `export_min_soc` and both site limits.
+Storage export and the site limits run in `breos.App` and Monte Carlo. The sizing optimizer refuses `smart_charging.export_periods`, `export_min_soc` and the whole `[export]` table, so the site limits too. A community site refuses `smart_charging.export_periods`, `export_min_soc` and both site limits.
 
 | Key | Required | Description |
 |---|---|---|
@@ -336,7 +336,7 @@ Battery dispatch by tariff period, as `[smart_charging]` in TOML; see [Smart cha
 | `mode` | yes | `fixed_target` charges from the grid toward a fixed target; `daily_persistence` (experimental, App only) plans each day's target; `discharge_only` discharges only in `discharge_periods` and never charges from the grid; `disabled` is greedy self-consumption |
 | `target_usable_fraction` | `fixed_target` | Grid-charging target as a fraction of the usable window: 0 is `battery_min_soc`, 1 is `battery_max_soc`. `fixed_target` only |
 | `decision_boundary` |  | `daily_persistence` only: when the planner decides a target. `civil_day` (default) decides one per civil day at local midnight; `charge_window_start` decides one per charge window at its start, held until the next window starts. A window is a run of consecutive steps in `charge_periods`; it may cross midnight or span a weekend. Needs a tariff period outside `charge_periods` |
-| `export_min_soc` |  | Stationary battery SOC floor during export. Defaults to `battery_min_soc` |
+| `export_min_soc` |  | Stationary battery SOC floor during export. Defaults to `battery_min_soc`. Refused by the sizing optimizer and in a community site |
 | `export_periods` |  | Tariff periods in which the stationary battery can export. Requires `fixed_target` or `discharge_only` and a price for each export period in `[export].prices`. Refused by the sizing optimizer and in a community site |
 | `forecast` |  | `daily_persistence` only (experimental): what the planner forecasts PV with. `persistence` (default) repeats the day before the decision; `weather` reads day-ahead forecast weather from `forecast_weather_files` and takes, for each planned step, the youngest forecast published before the decision, keeping persistence beyond the last lead; `perfect` plans on the run's own PV, load and temperature, a perfect-information reference no controller can have. Load and temperature are persistence under `persistence` and `weather` |
 | `forecast_horizon_days` |  | `daily_persistence` only: civil days the planner looks ahead, today included; under `charge_window_start`, the windows that start within that many days. An integer of at least 1; default 2 |
