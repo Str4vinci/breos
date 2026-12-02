@@ -89,7 +89,6 @@ def test_plot_pv_loss_waterfall_writes_on_each_backend(tmp_path, backend, suffix
     from breos.plotting import plot_pv_loss_waterfall
 
     previous = plt.get_backend()
-    plt.switch_backend(backend)
 
     waterfall = {
         "basis": "year_1",
@@ -154,9 +153,13 @@ def test_plot_pv_loss_waterfall_writes_on_each_backend(tmp_path, backend, suffix
     output = tmp_path / f"pv_loss_waterfall.{suffix}"
 
     try:
+        plt.switch_backend(backend)
         fig = plot_pv_loss_waterfall(waterfall, output_path=str(output))
+        unsaved = plot_pv_loss_waterfall(waterfall)
     finally:
         plt.switch_backend(previous)
+    # Measuring labels on a vector canvas must not leave the figure at 72 dpi.
+    assert unsaved.dpi == plt.rcParams["figure.dpi"]
 
     assert fig is not None
     assert output.exists()
