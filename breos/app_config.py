@@ -1065,9 +1065,9 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         revalue=True,
         affects_inputs=False,
         doc=(
-            'Prices of energy exported from storage, by the vehicle in `"v2g"` mode; required when a store names '
-            "`export_periods`, and needs a `[tariff]`. PV exported directly keeps `tariff.export_prices`. See "
-            "[`[export]`](#export)"
+            'Prices of energy exported from storage, by the vehicle in `"v2g"` mode or the stationary battery, and '
+            "the site connection limits. Prices are required when a store names `export_periods`, and need a "
+            "`[tariff]`. PV exported directly keeps `tariff.export_prices`. See [`[export]`](#export)"
         ),
         default_doc="*unset*",
     ),
@@ -2818,9 +2818,13 @@ SMART_CHARGING_TABLE = TableSpec(
         ),
         "export_periods": (
             "Tariff periods in which the stationary battery can export. Requires `fixed_target` or `discharge_only` "
-            "and a price for each export period in `[export].prices`"
+            "and a price for each export period in `[export].prices`. Refused by the sizing optimizer and in a "
+            "community site"
         ),
-        "export_min_soc": "Stationary battery SOC floor during export. Defaults to `battery_min_soc`",
+        "export_min_soc": (
+            "Stationary battery SOC floor during export. Defaults to `battery_min_soc`. Refused by the sizing "
+            "optimizer and in a community site"
+        ),
         "grid_charge_efficiency": (
             "AC-to-DC conversion efficiency of the grid-charging path, before the battery's own charge efficiency. "
             'No default. Not with `discharge_only`, nor with `battery_coupling = "ac"`, whose battery inverter '
