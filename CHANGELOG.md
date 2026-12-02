@@ -16,13 +16,14 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   after serving the remaining load and subject to its export SOC floor.
   `[export].prices` applies to both storage sources, while direct PV keeps
   its tariff price (#465). Energy communities refuse
-  `smart_charging.export_periods` for now.
+  `smart_charging.export_periods` and `export_min_soc` for now.
 
 - Sizing optimization supports stationary battery export and site connection
   limits. It prices storage export separately from direct PV export, applies
-  the limits to every candidate, and counts unserved load in the
-  grid-independence objective. Design results include first-year export and
-  site-limit metrics.
+  the limits to every candidate, and counts unserved load against grid
+  independence in its objective. With `[export]` set, design results include
+  first-year export metrics, and with a site limit, first-year unserved load
+  and site PV curtailment.
 
 - Energy communities refuse site connection limits until settlement can
   report unserved demand and curtailment and price a like-for-like baseline.

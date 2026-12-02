@@ -1065,10 +1065,10 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         revalue=True,
         affects_inputs=False,
         doc=(
-            'Prices of energy exported from storage, by the vehicle in `"v2g"` mode or the stationary battery, and '
-            "the site connection limits. Prices are required when a store names `export_periods`, and need a "
-            "`[tariff]`. PV exported directly keeps `tariff.export_prices`. The sizing optimizer supports "
-            "stationary battery export and site connection limits. See [`[export]`](#export)"
+            'Storage export prices (for the vehicle in `"v2g"` mode or the stationary battery) and site connection '
+            "limits. `prices` needs a `[tariff]` and is required when a store names `export_periods`. PV exported "
+            "directly keeps `tariff.export_prices`. The sizing optimizer supports stationary battery export and site "
+            "connection limits. See [`[export]`](#export)"
         ),
         default_doc="*unset*",
     ),

@@ -226,18 +226,20 @@ in `provenance["smart_charging"]`. The experimental `daily_persistence` mode
 plans each day while a single run goes, so the optimizer refuses it before
 any candidate runs. See [Smart charging](configuration.md#smart-charging).
 
-With either supported smart-charging mode, set `export_periods` and give each
-period a storage export price in `[export].prices`. The battery serves the load
+With either supported smart-charging mode, set `export_periods` in
+`[smart_charging]` and give each period a storage export price in
+`[export].prices`. The battery serves the load
 first and can export down to `export_min_soc`, which defaults to `battery.min_soc`.
 Direct PV export keeps the tariff's export price.
 
 Set `site_import_limit_kva` or `site_export_limit_kva` in `[export]` to apply
 the same connection limits to every candidate, including PV-only designs.
-Limits can be used without a tariff. Grid independence counts unserved load
-alongside imported energy. When `[export]` is configured, the design metrics
+Site limits work without a tariff. Grid independence counts unserved load
+as not independent, like imported energy. When `[export]` is configured, the design metrics
 report year-one PV exports, battery exports and battery export revenue. With
 a site limit, they also report year-one unserved load and site PV curtailment.
-Results record the ratings and resolved limits in `provenance["site_connection"]`.
+Results then record the kVA ratings, the power factor and the resolved limits in
+`provenance["site_connection"]`.
 
 Fixed-design results record the schedule, prices, calendar and hashes in
 `result.provenance["tariff"]`. Search results record the same fields in
