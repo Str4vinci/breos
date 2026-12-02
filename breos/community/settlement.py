@@ -230,5 +230,6 @@ def settle_meter_balances(
         interval_minutes=15,
         allocation=allocation,
         pool_participant_export=pool_participant_export,
+        pool_battery_export=pool_battery_export,
     )
     return frame

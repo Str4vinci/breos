@@ -189,6 +189,7 @@ def test_battery_export_split_and_energy_closure(allocation, pool_pv, pool_batte
         pool_battery_export=pool_battery,
     )
     assert_settlement_closure(frame, coefficients=coefficients)
+    assert frame.attrs["pool_battery_export"] is pool_battery
     exporter = frame.xs("a", level="site_id")
     np.testing.assert_array_equal(exporter["Own_PV_Export"], [0 if pool_pv else 70, 0, 0])
     np.testing.assert_array_equal(exporter["Own_Battery_Export"], [0, 0, 0] if pool_battery else [30, 40, 0])
