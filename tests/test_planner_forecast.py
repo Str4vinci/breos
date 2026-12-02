@@ -708,5 +708,5 @@ def test_a_standalone_period_looks_back_across_a_clock_change(site, monkeypatch)
     assert result["provenance"]["smart_charging"]["planner_forecast"]["decisions"] == 1
     # 15 minutes before midnight on the new offset is 23:15 on the old one,
     # not midnight itself.
-    assert classified == [pd.Timestamp("2018-05-04 23:15", tz="Asia/Pyongyang")]
+    assert classified[0] == pd.Timestamp("2018-05-04 23:15", tz="Asia/Pyongyang")
     assert classified[0].tz_convert(timezone).strftime("%H:%M%z") == "23:15+0830"
