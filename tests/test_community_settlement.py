@@ -181,7 +181,13 @@ def test_battery_export_split_and_energy_closure(allocation, pool_pv, pool_batte
     coefficients = {"a": 0.4, "b": 0.6} if allocation == "fixed" else None
     frame = settle_meter_balances(
         {
-            "a": MeterBalances([0, 0, 60], [100, 40, 0], [30, 40, 0], [10, 40, 0]),
+            "a": MeterBalances(
+                [0, 0, 60],
+                [100, 40, 0],
+                battery_export_wh=[30, 40, 0],
+                battery_pv_origin_export_wh=[15, 0, 0],
+                battery_grid_origin_export_wh=[10, 40, 0],
+            ),
             "b": MeterBalances([60, 120, 0], [0, 0, 0]),
         },
         {"roof": MeterBalances([0, 0, 0], [20, 0, 20])},
@@ -201,32 +207,58 @@ def test_battery_export_split_and_energy_closure(allocation, pool_pv, pool_batte
     )
     np.testing.assert_array_equal(exporter["Shared_Used"], [0, 0, 8 if allocation == "fixed" else 20])
     assert bool(exporter["Attributed_Surplus"].iloc[0] > 0) is pool_pv
-    own_origins = ["Own_Battery_PV_Origin", "Own_Battery_Grid_Origin"]
+    own_origins = ["Own_Battery_PV_Origin", "Own_Battery_Grid_Origin", "Own_Battery_Unattributed"]
     np.testing.assert_array_equal(
-        exporter[own_origins], np.zeros((3, 2)) if pool_battery else [[20, 10], [0, 40], [0, 0]]
+        exporter[own_origins], np.zeros((3, 3)) if pool_battery else [[15, 10, 5], [0, 40, 0], [0, 0, 0]]
     )
     if pool_battery:
+        sources = ["PV", "Battery_PV_Origin", "Battery_Grid_Origin", "Battery_Unattributed"]
         for prefix, expected in (
-            ("Pooled", [[70, 20, 10], [0, 0, 40], [0, 0, 0]]),
-            ("Attributed_Shared_Used", [[35, 10, 5], [0, 0, 40], [0, 0, 0]]),
-            ("Attributed_Surplus", [[35, 10, 5], [0, 0, 0], [0, 0, 0]]),
+            ("Pooled", [[70, 15, 10, 5], [0, 0, 40, 0], [0, 0, 0, 0]]),
+            ("Attributed_Shared_Used", [[35, 7.5, 5, 2.5], [0, 0, 40, 0], [0, 0, 0, 0]]),
+            ("Attributed_Surplus", [[35, 7.5, 5, 2.5], [0, 0, 0, 0], [0, 0, 0, 0]]),
         ):
-            np.testing.assert_array_equal(
-                exporter[[f"{prefix}_PV", f"{prefix}_Battery_PV_Origin", f"{prefix}_Battery_Grid_Origin"]], expected
+            np.testing.assert_allclose(
+                exporter[[f"{prefix}_{source}" for source in sources]], expected, rtol=0, atol=1e-12
             )
     else:
         np.testing.assert_array_equal(exporter.filter(regex=r"^(Pooled|Attributed).*Battery"), 0.0)
 
 
-def test_missing_grid_origin_defaults_to_pv_origin():
+def test_battery_export_without_origins_is_unattributed():
     frame = settle_meter_balances(
         {"a": MeterBalances([0], [50], [30])}, {}, index=INDEX, allocation="proportional", pool_battery_export=True
     )
     assert_settlement_closure(frame)
     row = frame.xs("a", level="site_id").iloc[0]
     assert row["Attributed_Surplus_PV"] == 20
-    assert row["Attributed_Surplus_Battery_PV_Origin"] == 30
+    assert row["Attributed_Surplus_Battery_PV_Origin"] == 0
     assert row["Attributed_Surplus_Battery_Grid_Origin"] == 0
+    assert row["Attributed_Surplus_Battery_Unattributed"] == 30
+
+
+def test_origin_roundoff_never_creates_energy():
+    battery = 0.1 + 0.2
+    frame = settle_meter_balances(
+        {
+            "a": MeterBalances(
+                [0],
+                [battery],
+                battery_export_wh=[battery],
+                battery_pv_origin_export_wh=[np.nextafter(battery - 0.2, 1.0)],
+                battery_grid_origin_export_wh=[0.2],
+            )
+        },
+        {},
+        index=INDEX,
+        allocation="proportional",
+        pool_participant_export=False,
+    )
+    assert_settlement_closure(frame)
+    row = frame.xs("a", level="site_id").iloc[0]
+    assert row["Own_Battery_Grid_Origin"] == 0.2
+    assert row["Own_Battery_PV_Origin"] == battery - 0.2
+    assert row["Own_Battery_Unattributed"] == 0
 
 
 @pytest.mark.parametrize("allocation", ["fixed", "proportional"])
@@ -318,11 +350,44 @@ def test_q5_q6_seeded_meter_properties(seed, allocation, pool):
         ({"participants": {"a": MeterBalances([0], [1], [1, 0])}}, "battery export.*shape"),
         ({"participants": {"a": MeterBalances([0], [1], [-1])}}, "battery export.*nonnegative"),
         ({"participants": {"a": MeterBalances([0], [1], [2])}}, "battery export.*exceed"),
-        ({"participants": {"a": MeterBalances([0], [1], [1], [0, 1])}}, "grid-origin battery export.*shape"),
-        ({"participants": {"a": MeterBalances([0], [1], [1], [-1])}}, "grid-origin battery export.*nonnegative"),
-        ({"participants": {"a": MeterBalances([0], [1], [1], [np.nan])}}, "grid-origin battery export.*finite"),
-        ({"participants": {"a": MeterBalances([0], [1], [0.5], [1])}}, "grid-origin battery export.*exceed"),
-        ({"participants": {"a": MeterBalances([0], [1], None, [1])}}, "grid-origin battery export.*exceed"),
+        (
+            {"participants": {"a": MeterBalances([0], [1], [1], battery_grid_origin_export_wh=[0, 1])}},
+            "grid-origin battery export.*shape",
+        ),
+        (
+            {"participants": {"a": MeterBalances([0], [1], [1], battery_grid_origin_export_wh=[-1])}},
+            "grid-origin battery export.*nonnegative",
+        ),
+        (
+            {"participants": {"a": MeterBalances([0], [1], [1], battery_grid_origin_export_wh=[np.nan])}},
+            "grid-origin battery export.*finite",
+        ),
+        (
+            {"participants": {"a": MeterBalances([0], [1], [0.5], battery_grid_origin_export_wh=[1])}},
+            "origins must not exceed",
+        ),
+        (
+            {"participants": {"a": MeterBalances([0], [1], None, battery_grid_origin_export_wh=[1])}},
+            "origins must not exceed",
+        ),
+        (
+            {"participants": {"a": MeterBalances([0], [1], [0.5], battery_pv_origin_export_wh=[1])}},
+            "origins must not exceed",
+        ),
+        (
+            {
+                "participants": {
+                    "a": MeterBalances(
+                        [0], [1], [1], battery_pv_origin_export_wh=[0.6], battery_grid_origin_export_wh=[0.6]
+                    )
+                }
+            },
+            "origins must not exceed",
+        ),
+        (
+            {"participants": {"a": MeterBalances([0], [1], [1], battery_pv_origin_export_wh=[-1])}},
+            "PV-origin battery export.*nonnegative",
+        ),
         ({"assets": {"roof": MeterBalances([0], [1], [1])}}, "PV-only assets refuse battery export"),
         ({"index": pd.DatetimeIndex([])}, "nonempty"),
         ({"index": pd.DatetimeIndex([pd.NaT])}, "NaT"),

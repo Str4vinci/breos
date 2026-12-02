@@ -724,16 +724,18 @@ def test_community_battery_export_is_priced_once(pool_pv, pool_battery, limited_
             assert unattributed > 0
         else:
             assert unattributed == pytest.approx(0, rel=0, abs=1e-10)
-        for origin, expected_kwh in (
-            ("PV", pv_origin + unattributed),
-            ("Grid", grid_origin),
+        for source, expected_kwh in (
+            ("PV_Origin", pv_origin),
+            ("Grid_Origin", grid_origin),
+            ("Unattributed", unattributed),
         ):
-            assert rows[f"Pooled_Battery_{origin}_Origin"].sum() / 1000 == pytest.approx(
+            assert rows[f"Pooled_Battery_{source}"].sum() / 1000 == pytest.approx(
                 expected_kwh if pool_battery else 0, rel=0, abs=1e-10
             )
-            settled_kwh = rows[f"Own_Battery_{origin}_Origin"].sum() / 1000
-            assert bill[f"{origin}_Origin_Battery_AC_Export_kWh"] == settled_kwh
+            settled_kwh = rows[f"Own_Battery_{source}"].sum() / 1000
             assert settled_kwh == pytest.approx(0 if pool_battery else expected_kwh, rel=0, abs=1e-10)
+            if source != "Unattributed":
+                assert bill[f"{source}_Battery_AC_Export_kWh"] == settled_kwh
         cashflow = producer.cashflows.iloc[year - 1]
         sell_factor = 1.03 ** (year - 1)
         assert cashflow["Revenue_Export"] == bill["Export_Revenue"] * sell_factor

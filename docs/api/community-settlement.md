@@ -36,24 +36,29 @@ restamped to different civil years.
 | `Own_Battery_Export` | Wh | Unpooled participant battery export, sold at the participant's `[export].prices`; zero on assets. |
 | `Own_Battery_PV_Origin` | Wh | Unpooled battery export from PV charging; zero on assets. |
 | `Own_Battery_Grid_Origin` | Wh | Unpooled battery export from grid charging; zero on assets. |
+| `Own_Battery_Unattributed` | Wh | Unpooled battery export of unattributed origin; zero on assets. |
 | `Pooled_PV` | Wh | Direct PV export offered for sharing, including all asset export. |
 | `Pooled_Battery_PV_Origin` | Wh | Pooled battery export from PV charging; zero on assets. |
 | `Pooled_Battery_Grid_Origin` | Wh | Pooled battery export from grid charging; zero on assets. |
+| `Pooled_Battery_Unattributed` | Wh | Pooled battery export of unattributed origin; zero on assets. |
 | `Attributed_Shared_Used_PV` | Wh | Attributed shared use from direct PV. |
 | `Attributed_Shared_Used_Battery_PV_Origin` | Wh | Attributed shared use from PV-charged battery export; zero on assets. |
 | `Attributed_Shared_Used_Battery_Grid_Origin` | Wh | Attributed shared use from grid-charged battery export; zero on assets. |
+| `Attributed_Shared_Used_Battery_Unattributed` | Wh | Attributed shared use from battery export of unattributed origin; zero on assets. |
 | `Attributed_Surplus_PV` | Wh | Attributed surplus from direct PV. |
 | `Attributed_Surplus_Battery_PV_Origin` | Wh | Attributed surplus from PV-charged battery export; zero on assets. |
 | `Attributed_Surplus_Battery_Grid_Origin` | Wh | Attributed surplus from grid-charged battery export; zero on assets. |
+| `Attributed_Surplus_Battery_Unattributed` | Wh | Attributed surplus from battery export of unattributed origin; zero on assets. |
 
 Site columns are zero on community rows. Community columns are zero
 on site rows. All numerical columns are float64; only `Coefficient`
 is dimensionless. Asset imports are recorded and billed but never receive
 a share. An exporting participant receives none even if pooling is disabled.
 Each site's attributed shared use and surplus are split in proportion to
-its pooled sources in that interval. The battery PV-origin columns are the
-remainder after subtracting tracked grid-origin export. They include any
-exported opening charge whose origin App leaves untracked.
+its pooled sources in that interval. Battery export follows App's
+[energy origins](energy-balance.md#energy-origins). Unattributed energy is a
+fresh battery's opening charge or a replacement pack's initial charge, and
+is never credited as PV.
 
 ## Energy closure
 
@@ -72,9 +77,10 @@ site or participant rows:
    `Σ Attributed_Surplus = Community_Surplus`.
 6. `Metered_Export = Pooled_Injection + Own_Export`, with
    `Own_Export = Own_PV_Export + Own_Battery_Export`.
-7. `Own_Battery_Export = Own_Battery_PV_Origin + Own_Battery_Grid_Origin`.
-   On each site row, `Pooled_Injection`, `Attributed_Shared_Used` and
-   `Attributed_Surplus` each equal the sum of their three source columns.
+7. `Own_Battery_Export = Own_Battery_PV_Origin + Own_Battery_Grid_Origin +
+   Own_Battery_Unattributed`. On each site row, `Pooled_Injection`,
+   `Attributed_Shared_Used` and `Attributed_Surplus` each equal the sum of
+   their four source columns.
 
 All identities also hold for annual sums, to floating-point precision.
 Annual net imports/exports cannot reconstruct interval receivers: annual
@@ -131,9 +137,12 @@ and `terminal_adjusted_npv`.
   `PV_Export_kWh`, `Battery_Export_kWh`, `PV_Export_Revenue` and
   `Battery_Export_Revenue` report the export sold outside the pool.
   `PV_Origin_Battery_AC_Export_kWh` and `Grid_Origin_Battery_AC_Export_kWh`
-  split own battery export by charging source. Total `Export_Revenue`
-  includes unpooled direct PV and battery export. `PV_Production_kWh`
-  follows App's physical total, including PV-origin battery export.
+  report the PV-charged and grid-charged parts of unpooled, net-billed
+  battery export. As in App, their sum is below `Battery_Export_kWh` by any
+  unattributed export. Total `Export_Revenue` includes unpooled direct PV
+  and battery export. `PV_Production_kWh` remains App's physical total
+  before meter netting, including all PV-origin battery export, pooled or
+  not.
 - `cashflows`: App's nominal component costs, year-end discounted and
   cumulative costs/savings, plus `Cost_Shared_Energy`,
   `Cost_Shared_Network`, `Revenue_Shared_Energy`, `Revenue_Surplus`,

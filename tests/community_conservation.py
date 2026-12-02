@@ -10,6 +10,8 @@ import pandas as pd
 
 from breos.community.settlement import SETTLEMENT_COLUMNS, SETTLEMENT_SCHEMA_VERSION
 
+_SOURCES = ("PV", "Battery_PV_Origin", "Battery_Grid_Origin", "Battery_Unattributed")
+
 
 def assert_settlement_closure(
     frame: pd.DataFrame, *, coefficients: Mapping[str, float] | None = None, atol: float = 1e-7
@@ -60,7 +62,7 @@ def assert_settlement_closure(
     balanced(sites["Own_Export"], sites["Own_PV_Export"] + sites["Own_Battery_Export"], "own export split")
     balanced(
         sites["Own_Battery_Export"],
-        sites["Own_Battery_PV_Origin"] + sites["Own_Battery_Grid_Origin"],
+        sites["Own_Battery_PV_Origin"] + sites["Own_Battery_Grid_Origin"] + sites["Own_Battery_Unattributed"],
         "own battery origins",
     )
     for total, prefix in (
@@ -70,10 +72,10 @@ def assert_settlement_closure(
     ):
         balanced(
             sites[total],
-            sites[f"{prefix}_PV"] + sites[f"{prefix}_Battery_PV_Origin"] + sites[f"{prefix}_Battery_Grid_Origin"],
+            sites[[f"{prefix}_{source}" for source in _SOURCES]].sum(axis=1),
             f"{prefix} sources",
         )
-    for source in ("PV", "Battery_PV_Origin", "Battery_Grid_Origin"):
+    for source in _SOURCES:
         fraction = (sites[f"Pooled_{source}"] / sites["Pooled_Injection"].replace(0, np.nan)).fillna(0.0)
         for attributed in ("Attributed_Shared_Used", "Attributed_Surplus"):
             np.testing.assert_allclose(sites[f"{attributed}_{source}"], sites[attributed] * fraction, rtol=0, atol=atol)

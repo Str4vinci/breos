@@ -530,6 +530,7 @@ def test_site_meter_keeps_battery_share_of_net_export():
     assert_bits(meter.import_wh, [0.0, 0.0, 12.5])
     assert_bits(meter.export_wh, [50.0, 50.0, 0.0])
     assert_bits(meter.battery_export_wh, [12.5, 50.0, 0.0])
+    assert_bits(meter.battery_pv_origin_export_wh, [7.5, 37.5, 0.0])
     assert_bits(meter.battery_grid_origin_export_wh, [5.0, 12.5, 0.0])
     billed = _net_billing_columns(flows)
     assert_bits(billed["PV_Origin_Battery_AC_Export"], [30.0, 150.0, 0.0])

@@ -153,11 +153,12 @@ default, the participant sells its battery export at its own
 `pool_battery_export = true` to pool its full net export. Pooled energy
 earns `shared_energy_price` where receivers use it and `surplus_price`
 where it becomes surplus. Any PV export kept outside the pool uses the
-participant's supplier export price. The settlement ledger reports direct PV, PV-charged battery and
-grid-charged battery export separately. The PV-origin battery figure is
-the remainder after grid-origin export and includes any exported opening
-charge whose origin App leaves untracked. Both battery origins follow the
-same pooling and pricing rules.
+participant's supplier export price. The settlement ledger separates direct
+PV export from battery export. It splits battery export by origin: charged
+from PV, charged from the grid or unattributed. Unattributed energy is a
+fresh battery's opening charge or a replacement pack's initial charge. App
+never credits it as PV. All battery origins follow the same pooling and
+pricing rules.
 
 ### Allocation
 

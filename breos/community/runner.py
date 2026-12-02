@@ -152,6 +152,7 @@ def _meter_balances(
     import_w: np.ndarray,
     export_w: np.ndarray,
     battery_export_w: np.ndarray | None = None,
+    battery_pv_origin_export_w: np.ndarray | None = None,
     battery_grid_origin_export_w: np.ndarray | None = None,
 ) -> MeterBalances:
     # ADR 0006 A4: dispatch powers become interval energies exactly once. Do
@@ -160,6 +161,9 @@ def _meter_balances(
         import_w * 0.25,
         export_w * 0.25,
         battery_export_wh=battery_export_w * 0.25 if battery_export_w is not None else None,
+        battery_pv_origin_export_wh=(
+            battery_pv_origin_export_w * 0.25 if battery_pv_origin_export_w is not None else None
+        ),
         battery_grid_origin_export_wh=(
             battery_grid_origin_export_w * 0.25 if battery_grid_origin_export_w is not None else None
         ),
@@ -176,6 +180,7 @@ def _site_meter(flows: Mapping[str, np.ndarray]) -> MeterBalances:
         billed["Import_From_Grid"],
         exports,
         billed.get("Battery_AC_Export"),
+        billed.get("PV_Origin_Battery_AC_Export"),
         billed.get("Grid_Origin_Battery_AC_Export"),
     )
 

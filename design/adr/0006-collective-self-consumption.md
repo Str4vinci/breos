@@ -407,9 +407,9 @@ always pool. Portugal counts the net injection of consumer installations
 with integrated storage or PV as energy for sharing
 ([ERSE Regulamento n.º 815/2023, Article 28(3)](https://diariodarepublica.pt/dr/detalhe/regulamento/815-2023-216251911)).
 Its amendment of Article 28 by Regulamento n.º 8/2026 was not read
-(ADR 0010). Grid-charged and PV-charged battery export follow the same
-pooling and pricing rules. The settlement ledger (K6) reports their
-origins separately.
+(ADR 0010). Battery export charged from PV, charged from the grid or of
+unattributed origin follows the same pooling and pricing rules. The
+settlement ledger (K6) reports the origins separately.
 
 ### K6. Settlement ledger
 
@@ -431,20 +431,21 @@ site, with a schema version of its own (`SETTLEMENT_SCHEMA_VERSION =
 | `Attributed_Shared_Used` | `u` attributed to this injector | the same |
 | `Attributed_Surplus` | surplus attributed to this injector | the same |
 | `Own_PV_Export`, `Own_Battery_Export` | unpooled net PV and battery export | 0 |
-| `Own_Battery_PV_Origin`, `Own_Battery_Grid_Origin` | own battery export by charging source | 0 |
-| `Pooled_PV`, `Pooled_Battery_PV_Origin`, `Pooled_Battery_Grid_Origin` | pooled export by source | direct PV only |
-| `Attributed_Shared_Used_PV`, `Attributed_Shared_Used_Battery_PV_Origin`, `Attributed_Shared_Used_Battery_Grid_Origin` | attributed shared use by source | direct PV only |
-| `Attributed_Surplus_PV`, `Attributed_Surplus_Battery_PV_Origin`, `Attributed_Surplus_Battery_Grid_Origin` | attributed surplus by source | direct PV only |
+| `Own_Battery_PV_Origin`, `Own_Battery_Grid_Origin`, `Own_Battery_Unattributed` | own battery export by origin | 0 |
+| `Pooled_PV`, `Pooled_Battery_PV_Origin`, `Pooled_Battery_Grid_Origin`, `Pooled_Battery_Unattributed` | pooled export by source | direct PV only |
+| `Attributed_Shared_Used_PV`, `Attributed_Shared_Used_Battery_PV_Origin`, `Attributed_Shared_Used_Battery_Grid_Origin`, `Attributed_Shared_Used_Battery_Unattributed` | attributed shared use by source | direct PV only |
+| `Attributed_Surplus_PV`, `Attributed_Surplus_Battery_PV_Origin`, `Attributed_Surplus_Battery_Grid_Origin`, `Attributed_Surplus_Battery_Unattributed` | attributed surplus by source | direct PV only |
 
 Attribution to injectors is in proportion to each one's pooled injection in
 the interval (Articles 29(4), 30(2)). Each injector's attribution is split
 in proportion to its pooled sources and sums to its total attribution to
-floating-point precision. The battery PV-origin columns are the remainder
-after grid-origin export and include any exported opening charge whose
-origin App leaves untracked. Each interval's community row contains
-`Energy_For_Sharing` (`S`), `Shared_Used_Total` and `Community_Surplus`.
-`Community.settlement()` returns the first project year's frame; each later
-year keeps its totals, as App keeps its later years.
+floating-point precision. Battery export uses App's energy origins: PV,
+grid and unattributed. Unattributed energy is a fresh battery's opening
+charge or a replacement pack's initial charge, and is never credited as PV.
+Each interval's community row contains `Energy_For_Sharing` (`S`),
+`Shared_Used_Total` and `Community_Surplus`. `Community.settlement()`
+returns the first project year's frame; each later year keeps its totals,
+as App keeps its later years.
 
 ### K7. Money and ownership
 
@@ -1036,7 +1037,8 @@ Taken by the maintainer on 2026-10-06. The body sections follow them.
    stationary battery. Battery export is sold at the site's
    `[export].prices` by default; `pool_battery_export = true` pools it
    with PV export and requires `pool_participant_export = true` (K5).
-   Settlement schema 1.1 adds `Own_PV_Export` and `Own_Battery_Export`.
+   Settlement schema 1.1 adds `Own_PV_Export` and `Own_Battery_Export`,
+   and splits own, pooled and attributed energy by source (K6).
 7. **Prices:** one shared-energy price per kWh, by period if needed, paid to
    the injecting sites; `shared_energy_price`, `shared_network_charge` and
    `surplus_price` required with no default, 0 allowed; one network charge

@@ -22,8 +22,8 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   supplier at the site's `[export].prices`. Set
   `[community].pool_battery_export = true` to pool it alongside PV export.
   Settlement schema `1.1` splits own export, pooled injection, attributed
-  shared use and attributed surplus into direct PV, PV-charged battery and grid-charged battery
-  energy.
+  shared use and attributed surplus into direct PV, PV-charged battery,
+  grid-charged battery and unattributed battery energy.
 
 - Sizing optimization supports stationary battery export and site connection
   limits. It prices storage export separately from direct PV export, applies
