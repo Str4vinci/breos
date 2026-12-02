@@ -65,7 +65,16 @@ SHARED_APP_KEYS = frozenset(
 )
 _PRICE_KEYS = ("shared_energy_price", "shared_network_charge", "surplus_price")
 _SCHEDULE_KEYS = frozenset({"schedule", "custom_schedule", "boundary_policy", "study_date"})
-_COMMUNITY_KEYS = SHARED_APP_KEYS | _SCHEDULE_KEYS | {*_PRICE_KEYS, "allocation", "pool_participant_export"}
+_COMMUNITY_KEYS = (
+    SHARED_APP_KEYS
+    | _SCHEDULE_KEYS
+    | {
+        *_PRICE_KEYS,
+        "allocation",
+        "pool_participant_export",
+        "pool_battery_export",
+    }
+)
 _LOAD_KEYS = frozenset(
     {
         "annual_consumption_kwh",
@@ -161,6 +170,7 @@ class CommunitySettings:
     schedule: ScheduleDefinition | None
     boundary_policy: str
     study_date: date | None
+    pool_battery_export: bool = False
 
 
 @dataclass(frozen=True)
@@ -287,12 +297,6 @@ def _site_payload(row: dict[str, Any], *, asset: bool) -> dict[str, Any]:
         raise ValueError(f"shared key(s) {', '.join(repeated)} belong in [community], even when values agree")
     if "vehicle" in payload:
         raise ValueError("[vehicle] is not supported in community sites yet; its ACC semantics need maintainer review")
-    controls = payload.get("smart_charging")
-    if isinstance(controls, Mapping) and ({"export_periods", "export_min_soc"} & set(controls)):
-        raise ValueError(
-            "smart_charging.export_periods is not supported in community sites yet: settlement bills a site's "
-            "export at its PV tariff price, not at [export].prices"
-        )
     for key in ("period", "montecarlo", "sweep"):
         if key in payload:
             raise ValueError(f"'{key}' is not supported in community sites")
@@ -307,6 +311,9 @@ def _site_payload(row: dict[str, Any], *, asset: bool) -> dict[str, Any]:
             raise ValueError(
                 f"PV-only assets refuse battery, load, smart-charging and reference keys: {', '.join(forbidden)}"
             )
+        export = payload.get("export")
+        if isinstance(export, Mapping) and "prices" in export:
+            raise ValueError("PV-only assets refuse [export].prices for storage export")
         tariff = payload.get("tariff")
         if tariff is not None:
             if not isinstance(tariff, Mapping) or not {"import_prices", "fixed_charge_per_day"} <= set(tariff):
@@ -399,6 +406,9 @@ def parse_community_config(config: Mapping[str, Any]) -> CommunityConfig:
     shared = _shared_settings(raw)
     prices, price_spec = _prices(raw, shared)
     pool = boolean(raw.get("pool_participant_export", True), "community.pool_participant_export")
+    pool_battery = boolean(raw.get("pool_battery_export", False), "community.pool_battery_export")
+    if pool_battery and not pool:
+        raise ValueError("community.pool_battery_export requires pool_participant_export = true")
     seen: set[str] = set()
     participant_rows = _sites(root.get("participants"), "participants", seen)
     if not participant_rows:
@@ -462,6 +472,7 @@ def parse_community_config(config: Mapping[str, Any]) -> CommunityConfig:
         schedule,
         price_spec.boundary_policy,
         price_spec.study_date,
+        pool_battery_export=pool_battery,
     )
     return CommunityConfig(community, tuple(participants), tuple(assets))
 

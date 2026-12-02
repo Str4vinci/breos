@@ -107,8 +107,7 @@ reference charger, which R0 and R1 own (ADR 0005 V10).
 (`breos/optimization_config.py:512`), `daily_persistence` is refused with a
 vehicle (`breos/app_config.py:2040`), Monte Carlo refuses a BLAST vehicle
 (`breos/montecarlo.py:617`) and `daily_persistence`, and a community site
-refuses `[vehicle]` (`breos/community/config.py:285`) and a member's
-`[smart_charging]`.
+refuses `[vehicle]` (`breos/community/config.py:285`).
 
 **No export limit.** BREOS has a site import limit
 (`[smart_charging].grid_import_limit_w`) and no site export limit.
@@ -314,8 +313,8 @@ names. Out of scope:
 - **dynamic prices:** an hourly day-ahead price is not a BREOS input (see
   above). Export on such prices needs a price series input and a rule or a
   planner that reads it; they go into 0.10 (decision 11);
-- **collective self-consumption:** a community site refuses `[vehicle]`
-  and a member's `[smart_charging]` today and keeps refusing them;
+- **collective self-consumption:** this ADR covers export from single-site
+  runs. ADR 0006 K5 records the later community battery export decision;
 - **the network operator's control** of the charging point or battery
   (§14a EnWG) and any feed-in limit of a connection rule.
 
@@ -976,9 +975,9 @@ below require.
   - `"v2g"` with the optimizer, with `daily_persistence` or a direct
     daily-target controller, in a community site, and with BLAST in Monte
     Carlo: the refusals every vehicle has today, unchanged. A community member's
-    `[smart_charging]` is accepted, but its `export_periods` and
-    `export_min_soc` are refused (amended 2026-12-02: the code never refused
-    the whole table).
+    `[smart_charging]` is accepted (amended 2026-12-02: the code never
+    refused the whole table). Its `export_periods` and `export_min_soc` were
+    refused until 0.9.0 added community battery export (ADR 0006 K5).
 - **Warned, not refused:**
   - no positive margin in the vehicle's table of G2, or in the battery's
     when it has both `charge_periods` and `export_periods`;
@@ -1422,6 +1421,9 @@ with the answer and the decision that holds it.
 ## Decisions
 
 Decided 2026-11-27 by the maintainer. The body sections follow them.
+
+ADR 0006 K5 records the later 0.9.0 decision to support stationary battery
+export for energy community participants with PV.
 
 1. **Scope** (G1). Both the vehicle and the home battery may export; this
    record lifts ADR 0004 C1 for the export periods the user names. Energy

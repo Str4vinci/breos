@@ -58,6 +58,7 @@ def assert_settlement_closure(
     balanced(totals["Attributed_Shared_Used"], used, "used attribution")
     balanced(totals["Attributed_Surplus"], community["Community_Surplus"], "surplus attribution")
     balanced(sites["Metered_Export"], sites["Pooled_Injection"] + sites["Own_Export"], "export split")
+    balanced(sites["Own_Export"], sites["Own_PV_Export"] + sites["Own_Battery_Export"], "own export split")
     assert (sites["Shared_Used"] <= np.minimum(sites["Shared_Allocated"], sites["Metered_Import"])).all()
 
     receivers = participants["Metered_Export"] == 0
@@ -81,8 +82,9 @@ def assert_settlement_closure(
     for source, total in (("Attributed_Shared_Used", used), ("Attributed_Surplus", community["Community_Surplus"])):
         fraction = sites["Pooled_Injection"] / energy.reindex(sites.index, level="interval").replace(0.0, np.nan)
         balanced(sites[source], fraction.fillna(0.0) * total.reindex(sites.index, level="interval"), source)
-    np.testing.assert_array_equal(sites[list(SETTLEMENT_COLUMNS[11:])], 0.0)
-    np.testing.assert_array_equal(community[list(SETTLEMENT_COLUMNS[:11])], 0.0)
+    community_columns = ["Energy_For_Sharing", "Shared_Used_Total", "Community_Surplus"]
+    np.testing.assert_array_equal(sites[community_columns], 0.0)
+    np.testing.assert_array_equal(community.drop(columns=community_columns), 0.0)
     if "asset" in frame.index.get_level_values("site_type"):
         rows = frame.xs("asset", level="site_type")
         np.testing.assert_array_equal(

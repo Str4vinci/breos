@@ -536,7 +536,7 @@ def test_site_limits_preserve_settlement_closure(limited_case, allocation, pool,
     assert_closure(result)
 
 
-def test_retention_lazy_reconstruction_and_reordering(offline_deps):
+def test_retention_reordering_and_battery_pooling_without_battery_export_are_bit_identical(offline_deps, trina):
     raw = {
         "community": {
             "location": "porto",
@@ -548,7 +548,10 @@ def test_retention_lazy_reconstruction_and_reordering(offline_deps):
             "shared_network_charge": 0.02,
             "surplus_price": 0.04,
         },
-        "participants": [{"id": "z", "annual_consumption_kwh": 3500}, {"id": "a", "annual_consumption_kwh": 2500}],
+        "participants": [
+            {"id": "z", "annual_consumption_kwh": 3500, "n_modules": 8, "tariff": deepcopy(TOU)},
+            {"id": "a", "annual_consumption_kwh": 2500},
+        ],
         "assets": [{"id": "roof", "n_modules": 8, "ownership": {"a": 0.7, "z": 0.3}, "costs": deepcopy(ZERO_PV_COSTS)}],
     }
     parsed = parse_community_config(raw)
@@ -570,10 +573,24 @@ def test_retention_lazy_reconstruction_and_reordering(offline_deps):
     pd.testing.assert_frame_equal(result.yearly, full.yearly, check_exact=True)
     raw["participants"].reverse()
     raw["assets"][0]["ownership"] = {"z": 0.3, "a": 0.7}
+    raw["community"]["pool_battery_export"] = True
     reordered = price_community(run_community(parse_community_config(raw), deps=offline_deps))
+    assert result.settlements[1].xs("z", level="site_id")["Pooled_Injection"].sum() > 0
     assert reordered.totals == result.totals
     pd.testing.assert_frame_equal(reordered.yearly, result.yearly, check_exact=True)
+    pd.testing.assert_frame_equal(reordered.settlements[1], result.settlements[1], check_exact=True)
+    pd.testing.assert_frame_equal(reordered.ledgers[1], result.ledgers[1], check_exact=True)
+    for year in result.settlement_totals:
+        pd.testing.assert_frame_equal(
+            reordered.settlement_totals[year], result.settlement_totals[year], check_exact=True
+        )
     for key in result.participants:
+        pd.testing.assert_frame_equal(
+            reordered.participants[key].yearly, result.participants[key].yearly, check_exact=True
+        )
+        pd.testing.assert_frame_equal(
+            reordered.participants[key].cashflows, result.participants[key].cashflows, check_exact=True
+        )
         assert reordered.participants[key].benefit_parts == result.participants[key].benefit_parts
     assert_closure(result, atol=1e-7)
 
@@ -627,6 +644,88 @@ def test_participant_export_sold_once_and_assets_pay_tariff_imports(pool, offlin
         # Interval and annual weighted tariff totals agree to floating precision.
         first_prices = ledger.xs("roof", level="site_id")["Supplier_Import_Cost"].sum()
         assert asset.yearly["Import_Cost"].iloc[year - 1] == pytest.approx(first_prices, rel=0, abs=1e-10)
+    assert_closure(result, atol=1e-7)
+
+
+@pytest.mark.parametrize("pool_pv,pool_battery", [(False, False), (True, False), (True, True)])
+def test_community_battery_export_is_priced_once(pool_pv, pool_battery, limited_case, offline_deps, trina):
+    limited_case["community"].update(pool_participant_export=pool_pv, sell_price_inflation=0.03)
+    if pool_battery:
+        limited_case["community"]["pool_battery_export"] = True
+    exporter = {
+        "id": "exporter",
+        "n_modules": 12,
+        "annual_consumption_kwh": 1000,
+        "battery_kwh": 5,
+        "tariff": {**deepcopy(TOU), "export_prices": {"off_peak": 0.06, "peak": 0.08}},
+        "export": {"prices": {"peak": 0.31}},
+        "smart_charging": {
+            "mode": "fixed_target",
+            "charge_periods": ["off_peak"],
+            "discharge_periods": ["peak"],
+            "export_periods": ["peak"],
+            "target_usable_fraction": 0.6,
+            "grid_charge_efficiency": 0.9,
+        },
+    }
+    limited_case["participants"].append(exporter)
+    parsed = parse_community_config(limited_case)
+    run = run_community(parsed, deps=offline_deps)
+    result = price_community(run, retain_year_frames=True)
+    assert build_result(run, result).provenance["community"]["pool_battery_export"] is pool_battery
+    producer = result.participants["exporter"]
+    app = App(
+        {**parsed.community.shared.app_payload(), **{key: value for key, value in exporter.items() if key != "id"}}
+    )
+    app.simulate()
+    pd.testing.assert_frame_equal(producer.alone_cashflows, app._artifacts.cost_projection, check_exact=True)
+    site = run.sites["exporter"]
+    assert site.tariff is not None
+    for year, settlement in result.settlements.items():
+        assert_settlement_closure(settlement)
+        meter = site.meters[year - 1]
+        export_wh = np.asarray(meter.export_wh)
+        battery_wh = np.asarray(meter.battery_export_wh)
+        pv_wh = export_wh - battery_wh
+        assert np.any((battery_wh > 0) & (pv_wh > 0))
+        own_pv = np.zeros_like(pv_wh) if pool_pv else pv_wh
+        own_battery = np.zeros_like(battery_wh) if pool_battery else battery_wh
+        pooled_wh = export_wh if pool_battery else pv_wh if pool_pv else np.zeros_like(pv_wh)
+        rows = settlement.xs("exporter", level="site_id")
+        np.testing.assert_array_equal(rows["Pooled_Injection"], pooled_wh)
+        np.testing.assert_array_equal(rows["Own_PV_Export"], own_pv)
+        np.testing.assert_array_equal(rows["Own_Battery_Export"], own_battery)
+
+        interval = result.ledgers[year].xs("exporter", level="site_id")
+        pv_revenue = own_pv * site.tariff.export_price_per_kwh / 1000
+        battery_revenue = own_battery * 0.31 / 1000
+        np.testing.assert_allclose(interval["Own_Export_Revenue"], pv_revenue + battery_revenue, rtol=0, atol=1e-12)
+        np.testing.assert_allclose(interval["Shared_Energy_Receipt"], rows["Attributed_Shared_Used"] * 0.10 / 1000)
+        np.testing.assert_allclose(interval["Surplus_Revenue"], rows["Attributed_Surplus"] * 0.04 / 1000)
+        assert bool(interval["Shared_Energy_Receipt"].sum() > 0) is pool_pv
+        assert bool(interval["Surplus_Revenue"].sum() > 0) is pool_pv
+
+        bill = producer.yearly.iloc[year - 1]
+        assert bill["PV_Export_kWh"] == pytest.approx(own_pv.sum() / 1000)
+        assert bill["Battery_Export_kWh"] == pytest.approx(own_battery.sum() / 1000)
+        assert bill["Export_kWh"] == bill["PV_Export_kWh"] + bill["Battery_Export_kWh"]
+        assert bill["PV_Export_Revenue"] == pytest.approx(pv_revenue.sum())
+        assert bill["Battery_Export_Revenue"] == pytest.approx(battery_revenue.sum())
+        assert bill["Export_Revenue"] == bill["PV_Export_Revenue"] + bill["Battery_Export_Revenue"]
+        assert "PV_Origin_Battery_AC_Export_kWh" not in bill
+        assert "Grid_Origin_Battery_AC_Export_kWh" not in bill
+        cashflow = producer.cashflows.iloc[year - 1]
+        sell_factor = 1.03 ** (year - 1)
+        assert cashflow["Revenue_Export"] == bill["Export_Revenue"] * sell_factor
+        alone = producer.alone_cashflows.iloc[year - 1]
+        expected_lost_export = (
+            ((pv_wh - own_pv) @ site.tariff.export_price_per_kwh + (battery_wh - own_battery).sum() * 0.31)
+            / 1000
+            * sell_factor
+        )
+        assert cashflow["Revenue_Export"] == pytest.approx(alone["Revenue_Export"] - expected_lost_export, abs=1e-9)
+    if not pool_pv:
+        assert producer.community_benefit == pytest.approx(0.0, abs=1e-9)
     assert_closure(result, atol=1e-7)
 
 

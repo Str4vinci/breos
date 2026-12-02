@@ -3,7 +3,7 @@
 `Community.settlement()` returns the first project year's 15-minute meter
 settlement, independent of App's [dispatch ledger](energy-balance.md#ledger-schema).
 It returns a copy, including frame attributes; editing it does not edit the
-stored settlement. `attrs["settlement_schema_version"]` is **`"1.0"`**,
+stored settlement. `attrs["settlement_schema_version"]` is **`"1.1"`**,
 `energy_unit` is `"Wh"`, `interval_minutes` is 15, and `project_year` is 1.
 Dispatch power has already been converted once: Wh = average W × 0.25.
 
@@ -20,21 +20,23 @@ restamped to different civil years.
 |---|---|---|
 | `Metered_Import` | Wh | Site import after its own equipment, including inverter draw and grid charging. |
 | `Metered_Export` | Wh | Site export after its own equipment. A site never imports and exports in the same interval. |
-| `Pooled_Injection` | Wh | Export offered for sharing: every asset's export and participants' exports when pooling is enabled. |
+| `Pooled_Injection` | Wh | Export offered for sharing. Assets always pool PV export. Participants pool net PV export when `pool_participant_export` is true, and also net battery export when `pool_battery_export` is true. |
 | `Coefficient` | fraction | Receiver coefficient for this interval, after excluding exporters and renormalising; zero for assets. |
 | `Shared_Allocated` | Wh | Pooled energy allocated by that coefficient. |
 | `Shared_Used` | Wh | `min(Shared_Allocated, Metered_Import)`. |
 | `Participant_Surplus` | Wh | `Shared_Allocated - Shared_Used`; never redistributed. |
 | `Supplier_Import` | Wh | Remaining import bought from the site's supplier. Assets' actual import remains here in full. |
-| `Own_Export` | Wh | Unpooled participant export sold under its own export price; zero on assets. |
+| `Own_Export` | Wh | Sum of `Own_PV_Export` and `Own_Battery_Export`; zero on assets. |
 | `Attributed_Shared_Used` | Wh | Total shared use attributed to this injector in proportion to its pooled injection. |
 | `Attributed_Surplus` | Wh | Community surplus attributed by the same injection shares. |
 | `Energy_For_Sharing` | Wh | Community row only: total pooled injection. |
 | `Shared_Used_Total` | Wh | Community row only: total shared use. |
 | `Community_Surplus` | Wh | Community row only: pooled injection minus use, including unallocated energy. |
+| `Own_PV_Export` | Wh | Unpooled participant PV export, sold at the participant's supplier export price; zero on assets. |
+| `Own_Battery_Export` | Wh | Unpooled participant battery export, sold at the participant's `[export].prices`; zero on assets. |
 
-The first eleven columns are zero on community rows. The last three are
-zero on site rows. All numerical columns are float64; only `Coefficient`
+Site columns are zero on community rows. Community columns are zero
+on site rows. All numerical columns are float64; only `Coefficient`
 is dimensionless. Asset imports are recorded and billed but never receive
 a share. An exporting participant receives none even if pooling is disabled.
 
@@ -53,7 +55,8 @@ site or participant rows:
    `Shared_Used ≤ min(Shared_Allocated, Metered_Import)`.
 5. `Σ Attributed_Shared_Used = Σ Shared_Used` and
    `Σ Attributed_Surplus = Community_Surplus`.
-6. `Metered_Export = Pooled_Injection + Own_Export`.
+6. `Metered_Export = Pooled_Injection + Own_Export`, with
+   `Own_Export = Own_PV_Export + Own_Battery_Export`.
 
 All identities also hold for annual sums, to floating-point precision.
 Annual net imports/exports cannot reconstruct interval receivers: annual
@@ -106,7 +109,10 @@ and `terminal_adjusted_npv`.
   `Export_kWh` are the supplier balances after sharing; `energy` preserves
   the original meter balances. `Import_Cost`, `Export_Revenue`,
   `Fixed_Charge`, baseline bills and optional network credit fields use
-  App's pricing conventions.
+  App's pricing conventions. When a participant configures battery export,
+  `PV_Export_kWh`, `Battery_Export_kWh`, `PV_Export_Revenue` and
+  `Battery_Export_Revenue` report the export sold outside the pool.
+  Total `Export_Revenue` includes both sources.
 - `cashflows`: App's nominal component costs, year-end discounted and
   cumulative costs/savings, plus `Cost_Shared_Energy`,
   `Cost_Shared_Network`, `Revenue_Shared_Energy`, `Revenue_Surplus`,
@@ -154,7 +160,7 @@ figures sum every site, assets included. The project `totals` include
 | Column | Meaning |
 |---|---|
 | `Supplier_Import_Cost` | Supplier import at the site's own price. |
-| `Own_Export_Revenue` | Unpooled export at the site's own export price. |
+| `Own_Export_Revenue` | Unpooled PV export at the supplier export price plus unpooled battery export at `[export].prices`. |
 | `Shared_Energy_Payment` | Shared use × shared energy price. |
 | `Shared_Network_Charge` | Shared use × community network charge. |
 | `Shared_Energy_Receipt` | Attributed shared use × shared price. |

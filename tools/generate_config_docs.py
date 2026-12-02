@@ -150,9 +150,10 @@ TABLES: tuple[tuple[str, TableSpec, str], ...] = (
         "no tariff. PV exported directly keeps `tariff.export_prices`. `prices` has the shape of "
         "`tariff.export_prices`, but only the export periods need a price.\n\n"
         "Storage export and site limits run in `breos.App` and Monte Carlo. The sizing optimizer supports "
-        "stationary battery export and site limits. Energy communities support site limits on participants and "
-        "PV-only assets. A load-only household can set `site_import_limit_kva` and optionally `site_power_factor`. "
-        "Community sites refuse `smart_charging.export_periods` and `smart_charging.export_min_soc`.",
+        "stationary battery export and site limits. Energy community participants with PV can export from a "
+        "stationary battery; the community can pool that export. Communities support site limits on participants "
+        "and PV-only assets. A load-only household can set `site_import_limit_kva` and optionally "
+        "`site_power_factor`.",
     ),
     (
         "terminal_value",

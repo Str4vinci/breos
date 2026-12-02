@@ -149,13 +149,18 @@ def price_settlement(run: CommunityRun, year: int, frame: pd.DataFrame) -> Inter
         )
         for column, energy, price in (
             (0, "Supplier_Import", import_price),
-            (1, "Own_Export", export_price),
+            (1, "Own_PV_Export", export_price),
             (2, "Shared_Used", shared),
             (3, "Shared_Used", network),
             (4, "Attributed_Shared_Used", shared),
             (5, "Attributed_Surplus", surplus),
         ):
             values[:, position, column] = rows[energy].to_numpy() * price / 1000.0
+        battery_export = rows["Own_Battery_Export"].to_numpy()
+        if battery_export.any():
+            assert site.tariff is not None and site.config.export is not None
+            storage_prices = site.config.export.resolve(site.tariff)
+            values[:, position, 1] += battery_export * storage_prices / 1000.0
     values[:, :, 6] = (
         values[:, :, 0] - values[:, :, 1] + values[:, :, 2] + values[:, :, 3] - values[:, :, 4] - values[:, :, 5]
     )
@@ -241,18 +246,19 @@ def _bill_row(
     rows: pd.DataFrame,
     costs: dict[str, float],
     supplier_wh: np.ndarray,
-    own_export_wh: np.ndarray,
+    own_pv_export_wh: np.ndarray,
     *,
     asset: bool,
+    own_battery_export_wh: np.ndarray | None = None,
 ) -> pd.DataFrame:
     """Reuse App's weighted-power arithmetic, including its flat-price order."""
     row = rows.iloc[[year - 1]].copy()
     # Settlement works from net meters. App's flat pricing uses this offset
     # to convert gross physics totals to net totals, so drop it before pricing.
     row = row.drop(columns="Netted_At_Meter_kWh", errors="ignore")
-    supplier_w, own_export_w = supplier_wh * 4.0, own_export_wh * 4.0
+    supplier_w, own_pv_export_w = supplier_wh * 4.0, own_pv_export_wh * 4.0
     row["Import_kWh"] = float(np.sum(supplier_w)) / 1000.0 * 0.25
-    row["Export_kWh"] = float(np.sum(own_export_w)) / 1000.0 * 0.25
+    row["Export_kWh"] = float(np.sum(own_pv_export_w)) / 1000.0 * 0.25
     priced_flows = site.projection.priced_flows[year - 1] if site.projection and site.projection.priced_flows else {}
     load_w = site.load_w.to_numpy()
     baseline_w = load_w
@@ -266,13 +272,20 @@ def _bill_row(
     if site.tariff is not None:
         flows = {
             "Import_From_Grid": supplier_w,
-            "PV_AC_Export": own_export_w,
+            "PV_AC_Export": own_pv_export_w,
             "Houseload": load_w,
             "Grid_AC_To_Battery": priced_flows["Grid_AC_To_Battery"] if priced_flows else np.zeros(len(site.index)),
         }
         if site_limited:
             flows["Site_Baseline_Grid_Import"] = baseline_w
-        row = price_tariff_year_rows_by_step(row, [flows], site.tariff, "15min")
+        if own_battery_export_wh is not None:
+            battery_export_w = own_battery_export_wh * 4.0
+            flows["Battery_AC_Export"] = battery_export_w
+            row["PV_Export_kWh"] = row["Export_kWh"]
+            row["Battery_Export_kWh"] = float(np.sum(battery_export_w)) / 1000.0 * 0.25
+            row["Export_kWh"] += row["Battery_Export_kWh"]
+            row = row.drop(columns=["PV_Origin_Battery_AC_Export_kWh", "Grid_Origin_Battery_AC_Export_kWh"])
+        row = price_tariff_year_rows_by_step(row, [flows], site.tariff, "15min", export=site.config.export)
     else:
         row = row.drop(columns=[key for key in ("Import_Cost", "Export_Revenue", "Fixed_Charge") if key in row])
     if site.reference_tariff is not None and not asset:
@@ -394,14 +407,18 @@ def price_community(run: CommunityRun, *, retain_year_frames: bool = False) -> C
         for key in ids:
             site = run.sites[key]
             site_frame = frame.xs(key, level="site_id")
+            meter = site.meters[year - 1]
             row = _bill_row(
                 site,
                 year,
                 physical[key],
                 costs[key],
                 site_frame["Supplier_Import"].to_numpy(),
-                site_frame["Own_Export"].to_numpy(),
+                site_frame["Own_PV_Export"].to_numpy(),
                 asset=key in asset_ids,
+                own_battery_export_wh=(
+                    site_frame["Own_Battery_Export"].to_numpy() if meter.battery_export_wh is not None else None
+                ),
             )
             money = invoice.ledger.xs(key, level="site_id")
             for name in _TRANSFERS:

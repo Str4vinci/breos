@@ -16,7 +16,7 @@ import numpy as np
 import pandas as pd
 from numpy.typing import ArrayLike, NDArray
 
-SETTLEMENT_SCHEMA_VERSION = "1.0"
+SETTLEMENT_SCHEMA_VERSION = "1.1"
 SETTLEMENT_COLUMNS = (
     "Metered_Import",
     "Metered_Export",
@@ -32,6 +32,8 @@ SETTLEMENT_COLUMNS = (
     "Energy_For_Sharing",
     "Shared_Used_Total",
     "Community_Surplus",
+    "Own_PV_Export",
+    "Own_Battery_Export",
 )
 
 
@@ -39,28 +41,40 @@ SETTLEMENT_COLUMNS = (
 class MeterBalances:
     """One site's aligned 1-D import and export arrays, in Wh per 15 minutes.
 
-    Values must be finite, nonnegative and mutually exclusive in each interval.
-    Assets may import (for example inverter night draw), but never receive a
-    share. Neither array is modified by settlement.
+    Import and total export are mutually exclusive in each interval. Optional
+    battery export is part of total export and defaults to zero. All values
+    must be finite and nonnegative. Assets may import but never receive a share.
     """
 
     import_wh: ArrayLike
     export_wh: ArrayLike
+    battery_export_wh: ArrayLike | None = None
 
 
-def _meter_arrays(balances: MeterBalances, n: int, site_id: str) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+def _meter_arrays(
+    balances: MeterBalances, n: int, site_id: str
+) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]]:
+    battery = balances.battery_export_wh
+    if battery is None:
+        battery = np.zeros(n)
     arrays = []
-    for name, values in (("import", balances.import_wh), ("export", balances.export_wh)):
+    for name, values in (
+        ("import", balances.import_wh),
+        ("export", balances.export_wh),
+        ("battery export", battery),
+    ):
         array = np.asarray(values, dtype=np.float64)
         if array.shape != (n,):
             raise ValueError(f"{site_id}: {name} must have shape ({n},)")
         if not np.all(np.isfinite(array)) or np.any(array < 0):
             raise ValueError(f"{site_id}: {name} must be finite and nonnegative")
         arrays.append(array)
-    imports, exports = arrays
+    imports, exports, battery_exports = arrays
     if np.any((imports > 0) & (exports > 0)):
         raise ValueError(f"{site_id}: simultaneous metered import and export")
-    return imports, exports
+    if np.any(battery_exports > exports):
+        raise ValueError(f"{site_id}: battery export must not exceed metered export")
+    return imports, exports, battery_exports
 
 
 def _sum_in_id_order(values: NDArray[np.float64]) -> NDArray[np.float64]:
@@ -81,8 +95,9 @@ def settle_meter_balances(
     allocation: Literal["fixed", "proportional"],
     coefficients: Mapping[str, float] | None = None,
     pool_participant_export: bool = True,
+    pool_battery_export: bool = False,
 ) -> pd.DataFrame:
-    """Allocate metered injections and return settlement schema ``"1.0"``.
+    """Allocate metered injections and return settlement schema ``"1.1"``.
 
     ``index`` labels consecutive 15-minute intervals (interval-start or
     interval-end labels are preserved). DST transitions are checked by elapsed
@@ -98,11 +113,14 @@ def settle_meter_balances(
     Participant surplus is never redistributed. Exporters receive nothing even
     when their export is not pooled.
 
+    Assets always pool their PV export. Participants pool PV export by default.
+    Battery export is pooled only when both pooling switches are true.
+
     The frame has index levels ``interval``, ``site_type``, ``site_id``. Each
     interval contains all sites in sorted id order, followed by a community row
     (type ``community``, id ``""``). Site types are ``participant`` and ``asset``.
-    The settlement ledger's eleven site columns (ADR 0006 K6) are zero on
-    community rows; its three community columns are zero on site rows.
+    Site columns (ADR 0006 K6) are zero on community rows. Community columns
+    are zero on site rows.
     ``Coefficient`` is dimensionless; every other column is Wh. Version and
     units live in ``DataFrame.attrs``. All numerical work uses NumPy float64;
     pandas only packages the output.
@@ -129,16 +147,26 @@ def settle_meter_balances(
         raise ValueError("allocation must be 'fixed' or 'proportional'")
     if not isinstance(pool_participant_export, bool):
         raise ValueError("pool_participant_export must be a bool")
+    if not isinstance(pool_battery_export, bool):
+        raise ValueError("pool_battery_export must be a bool")
+    if pool_battery_export and not pool_participant_export:
+        raise ValueError("pool_battery_export requires pool_participant_export = true")
 
     site_ids = sorted((*participants, *assets))
     participant_ids = sorted(participants)
     participant_positions = np.array([site_ids.index(key) for key in participant_ids])
     n = len(index)
     meters = [_meter_arrays(participants[key] if key in participants else assets[key], n, key) for key in site_ids]
-    imports = np.stack([meter[0] for meter in meters])
-    exports = np.stack([meter[1] for meter in meters])
+    imports, exports, battery_exports = (np.stack(columns) for columns in zip(*meters, strict=True))
     is_participant = np.array([key in participants for key in site_ids])
-    pooled = np.where(is_participant[:, None] & (not pool_participant_export), 0.0, exports)
+    if np.any(battery_exports[~is_participant]):
+        raise ValueError("PV-only assets refuse battery export")
+    pv_exports = exports - battery_exports
+    unpooled_pv = is_participant[:, None] & (not pool_participant_export)
+    pooled = np.where(unpooled_pv, 0.0, exports if pool_battery_export else pv_exports)
+    own_pv = np.where(unpooled_pv, pv_exports, 0.0)
+    own_battery = np.zeros_like(battery_exports) if pool_battery_export else battery_exports
+    own_export = own_pv + own_battery if np.any(own_battery) else own_pv
     energy = _sum_in_id_order(pooled)
     consumption = imports[participant_positions]
     receivers = exports[participant_positions] == 0
@@ -179,10 +207,12 @@ def settle_meter_balances(
     sites[:, participant_positions, 6] = (allocated - used).T
     sites[:, :, 7] = imports.T
     sites[:, participant_positions, 7] = (consumption - used).T
-    sites[:, :, 8] = (exports - pooled).T
+    sites[:, :, 8] = own_export.T
     sites[:, :, 9] = (injection_fraction * used_total).T
     sites[:, :, 10] = (injection_fraction * surplus).T
-    values[:, -1, 11:] = np.stack((energy, used_total, surplus), axis=1)
+    values[:, -1, 11:14] = np.stack((energy, used_total, surplus), axis=1)
+    sites[:, :, 14] = own_pv.T
+    sites[:, :, 15] = own_battery.T
 
     types = ["participant" if key in participants else "asset" for key in site_ids] + ["community"]
     frame_index = pd.MultiIndex.from_arrays(

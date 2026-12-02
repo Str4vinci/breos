@@ -15,8 +15,13 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 - Stationary battery export in `fixed_target` and `discharge_only` modes,
   after serving the remaining load and subject to its export SOC floor.
   `[export].prices` applies to both storage sources, while direct PV keeps
-  its tariff price (#465). Energy communities refuse
-  `smart_charging.export_periods` and `export_min_soc` for now.
+  its tariff price (#465).
+
+- Energy community participants with PV and a battery can export from
+  their battery. By default, battery export is sold to the participant's
+  supplier at the site's `[export].prices`. Set
+  `[community].pool_battery_export = true` to pool it alongside PV export.
+  Settlement schema `1.1` adds `Own_PV_Export` and `Own_Battery_Export`.
 
 - Sizing optimization supports stationary battery export and site connection
   limits. It prices storage export separately from direct PV export, applies
