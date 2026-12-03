@@ -850,12 +850,13 @@ def blast_inputs(record: dict[str, dict[str, list[float]]]) -> Iterator[None]:
     from breos.degradation.engine import BlastEngine
     from breos.degradation.validation import BlastWarningCollector
 
-    step, check = BlastEngine.step, BlastWarningCollector.check_experimental_range
+    # Every BLAST step, checked or already normalised, goes through step_normalized.
+    step, check = BlastEngine.step_normalized, BlastWarningCollector.check_experimental_range
     start_soh: dict[str, float] = {}
 
-    def stepping(self: Any, t_secs_day: Any, soc_abs_day: Any, t_cell_day_c: Any) -> float:
+    def stepping(self: Any, t_secs: np.ndarray, soc: np.ndarray, temperature_c: np.ndarray) -> float:
         start_soh[self.blast_model_key] = self.soh()
-        return step(self, t_secs_day, soc_abs_day, t_cell_day_c)
+        return step(self, t_secs, soc, temperature_c)
 
     def recording(self: Any, t_secs: np.ndarray, soc: np.ndarray, temperature_c: np.ndarray) -> None:
         periods = record.setdefault(
@@ -871,7 +872,7 @@ def blast_inputs(record: dict[str, dict[str, list[float]]]) -> Iterator[None]:
         check(self, t_secs, soc, temperature_c)
 
     with (
-        mock.patch.object(BlastEngine, "step", stepping),
+        mock.patch.object(BlastEngine, "step_normalized", stepping),
         mock.patch.object(BlastWarningCollector, "check_experimental_range", recording),
     ):
         yield
