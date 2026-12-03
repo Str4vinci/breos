@@ -253,3 +253,27 @@ def test_a_dark_string_keeps_its_static_current_losses_and_cable_resistance():
         breakdown.module_operating.resistance_series + factor * 0.2 / 7,
         rtol=1e-15,
     )
+
+
+def test_mpp_solves_only_lit_steps_and_matches_the_whole_array_solve():
+    import pvlib
+
+    module = get_module("Generic_400W")
+    I_L_ref, I_o_ref, R_s, R_sh_ref, a_ref, Adjust = _get_cec_params(module)
+    rng = np.random.default_rng(3)
+    irradiance = rng.uniform(0.0, 1100.0, 2000)
+    irradiance[rng.random(2000) < 0.5] = 0.0
+    irradiance[:5] = [0.0, 1e-9, 0.2, 1000.0, 0.0]
+    temperature = rng.uniform(-10.0, 70.0, 2000)
+    cec = pvlib.pvsystem.calcparams_cec(
+        irradiance, temperature, module.alpha_sc, a_ref, I_L_ref, I_o_ref, R_sh_ref, R_s, Adjust
+    )
+    cec = (_solver.floor_photocurrent(cec[0], I_L_ref), *cec[1:])
+    assert (cec[0] == 0.0).any() and (cec[0] > 0.0).any()
+    whole = pvlib.pvsystem.max_power_point(*cec, method="newton")
+    result = _solver.mpp(*cec)
+    for key in ("p_mp", "v_mp", "i_mp"):
+        expected = np.where(cec[0] == 0.0, 0.0, np.asarray(whole[key], dtype=float))
+        assert result[key].tobytes() == expected.tobytes(), key
+    dark = _solver.mpp(np.zeros(3), *(np.broadcast_to(p, 2000)[:3] for p in cec[1:]))
+    assert all((dark[key] == 0.0).all() for key in ("p_mp", "v_mp", "i_mp"))

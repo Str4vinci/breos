@@ -219,10 +219,24 @@ def _solve(kind, params, value=0.0, *, stage, steps=None, feasible=True, locatio
             | ~np.isclose(current, on_curve, rtol=tolerance, atol=1e-8)
         )
 
-    result = call("newton" if kind == "mpp" else "lambertw")
     if kind == "mpp":
-        result = {key: np.where(photo == 0.0, 0.0, column) for key, column in result.items()}
+        # A dark step's maximum power point is zero, so only lit steps are
+        # solved. SciPy's array Newton updates each element on its own and
+        # stops once every element has converged; a dark element starts at
+        # its root (zero voltage, zero gradient), so it neither moves nor
+        # holds the loop open, and the lit steps' iterates are unchanged.
+        lit = np.broadcast_to(photo != 0.0, np.broadcast_shapes(*(np.shape(p) for p in params)))
+        if lit.ndim and not lit.all():
+            diode = np.broadcast_arrays(*params)
+            result = {key: np.zeros(lit.shape) for key in ("p_mp", "v_mp", "i_mp")}
+            if lit.any():
+                for key, column in call("newton", lit).items():
+                    result[key][lit] = column
+        else:
+            result = call("newton")
+            result = {key: np.where(photo == 0.0, 0.0, column) for key, column in result.items()}
     else:
+        result = call("lambertw")
         # Both dark open circuit and dark short circuit are exactly zero.
         result = np.where((photo == 0.0) & (np.asarray(value) == 0.0), 0.0, result)
     bad_primary = np.asarray(invalid(result))
