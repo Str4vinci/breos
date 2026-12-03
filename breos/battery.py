@@ -1601,6 +1601,13 @@ def _dispatch_no_battery_vectorized(
             _apply_site_limits(out.matrix, step, battery_config.site_import_limit_w, battery_config.site_export_limit_w)
 
 
+def _read_only_view(values: np.ndarray) -> np.ndarray:
+    """A read-only view of ``values``, sharing its memory."""
+    view = values.view()
+    view.flags.writeable = False
+    return view
+
+
 def _mean(values: np.ndarray) -> float:
     """``float(np.mean(values))``, without np.mean's wrapper for float64.
 
@@ -2410,6 +2417,10 @@ def _simulate_core(
         _temp_vals = aligned.temperature_c
         _derate_vals = aligned.inverter_ac_derate
         _curve_rows = aligned.inverter_curve_row
+    # Numba compiles a read-only array as a type of its own, so callers that
+    # differed only in these flags each paid a full compile of the day
+    # kernel. Nothing writes these inputs; every run passes read-only views.
+    _pv_dc_vals, _load_vals, _temp_vals = (_read_only_view(values) for values in (_pv_dc_vals, _load_vals, _temp_vals))
 
     degradation_engine_key = _resolve_degradation_engine(
         degradation_engine,
