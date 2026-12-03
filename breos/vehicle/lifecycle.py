@@ -14,7 +14,7 @@ from typing import Any, Callable, Mapping
 import numpy as np
 import pandas as pd
 
-from breos.battery import EndOfLifeEvent
+from breos.battery import EndOfLifeEvent, _mean
 from breos.degradation.native import (
     _get_degradation_params,
     _update_battery_soh_from_cycles,
@@ -140,15 +140,19 @@ class VehicleLifecycle:
         """Age real on-board SOC, then settle departures from service and clip."""
         last = hi - 1
         soc = columns["Vehicle_SOC_Absolute"][lo:hi].copy()
+        day_temperature = temperature[lo:hi]
         day = DegradationDay(
             soc,
             time_ticks[lo:hi],
             ticks_per_second,
-            temperature[lo:hi],
+            day_temperature,
             hours * 3600.0,
             self.start_soc,
             self.start_temperature,
             finalize,
+            # Taken once here: the aging model and the day's record both read them.
+            soc_mean=_mean(soc),
+            temperature_mean_c=_mean(day_temperature),
         )
         step = self.lifecycle.step(day)
         self.soh = step.soh_fraction
