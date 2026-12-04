@@ -297,3 +297,24 @@ def test_one_lit_step_among_dark_ones_keeps_the_array_solve():
     for key in ("p_mp", "v_mp", "i_mp"):
         expected = np.where(cec[0] == 0.0, 0.0, np.asarray(whole[key], dtype=float))
         assert result[key].tobytes() == expected.tobytes(), key
+
+
+def test_lit_steps_that_all_miss_tolerance_keep_the_whole_array_result():
+    # Every lit step misses Newton's tolerance here. Alone, SciPy raises and
+    # BREOS would retry with Brent; with the converged dark step in the array
+    # SciPy returns the iterates, which pass BREOS's checks.
+    import warnings
+
+    import pvlib
+
+    cec = (np.array([0.0, 3.0, 3.0]), np.full(3, 1e-9), np.full(3, 0.2), np.full(3, 2.5e11), np.full(3, 5e8))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        whole = pvlib.pvsystem.max_power_point(*cec, method="newton")
+    diagnostics = _solver.SolverDiagnostics()
+    with _solver.solver_scope(diagnostics=diagnostics):
+        result = _solver.mpp(*cec)
+    for key in ("p_mp", "v_mp", "i_mp"):
+        expected = np.where(cec[0] == 0.0, 0.0, np.asarray(whole[key], dtype=float))
+        assert result[key].tobytes() == expected.tobytes(), key
+    assert diagnostics.result()["recovered_steps"] == 0
