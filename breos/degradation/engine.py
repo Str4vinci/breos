@@ -88,7 +88,16 @@ def build_endpoint_day(
 
 
 class BlastEngine:
-    """Thin wrapper around one vendored BLAST model instance."""
+    """Thin wrapper around one vendored BLAST model instance.
+
+    The vendored models append each update to NumPy arrays and read back only
+    the newest element, so a long run spent its time copying ever longer
+    arrays. After each update the engine moves all but the newest element of
+    every array into its own lists; ``model`` holds the newest values, and
+    :meth:`state_snapshot` returns the full history, as before. A vendored
+    method that reads older elements of ``model`` directly, such as
+    ``update_battery_state_repeating``, is not available through the engine.
+    """
 
     _ARRAY_GROUPS = ("states", "outputs", "stressors", "rates")
 
@@ -99,6 +108,7 @@ class BlastEngine:
         self.blast_model_key = blast_model_key
         self._model_kwargs = dict(model_kwargs)
         self.model = self._new_model()
+        self._history: dict[tuple[str, str], list[float]] = {}
         self._warning_collector = BlastWarningCollector(blast_model_key)
 
     def _new_model(self):
@@ -107,12 +117,39 @@ class BlastEngine:
     def step(self, t_secs_day: Any, soc_abs_day: Any, t_cell_day_c: Any) -> float:
         """Update by one time chunk and return current SoH fraction."""
 
-        t_secs, soc, temperature_c = normalize_step_inputs(t_secs_day, soc_abs_day, t_cell_day_c)
+        return self.step_normalized(*normalize_step_inputs(t_secs_day, soc_abs_day, t_cell_day_c))
+
+    def step_normalized(self, t_secs: np.ndarray, soc: np.ndarray, temperature_c: np.ndarray) -> float:
+        """:meth:`step` for arrays :func:`normalize_step_inputs` already returned.
+
+        :func:`build_endpoint_day` returns them, so its caller skips a second
+        validation of the same arrays.
+        """
+
         self._warning_collector.check_experimental_range(t_secs, soc, temperature_c)
         self.model.update_battery_state(t_secs, soc, temperature_c)
         self._warning_collector.check_aging_horizon(float(self.model.stressors["t_days"][-1]))
         self._check_finite_update()
+        self._retire_history()
         return self.soh()
+
+    def _retire_history(self) -> None:
+        """Keep each model array's newest element; move the rest to ``_history``."""
+
+        for group_name in self._ARRAY_GROUPS:
+            group = getattr(self.model, group_name)
+            for key, values in group.items():
+                if len(values) > 1:
+                    self._history.setdefault((group_name, key), []).extend(values[:-1].tolist())
+                    group[key] = values[-1:].copy()
+
+    def _full_history(self, group_name: str, key: str, values: np.ndarray) -> np.ndarray:
+        """``values`` with the elements :meth:`_retire_history` moved out put back in front."""
+
+        retired = self._history.get((group_name, key))
+        if not retired:
+            return values
+        return np.concatenate((np.asarray(retired, dtype=values.dtype), values))
 
     def _check_finite_update(self) -> None:
         """Raise ``BlastNumericalError`` if the update produced a non-finite value.
@@ -153,6 +190,7 @@ class BlastEngine:
         """Reset to a fresh beginning-of-life model instance."""
 
         self.model = self._new_model()
+        self._history = {}
 
     def state_snapshot(self, *, serializable: bool = True) -> dict[str, Any]:
         """Copy the model state required for cross-year threading."""
@@ -165,8 +203,9 @@ class BlastEngine:
         }
         for group_name in self._ARRAY_GROUPS:
             group = getattr(self.model, group_name)
+            full = {key: self._full_history(group_name, key, np.asarray(value)) for key, value in group.items()}
             snapshot[group_name] = {
-                key: (value.tolist() if serializable else value.copy()) for key, value in group.items()
+                key: (value.tolist() if serializable else value.copy()) for key, value in full.items()
             }
         return snapshot
 

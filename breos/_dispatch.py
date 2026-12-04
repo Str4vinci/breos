@@ -1159,21 +1159,21 @@ def _dispatch_dc_step(
                 # solve for the battery DC contribution at the one shared
                 # inverter operating point rather than applying a second
                 # independent part-load curve.
+                conversion = _combined_conversion(
+                    pv_dc,
+                    battery_dc,
+                    inv_cap_ac_wh,
+                    inv_eff,
+                    ac_output_scale,
+                    pow_two,
+                    curve_ac,
+                    curve_eff,
+                    curve_row,
+                    cable_k,
+                    inv_rating_ac_wh,
+                )
                 if math.isfinite(cap_discharge_ac_wh):
-                    unconstrained_battery_ac = _combined_conversion(
-                        pv_dc,
-                        battery_dc,
-                        inv_cap_ac_wh,
-                        inv_eff,
-                        ac_output_scale,
-                        pow_two,
-                        curve_ac,
-                        curve_eff,
-                        curve_row,
-                        cable_k,
-                        inv_rating_ac_wh,
-                    )[1]
-                    if unconstrained_battery_ac > cap_discharge_ac_wh:
+                    if conversion[1] > cap_discharge_ac_wh:
                         lower = 0.0
                         upper = battery_dc
                         for _iteration in range(40):
@@ -1196,20 +1196,22 @@ def _dispatch_dc_step(
                             else:
                                 upper = midpoint
                         battery_dc = upper
-
-                pv_delivered_ac, delivered_ac, total_inverter_loss = _combined_conversion(
-                    pv_dc,
-                    battery_dc,
-                    inv_cap_ac_wh,
-                    inv_eff,
-                    ac_output_scale,
-                    pow_two,
-                    curve_ac,
-                    curve_eff,
-                    curve_row,
-                    cable_k,
-                    inv_rating_ac_wh,
-                )
+                        conversion = _combined_conversion(
+                            pv_dc,
+                            battery_dc,
+                            inv_cap_ac_wh,
+                            inv_eff,
+                            ac_output_scale,
+                            pow_two,
+                            curve_ac,
+                            curve_eff,
+                            curve_row,
+                            cable_k,
+                            inv_rating_ac_wh,
+                        )
+                # Unless the cap moved battery_dc, the first call already
+                # converted these same arguments.
+                pv_delivered_ac, delivered_ac, total_inverter_loss = conversion
                 draw = battery_dc / eff_discharge
                 if hold_target:
                     # Land exactly on a binding floor: multiplying available
