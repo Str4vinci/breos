@@ -975,8 +975,10 @@ below require.
     never existed in a release and are not accepted;
   - `"v2g"` with the optimizer, with `daily_persistence` or a direct
     daily-target controller, in a community site, and with BLAST in Monte
-    Carlo: the refusals every vehicle has today, unchanged; a community
-    member's `[smart_charging]` stays refused.
+    Carlo: the refusals every vehicle has today, unchanged. A community member's
+    `[smart_charging]` is accepted, but its `export_periods` and
+    `export_min_soc` are refused (amended 2026-12-02: the code never refused
+    the whole table).
 - **Warned, not refused:**
   - no positive margin in the vehicle's table of G2, or in the battery's
     when it has both `charge_periods` and `export_periods`;
