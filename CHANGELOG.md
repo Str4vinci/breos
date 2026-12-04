@@ -194,6 +194,9 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 
 ### Fixed
 
+- `plot_pv_loss_waterfall` no longer crashes on Matplotlib's SVG and PDF
+  backends; it measured its labels with an Agg-only renderer call.
+
 - When a step has grid import and export at the same time, billing prices
   the net exchange at the meter. `Netted_At_Meter` records the offset and
   the remaining billed exports keep their source proportions. Dispatch and
