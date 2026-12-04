@@ -594,14 +594,29 @@ def test_a_standalone_period_on_the_holiday_calendars_first_day_plans_at_its_sta
     # Neither calendar covers the step before 1 January 2004. It counts as
     # outside every charge period, so a run opening in off-peak plans at its
     # first step, whatever the window's end.
+    from breos._daily_persistence import DailyPersistenceController
+
+    # Persistence has no observed day to plan from at the first step, so the
+    # opening decision sets no target; record where each charge window opens.
     calls = []
-    series = PlannerForecast.series
+    decide_window = DailyPersistenceController._decide_window
 
-    def record(planner_forecast, day, *args):
-        calls.append(day.project_step_ordinal)
-        return series(planner_forecast, day, *args)
+    def record(controller, day, *args):
+        decision = decide_window(controller, day, *args)
+        if day.decision_start:
+            calls.append((day.project_step_ordinal, decision.next_policy_state))
+        return decision
 
-    monkeypatch.setattr(PlannerForecast, "series", record)
+    monkeypatch.setattr(DailyPersistenceController, "_decide_window", record)
+    # The perfect forecast also solves at that step.
+    solves = []
+    solve = DailyPersistenceController._solve
+
+    def record_solve(controller, day, *args):
+        solves.append(day.project_step_ordinal)
+        return solve(controller, day, *args)
+
+    monkeypatch.setattr(DailyPersistenceController, "_solve", record_solve)
     tariff = {k: v for k, v in TOU.items() if k != "schedule"}
     tariff["custom_schedule"] = {**CUSTOM_SCHEDULE, "holidays": {"day_type": "sunday", **calendar}}
     _run(
@@ -610,8 +625,14 @@ def test_a_standalone_period_on_the_holiday_calendars_first_day_plans_at_its_sta
         tariff=tariff,
         start_date="2004-01-01",
     )
+    opening, target = calls[0]
+    assert opening == 0
     if forecast == "perfect":
-        assert calls[0] == 0
+        assert solves[0] == 0
+        assert target is not None
+    else:
+        assert target is None
+        assert not solves or solves[0] > 0
 
 
 def test_a_standalone_period_uses_its_own_year_for_tariff_resolution(site):
@@ -633,3 +654,59 @@ def test_a_standalone_period_uses_its_own_year_for_tariff_resolution(site):
         location={"latitude": 39.03, "longitude": 125.75, "timezone": timezone, "altitude": 30},
     )
     assert result["provenance"]["smart_charging"]["planner_forecast"]["decisions"] == 1
+
+
+@pytest.mark.filterwarnings("ignore:smart_charging mode = .daily_persistence. re-plans every day:UserWarning")
+def test_a_standalone_period_looks_back_across_a_clock_change(site, monkeypatch):
+    # Pyongyang moved from UTC+08:30 to UTC+09:00 at 23:30 on 4 May 2018. A run
+    # from the next midnight looks back to a step on the old offset, which
+    # still belongs to the opening charge window. The schedule takes effect on
+    # the run's first day, so that step is resolved on the run's date, not its own.
+    timezone = "Asia/Pyongyang"
+    weather = site.weather.copy()
+    weather.index = site.weather.index.tz_localize(None).tz_localize(timezone)
+    weather.attrs[WEATHER_METADATA_KEY]["timestamp_timezone"] = timezone
+    save_weather_csv(weather, site.path / "actual.csv")
+    tariff = {k: v for k, v in TOU.items() if k != "schedule"}
+    # Off-peak ends at 23:30, so the lookback (23:15) is in the charge window
+    # but the run's last step (23:45) is not: a controller that skipped the
+    # lookback and took the last step would also decide at the first step.
+    rules = [
+        {
+            "days": "all",
+            "season": "all",
+            "intervals": {
+                "off_peak": [["00:00", "08:00"], ["22:00", "23:30"]],
+                "peak": [["08:00", "22:00"], ["23:30", "24:00"]],
+            },
+        }
+    ]
+    tariff["custom_schedule"] = {
+        **CUSTOM_SCHEDULE,
+        "timezone": timezone,
+        "effective_from": "2018-05-05",
+        "rules": rules,
+    }
+    import breos._daily_persistence as persistence
+
+    classified = []
+    classify = persistence.classify_tariff_periods
+
+    def record(index, *args, **kwargs):
+        classified.append(index[0])
+        return classify(index, *args, **kwargs)
+
+    monkeypatch.setattr(persistence, "classify_tariff_periods", record)
+    result = _run(
+        {"forecast": "perfect", "decision_boundary": "charge_window_start"},
+        {"start": "2018-05-05", "end": "2018-05-06"},
+        tariff=tariff,
+        start_date="2018-01-01",
+        resolution="15min",
+        location={"latitude": 39.03, "longitude": 125.75, "timezone": timezone, "altitude": 30},
+    )
+    assert result["provenance"]["smart_charging"]["planner_forecast"]["decisions"] == 1
+    # 15 minutes before midnight on the new offset is 23:15 on the old one,
+    # not midnight itself.
+    assert classified[0] == pd.Timestamp("2018-05-04 23:15", tz="Asia/Pyongyang")
+    assert classified[0].tz_convert(timezone).strftime("%H:%M%z") == "23:15+0830"

@@ -157,10 +157,9 @@ def test_validate_config_reads_an_infinite_c_rate_from_toml(tmp_path, capsys):
 
 
 def test_a_result_with_an_unbounded_c_rate_replays_unbounded():
-    from breos.app import App
+    from tests.offline_app import simulate_offline
 
-    app = App({**BATTERY, "battery_power_limit_c_rate": "inf"})
-    app.simulate()
+    app = simulate_offline({**BATTERY, "battery_power_limit_c_rate": "inf"})
     recorded = app.result()["provenance"]["resolved_config"]
     assert recorded["battery_power_limit_c_rate"] == "inf"
     json.dumps(app.result(), allow_nan=False)

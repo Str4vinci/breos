@@ -534,7 +534,7 @@ class BlastDegradationAdapter:
             start_soc=day.start_soc,
             start_temperature_c=day.start_temperature_c,
         )
-        self._soh = _health_fraction(self._engine.step(t_secs, soc, temperature_c))
+        self._soh = _health_fraction(self._engine.step_normalized(t_secs, soc, temperature_c))
         self._fec = float(self._engine.model.stressors["efc"][-1])
         self._calendar_seconds += len(day.soc) * day.step_seconds
         return DegradationStep(

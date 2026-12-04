@@ -253,3 +253,68 @@ def test_a_dark_string_keeps_its_static_current_losses_and_cable_resistance():
         breakdown.module_operating.resistance_series + factor * 0.2 / 7,
         rtol=1e-15,
     )
+
+
+def test_mpp_solves_only_lit_steps_and_matches_the_whole_array_solve():
+    import pvlib
+
+    module = get_module("Generic_400W")
+    I_L_ref, I_o_ref, R_s, R_sh_ref, a_ref, Adjust = _get_cec_params(module)
+    rng = np.random.default_rng(3)
+    irradiance = rng.uniform(0.0, 1100.0, 2000)
+    irradiance[rng.random(2000) < 0.5] = 0.0
+    irradiance[:5] = [0.0, 1e-9, 0.2, 1000.0, 0.0]
+    temperature = rng.uniform(-10.0, 70.0, 2000)
+    cec = pvlib.pvsystem.calcparams_cec(
+        irradiance, temperature, module.alpha_sc, a_ref, I_L_ref, I_o_ref, R_sh_ref, R_s, Adjust
+    )
+    cec = (_solver.floor_photocurrent(cec[0], I_L_ref), *cec[1:])
+    assert (cec[0] == 0.0).any() and (cec[0] > 0.0).any()
+    whole = pvlib.pvsystem.max_power_point(*cec, method="newton")
+    result = _solver.mpp(*cec)
+    for key in ("p_mp", "v_mp", "i_mp"):
+        expected = np.where(cec[0] == 0.0, 0.0, np.asarray(whole[key], dtype=float))
+        assert result[key].tobytes() == expected.tobytes(), key
+    dark = _solver.mpp(np.zeros(3), *(np.broadcast_to(p, 2000)[:3] for p in cec[1:]))
+    assert all((dark[key] == 0.0).all() for key in ("p_mp", "v_mp", "i_mp"))
+
+
+def test_one_lit_step_among_dark_ones_keeps_the_array_solve():
+    # Solved alone, one lit step would leave SciPy a single element, and its
+    # scalar Newton stops on its own rule: these parameters, from a two-hour
+    # horizontal Generic_400W run, end two ULP apart that way.
+    import pvlib
+
+    cec = (
+        np.array([0.0, 3.5044147687892018]),
+        np.array([2.50360033872299e-11, 3.7982687793896216e-11]),
+        np.array([0.26682015531326275, 0.26682015531326275]),
+        np.array([np.inf, 1611.8391985633841]),
+        np.array([1.8440549541571034, 1.8595174307138458]),
+    )
+    whole = pvlib.pvsystem.max_power_point(*cec, method="newton")
+    result = _solver.mpp(*cec)
+    for key in ("p_mp", "v_mp", "i_mp"):
+        expected = np.where(cec[0] == 0.0, 0.0, np.asarray(whole[key], dtype=float))
+        assert result[key].tobytes() == expected.tobytes(), key
+
+
+def test_lit_steps_that_all_miss_tolerance_keep_the_whole_array_result():
+    # Every lit step misses Newton's tolerance here. Alone, SciPy raises and
+    # BREOS would retry with Brent; with the converged dark step in the array
+    # SciPy returns the iterates, which pass BREOS's checks.
+    import warnings
+
+    import pvlib
+
+    cec = (np.array([0.0, 3.0, 3.0]), np.full(3, 1e-9), np.full(3, 0.2), np.full(3, 2.5e11), np.full(3, 5e8))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        whole = pvlib.pvsystem.max_power_point(*cec, method="newton")
+    diagnostics = _solver.SolverDiagnostics()
+    with _solver.solver_scope(diagnostics=diagnostics):
+        result = _solver.mpp(*cec)
+    for key in ("p_mp", "v_mp", "i_mp"):
+        expected = np.where(cec[0] == 0.0, 0.0, np.asarray(whole[key], dtype=float))
+        assert result[key].tobytes() == expected.tobytes(), key
+    assert diagnostics.result()["recovered_steps"] == 0

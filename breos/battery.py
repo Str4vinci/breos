@@ -12,7 +12,7 @@ import dataclasses
 import math
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple, Union
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple, Union, cast
 
 import numpy as np
 import pandas as pd
@@ -490,7 +490,7 @@ def _align_ac_derate(inverter_ac_derate: Optional[pd.Series], rng: pd.DatetimeIn
         return None
     values = inverter_ac_derate.reindex(rng)
     _require_complete_series(values, "inverter_ac_derate")
-    array = values.values.astype(np.float64)
+    array = cast(np.ndarray, values.values.astype(np.float64))
     if (array < 0.0).any() or (array > 1.0).any():
         raise ValueError("inverter_ac_derate must be a fraction in [0, 1] at every step")
     return array
@@ -512,7 +512,7 @@ def _align_pv_dc(pv_dc: pd.Series, rng: pd.DatetimeIndex) -> np.ndarray:
     """Reindex PV DC power onto ``rng`` as float64, refusing a step without a finite value."""
     pv_values = pv_dc.reindex(rng)
     _require_complete_series(pv_values, "pv_dc")
-    return pv_values.values.astype(np.float64)
+    return cast(np.ndarray, pv_values.values.astype(np.float64))
 
 
 def _align_input_arrays(
@@ -534,7 +534,7 @@ def _align_input_arrays(
 
     if isinstance(houseload.index, pd.DatetimeIndex):
         houseload_series = houseload.iloc[:, 0].copy()
-        load_idx = houseload_series.index
+        load_idx = houseload.index
 
         # Work in UTC to avoid DST ambiguity (naive stripping creates
         # duplicates at fall-back transitions, e.g. Oct 26 01:00 in Lisbon).
@@ -554,13 +554,13 @@ def _align_input_arrays(
             rng_utc[0].tz_convert(load_idx.tz) < first or rng_utc[-1].tz_convert(load_idx.tz) > last
         )
         if extends_past_record and last.tz_localize(None) < first.tz_localize(None) + pd.DateOffset(years=1):
-            load_dominant_year = load_utc.year.value_counts().idxmax()
-            sim_dominant_year = rng_utc.year.value_counts().idxmax()
+            load_dominant_year = cast(int, load_utc.year.value_counts().idxmax())
+            sim_dominant_year = cast(int, rng_utc.year.value_counts().idxmax())
             if load_dominant_year != sim_dominant_year:
                 year_offset = sim_dominant_year - load_dominant_year
                 houseload_series = remap_datetime_index_years(houseload_series, year_offset)
             houseload_series = _repeat_annual_load_across_year_edges(houseload_series, rng_utc)
-        load_utc = houseload_series.index
+        load_utc = cast(pd.DatetimeIndex, houseload_series.index)
 
         # Convert back to target timezone (UTC→local is always unambiguous)
         if rng.tz is not None:
@@ -589,8 +589,8 @@ def _align_input_arrays(
 
     return (
         pv_values,
-        houseload_series.values.astype(np.float64),
-        temperature_series.values.astype(np.float64),
+        cast(np.ndarray, houseload_series.values.astype(np.float64)),
+        cast(np.ndarray, temperature_series.values.astype(np.float64)),
     )
 
 
@@ -1304,7 +1304,7 @@ class _AgingState:
 def _apply_resistance_fade(
     aging: _AgingState,
     battery_config: BatteryConfig,
-    cycles: tuple[Dict[str, Any], ...],
+    cycles: Sequence[Mapping[str, Any]],
     *,
     mean_t_cell: float,
     mean_soc_absolute: float,
@@ -1601,6 +1601,13 @@ def _dispatch_no_battery_vectorized(
             _apply_site_limits(out.matrix, step, battery_config.site_import_limit_w, battery_config.site_export_limit_w)
 
 
+def _read_only_view(values: np.ndarray) -> np.ndarray:
+    """A read-only view of ``values``, sharing its memory."""
+    view = values.view()
+    view.flags.writeable = False
+    return view
+
+
 def _mean(values: np.ndarray) -> float:
     """``float(np.mean(values))``, without np.mean's wrapper for float64.
 
@@ -1830,7 +1837,7 @@ def _replacement_skipped_by(
 
 
 def _build_summary_row(
-    buffers: _ResultBuffers,
+    buffers: Union["_ResultBuffers", "_PvOnlySummaryBuffers"],
     hours_per_step: float,
     *,
     final_soh_percent: float,
@@ -1954,7 +1961,7 @@ class _CoreRun:
     the two paths comparable field by field.
     """
 
-    buffers: _ResultBuffers
+    buffers: Union[_ResultBuffers, _PvOnlySummaryBuffers]
     rng: pd.DatetimeIndex
     aging: _AgingState
     lifecycle: DegradationLifecycle
@@ -2414,6 +2421,10 @@ def _simulate_core(
         _temp_vals = aligned.temperature_c
         _derate_vals = aligned.inverter_ac_derate
         _curve_rows = aligned.inverter_curve_row
+    # Numba compiles a read-only array as a type of its own, so callers that
+    # differed only in these flags each paid a full compile of the day
+    # kernel. Nothing writes these inputs; every run passes read-only views.
+    _pv_dc_vals, _load_vals, _temp_vals = (_read_only_view(values) for values in (_pv_dc_vals, _load_vals, _temp_vals))
 
     degradation_engine_key = _resolve_degradation_engine(
         degradation_engine,
@@ -3021,7 +3032,8 @@ def _simulate_core(
             aging,
             degradation_lifecycle,
             battery_config,
-            out,
+            # A PV-only run returns before this loop, so a battery run's buffers are full.
+            cast(_ResultBuffers, out),
             degradation_tracking,
             step_index=last_step,
             # The timestamp is read only for a record or an end-of-life
@@ -3173,6 +3185,8 @@ def _detailed_frames(core: _CoreRun) -> Tuple[pd.DataFrame, float, pd.DataFrame,
     :meth:`EndOfLifeEvent.to_record` dicts, because pandas writes a frame's
     attrs as JSON (``to_parquet``) and copies them into derived frames.
     """
+    # Only a summary run uses the reduced buffers, which have no frame.
+    assert isinstance(core.buffers, _ResultBuffers)
     df = core.buffers.to_frame(core.rng)
     deg_df = pd.DataFrame(core.degradation_tracking) if core.degradation_tracking else pd.DataFrame()
     deg_df.attrs[END_OF_LIFE_EVENTS_ATTR] = [event.to_record() for event in core.aging.end_of_life_events]

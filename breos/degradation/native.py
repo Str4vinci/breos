@@ -117,7 +117,7 @@ def check_carried_calendar_model(state: Mapping[str, Any], calendar_model: str, 
 
 
 def _cycle_fade(
-    cycles: Sequence[Dict],
+    cycles: Sequence[Mapping[str, Any]],
     fec_cum: float,
     min_doc_fraction: float,
     coefficients: Tuple[float, float, float, float, float],
@@ -208,7 +208,7 @@ def _detect_cycles_rainflow_arrays(
 
 
 def update_battery_resistance_cyclewise(
-    resistance_growth: float, cycles: List[Dict], fec_cum: float, min_DoD_fraction: float = 0.01
+    resistance_growth: float, cycles: Sequence[Mapping[str, Any]], fec_cum: float, min_DoD_fraction: float = 0.01
 ) -> Tuple[float, float]:
     """
     Calculate cycle-induced resistance growth using Naumann's model.

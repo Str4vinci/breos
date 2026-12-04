@@ -416,3 +416,33 @@ def test_closure_helper_detects_corrupted_ledger(column):
     frame.loc[row, column] += 1
     with pytest.raises(AssertionError):
         assert_settlement_closure(frame)
+
+
+@pytest.mark.parametrize("timezone", ["Europe/Lisbon", None])
+def test_settlement_index_is_the_one_from_arrays_builds(timezone):
+    from breos.community.settlement import _settlement_index
+
+    # A spring clock change, unsorted ids, and a load-only participant.
+    index = pd.date_range("2026-03-28", periods=400, freq="15min", tz=timezone)
+    types = ["participant", "asset", "participant", "asset", "community"]
+    ids = ["zeta", "roof", "alpha", "pv-2", ""]
+    expected = pd.MultiIndex.from_arrays(
+        [index.repeat(len(ids)), np.tile(types, len(index)), np.tile(ids, len(index))],
+        names=["interval", "site_type", "site_id"],
+    )
+    built = _settlement_index(index, types, ids)
+    assert built.identical(expected)
+    for left, right in zip(built.levels, expected.levels, strict=True):
+        assert left.identical(right) and left.dtype == right.dtype
+        assert getattr(left, "freq", None) == getattr(right, "freq", None)
+    for left, right in zip(built.codes, expected.codes, strict=True):
+        np.testing.assert_array_equal(left, right)
+
+
+def test_settlement_index_keeps_its_times_when_the_caller_reuses_the_buffer():
+    from breos.community.settlement import _settlement_index
+
+    times = pd.date_range("2026-03-28", periods=4, freq="1h").to_numpy().copy()
+    built = _settlement_index(pd.DatetimeIndex(times, copy=False), ["community"], [""])
+    times += np.timedelta64(1, "D")
+    assert built.levels[0][0] == pd.Timestamp("2026-03-28")
