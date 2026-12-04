@@ -227,10 +227,11 @@ def _solve(kind, params, value=0.0, *, stage, steps=None, feasible=True, locatio
         # holds the loop open, and the lit steps' iterates are unchanged. One
         # lit step alone would leave a single element, for which SciPy runs
         # its scalar Newton with another stopping rule, so it is solved with
-        # the dark steps. SciPy raises when every element misses tolerance;
-        # with the converged dark steps in the array it returns the lit
-        # iterates instead, so a lit-only solve that yields nothing is redone
-        # on the whole array.
+        # the dark steps. SciPy raises when every element misses tolerance.
+        # A dark step either converges or, with a zero derivative, only makes
+        # SciPy warn, so with dark steps in the array it returns the lit
+        # iterates instead; a lit-only solve that yields nothing is redone on
+        # the whole array.
         lit = np.broadcast_to(photo != 0.0, np.broadcast_shapes(*(np.shape(p) for p in params)))
         lit_only = bool(lit.ndim) and not lit.all() and np.count_nonzero(lit) != 1
         if lit_only:
