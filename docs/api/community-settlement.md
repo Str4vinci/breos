@@ -139,10 +139,14 @@ and `terminal_adjusted_npv`.
   `PV_Origin_Battery_AC_Export_kWh` and `Grid_Origin_Battery_AC_Export_kWh`
   report the PV-charged and grid-charged parts of unpooled, net-billed
   battery export. As in App, their sum is below `Battery_Export_kWh` by any
-  unattributed export. Total `Export_Revenue` includes unpooled direct PV
-  and battery export. `PV_Production_kWh` remains App's physical total
-  before meter netting, including all PV-origin battery export, pooled or
-  not.
+  unattributed export. All three battery-export kWh columns count export at
+  the meter after netting. App's columns of the same names count dispatch
+  before netting, so they can be higher. Netting happens only in intervals
+  with both grid import and export, such as inverter night draw beside
+  battery export. App also prices export after netting, so export revenue is
+  unaffected. Total `Export_Revenue` includes unpooled direct PV and battery
+  export. `PV_Production_kWh` remains App's physical total before meter
+  netting, including all PV-origin battery export, pooled or not.
 - `cashflows`: App's nominal component costs, year-end discounted and
   cumulative costs/savings, plus `Cost_Shared_Energy`,
   `Cost_Shared_Network`, `Revenue_Shared_Energy`, `Revenue_Surplus`,
