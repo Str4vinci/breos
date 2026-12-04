@@ -75,14 +75,17 @@ class MeterBalances:
 def _meter_arrays(balances: MeterBalances, n: int, site_id: str) -> tuple[NDArray[np.float64], ...]:
     zeros = np.zeros(n)
     arrays = []
-    for name, values in (
-        ("import", balances.import_wh),
-        ("export", balances.export_wh),
-        ("battery export", balances.battery_export_wh),
-        ("PV-origin battery export", balances.battery_pv_origin_export_wh),
-        ("grid-origin battery export", balances.battery_grid_origin_export_wh),
+    for name, values, optional in (
+        ("import", balances.import_wh, False),
+        ("export", balances.export_wh, False),
+        ("battery export", balances.battery_export_wh, True),
+        ("PV-origin battery export", balances.battery_pv_origin_export_wh, True),
+        ("grid-origin battery export", balances.battery_grid_origin_export_wh, True),
     ):
-        values = zeros if values is None else values
+        if values is None:
+            if not optional:
+                raise ValueError(f"{site_id}: {name} is required")
+            values = zeros
         array = np.asarray(values, dtype=np.float64)
         if array.shape != (n,):
             raise ValueError(f"{site_id}: {name} must have shape ({n},)")
