@@ -277,3 +277,23 @@ def test_mpp_solves_only_lit_steps_and_matches_the_whole_array_solve():
         assert result[key].tobytes() == expected.tobytes(), key
     dark = _solver.mpp(np.zeros(3), *(np.broadcast_to(p, 2000)[:3] for p in cec[1:]))
     assert all((dark[key] == 0.0).all() for key in ("p_mp", "v_mp", "i_mp"))
+
+
+def test_one_lit_step_among_dark_ones_keeps_the_array_solve():
+    # Solved alone, one lit step would leave SciPy a single element, and its
+    # scalar Newton stops on its own rule: these parameters, from a two-hour
+    # horizontal Generic_400W run, end two ULP apart that way.
+    import pvlib
+
+    cec = (
+        np.array([0.0, 3.5044147687892018]),
+        np.array([2.50360033872299e-11, 3.7982687793896216e-11]),
+        np.array([0.26682015531326275, 0.26682015531326275]),
+        np.array([np.inf, 1611.8391985633841]),
+        np.array([1.8440549541571034, 1.8595174307138458]),
+    )
+    whole = pvlib.pvsystem.max_power_point(*cec, method="newton")
+    result = _solver.mpp(*cec)
+    for key in ("p_mp", "v_mp", "i_mp"):
+        expected = np.where(cec[0] == 0.0, 0.0, np.asarray(whole[key], dtype=float))
+        assert result[key].tobytes() == expected.tobytes(), key

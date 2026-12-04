@@ -224,9 +224,12 @@ def _solve(kind, params, value=0.0, *, stage, steps=None, feasible=True, locatio
         # solved. SciPy's array Newton updates each element on its own and
         # stops once every element has converged; a dark element starts at
         # its root (zero voltage, zero gradient), so it neither moves nor
-        # holds the loop open, and the lit steps' iterates are unchanged.
+        # holds the loop open, and the lit steps' iterates are unchanged. One
+        # lit step alone would leave a single element, for which SciPy runs
+        # its scalar Newton with another stopping rule, so it is solved with
+        # the dark steps.
         lit = np.broadcast_to(photo != 0.0, np.broadcast_shapes(*(np.shape(p) for p in params)))
-        if lit.ndim and not lit.all():
+        if lit.ndim and not lit.all() and np.count_nonzero(lit) != 1:
             diode = np.broadcast_arrays(*params)
             result = {key: np.zeros(lit.shape) for key in ("p_mp", "v_mp", "i_mp")}
             if lit.any():
