@@ -159,7 +159,10 @@ def test_plot_pv_loss_waterfall_writes_on_each_backend(tmp_path, backend, suffix
     finally:
         plt.switch_backend(previous)
     # Measuring labels on a vector canvas must not leave the figure at 72 dpi.
-    assert unsaved.dpi == plt.rcParams["figure.dpi"]
+    dpi = unsaved.dpi
+    # The unsaved figure is returned open; close it so later tests start clean.
+    plt.close(unsaved)
+    assert dpi == plt.rcParams["figure.dpi"]
 
     assert fig is not None
     assert output.exists()
