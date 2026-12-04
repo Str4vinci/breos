@@ -64,9 +64,10 @@ def test_only_failed_lit_rows_take_the_mpp_fallback(monkeypatch, fault):
                 "current": ("i_mp", 50.0),
                 "zero": ("p_mp", 0.0),
             }[fault]
-            result[key][1] = value
-            # A non-finite dark result is safe to replace with zero.
-            result["p_mp"][0] = np.nan
+            photo = np.asarray(args[0])
+            # The 5 A row fails; dark rows never reach the solver.
+            assert (photo != 0.0).all()
+            result[key][photo == 5.0] = value
         else:
             calls.append(np.asarray(args[0]).copy())
         return result
@@ -307,5 +308,6 @@ def test_nan_parameters_at_a_known_dark_step_still_give_zero_without_fallback(mo
     with _solver.solver_scope(diagnostics=diagnostics):
         result = _solver.mpp(*diode)
     assert result["p_mp"][0] == 0.0
-    assert methods == ["newton"]
+    # A dark step's maximum power point is zero without a solve.
+    assert methods == []
     assert diagnostics.result() == {"recovered_steps": 0, "by_stage": {}}

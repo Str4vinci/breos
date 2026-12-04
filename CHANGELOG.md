@@ -9,7 +9,9 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 - Independent site import and export limits in kVA under `[export]`. Optional
   `site_power_factor` converts the ratings to W. PV, the stationary battery
   and the vehicle share the export rating. Results report curtailed PV and
-  unserved household demand under a binding rating (#520).
+  unserved household demand under a binding rating (#520). The Monte Carlo
+  summary reports both across runs (`mean_site_load_unserved_kwh`,
+  `mean_site_pv_dc_curtailed_kwh`).
 - Stationary battery export in `fixed_target` and `discharge_only` modes,
   after serving the remaining load and subject to its export SOC floor.
   `[export].prices` applies to both storage sources, while direct PV keeps
