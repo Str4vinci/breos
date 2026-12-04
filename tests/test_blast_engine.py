@@ -428,3 +428,30 @@ def test_step_raises_on_non_finite_internal_state():
             engine.step(t_secs, soc, temperature_c)
 
     assert "nca_grsi_sonymurata_2p5ah" in str(excinfo.value)
+
+
+@pytest.mark.parametrize("key", ["lfp_gr_250ah_prismatic", "nmc111_gr_sanyo_2ah"])
+def test_engine_snapshot_keeps_the_full_history_the_model_would_hold(key):
+    from breos.degradation.engine import BLAST_MODEL_CLASSES, BlastEngine, build_endpoint_day
+
+    engine = BlastEngine(key)
+    reference = BLAST_MODEL_CLASSES[key]()
+    hours = np.arange(96) / 4.0
+    start_soc, start_t = 0.5, 20.0
+    for day in range(60):
+        soc = np.clip(0.5 + 0.35 * np.sin(2 * np.pi * (hours - 6 + day) / 24), 0.05, 0.95)
+        temp = 20 + 5 * np.sin(2 * np.pi * (hours + day) / 24)
+        arrays = build_endpoint_day(900.0, soc, temp, start_soc, start_t)
+        soh = engine.step_normalized(*arrays)
+        reference.update_battery_state(*arrays)
+        assert np.float64(soh).tobytes() == np.float64(reference.outputs["q"][-1]).tobytes()
+        start_soc, start_t = float(soc[-1]), float(temp[-1])
+        if day == 30:
+            # A rebuilt engine continues from the full history.
+            engine = BlastEngine.from_snapshot(key, engine.state_snapshot())
+    snapshot = engine.state_snapshot(serializable=False)
+    for group in ("states", "outputs", "stressors", "rates"):
+        expected = getattr(reference, group)
+        assert set(snapshot[group]) == set(expected)
+        for name, values in expected.items():
+            assert snapshot[group][name].tobytes() == np.asarray(values, dtype=float).tobytes(), (group, name)

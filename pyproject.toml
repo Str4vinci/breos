@@ -188,14 +188,3 @@ ignore_missing_imports = true
 [[tool.mypy.overrides]]
 module = ["breos.degradation.blast.*"]
 ignore_errors = true
-
-# Modules not yet clean. Each is a follow-up; remove it from this list once
-# `uv run mypy breos` passes without it. battery.py's errors come mostly from
-# its dynamically attached buffer attributes (#178).
-[[tool.mypy.overrides]]
-module = [
-    "breos.battery",
-    "breos.plotting",
-    "breos.weather",
-]
-ignore_errors = true
