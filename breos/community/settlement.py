@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal, cast
 
 import numpy as np
 import pandas as pd
@@ -185,14 +185,7 @@ def settle_meter_balances(
     values[:, -1, 11:] = np.stack((energy, used_total, surplus), axis=1)
 
     types = ["participant" if key in participants else "asset" for key in site_ids] + ["community"]
-    frame_index = pd.MultiIndex.from_arrays(
-        [
-            index.repeat(len(site_ids) + 1),
-            np.tile(types, n),
-            np.tile([*site_ids, ""], n),
-        ],
-        names=["interval", "site_type", "site_id"],
-    )
+    frame_index = _settlement_index(index, types, [*site_ids, ""])
     frame = pd.DataFrame(values.reshape(-1, len(SETTLEMENT_COLUMNS)), index=frame_index, columns=SETTLEMENT_COLUMNS)
     frame.attrs.update(
         settlement_schema_version=SETTLEMENT_SCHEMA_VERSION,
@@ -202,3 +195,30 @@ def settle_meter_balances(
         pool_participant_export=pool_participant_export,
     )
     return frame
+
+
+def _settlement_index(index: pd.DatetimeIndex, types: list[str], ids: list[str]) -> pd.MultiIndex:
+    """The interval-major index ``MultiIndex.from_arrays`` builds, from codes.
+
+    ``from_arrays`` would factorize one string per row and level. Its levels
+    are the sorted distinct values, so they are built here directly and each
+    row's codes are the positions of its values in them. ``index`` is
+    strictly increasing, so its own positions are its codes.
+    """
+    rows = len(ids)
+    type_level, type_codes = np.unique(np.asarray(types, dtype=object), return_inverse=True)
+    id_level, id_codes = np.unique(np.asarray(ids, dtype=object), return_inverse=True)
+    # from_arrays drops the frequency of the interval level; the stubs type
+    # neither freq=None nor array levels and codes.
+    levels: list[Any] = [
+        # A copy, as from_arrays makes: the ledger must not share the caller's buffer.
+        pd.DatetimeIndex(index, freq=cast(Any, None), copy=True),
+        pd.Index(type_level.tolist()),
+        pd.Index(id_level.tolist()),
+    ]
+    codes: list[Any] = [
+        np.repeat(np.arange(len(index)), rows),
+        np.tile(type_codes, len(index)),
+        np.tile(id_codes, len(index)),
+    ]
+    return pd.MultiIndex(levels=levels, codes=codes, names=["interval", "site_type", "site_id"], verify_integrity=False)

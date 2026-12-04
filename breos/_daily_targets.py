@@ -641,7 +641,9 @@ def solve_daily_targets(
     grid_levels = np.tile(np.arange(n_levels, dtype=np.int64), len(soc_grid))
     values = np.empty((n_days + 1, len(soc_grid)))
     values[n_days] = terminal_cost(soc_grid)
-    for day in range(n_days - 1, -1, -1):
+    # Day 0 starts from the exact energy, which the forward pass prices
+    # against values[1]; values[0] would never be read, so it is not computed.
+    for day in range(n_days - 1, 0, -1):
         money, day_wear, end_wh = evaluator.run_many(day, grid_energies, grid_levels)
         totals = ((money + day_wear) + np.interp(end_wh, soc_grid, values[day + 1])).tolist()
         for state in range(len(soc_grid)):
