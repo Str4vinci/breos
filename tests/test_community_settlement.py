@@ -302,3 +302,12 @@ def test_settlement_index_is_the_one_from_arrays_builds(timezone):
         assert getattr(left, "freq", None) == getattr(right, "freq", None)
     for left, right in zip(built.codes, expected.codes, strict=True):
         np.testing.assert_array_equal(left, right)
+
+
+def test_settlement_index_keeps_its_times_when_the_caller_reuses_the_buffer():
+    from breos.community.settlement import _settlement_index
+
+    times = pd.date_range("2026-03-28", periods=4, freq="1h").to_numpy().copy()
+    built = _settlement_index(pd.DatetimeIndex(times, copy=False), ["community"], [""])
+    times += np.timedelta64(1, "D")
+    assert built.levels[0][0] == pd.Timestamp("2026-03-28")

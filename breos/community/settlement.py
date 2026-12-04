@@ -211,7 +211,8 @@ def _settlement_index(index: pd.DatetimeIndex, types: list[str], ids: list[str])
     # from_arrays drops the frequency of the interval level; the stubs type
     # neither freq=None nor array levels and codes.
     levels: list[Any] = [
-        pd.DatetimeIndex(index, freq=cast(Any, None)),
+        # A copy, as from_arrays makes: the ledger must not share the caller's buffer.
+        pd.DatetimeIndex(index, freq=cast(Any, None), copy=True),
         pd.Index(type_level.tolist()),
         pd.Index(id_level.tolist()),
     ]

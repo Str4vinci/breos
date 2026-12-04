@@ -94,7 +94,9 @@ class BlastEngine:
     the newest element, so a long run spent its time copying ever longer
     arrays. After each update the engine moves all but the newest element of
     every array into its own lists; ``model`` holds the newest values, and
-    :meth:`state_snapshot` returns the full history, as before.
+    :meth:`state_snapshot` returns the full history, as before. A vendored
+    method that reads older elements of ``model`` directly, such as
+    ``update_battery_state_repeating``, is not available through the engine.
     """
 
     _ARRAY_GROUPS = ("states", "outputs", "stressors", "rates")
