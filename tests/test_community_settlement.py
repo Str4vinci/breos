@@ -385,6 +385,11 @@ def test_q5_q6_seeded_meter_properties(seed, allocation, pool):
             "origins must not exceed",
         ),
         (
+            # Near the float64 maximum the origins' sum must not overflow past the check.
+            {"participants": {"a": MeterBalances([0], [np.finfo(float).max], [np.finfo(float).max], [1e308], [1e308])}},
+            "origins must not exceed",
+        ),
+        (
             {"participants": {"a": MeterBalances([0], [1], [1], battery_pv_origin_export_wh=[-1])}},
             "PV-origin battery export.*nonnegative",
         ),

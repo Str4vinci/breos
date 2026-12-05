@@ -99,11 +99,12 @@ def _meter_arrays(balances: MeterBalances, n: int, site_id: str) -> tuple[NDArra
         raise ValueError(f"{site_id}: battery export must not exceed metered export")
     # App computes each origin as battery export times its own clipped
     # fraction, so each part is at most battery export but their sum may
-    # exceed it by roundoff; _export_sources absorbs that.
+    # exceed it by roundoff; _export_sources absorbs that. Halves keep the
+    # sum finite near the float64 maximum.
     if (
         np.any(pv_origin > battery_exports)
         or np.any(grid_origin > battery_exports)
-        or not np.all(pv_origin + grid_origin <= battery_exports * (1 + 1e-9) + 1e-9)
+        or not np.all(pv_origin / 2 + grid_origin / 2 <= battery_exports / 2 * (1 + 1e-9) + 0.5e-9)
     ):
         raise ValueError(f"{site_id}: battery export origins must not exceed battery export")
     return imports, exports, battery_exports, pv_origin, grid_origin
