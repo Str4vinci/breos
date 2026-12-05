@@ -206,6 +206,37 @@ def test_participant_battery_export_uses_app_config(config):
     assert site.export.price("peak") == 0.2
 
 
+@pytest.mark.parametrize("pooled", [False, True])
+def test_pooled_battery_export_skips_the_export_price_margin_screen(config, pooled):
+    # Charging off-peak at 0.11 and exporting at 0.01 loses at [export].prices;
+    # pooled, the energy is paid at the community's prices instead.
+    config["community"]["pool_battery_export"] = pooled
+    config["participants"][1].update(
+        battery_kwh=5,
+        tariff=deepcopy(TOU),
+        export={"prices": {"peak": 0.01}},
+        smart_charging={
+            "mode": "fixed_target",
+            "charge_periods": ["off_peak"],
+            "discharge_periods": ["peak"],
+            "export_periods": ["peak"],
+            "target_usable_fraction": 0.6,
+            "grid_charge_efficiency": 0.9,
+        },
+    )
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        site = parse_community_config(config).participants[1].site
+    margin_warnings = [w for w in caught if "positive margin" in str(w.message)]
+    assert isinstance(site, ResolvedAppConfig) and site.smart_charging is not None
+    if pooled:
+        assert not margin_warnings
+        assert site.smart_charging.export_margins is None
+    else:
+        assert len(margin_warnings) == 1
+        assert site.smart_charging.export_margins
+
+
 @pytest.mark.parametrize(
     "changes,match",
     [

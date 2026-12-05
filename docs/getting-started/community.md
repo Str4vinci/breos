@@ -152,13 +152,16 @@ default, the participant sells its battery export at its own
 `[export].prices` while its PV export enters the pool. Set
 `pool_battery_export = true` to pool its full net export. Pooled energy
 earns `shared_energy_price` where receivers use it and `surplus_price`
-where it becomes surplus. Any PV export kept outside the pool uses the
-participant's supplier export price. The settlement ledger separates direct
-PV export from battery export. It splits battery export by origin: charged
-from PV, charged from the grid or unattributed. Unattributed energy is a
-fresh battery's opening charge or a replacement pack's initial charge. App
-never credits it as PV. All battery origins follow the same pooling and
-pricing rules.
+where it becomes surplus. Because pooled battery export does not earn
+`[export].prices`, BREOS skips App's charge-to-export margin check and
+warning, and the participant's provenance records
+`smart_charging.export_margin_table` as null. Any PV export kept outside
+the pool uses the participant's supplier export price. The settlement
+ledger separates direct PV export from battery export. It splits battery
+export by origin: charged from PV, charged from the grid or unattributed.
+Unattributed energy is a fresh battery's opening charge or a replacement
+pack's initial charge. App never credits it as PV. All battery origins
+follow the same pooling and pricing rules.
 
 ### Allocation
 

@@ -431,7 +431,7 @@ def parse_community_config(config: Mapping[str, Any]) -> CommunityConfig:
             payload = _site_payload(row, asset=False)
             site: ResolvedAppConfig | HouseholdConfig
             if "n_modules" in payload or "pv_arrays" in payload:
-                site = resolve_app_config({**shared.app_payload(), **payload})
+                site = _participant_app_config({**shared.app_payload(), **payload}, pool_battery)
                 _refuse_economic_replacement(site)
             else:
                 site = _household(payload, shared)
@@ -475,6 +475,19 @@ def parse_community_config(config: Mapping[str, Any]) -> CommunityConfig:
         pool_battery_export=pool_battery,
     )
     return CommunityConfig(community, tuple(participants), tuple(assets))
+
+
+def _participant_app_config(payload: dict[str, Any], pool_battery: bool) -> ResolvedAppConfig:
+    if not pool_battery:
+        return resolve_app_config(payload)
+    # Pooled battery export is paid at the community's prices, not at
+    # [export].prices, so App's margin screen against those prices does not apply.
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", message="No pair of smart_charging.export_periods", category=UserWarning)
+        site = resolve_app_config(payload)
+    if site.smart_charging is not None and site.smart_charging.export_margins is not None:
+        site = replace(site, smart_charging=replace(site.smart_charging, export_margins=None))
+    return site
 
 
 def _refuse_economic_replacement(site: ResolvedAppConfig) -> None:
