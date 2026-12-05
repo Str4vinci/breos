@@ -443,7 +443,10 @@ def price_community(run: CommunityRun, *, retain_year_frames: bool = False) -> C
         assets[key] = AssetAccount(
             MappingProxyType(costs[key]),
             pd.DataFrame(energy[key]),
-            rows[key].drop(columns=[name for name in rows[key] if str(name).startswith("Baseline_")]),
+            # An asset has no no-system household, so no baseline column.
+            rows[key].drop(
+                columns=[name for name in rows[key] if str(name).startswith(("Baseline_", "Site_Baseline_"))]
+            ),
             cashflows,
             float(cashflows["Cost_System_Cumulative_NPV"].iloc[-1]),
         )

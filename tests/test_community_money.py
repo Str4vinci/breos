@@ -476,6 +476,7 @@ def test_pv_only_asset_with_zero_export_limit(limited_case, offline_deps):
     assert (curtailed > 0).all()
     np.testing.assert_array_equal(result.yearly["Site_PV_DC_Curtailed_Wh"], curtailed)
     assert result.totals["site_pv_dc_curtailed_wh"] == curtailed.sum()
+    assert not [name for name in asset.yearly if "Baseline" in str(name)]
     for column in ("Site_PV_DC_Curtailed_Wh", "Site_Load_Unserved_Wh", "Shared_Used"):
         np.testing.assert_array_equal(result.participants["home"].energy[column], 0)
     sites = build_result(run, result).provenance["sites"]
