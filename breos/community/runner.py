@@ -61,10 +61,10 @@ from breos.weather import (
 class SiteRun:
     """A site's standalone physics and the unrounded inputs PR 4 will price.
 
-    ``projection`` is absent for a load-only household; its ``load_w`` and
-    ``meters`` then hold all physical flows. PV sites retain full-horizon
-    priced flows in W, year rows, carry and event records. Their large first
-    dispatch frame is discarded unless ``retain_site_frames=True`` was asked.
+    ``projection`` is absent for a load-only household. Its ``load_w`` and
+    ``meters`` hold step flows and its unserved load repeats each year.
+    PV sites retain full-horizon priced flows in W, year rows, carry and
+    event records. The first dispatch frame is kept with ``retain_site_frames=True``.
     ``meters`` are Wh and own their arrays, separate from projection powers.
     """
 
@@ -78,6 +78,7 @@ class SiteRun:
     provenance: Mapping[str, Any]
     # Recovered single-diode solves in the site's PV preparation; None without PV.
     solver_diagnostics: dict[str, Any] | None = None
+    household_unserved_kwh: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -182,7 +183,12 @@ def _run_household(site: HouseholdConfig, deps: AppRuntimeDependencies, index: p
     reference = site.reference_tariff.resolve(index, site.timezone) if site.reference_tariff else None
     # The same calendar and load replay every year, so equal arrays are kept
     # once, like ProjectionRun.priced_flows. No equipment carry is invented.
-    meters = _meter_balances(values, np.zeros_like(values))
+    import_w = values
+    unserved_kwh = 0.0
+    if site.export is not None:
+        import_w = np.minimum(values, site.export.site_limits_w[0])
+        unserved_kwh = float(np.sum(values - import_w)) * 0.25 / 1000.0
+    meters = _meter_balances(import_w, np.zeros_like(values))
     return SiteRun(
         site,
         index,
@@ -198,6 +204,7 @@ def _run_household(site: HouseholdConfig, deps: AppRuntimeDependencies, index: p
             ),
             "execution": {"effective": "load_only"},
         },
+        household_unserved_kwh=unserved_kwh,
     )
 
 

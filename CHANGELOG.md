@@ -25,8 +25,10 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   first-year export metrics, and with a site limit, first-year unserved load
   and site PV curtailment.
 
-- Energy communities refuse site connection limits until settlement can
-  report unserved demand and curtailment and price a like-for-like baseline.
+- Energy communities support site connection limits for participants and
+  PV-only assets. Load-only households can set an import limit. Sharing
+  settles on metered energy. Annual results report unserved load and
+  curtailed PV, and the no-system bill uses the same import limit.
 
 - Vehicle-to-grid (`vehicle.mode = "v2g"`) in App and Monte Carlo. The vehicle
   can export in named tariff periods, after serving the remaining house load

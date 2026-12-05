@@ -287,10 +287,10 @@ tariff = { ... }                      # this participant's supplier tariff
   positive `annual_consumption_kwh`, so the community builds an asset's
   zero load itself rather than resolving one through App.
 - **Households without PV.** Community builds their 15-minute meter
-  import from their load, with zero export, and uses App's tariff code.
-  Shared energy is a settlement balance on metered kWh, not energy routed
-  to the household. Their alone reference bills that same load on the same
-  tariff without sharing; App's validation is unchanged (decision 14).
+  import from their load up to the site import limit ([ADR 0011](0011-site-grid-connection-limit.md)).
+  They have zero export. Community uses App's tariff code. Sharing settles
+  on metered kWh. Their alone reference bills the same delivered load
+  on the same tariff without sharing (decision 14).
 - **Identities.** `id` is required, unique across participants and assets,
   and matches `^[a-z0-9][a-z0-9_-]{0,63}$`. Results, the settlement ledger,
   ownership and provenance are keyed by it. Every community-wide sum runs in
@@ -480,10 +480,11 @@ the community's boundary.
   prices, with no share of any asset. By K5(a) its energy is the community
   run's, so only the money differs. The community's reference is the sum of
   its participants' references; the assets are not built.
-  For a household without PV, this is its whole load billed on its own
+  For a load-only household, this bills its delivered load at its own
   tariff without sharing, using App's no-system billing code (decision 14).
-- **No-system baseline.** Each participant's whole load at its own
-  `reference_tariff`, or at its tariff, as App's baseline (ADR 0002 A13).
+- **No-system baseline.** Each participant buys its requested load up to the
+  site import limit each step. It uses its `reference_tariff` if set and its
+  own prices otherwise, as in App (ADR 0002 A13 and ADR 0011).
 - **Per participant** the result has: energy (load, own PV, metered import
   and export, shared allocated and used, participant surplus, supplier
   import), money per year, NPV against the no-system baseline, and the
@@ -503,14 +504,15 @@ the community's boundary.
   registry and App goldens are untouched by the community package.
 - **Kernel.** Communities add no dispatch code. Sites with PV run the existing
   projection with the community's `execution_backend`; households without
-  PV use their load as meter import. The settlement is
+  PV use their load, up to any site import limit, as meter import. The settlement is
   NumPy. Python and Numba agree bit for bit on every site, and so on the
   settlement, which a parity scenario checks.
 - **A participant's run equals its App run.** A participant site resolved
   as an App config, at the community's shared keys, gives the same
   per-step flows as `App` on that config, bit for bit (Q2).
-  Without PV, Q2 checks meter import against the prepared load and export
-  against zero; Q3 checks the same load billed without sharing, using App's
+  Without PV, Q2 checks meter import against the prepared load (up to any
+  site import limit) and export against zero; Q3 checks the same delivered
+  load billed without sharing, using App's
   tariff code, rather than constructing an App with invalid zero PV.
 - **Input reuse.** Sites that share PV inputs reuse their preparation
   through `reuse_prepared_inputs`.
@@ -619,11 +621,11 @@ attributed 2500 to the asset, 300 to A and 200 to B.
 - Q1. App runs are bit-identical to the release before.
 - Q2. A participant with PV has site flows equal to its standalone App run
   bit for bit. Without PV, meter import equals its prepared 15-minute load
-  and export is zero.
+  up to the site import limit. Export is zero.
 - Q3. A community with one participant, proportional allocation,
   `pool_participant_export = false` and no asset gives that participant's
   App energy and money, with every shared column 0. Without PV, the
-  comparison is the same load billed on the same tariff without sharing,
+  comparison is the same delivered load billed on the same tariff without sharing,
   using App's no-system billing code; no invalid App config is constructed.
 - Q4. Reordering the participants in the configuration gives bit-identical
   results.
@@ -1044,6 +1046,9 @@ Decided 2026-10-22:
     tariff without sharing, as today's no-system billing does. Q2 checks
     the load-only meter flows; Q3 checks that no-sharing bill. App's
     validation is unchanged (A2).
+    *Amended 2026-12-02 (0.9.0, ADR 0011):* with a site import limit, the
+    meter import is the load up to that limit, the rest is reported as
+    unserved, and the alone reference bills the delivered load.
 15. **Annual network-credit caps use supplier network charges only.** Cap
     the credit against the household's remaining supplier network charges,
     including the fixed part, as App does. Report any change caused by

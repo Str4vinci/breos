@@ -544,13 +544,6 @@ def test_battery_export_is_refused_until_settlement_can_price_it():
         parse_community_config(raw)
 
 
-@pytest.mark.parametrize("limit", ["site_import_limit_kva", "site_export_limit_kva"])
-def test_community_sites_refuse_connection_limits(community_case, limit):
-    community_case["participants"][1]["export"] = {limit: 0.5}
-    with pytest.raises(ValueError, match=r"Site connection limits .* are not supported in community sites"):
-        parse_community_config(community_case)
-
-
 def test_the_site_meter_nets_simultaneous_import_and_export_once_for_flat_billing(community_case):
     from breos.community.money import _bill_row
     from breos.community.runner import SiteRun, _site_meter

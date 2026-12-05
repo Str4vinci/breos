@@ -1068,7 +1068,8 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
             'Storage export prices (for the vehicle in `"v2g"` mode or the stationary battery) and site connection '
             "limits. `prices` needs a `[tariff]` and is required when a store names `export_periods`. PV exported "
             "directly keeps `tariff.export_prices`. The sizing optimizer supports stationary battery export and site "
-            "connection limits. See [`[export]`](#export)"
+            "connection limits. Energy communities support site connection limits. Load-only community households "
+            "can set an import limit and an optional power factor, which needs a limit. See [`[export]`](#export)"
         ),
         default_doc="*unset*",
     ),
@@ -2516,7 +2517,9 @@ EXPORT_TABLE = TableSpec(
     },
     docs={
         "site_import_limit_kva": "Absolute site import rating in kVA. Omit for unlimited import",
-        "site_export_limit_kva": "Absolute site export rating in kVA. Zero disables export",
+        "site_export_limit_kva": (
+            "Absolute site export rating in kVA. Zero disables export. Load-only community households refuse this key"
+        ),
         "site_power_factor": "Power factor used to convert site ratings to W. Defaults to 1",
         "prices": (
             "Price per kWh of energy exported from storage, by tariff period name, at year-1 prices; `all` prices "
