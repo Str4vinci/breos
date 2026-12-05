@@ -663,6 +663,8 @@ def test_parallel_export_search_keeps_float_columns_for_pv_only_candidates(tarif
     import multiprocessing
 
     pytest.importorskip("pymoo")
+    if "fork" not in multiprocessing.get_all_start_methods():
+        pytest.skip("needs the fork start method")
     weather, load, config = tariff_case
     load["Load"] = np.where(load.index.hour < 16, 200.0, 1600.0)
     config["smart_charging"] = {**FIXED_TARGET, "export_periods": ["peak"]}
@@ -670,8 +672,9 @@ def test_parallel_export_search_keeps_float_columns_for_pv_only_candidates(tarif
     config["constraints"].update(max_battery_kwh=2, max_modules=6)
     run = {"pop_size": 6, "n_gen": 2, "seed": 2, "execution_backend": "python"}
     serial = optimization.optimize_system_multi_objective(weather, load, config, **run)
-    # Round-trip the worker inputs even on platforms whose default pool forks.
-    pool = multiprocessing.Pool
+    # Fork, so the workers keep tariff_case's patched PV production (Python
+    # 3.14 defaults to forkserver), and round-trip the worker inputs through pickle.
+    pool = multiprocessing.get_context("fork").Pool
 
     def pickled_pool(processes, *, initargs, **options):
         return pool(processes, initargs=pickle.loads(pickle.dumps(initargs)), **options)
