@@ -144,14 +144,14 @@ TABLES: tuple[tuple[str, TableSpec, str], ...] = (
     (
         "export",
         app_config.EXPORT_TABLE,
-        "Prices of energy exported from storage, as `[export]` in TOML (ADR 0010), and the site connection limits "
-        "(ADR 0011). Prices need a `[tariff]` and are required when a store names `export_periods`: the vehicle in "
-        '`mode = "v2g"`, or the stationary battery through `smart_charging.export_periods`. The site limits need '
-        "no tariff. PV exported directly keeps `tariff.export_prices`. The prices have the shape of "
-        "`tariff.export_prices`, but only the export periods need one.\n\n"
-        "Storage export and the site limits run in `breos.App` and Monte Carlo. The sizing optimizer refuses "
-        "`smart_charging.export_periods`, `export_min_soc` and the whole `[export]` table. A community site "
-        "refuses `smart_charging.export_periods`, `export_min_soc` and both site limits.",
+        "Storage export prices (ADR 0010) and site connection limits (ADR 0011), as `[export]` in TOML. `prices` "
+        "needs a `[tariff]` and is required when a store names `export_periods`: the vehicle in "
+        '`mode = "v2g"`, or the stationary battery through `smart_charging.export_periods`. Site limits need '
+        "no tariff. PV exported directly keeps `tariff.export_prices`. `prices` has the shape of "
+        "`tariff.export_prices`, but only the export periods need a price.\n\n"
+        "Storage export and site limits run in `breos.App` and Monte Carlo. The sizing optimizer supports "
+        "stationary battery export and site limits. A community site refuses `smart_charging.export_periods`, "
+        "`smart_charging.export_min_soc` and both site limits.",
     ),
     (
         "terminal_value",

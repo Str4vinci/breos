@@ -8,7 +8,7 @@ checks it once, before any candidate is scored: every table allows a fixed set
 of keys, so a misspelt or unsupported key raises instead of being ignored,
 and every default the optimizer applies is filled in here, by name, rather
 than inside the code that reads it. The values a key shares with the App
-(the tariff, reference-tariff and smart-charging tables, the cost keys, the indoor model, the
+(the tariff, reference-tariff, export and smart-charging tables, the cost keys, the indoor model, the
 projection horizon, PV degradation, inverter efficiency and the default
 module) are checked and defaulted the way the App does.
 """
@@ -24,6 +24,7 @@ from breos.app_config import (
     APP_CONFIG_FIELDS,
     COSTS_TABLE,
     DEFAULTS,
+    EXPORT_TABLE,
     INDOOR_MODEL_TABLE,
     REFERENCE_TARIFF_TABLE,
     SMART_CHARGING_TABLE,
@@ -373,7 +374,7 @@ INVERTER_TABLE = TableSpec("inverter", keys={"efficiency": number(minimum=0, max
 EMISSIONS_TABLE = TableSpec("emissions", keys={field.name: anything for field in fields(EmissionsParams)})
 
 # Every table the optimizer reads, by its top-level key. [tariff],
-# [reference_tariff] and [smart_charging] are the App's own tables.
+# [reference_tariff], [smart_charging] and [export] are the App's own tables.
 OPTIMIZATION_TABLES: Mapping[str, TableSpec] = {
     "location": LOCATION_TABLE,
     "pv": PV_TABLE,
@@ -391,6 +392,7 @@ OPTIMIZATION_TABLES: Mapping[str, TableSpec] = {
     # Accepted for shared study configs; projected objectives ignore this sensitivity.
     "terminal_value": TERMINAL_VALUE_TABLE,
     "smart_charging": SMART_CHARGING_TABLE,
+    "export": EXPORT_TABLE,
 }
 # Top-level scalars: the App keys the optimizer reads under the same name.
 OPTIMIZATION_SCALARS: Mapping[str, Any] = {
@@ -558,9 +560,8 @@ def resolve_optimization_config(config: Mapping[str, Any], *, battery_kwh: float
             for name in value:
                 if (key, name) in _REMOVED_KEYS:
                     raise ValueError(_REMOVED_KEYS[(key, name)])
-        # Validation normalises values; the tariff, reference-tariff and
-        # smart-charging tables are kept as given and resolved by the shared
-        # App resolvers.
+        # Validation normalises values. The shared App tables are kept as
+        # given and resolved by the shared App resolvers.
         if key == "smart_charging":
             # The battery's coupling decides whether grid_charge_efficiency is
             # needed or refused (ADR 0004 C7); [battery] checks the value.
@@ -577,12 +578,9 @@ def resolve_optimization_config(config: Mapping[str, Any], *, battery_kwh: float
                 "optimizer shares one set of static instructions across candidate designs. Use "
                 "mode = 'fixed_target' or 'discharge_only'."
             )
-        if key == "smart_charging" and (checked.get("export_periods") or checked.get("export_min_soc") is not None):
-            raise ValueError(
-                "'smart_charging.export_periods' runs in breos.App only: the optimizer has no [export] prices, "
-                "so it would dispatch battery export without counting its energy or revenue. Remove the key."
-            )
-        resolved[key] = deepcopy(dict(value)) if key in ("tariff", "reference_tariff", "smart_charging") else checked
+        resolved[key] = (
+            deepcopy(dict(value)) if key in ("tariff", "reference_tariff", "smart_charging", "export") else checked
+        )
 
     location = resolved["location"]
     location.setdefault("timezone", DEFAULT_TIMEZONE)
@@ -698,7 +696,7 @@ def resolve_optimization_config(config: Mapping[str, Any], *, battery_kwh: float
     optimization = resolved.setdefault("optimization", {}) or {}
     resolved["optimization"] = optimization
     optimization.setdefault("early_stop", None)
-    for key in ("emissions", "tariff", "reference_tariff", "smart_charging"):
+    for key in ("emissions", "tariff", "reference_tariff", "smart_charging", "export"):
         resolved.setdefault(key, None)
     return resolved
 

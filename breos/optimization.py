@@ -17,7 +17,13 @@ import pandas as pd
 
 from breos.app_inputs import require_hourly_weather_on_local_hours, resample_hourly_weather
 from breos.battery import AlignedSimulationInputs, BatteryConfig, align_simulation_inputs
-from breos.constants import default_power_limit_c_rate
+from breos.constants import (
+    DEFAULT_CHARGE_EFFICIENCY,
+    DEFAULT_DISCHARGE_EFFICIENCY,
+    DEFAULT_MAX_SOC,
+    DEFAULT_MIN_SOC,
+    default_power_limit_c_rate,
+)
 from breos.dispatch_instructions import DispatchInstructions
 from breos.economics import (
     calculate_costs,
@@ -71,7 +77,7 @@ from breos.solar import (
     PVModuleParams,
     calculate_pv_production_dc,
 )
-from breos.tariffs import DEFAULT_CURRENCY, ResolvedTariff, reference_tariff_provenance, tariff_provenance
+from breos.tariffs import DEFAULT_CURRENCY, ExportSpec, ResolvedTariff, reference_tariff_provenance, tariff_provenance
 from breos.utils import package_version
 from breos.weather import (
     build_battery_temperature_series,
@@ -223,6 +229,8 @@ def _build_battery_config_from_spec(
     enable_replacement: bool = False,
     inverter_ac_capacity_w: Optional[float] = None,
     ac_output_scale: float = 1.0,
+    site_import_limit_w: float = math.inf,
+    site_export_limit_w: float = math.inf,
 ) -> BatteryConfig:
     """Build a BatteryConfig for optimization paths without dropping supported settings.
 
@@ -247,6 +255,8 @@ def _build_battery_config_from_spec(
         inverter_ac_capacity_w=inverter_ac_capacity_w,
         enable_replacement=enable_replacement,
         ac_output_scale=ac_output_scale,
+        site_import_limit_w=site_import_limit_w,
+        site_export_limit_w=site_export_limit_w,
         **configured,
     )
 
@@ -361,7 +371,11 @@ def _summarize_projected_lifetime_metrics(yearly_summary_df: pd.DataFrame) -> Di
 
     load = yearly_summary_df["Load_kWh"].astype(float)
     production = yearly_summary_df["PV_Production_kWh"].astype(float)
-    imports = yearly_summary_df["Import_kWh"].astype(float)
+    # Load a site limit leaves unserved is not independence, as in the yearly figure.
+    imports = yearly_summary_df["Import_kWh"].astype(float).sum()
+    if "Site_Load_Unserved_kWh" in yearly_summary_df:
+        imports += yearly_summary_df["Site_Load_Unserved_kWh"].sum()
+    lifetime_gi = 100.0 * (1.0 - _safe_ratio(imports, site_demand_kwh(yearly_summary_df).sum()))
     annual_gi = yearly_summary_df["Grid_Independence_%"].astype(float)
     annual_zeb = np.divide(
         production.to_numpy(dtype=float),
@@ -371,8 +385,7 @@ def _summarize_projected_lifetime_metrics(yearly_summary_df: pd.DataFrame) -> Di
     )
 
     return {
-        "Projected_Grid_Independence_%": 100.0
-        * (1.0 - _safe_ratio(imports.sum(), site_demand_kwh(yearly_summary_df).sum())),
+        "Projected_Grid_Independence_%": lifetime_gi,
         "Projected_Grid_Independence_Year1_%": float(annual_gi.iloc[0]),
         "Projected_Grid_Independence_FinalYear_%": float(annual_gi.iloc[-1]),
         "Projected_Grid_Independence_Mean_%": float(annual_gi.mean()),
@@ -435,6 +448,7 @@ def _evaluate_projected_design_metrics(
     reference_import_price_escalation: Optional[float] = None,
     currency: str = DEFAULT_CURRENCY,
     align_year: Optional[Callable[[pd.Series, bool], AlignedSimulationInputs]] = None,
+    storage_export: ExportSpec | None = None,
 ) -> Dict[str, Any]:
     """Evaluate one design over the projected horizon using production engines.
 
@@ -484,6 +498,11 @@ def _evaluate_projected_design_metrics(
         battery_inverter_ac_capacity_w=battery_inverter_w,
     )
     has_battery = battery_kwh > 0.0
+    battery_export = has_battery and instructions is not None and instructions.export_soc_floor is not None
+    site_limited = storage_export is not None and storage_export.has_site_limit
+    site_import_limit_w, site_export_limit_w = (
+        (math.inf, math.inf) if storage_export is None else storage_export.site_limits_w
+    )
     # Checked by resolve_optimization_config.
     degradation_engine, blast_model = batt_spec.get("degradation_engine", "native"), batt_spec.get("blast_model")
     if not has_battery:
@@ -499,6 +518,8 @@ def _evaluate_projected_design_metrics(
             enable_replacement=bool(batt_spec.get("enable_replacement", True)) and has_battery,
             inverter_ac_capacity_w=inverter_ac_capacity_w,
             ac_output_scale=ac_output_scale,
+            site_import_limit_w=site_import_limit_w,
+            site_export_limit_w=site_export_limit_w,
         )
 
     if align_year is None:
@@ -537,6 +558,9 @@ def _evaluate_projected_design_metrics(
             # A one-design evaluation reports its compile cost, as an App run does.
             observe_jit_per_year=return_tables,
             replacement_limit=replacement_limit,
+            storage_export=storage_export,
+            battery_export=battery_export,
+            site_limited=site_limited,
         )
 
     def value(projection: ProjectionRun) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -594,6 +618,18 @@ def _evaluate_projected_design_metrics(
         "Projected_Inverter_Loss_Year1_kWh": float(yearly_summary_df["Inverter_Loss_kWh"].iloc[0]),
         "Projected_LCOE_per_kWh": float(cost_projection.attrs["lcoe_per_kwh"]),
     }
+    if storage_export is not None:
+        year_one = yearly_summary_df.iloc[0]
+        metrics.update(
+            Projected_PV_Export_Year1_kWh=float(year_one.get("PV_Export_kWh", year_one["Export_kWh"])),
+            Projected_Battery_Export_Year1_kWh=float(year_one.get("Battery_Export_kWh", 0.0)),
+            Projected_Battery_Export_Revenue_Year1=float(year_one.get("Battery_Export_Revenue", 0.0)),
+        )
+        if site_limited:
+            metrics.update(
+                Projected_Site_Load_Unserved_Year1_kWh=float(year_one["Site_Load_Unserved_kWh"]),
+                Projected_Site_PV_DC_Curtailed_Year1_kWh=float(year_one["Site_PV_DC_Curtailed_kWh"]),
+            )
     if economic:
         decision = projection.replacement_decision
         assert decision is not None
@@ -618,7 +654,7 @@ def _evaluate_projected_design_metrics(
 
 @dataclass(frozen=True)
 class _OptimizationTariff:
-    """A search's or design's resolved tariff and smart-charging instructions, shared by every year."""
+    """A study's resolved tariffs, smart-charging instructions and export settings."""
 
     # The config's resolved currency, of every money input and column.
     currency: str
@@ -630,6 +666,7 @@ class _OptimizationTariff:
     reference_tariff: ResolvedTariff | None = None
     reference_import_price_escalation: float | None = None
     reference_record: Dict[str, Any] | None = None
+    export: ExportSpec | None = None
 
     def provenance(self) -> Dict[str, Any]:
         # Every money column is in this currency; BREOS does not convert.
@@ -641,6 +678,10 @@ class _OptimizationTariff:
         if self.tariff is not None:
             year = self.tariff.index.tz_convert(self.tariff.timezone)[0].year
             record["tariff"] = tariff_provenance(self.tariff, calendar_year=year)
+            if self.export is not None and self.export.prices:
+                record["tariff"]["storage_export_prices"] = self.export.record()["prices"]
+        if self.export is not None and self.export.has_site_limit:
+            record["site_connection"] = self.export.site_limit_record()
         if self.reference_record is not None:
             record["reference_tariff"] = dict(self.reference_record)
         if self.smart_charging is not None:
@@ -651,7 +692,7 @@ class _OptimizationTariff:
 def _resolve_optimization_tariff(
     config: dict[str, Any], index: pd.DatetimeIndex, battery_kwh: float, battery_key: str = "battery_kwh"
 ) -> _OptimizationTariff:
-    """Adapt the optimizer's config to the shared tariff and smart-charging validation.
+    """Adapt the optimizer's config to the shared tariff and dispatch validation.
 
     ``battery_kwh`` is the largest battery the entry point can install: the
     design's for a fixed design, ``constraints.max_battery_kwh`` for a search;
@@ -661,7 +702,7 @@ def _resolve_optimization_tariff(
     them. A ``[reference_tariff]`` is resolved on the same calendar and
     prices the no-system household of every candidate.
     """
-    from breos.app_config import resolve_reference_tariff_spec, resolve_smart_charging_spec, resolve_tariff_spec
+    from breos.app_config import resolve_reference_tariff_spec, resolve_tariff_controls, resolve_tariff_spec
 
     timezone = config["location"]["timezone"]
     resolution = config["simulation"]["resolution"]
@@ -672,11 +713,29 @@ def _resolve_optimization_tariff(
     reference_spec = resolve_reference_tariff_spec(
         {"reference_tariff": config.get("reference_tariff"), "resolution": resolution}, timezone, config["currency"]
     )
-    smart_charging = resolve_smart_charging_spec(
+    battery = config["battery"]
+    controls = config["smart_charging"]
+    battery_window = {}
+    battery_rte = None
+    if controls and controls.get("export_periods"):
+        battery_window = {
+            "battery_min_soc": float(battery.get("min_soc", DEFAULT_MIN_SOC)),
+            "battery_max_soc": float(battery.get("max_soc", DEFAULT_MAX_SOC)),
+        }
+        if controls.get("charge_periods"):
+            battery_rte = float(battery.get("charge_efficiency", DEFAULT_CHARGE_EFFICIENCY)) * float(
+                battery.get("discharge_efficiency", DEFAULT_DISCHARGE_EFFICIENCY)
+            )
+    smart_charging, _, export = resolve_tariff_controls(
         {
-            "smart_charging": config["smart_charging"],
+            "smart_charging": controls,
+            "export": config["export"],
             "battery_kwh": battery_kwh,
-            "battery_coupling": (config.get("battery") or {}).get("coupling", "dc"),
+            **battery_window,
+            "battery_rte": battery_rte,
+            "battery_coupling": battery["coupling"],
+            "battery_inverter_efficiency": battery["inverter_efficiency"],
+            "inverter_efficiency": config["inverter_efficiency"],
         },
         spec,
         battery_key,
@@ -701,13 +760,16 @@ def _resolve_optimization_tariff(
             ),
         }
     instructions = resolve_instructions(smart_charging, tariff) if smart_charging is not None else None
-    if instructions is None or tariff is None or smart_charging is None:
-        return _OptimizationTariff(tariff=tariff, currency=config["currency"], **reference)
     return _OptimizationTariff(
         tariff=tariff,
         currency=config["currency"],
+        export=export,
         instructions=instructions,
-        smart_charging=smart_charging_provenance(smart_charging, instructions, tariff),
+        smart_charging=(
+            smart_charging_provenance(smart_charging, instructions, tariff)
+            if smart_charging is not None and instructions is not None and tariff is not None
+            else None
+        ),
         **reference,
     )
 
@@ -1160,6 +1222,7 @@ class _DesignStudy:
             reference_import_price_escalation=self.pricing.reference_import_price_escalation,
             currency=self.pricing.currency,
             align_year=self.align_year,
+            storage_export=self.pricing.export,
         )
 
     def provenance(self, **extra: Any) -> Dict[str, Any]:
