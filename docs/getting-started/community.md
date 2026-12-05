@@ -1,9 +1,10 @@
 # Collective self-consumption
 
-`breos.Community` simulates separately metered households sharing PV at one
-location. A household's own PV and battery serve it first, exactly as in an
-`App` run. Sharing is settled afterwards on each meter's 15-minute import
-and export. It changes supplier bills, not equipment dispatch.
+`breos.Community` simulates separately metered households sharing PV and
+optionally battery export at one location. A household's own PV and battery
+serve it first, exactly as in an `App` run. Sharing is settled afterwards
+on each meter's 15-minute import and export. It changes supplier bills,
+not equipment dispatch.
 
 A community can include households without PV and shared PV-only assets.
 Assets have zero household load and no battery. Their actual imports, such
@@ -66,7 +67,8 @@ explicit zero is valid. Other clock and economic keys use App's defaults.
 | Key | Meaning |
 |---|---|
 | `allocation` | `"fixed"` or `"proportional"`; see the allocation rules below. |
-| `pool_participant_export` | Pool households' metered export, default `true`. Set `false` to keep it sold at each household's own export price. |
+| `pool_participant_export` | Pool households' metered PV export, default `true`. Set `false` to keep all households' export with their suppliers. PV-only assets always pool their export. |
+| `pool_battery_export` | Also pool households' metered battery export, default `false`. Requires `pool_participant_export = true`. |
 | `shared_energy_price` | Paid by receivers for shared energy actually used, and received by injectors. |
 | `shared_network_charge` | One community-wide charge on shared use, paid outside the community. |
 | `surplus_price` | Sale price for community surplus, attributed to injectors. |
@@ -124,8 +126,7 @@ Set `site_import_limit_kva` or `site_export_limit_kva` in
 `[participants.export]` or `[assets.export]`. The optional
 `site_power_factor` defaults to 1. An export limit of zero stops export.
 A load-only household can set `site_import_limit_kva` and optionally
-`site_power_factor`, and no other `[export]` key. No community site takes
-`[export].prices`, because community sites refuse battery export.
+`site_power_factor`, and no other `[export]` key.
 
 Sharing offsets delivered metered import. Load left unserved by the site
 limit stays unserved. A site limit can also curtail PV before settlement.
@@ -138,6 +139,29 @@ figures sum every site, assets included. The `totals` mapping sums these
 quantities over the project in `site_load_unserved_wh` and
 `site_pv_dc_curtailed_wh`. Each limited site's provenance records its
 configured ratings and resolved limits in watts under `site_connection`.
+
+### Participant battery export
+
+A household with PV and a stationary battery can set `export_periods` and
+optionally `export_min_soc` in `[participants.smart_charging]`, with
+`prices` in `[participants.export]`. The same dispatch rules as App apply
+in `fixed_target` and `discharge_only` modes.
+
+Settlement uses each quarter-hour's net-billed PV and battery export. By
+default, the participant sells its battery export at its own
+`[export].prices` while its PV export enters the pool. Set
+`pool_battery_export = true` to pool its full net export. Pooled energy
+earns `shared_energy_price` where receivers use it and `surplus_price`
+where it becomes surplus. Because pooled battery export does not earn
+`[export].prices`, BREOS skips App's charge-to-export margin check and
+warning, and the participant's provenance records
+`smart_charging.export_margin_table` as null. Any PV export kept outside
+the pool uses the participant's supplier export price. The settlement
+ledger separates direct PV export from battery export. It splits battery
+export by origin: charged from PV, charged from the grid or unattributed.
+Unattributed energy is a fresh battery's opening charge or a replacement
+pack's initial charge. App never credits it as PV. All battery origins
+follow the same pooling and pricing rules.
 
 ### Allocation
 
@@ -195,20 +219,26 @@ coverage field.
 
 ## Boundaries and regulatory context
 
-This release shares PV only. It has no community storage, hierarchical or
-dynamic allocation, time-varying fixed coefficients, peer-to-peer trading,
-community `revalue`, Monte Carlo or optimizer. `[vehicle]` in a community
-site and households with a battery but no PV are not supported yet. Community sites refuse battery export. Assets refuse battery,
-load, smart-charging and reference-tariff keys. Shared keys inside sites
-are refused rather than silently overridden.
+This release supports sharing PV and export from household batteries.
+Community storage, hierarchical or dynamic allocation, time-varying fixed
+coefficients, peer-to-peer trading, community `revalue`, Monte Carlo and the
+optimizer are outside its scope, as are vehicles. Households with a
+battery but no PV are not supported yet, and a participant cannot use
+`battery_replacement_decision = "economic"`. Assets refuse battery, load,
+smart-charging and reference-tariff keys. Shared keys inside sites are
+refused rather than silently overridden.
 
 Regulatory context is dated **2026-10-06**, following ADR 0006; it has not
 been refreshed for this implementation. Portugal's Decreto-Lei n.º 15/2022,
 as amended by Decreto-Lei n.º 99/2024 and n.º 130/2026, and ERSE Regulamento
 n.º 815/2023 provide the recorded ACC context. The ERSE rules settle
 15-minute metered balances, exclude injectors from receiving a share, and
-leave fixed-allocation surplus with the receiving installation. The ADR
-checked the two amending decree-laws in secondary sources only; exact
+leave fixed-allocation surplus with the receiving installation.
+`pool_battery_export = true` reflects how Article 28(3) includes the net
+injection of households with integrated storage in the energy for sharing
+([ERSE Regulamento n.º 815/2023, Article 28(3)](https://diariodarepublica.pt/dr/detalhe/regulamento/815-2023-216251911)).
+
+The ADR checked the two amending decree-laws in secondary sources only; exact
 2026 network-charge/CIEG eligibility was not verified. BREOS does not
 calculate legal eligibility, proximity, voltage-level charges or exemptions.
 Supply the agreements and charges for the dated study; the example's

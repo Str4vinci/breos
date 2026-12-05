@@ -182,7 +182,7 @@ def test_provenance_matches_app_and_is_sorted_json_safe(config, billing):
     assert provenance["participant_ids"] == ["apt-1", "apt-2", "apt-3"]
     assert list(provenance["sites"]) == provenance["site_ids"]
     assert provenance["allocation"] == provenance["community"]["allocation"] == "fixed"
-    assert provenance["settlement_schema_version"] == "1.0"
+    assert provenance["settlement_schema_version"] == "1.1"
     assert provenance["community"]["coefficients"] == {"apt-1": 0.4, "apt-2": 0.35, "apt-3": 0.25}
     assert provenance["ownership"] == {"shared-roof": {"apt-1": 0.5, "apt-2": 0.3, "apt-3": 0.2}}
     if billing == "tariff":

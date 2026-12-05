@@ -1068,8 +1068,9 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
             'Storage export prices (for the vehicle in `"v2g"` mode or the stationary battery) and site connection '
             "limits. `prices` needs a `[tariff]` and is required when a store names `export_periods`. PV exported "
             "directly keeps `tariff.export_prices`. The sizing optimizer supports stationary battery export and site "
-            "connection limits. Energy communities support site connection limits. Load-only community households "
-            "can set an import limit and an optional power factor, which needs a limit. See [`[export]`](#export)"
+            "connection limits. Energy community participants with PV support stationary battery export. "
+            "Community sites support connection limits. Load-only community households can set an import limit and "
+            "an optional power factor, which needs a limit. See [`[export]`](#export)"
         ),
         default_doc="*unset*",
     ),
@@ -2822,11 +2823,11 @@ SMART_CHARGING_TABLE = TableSpec(
         ),
         "export_periods": (
             "Tariff periods in which the stationary battery can export. Requires `fixed_target` or `discharge_only` "
-            "and a price for each export period in `[export].prices`. Refused in a community site"
+            "and a price for each export period in `[export].prices`. Supported for community participants with PV"
         ),
         "export_min_soc": (
             "Stationary battery SOC floor during export. Defaults to `battery_min_soc` in App and `battery.min_soc` "
-            "in sizing optimization. Refused in a community site"
+            "in sizing optimization. Supported for community participants with PV"
         ),
         "grid_charge_efficiency": (
             "AC-to-DC conversion efficiency of the grid-charging path, before the battery's own charge efficiency. "

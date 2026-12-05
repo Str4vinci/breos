@@ -130,6 +130,7 @@ def build_result(run: CommunityRun, money: CommunityMoney) -> CommunityResult:
         allocation=settings.allocation,
         coefficients=_thaw(settings.coefficients),
         pool_participant_export=settings.pool_participant_export,
+        pool_battery_export=settings.pool_battery_export,
         shared_energy_price=_thaw(settings.shared_energy_price),
         shared_network_charge=_thaw(settings.shared_network_charge),
         surplus_price=_thaw(settings.surplus_price),

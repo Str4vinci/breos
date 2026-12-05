@@ -201,9 +201,9 @@ note's wording.
   and no battery. Every site is simulated by the existing single-site
   physics.
 - **What is shared.** In 0.8.0 the community shares PV only: the assets'
-  output and, by default, the participants' own export. Batteries behind a
-  participant's meter work as in App. Community storage is deferred (K10;
-  decision 5).
+  output and, by default, the participants' own PV export. In 0.9.0 the
+  community can also pool export from behind-the-meter batteries (K5).
+  Community storage is deferred (K10, decision 5).
 - **Settlement** is a calculation on the sites' 15-minute import and export,
   as the regimes above apply it. It moves no energy.
 - **Out of scope for 0.8.0** (decision 10): community storage (K10),
@@ -316,8 +316,9 @@ For each interval `t` (sums in id order):
 
 ```text
 c_i  = participant i's metered import   (site Import_From_Grid, Wh)
-x_i  = participant i's metered export   (site PV_AC_Export, Wh)
-S    = sum of the assets' injection + sum of x_i if pooled   # energy for sharing
+x_i  = participant i's metered export   (net-billed PV_AC_Export + Battery_AC_Export, Wh)
+p_i  = the pooled part of x_i           (PV export; all of x_i with pool_battery_export)
+S    = sum of the assets' injection + sum of p_i if pooled   # energy for sharing
 R    = { i : x_i = 0 }                  # receivers; a site injecting in t receives nothing
 
 fixed:         k_i = coefficient_i / sum(coefficient_j for j in R)    for i in R
@@ -394,37 +395,57 @@ remaining grid import is billed at the asset's explicit import price,
 with its explicit supply-contract fixed charges (A7). These costs follow
 ownership (K7); the asset has no no-system baseline.
 
-**Participants' own export.** Decided 2026-10-06 (decision 6): (a). Options:
-(a) pooled into `S` when `pool_participant_export = true`, the default; (b)
-never pooled, always sold under the participant's own tariff. Portugal
-counts a consumer installation's injection as energy for sharing (Article
-28(3)); a §42b building shares one plant's production. The key covers both.
+**Participants' own export.** Direct PV export is pooled into `S` when
+`pool_participant_export = true`, the default (decision 6). In 0.9.0,
+`pool_battery_export = true` also pools battery export; it requires
+`pool_participant_export = true`. Both sources use their net-billed energy
+at the meter. Households sell unpooled export at their supplier export
+price (`tariff.export_prices`, or `costs.electricity_sold_cost` without a
+tariff) for direct PV and at `[export].prices` for the battery. Pooled energy from either
+source takes the community's shared and surplus prices. PV-only assets
+always pool. Portugal counts the net injection of consumer installations
+with integrated storage or PV as energy for sharing
+([ERSE Regulamento n.º 815/2023, Article 28(3)](https://diariodarepublica.pt/dr/detalhe/regulamento/815-2023-216251911)).
+Its amendment of Article 28 by Regulamento n.º 8/2026 was not read
+(ADR 0010). Battery export charged from PV, charged from the grid or of
+unattributed origin follows the same pooling and pricing rules. The
+settlement ledger (K6) reports the origins separately.
 
 ### K6. Settlement ledger
 
 A new frame, separate from the dispatch ledger, one row per interval and
 site, with a schema version of its own (`SETTLEMENT_SCHEMA_VERSION =
-"1.0"`). Energy columns are Wh per interval:
+"1.1"` in 0.9.0). Energy columns are Wh per interval:
 
 | Column | Participant rows | Asset rows |
 |---|---|---|
 | `Metered_Import` | `c_i` | actual asset import |
 | `Metered_Export` | `x_i` | injection |
-| `Pooled_Injection` | `x_i` if pooled, else 0 | injection |
+| `Pooled_Injection` | net export eligible for the pool under K5 | injection |
 | `Coefficient` | `k_i` (0 if not a receiver) | 0 |
 | `Shared_Allocated` | `a_i` | 0 |
 | `Shared_Used` | `u_i` | 0 |
 | `Participant_Surplus` | `s_i` | 0 |
 | `Supplier_Import` | `c_i − u_i` | actual asset import |
-| `Own_Export` | `x_i` if not pooled, else 0 | 0 |
+| `Own_Export` | `Own_PV_Export + Own_Battery_Export` | 0 |
 | `Attributed_Shared_Used` | `u` attributed to this injector | the same |
 | `Attributed_Surplus` | surplus attributed to this injector | the same |
+| `Own_PV_Export`, `Own_Battery_Export` | unpooled net PV and battery export | 0 |
+| `Own_Battery_PV_Origin`, `Own_Battery_Grid_Origin`, `Own_Battery_Unattributed` | own battery export by origin | 0 |
+| `Pooled_PV`, `Pooled_Battery_PV_Origin`, `Pooled_Battery_Grid_Origin`, `Pooled_Battery_Unattributed` | pooled export by source | direct PV only |
+| `Attributed_Shared_Used_PV`, `Attributed_Shared_Used_Battery_PV_Origin`, `Attributed_Shared_Used_Battery_Grid_Origin`, `Attributed_Shared_Used_Battery_Unattributed` | attributed shared use by source | direct PV only |
+| `Attributed_Surplus_PV`, `Attributed_Surplus_Battery_PV_Origin`, `Attributed_Surplus_Battery_Grid_Origin`, `Attributed_Surplus_Battery_Unattributed` | attributed surplus by source | direct PV only |
 
 Attribution to injectors is in proportion to each one's pooled injection in
-the interval (Articles 29(4), 30(2)). Community rows per interval:
-`Energy_For_Sharing` `S`, `Shared_Used_Total`, `Community_Surplus`.
-`Community.settlement()` returns the first project year's frame; each later
-year keeps its totals, as App keeps its later years.
+the interval (Articles 29(4), 30(2)). Each injector's attribution is split
+in proportion to its pooled sources and sums to its total attribution to
+floating-point precision. Battery export uses App's energy origins: PV,
+grid and unattributed. Unattributed energy is a fresh battery's opening
+charge or a replacement pack's initial charge, and is never credited as PV.
+Each interval's community row contains `Energy_For_Sharing` (`S`),
+`Shared_Used_Total` and `Community_Surplus`. `Community.settlement()`
+returns the first project year's frame; each later year keeps its totals,
+as App keeps its later years.
 
 ### K7. Money and ownership
 
@@ -1012,6 +1033,12 @@ Taken by the maintainer on 2026-10-06. The body sections follow them.
    had one community battery.
 6. **Participants' export:** pooled by default; `pool_participant_export =
    false` turns it off (K5).
+   *Amended 2026-12-02 (0.9.0):* participants with PV may export from a
+   stationary battery. Battery export is sold at the site's
+   `[export].prices` by default; `pool_battery_export = true` pools it
+   with PV export and requires `pool_participant_export = true` (K5).
+   Settlement schema 1.1 adds `Own_PV_Export` and `Own_Battery_Export`,
+   and splits own, pooled and attributed energy by source (K6).
 7. **Prices:** one shared-energy price per kWh, by period if needed, paid to
    the injecting sites; `shared_energy_price`, `shared_network_charge` and
    `surplus_price` required with no default, 0 allowed; one network charge

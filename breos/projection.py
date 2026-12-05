@@ -25,6 +25,7 @@ from breos._controller import (
 )
 from breos.app_config import ResolvedAppConfig, build_costs_dict
 from breos.battery import (
+    _BATTERY_EXPORT_ORIGIN_FLOWS,
     _BILLED_PREFIX,
     END_OF_LIFE_EVENTS_ATTR,
     AlignedSimulationInputs,
@@ -1214,6 +1215,8 @@ def _step_flows(
     """A year's per-step priced flows; a flow equal to the year before's is that array, kept once."""
     flows: dict[str, np.ndarray] = {}
     retained_columns = (*_PRICED_FLOW_COLUMNS, *storage_columns)
+    if "Battery_AC_Export" in storage_columns:
+        retained_columns = (*retained_columns, *_BATTERY_EXPORT_ORIGIN_FLOWS)
     if site_limited:
         retained_columns = (*retained_columns, "Site_Baseline_Grid_Import")
     if vehicle is not None:

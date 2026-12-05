@@ -70,6 +70,8 @@ def test_valid_community_and_standalone_app_equivalence(config):
     assert [p.id for p in parsed.participants] == ["apt-1", "apt_1"]
     assert [a.id for a in parsed.assets] == ["external-roof", "school-roof"]
     assert parsed.community.coefficients == {"apt-1": 0.5, "apt_1": 0.5}
+    assert parsed.community.pool_participant_export
+    assert not parsed.community.pool_battery_export
     assert parsed.community.shared_energy_price == {"all": 0.10}
     assert parsed.community.shared_network_charge == {"all": 0.02}
     assert parsed.community.surplus_price == {"all": 0.04}
@@ -180,6 +182,73 @@ def test_proportional_zero_agreements_and_no_assets(config):
     assert not parsed.community.pool_participant_export
     assert parsed.community.shared_energy_price == {"all": 0.0}
     assert parsed.assets == ()
+
+
+def test_participant_battery_export_uses_app_config(config):
+    config["community"]["pool_battery_export"] = True
+    config["participants"][1].update(
+        battery_kwh=5,
+        tariff=deepcopy(TOU),
+        export={"prices": {"peak": 0.2}},
+        smart_charging={
+            "mode": "discharge_only",
+            "discharge_periods": ["peak"],
+            "export_periods": ["peak"],
+            "export_min_soc": 0.35,
+        },
+    )
+    parsed = parse_community_config(config)
+    assert parsed.community.pool_battery_export
+    site = parsed.participants[1].site
+    assert isinstance(site, ResolvedAppConfig)
+    assert site.smart_charging.export_periods == ("peak",)
+    assert site.smart_charging.export_min_soc == 0.35
+    assert site.export.price("peak") == 0.2
+
+
+@pytest.mark.parametrize("pooled", [False, True])
+def test_pooled_battery_export_skips_the_export_price_margin_screen(config, pooled):
+    # Charging off-peak at 0.11 and exporting at 0.01 loses at [export].prices;
+    # pooled, the energy is paid at the community's prices instead.
+    config["community"]["pool_battery_export"] = pooled
+    config["participants"][1].update(
+        battery_kwh=5,
+        tariff=deepcopy(TOU),
+        export={"prices": {"peak": 0.01}},
+        smart_charging={
+            "mode": "fixed_target",
+            "charge_periods": ["off_peak"],
+            "discharge_periods": ["peak"],
+            "export_periods": ["peak"],
+            "target_usable_fraction": 0.6,
+            "grid_charge_efficiency": 0.9,
+        },
+    )
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        site = parse_community_config(config).participants[1].site
+    margin_warnings = [w for w in caught if "positive margin" in str(w.message)]
+    assert isinstance(site, ResolvedAppConfig) and site.smart_charging is not None
+    if pooled:
+        assert not margin_warnings
+        assert site.smart_charging.export_margins is None
+    else:
+        assert len(margin_warnings) == 1
+        assert site.smart_charging.export_margins
+
+
+@pytest.mark.parametrize(
+    "changes,match",
+    [
+        ({"smart_charging": {"export_periods": ["peak"]}}, "smart_charging"),
+        ({"smart_charging": {"export_min_soc": 0.35}}, "smart_charging"),
+        ({"export": {"prices": {"all": 0.2}}}, r"\[export\].prices"),
+    ],
+)
+def test_pv_only_assets_refuse_battery_export(config, changes, match):
+    config["assets"][0].update(changes)
+    with pytest.raises(ValueError, match=rf"school-roof.*PV-only assets refuse.*{match}"):
+        parse_community_config(config)
 
 
 @pytest.mark.parametrize("site_type,index", [("participants", 0), ("participants", 1), ("assets", 0)])
@@ -429,6 +498,11 @@ def test_shared_economics_and_custom_location_are_injected_into_sites(config):
         ({"resolution": "30min"}, "resolution.*15min"),
         ({"allocation": "dynamic"}, "allocation.*fixed.*proportional"),
         ({"pool_participant_export": "false"}, "pool_participant_export.*true or false"),
+        ({"pool_battery_export": "false"}, "pool_battery_export.*true or false"),
+        (
+            {"pool_participant_export": False, "pool_battery_export": True},
+            "pool_battery_export requires pool_participant_export = true",
+        ),
         ({"discount_rate": -1}, "discount_rate"),
         ({"inflation_rate": float("nan")}, "inflation_rate"),
         ({"import_price_escalation": -1}, "import_price_escalation"),
