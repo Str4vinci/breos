@@ -322,9 +322,7 @@ def daily_target_problem(case: ReplayCase, decision_boundary: str = "civil_day")
 def fixed_health_state(problem: DailyTargetProblem) -> dict[str, Any]:
     """The day state the planner dispatches every transition with, less the stored energy and instructions.
 
-    The same keys and values as the planner's own (``_DayEvaluator.state``);
-    ``tests/test_daily_target_oracle.py`` pins them, so a field the planner
-    gains cannot leave the planned flows on another model.
+    The same keys and values as the planner's own (``_DayEvaluator.state``).
     """
     soh, eff_charge, eff_discharge = problem.health()
     config = problem.battery_config

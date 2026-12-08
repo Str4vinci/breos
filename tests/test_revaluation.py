@@ -48,8 +48,8 @@ WEEKLY_TRI = {**TOU, "schedule": "pt_mainland_2026_weekly_tri", "import_prices":
 TRI_CREDIT = {**CREDIT, "network_import_prices": {"peak": 0.0888, "mid_peak": 0.0520, "off_peak": 0.0311}}
 # Native and BLAST aging, each with a pack replacement inside the three years.
 GREEDY_15MIN = {
-    "native": {**SCENARIOS["native_15min_replacement"], "execution_backend": "python"},
-    "blast": {**SCENARIOS["blast_15min_replacement"], "execution_backend": "python"},
+    "native": {**SCENARIOS["native_15min_replacement"], "execution_backend": "auto"},
+    "blast": {**SCENARIOS["blast_15min_replacement"], "execution_backend": "auto"},
 }
 # From the stored run's prices to the new ones: a first schedule, another
 # schedule, a Module 3-style custom schedule with month seasons, and a

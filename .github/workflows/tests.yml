@@ -144,6 +144,14 @@ jobs:
       - name: Type check
         run: uv run --no-sync mypy breos
 
+      - name: Check generated docs pages
+        run: |
+          uv run --no-sync python tools/generate_option_docs.py --check
+          uv run --no-sync python tools/generate_config_docs.py --check
+
+      - name: Check the quickstart gallery case reproduces
+        run: uv run --no-sync python tools/regenerate_gallery_results.py --check first_home --cross-machine
+
       - name: Build docs
         env:
           BREOS_DOCS_OFFLINE: "1"

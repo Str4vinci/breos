@@ -232,7 +232,7 @@ def test_a_dark_string_has_no_feasible_power_even_when_zero_volts_is_allowed():
 def test_vanishing_light_open_circuit_voltage_is_bracketed(monkeypatch, scale):
     # These 1e-13 and 1e-15 W/m2 cases once needed numerical retries.
     # The module photocurrent floor now makes them exactly dark.
-    import tests.test_solver_convergence as convergence
+    import tests.solver_cases as convergence
 
     original = convergence.IrradianceParts
 

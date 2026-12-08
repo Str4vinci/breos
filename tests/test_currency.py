@@ -44,7 +44,7 @@ EUR_COSTS = {
 FLAT_PRICES = ("electricity_cost", "electricity_sold_cost", "daily_power_cost")
 CAPEX_COSTS = {key: value for key, value in EUR_COSTS.items() if key not in FLAT_PRICES}
 BASE = {key: value for key, value in SCENARIOS["native_h_replacement"].items() if key not in ("cost_preset",)} | {
-    "execution_backend": "python",
+    "execution_backend": "auto",
     "costs": EUR_COSTS,
 }
 TOU = {

@@ -18,8 +18,8 @@ from breos.equipment import MpptSpec
 from breos.pv import _solver
 from breos.pv_modules import get_module
 from breos.solar import _get_cec_params
+from tests.solver_cases import LAYOUTS, SEED, represented
 from tests.test_module_shading import LIT, _parts, _shading
-from tests.test_solver_convergence import LAYOUTS, SEED, represented
 from tests.test_solver_regressions import TWILIGHT, reverse_reference
 from tests.test_string_energy import _breakdown, _inverter, _setup
 
@@ -98,7 +98,7 @@ def test_half_cells_inherit_the_module_floor_without_a_second_threshold(monkeypa
 
 @pytest.mark.parametrize("layout", LAYOUTS)
 def test_represented_curves_are_robust_from_darkness_to_full_light(monkeypatch, layout):
-    import tests.test_solver_convergence as convergence
+    import tests.solver_cases as convergence
 
     original = convergence.IrradianceParts
     active_scale = 1.0
@@ -131,7 +131,7 @@ def test_represented_curves_are_robust_from_darkness_to_full_light(monkeypatch, 
 
 @pytest.mark.parametrize("path", ["single", "parallel_arrays", "parallel_curves"])
 def test_array_and_parallel_inputs_are_robust_across_the_dark_floor(monkeypatch, path):
-    import tests.test_solver_convergence as convergence
+    import tests.solver_cases as convergence
 
     original = convergence.IrradianceParts
     active_scale = 1.0

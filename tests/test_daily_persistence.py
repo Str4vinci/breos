@@ -3,9 +3,8 @@
 The controller re-plans every configured-zone civil day through the private
 seam of ADR 0002 A11. These tests cover what the mode adds on top of that
 seam: its configuration, its causal forecast, the rolling solve it executes,
-its refusal outside App, and its provenance. The seam's own dispatch, aging
-and year-carry rules are covered in ``tests/test_controller_seam.py``, whose
-scenarios these tests reuse.
+its refusal outside App, and its provenance. The seam scenarios come from
+``tests/controller_cases.py``.
 """
 
 from __future__ import annotations
@@ -42,9 +41,7 @@ from breos.montecarlo import MonteCarloSettings, build_year_cache, run_montecarl
 from breos.optimization_config import resolve_optimization_config
 from breos.smart_charging import SmartChargingSpec, resolve_instructions, stored_energy_by_origin
 from breos.utils import get_hours_per_step
-from tests.offline_app import TOU, offline, simulate_offline
-from tests.project_year_runs import record_project_years
-from tests.test_controller_seam import (
+from tests.controller_cases import (
     BACKENDS,
     FREQS,
     _battery,
@@ -55,6 +52,8 @@ from tests.test_controller_seam import (
     _scenario,
     _steps_per_day,
 )
+from tests.offline_app import TOU, offline, simulate_offline
+from tests.project_year_runs import record_project_years
 
 # A coarse planner grid keeps the rolling solves cheap; the policy is the same.
 SPEC = SmartChargingSpec(

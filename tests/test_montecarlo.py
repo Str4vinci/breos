@@ -625,3 +625,15 @@ def test_run_montecarlo_reports_yield_exceedance_and_keeps_its_draws(tmp_path, w
         pd.testing.assert_series_equal(uncertain.yearly[column], plain.yearly[column])
     assert (uncertain.runs["pv_model_factor"] != 1.0).all()
     assert not uncertain.runs["npv_savings"].equals(plain.runs["npv_savings"])
+
+
+def test_montecarlo_summary_leaves_out_non_finite_values():
+    # An infinite LCOE made the mean infinite and the spread NaN (#175).
+    runs = pd.DataFrame({"lcoe_per_kwh": [0.10, 0.20, np.inf, np.nan]})
+
+    entry = montecarlo_module._summarize(runs)["lcoe_per_kwh"]
+
+    assert entry["count"] == 2
+    assert entry["n_runs"] == 4
+    assert entry["mean"] == pytest.approx(0.15)
+    assert np.isfinite(entry["std"])

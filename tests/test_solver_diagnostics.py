@@ -12,8 +12,8 @@ from breos.pv import _solver
 from breos.pv.mismatch import _part_voltage
 from breos.pv_modules import get_module
 from breos.solar import _get_cec_params
+from tests.solver_cases import represented
 from tests.test_module_shading import CHIMNEY, _module_shaded_config
-from tests.test_solver_convergence import represented
 from tests.test_string_energy import _breakdown, _inverter, _setup
 
 

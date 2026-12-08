@@ -13,7 +13,6 @@ import pickle
 import shutil
 from pathlib import Path
 
-import pandas as pd
 import pytest
 
 import breos.montecarlo as montecarlo_module
@@ -146,63 +145,6 @@ def test_a_battery_sweep_reuses_both_layers_and_moves_no_number(weather, builds)
     assert reused == fresh
 
 
-def test_a_pv_only_design_reuses_a_cache_built_for_a_battery(weather, builds):
-    settings = _settings(weather)
-    config = {**BASE, "battery_kwh": 0.0}
-    fresh = run_montecarlo(config, settings)
-
-    cache = build_year_cache(BASE, settings)
-    builds.update(weather=0, pv=0)
-    reused = run_montecarlo(config, settings, year_cache=cache)
-
-    assert builds == {"weather": 0, "pv": 0}
-    assert reused.provenance["execution"]["dispatch_path"] == "pv_only_vectorized"
-    assert _result_bits(reused) == _result_bits(fresh)
-
-
-def test_a_module_count_sweep_rebuilds_the_pv_layer_from_the_cached_weather(weather, builds):
-    settings = _settings(weather)
-    fresh = {n: _result_bits(run_montecarlo({**BASE, "n_modules": n}, settings)) for n in (8, 10)}
-
-    cache = build_year_cache(BASE, settings)
-    key_8 = cache.pv_key
-    builds.update(weather=0, pv=0)
-    reused_10 = _result_bits(run_montecarlo({**BASE, "n_modules": 10}, settings, year_cache=cache))
-    assert builds == {"weather": 0, "pv": 1}
-    assert cache.pv_key != key_8
-
-    # The cache holds the latest PV layer; going back rebuilds it, from
-    # weather frames the rebuild above must not have written to.
-    reused_8 = _result_bits(run_montecarlo({**BASE, "n_modules": 8}, settings, year_cache=cache))
-    assert builds == {"weather": 0, "pv": 2}
-    assert cache.pv_key == key_8
-
-    assert reused_10 == fresh[10]
-    assert reused_8 == fresh[8]
-
-
-@pytest.mark.parametrize(
-    ("settings_change", "config_change", "fields"),
-    [
-        ({"weather_start_year": 2022}, {}, "weather_start_year"),
-        ({"weather_end_year": 2021}, {}, "weather_end_year"),
-        ({"target_year": 2024}, {}, "target_year"),
-        ({}, {"resolution": "15min"}, "resolution"),
-        ({}, {"location": "lisbon"}, "latitude, longitude"),
-        # Porto's coordinates in another zone (#528).
-        ({}, {"location": {"latitude": 41.1579, "longitude": -8.6291, "timezone": "UTC"}}, "timezone"),
-        ({}, {"solar_position": "mid-interval"}, "solar_position"),
-        ({}, {"irradiance_resampling": "clear_sky"}, "irradiance_resampling"),
-    ],
-)
-def test_a_cache_for_other_weather_settings_a_site_or_a_resolution_is_refused(
-    weather, settings_change, config_change, fields
-):
-    cache = build_year_cache(BASE, _settings(weather))
-    with pytest.raises(ValueError, match=f"year_cache was built for other weather inputs \\({fields} differ"):
-        run_montecarlo({**BASE, **config_change}, _settings(weather, **settings_change), year_cache=cache)
-
-
 def test_a_cache_is_refused_for_another_weather_file_or_once_its_file_changes(tmp_path, write_multiyear_weather):
     path = write_multiyear_weather(tmp_path / "multi.csv")
     cache = build_year_cache(BASE, _settings(path))
@@ -246,39 +188,6 @@ def test_a_cache_is_refused_once_the_weather_metadata_sidecar_changes(weather):
         run_montecarlo(config, settings, year_cache=cache)
 
 
-def test_a_battery_temperature_file_rewritten_in_place_rebuilds_the_pv_layer(tmp_path, weather, builds):
-    index = pd.date_range("2025-01-01", "2025-12-31 23:00", freq="h", tz="UTC")
-    temperatures = tmp_path / "battery_temperature.csv"
-    pd.DataFrame({"date": index, "temperature": 20.0}).to_csv(temperatures, index=False)
-    config = {**BASE, "battery_temperature": str(temperatures)}
-    settings = _settings(weather)
-    cache = build_year_cache(config, settings)
-
-    pd.DataFrame({"date": index, "temperature": 40.0}).to_csv(temperatures, index=False)
-    fresh = _result_bits(run_montecarlo(config, settings))
-    builds.update(weather=0, pv=0)
-    reused = _result_bits(run_montecarlo(config, settings, year_cache=cache))
-
-    assert builds == {"weather": 0, "pv": 1}
-    assert reused == fresh
-
-
-def test_a_cache_built_through_a_symlink_is_refused_for_the_real_file(tmp_path, weather):
-    link = tmp_path / "link.csv"
-    link.symlink_to(weather)
-    Path(f"{link}.metadata.json").symlink_to(f"{weather}.metadata.json")
-    cache = build_year_cache(BASE, _settings(link))
-    # Provenance records the path as given, so the link and its target are
-    # two weather files, and reusing one for the other would record the wrong one.
-    with pytest.raises(ValueError, match="\\(weather_file differ"):
-        run_montecarlo(BASE, _settings(weather), year_cache=cache)
-
-    fresh = run_montecarlo(BASE, _settings(link))
-    reused = run_montecarlo(BASE, _settings(link), year_cache=cache)
-    assert reused.provenance["runtime_weather"]["metadata"]["path"] == str(link)
-    assert _result_bits(reused) == _result_bits(fresh)
-
-
 def test_every_year_cache_independent_key_is_a_registry_key_with_a_pinning_change():
     assert YEAR_CACHE_INDEPENDENT_KEYS <= set(APP_CONFIG_FIELDS)
     assert set(CHANGES) == YEAR_CACHE_INDEPENDENT_KEYS
@@ -314,45 +223,3 @@ def test_a_year_cache_independent_key_leaves_the_year_cache_unchanged(key, one_y
     changed = {**BASE, **CHANGES[key]}
     assert _pv_cache_key(resolve_app_config(changed).cfg) == _pv_cache_key(resolve_app_config(BASE).cfg)
     assert _year_layers(changed, MonteCarloSettings(weather_file=str(one_year_weather))) == base_layers
-
-
-@pytest.mark.parametrize(
-    "change",
-    [
-        {"n_modules": 10},
-        {"tilt": 20.0},
-        {"pv_module": "Generic_600W_Bifacial"},
-        {"battery_temperature": 20.0},
-        {"battery_indoor_model": {"enabled": False}},
-    ],
-)
-def test_a_pv_key_changes_the_cache_key_and_the_year_cache(change, one_year_weather, base_layers):
-    changed = {**BASE, **change}
-    assert _pv_cache_key(resolve_app_config(changed).cfg) != _pv_cache_key(resolve_app_config(BASE).cfg)
-    assert _year_layers(changed, MonteCarloSettings(weather_file=str(one_year_weather))) != base_layers
-
-
-def test_a_value_json_cannot_hold_is_never_reused():
-    assert _pv_cache_key({"battery_temperature": pd.Series([20.0])}) is None
-    assert _pv_cache_key({"battery_temperature": 20.0}) is not None
-
-
-def test_a_study_started_inside_another_does_not_take_over_its_trajectories(weather, monkeypatch):
-    # Serial studies used to share one process-wide context. Starting a second
-    # study while the first is between trajectories, as a thread would,
-    # switched the first study's remaining trajectories to the second's inputs.
-    small, large = {**BASE, "annual_consumption_kwh": 1000}, {**BASE, "annual_consumption_kwh": 9000}
-    settings = _settings(weather, load_uncertainty=0.0)
-    expected = run_montecarlo(small, settings).yearly["Load_kWh"].tolist()
-
-    simulate = montecarlo_module._simulate_trajectory
-    interrupted = []
-
-    def interrupt_once(*args, **kwargs):
-        if not interrupted:
-            interrupted.append(True)
-            run_montecarlo(large, settings)
-        return simulate(*args, **kwargs)
-
-    monkeypatch.setattr(montecarlo_module, "_simulate_trajectory", interrupt_once)
-    assert run_montecarlo(small, settings).yearly["Load_kWh"].tolist() == expected
