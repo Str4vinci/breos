@@ -150,7 +150,15 @@ jobs:
           uv run --no-sync python tools/generate_config_docs.py --check
 
       - name: Check the quickstart gallery case reproduces
-        run: uv run --no-sync python tools/regenerate_gallery_results.py --check first_home --cross-machine
+        # The stored results are only comparable on the numerical stack that
+        # made them; after a dependency bump the check is skipped until the
+        # gallery is regenerated.
+        run: |
+          if uv run --no-sync python -c "import json, sys; from importlib.metadata import version; stored = json.load(open('docs/examples/_results/first_home/manifest.json'))['dependencies']; sys.exit(any(stored[p] != version(p) for p in ('numpy', 'pandas', 'pvlib', 'scipy')))"; then
+            uv run --no-sync python tools/regenerate_gallery_results.py --check first_home --cross-machine
+          else
+            echo "::notice::Gallery check skipped: the stored results use other numpy/pandas/pvlib/scipy versions."
+          fi
 
       - name: Build docs
         env:

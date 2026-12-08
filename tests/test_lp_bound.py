@@ -1,4 +1,4 @@
-"""No dispatch policy beats the perfect-foresight LP bound on one year's bill."""
+"""No dispatch policy beats the perfect-foresight LP bound on a four-day bill."""
 
 import pandas as pd
 import pytest

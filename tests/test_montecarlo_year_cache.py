@@ -13,6 +13,7 @@ import pickle
 import shutil
 from pathlib import Path
 
+import pandas as pd
 import pytest
 
 import breos.montecarlo as montecarlo_module
@@ -186,6 +187,23 @@ def test_a_cache_is_refused_once_the_weather_metadata_sidecar_changes(weather):
     Path(f"{weather}.metadata.json").unlink()
     with pytest.raises(ValueError, match="\\(weather_metadata_sidecar_sha256 differ"):
         run_montecarlo(config, settings, year_cache=cache)
+
+
+def test_a_battery_temperature_file_rewritten_in_place_rebuilds_the_pv_layer(tmp_path, weather, builds):
+    index = pd.date_range("2025-01-01", "2025-12-31 23:00", freq="h", tz="UTC")
+    temperatures = tmp_path / "battery_temperature.csv"
+    pd.DataFrame({"date": index, "temperature": 20.0}).to_csv(temperatures, index=False)
+    config = {**BASE, "battery_temperature": str(temperatures)}
+    settings = _settings(weather)
+    cache = build_year_cache(config, settings)
+
+    pd.DataFrame({"date": index, "temperature": 40.0}).to_csv(temperatures, index=False)
+    fresh = _result_bits(run_montecarlo(config, settings))
+    builds.update(weather=0, pv=0)
+    reused = _result_bits(run_montecarlo(config, settings, year_cache=cache))
+
+    assert builds == {"weather": 0, "pv": 1}
+    assert reused == fresh
 
 
 def test_every_year_cache_independent_key_is_a_registry_key_with_a_pinning_change():

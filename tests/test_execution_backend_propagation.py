@@ -108,7 +108,7 @@ def _run_optimize_system_multi_objective(inputs, request, **backend):
     optimize_system_multi_objective(*inputs, OPTIMIZATION_CONFIG, pop_size=2, n_gen=1, seed=1, **backend)
 
 
-@pytest.mark.parametrize("backend", [None, "numba"], ids=["default", "numba"])
+@pytest.mark.parametrize("backend", [None, "python", "numba"], ids=["default", "python", "numba"])
 @pytest.mark.parametrize(
     "run",
     [
@@ -127,7 +127,8 @@ def test_the_chosen_backend_reaches_the_dispatch_kernel(
     Without an explicit choice, "auto" is resolved before the kernel is
     reached, so the kernel sees "numba" or "python", never "auto". With a
     choice, one dropped on the way would fall back to the default, so the
-    compiled case is the one that proves the argument travels.
+    explicit case that differs from the default (python with Numba
+    installed, numba without) proves the argument travels.
     """
     run(_optimization_inputs, request, **({} if backend is None else {"execution_backend": backend}))
 

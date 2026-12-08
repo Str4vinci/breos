@@ -1,4 +1,4 @@
-"""What the plot functions return and whether they leave the figure open.
+"""What the plot functions return, whether they leave the figure open, and that they read DST CSVs.
 
 Every plot returns its figure, or a dict of figures keyed by file name. With
 no output directory it saves nothing and leaves the figure open; with one it
@@ -274,3 +274,30 @@ def test_with_a_directory_the_figure_is_saved_closed_and_returned(name, tmp_path
     written = list(tmp_path.rglob("*.png"))
     assert len(written) == len(figures)
     assert all(path.stat().st_size > 0 for path in written)
+
+
+# A DST-zone run writes its results CSV with two UTC offsets, and pandas 3
+# refused to parse them as one column (#216).
+DST_PLOTS = {
+    "yearly_graphs": lambda r, d: plotting.yearly_graphs(r, d),
+    "weekly_graphs": lambda r, d: plotting.weekly_graphs(r, 13, d),
+    "plot_cell_temperature": lambda r, d: plotting.plot_cell_temperature(r, d),
+    "plot_battery_soh_timeseries": lambda r, d: plotting.plot_battery_soh_timeseries(r, d),
+    "plot_monthly_comparison": lambda r, d: plotting.plot_monthly_comparison(r, d),
+    "plot_monthly_balance": lambda r, d: plotting.plot_monthly_balance(r, d),
+}
+
+
+@pytest.mark.parametrize("name", sorted(DST_PLOTS))
+def test_energy_plots_read_a_dst_crossing_results_csv(name, tmp_path):
+    berlin = _results()
+    berlin["Datetime"] = berlin["Datetime"].dt.tz_convert("Europe/Berlin")
+    berlin.to_csv(tmp_path / "results.csv", index=False)
+    results = pd.read_csv(tmp_path / "results.csv")
+    assert results["Datetime"].str.endswith("+02:00").any() and results["Datetime"].str.endswith("+01:00").any()
+
+    out = tmp_path / "plots"
+    out.mkdir()
+    DST_PLOTS[name](results, str(out))
+
+    assert list(out.rglob("*.png"))

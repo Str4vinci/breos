@@ -64,8 +64,9 @@ BREOS_DOCS_OFFLINE=1 uv run --extra docs sphinx-build -W -b html docs docs/_buil
 uvx cffconvert --validate
 ```
 
-The test suite checks the App golden outputs (`tools/generate_app_golden.py
---check`, bit for bit). The `quality-docs` CI job runs
+The test suite compares the App golden outputs to 1e-9 relative tolerance;
+`tools/generate_app_golden.py --check` compares them bit for bit. The
+`quality-docs` CI job runs
 `tools/generate_option_docs.py --check`, `tools/generate_config_docs.py
 --check` (the generated pages match the packaged data and the schema) and the
 quickstart gallery case (`tools/regenerate_gallery_results.py --check
