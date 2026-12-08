@@ -52,6 +52,14 @@ SETTLEMENT_COLUMNS = (
 )
 _COLUMN = {name: position for position, name in enumerate(SETTLEMENT_COLUMNS)}
 
+# Site ledgers can leave float residue of 1e-14 to 1e-11 Wh of export or import
+# where a battery takes the whole surplus or serves the whole load. Exact zero
+# tests would read it as a flow: as export, it would exclude a participant from
+# receiving a share; as import, it would give a proportional weight to a site
+# with no real demand. A flow at or below 1 µWh per interval counts as none
+# for those two decisions. Metered and pooled energies keep the raw values.
+_RESIDUE_WH = 1e-6
+
 
 @dataclass(frozen=True)
 class MeterBalances:
@@ -217,7 +225,7 @@ def settle_meter_balances(
     own_export = own_pv + own_battery if np.any(own_battery) else own_pv
     energy = _sum_in_id_order(pooled)
     consumption = imports[participant_positions]
-    receivers = exports[participant_positions] == 0
+    receivers = exports[participant_positions] <= _RESIDUE_WH
 
     if allocation == "fixed":
         if coefficients is None or set(coefficients) != set(participants):
@@ -233,7 +241,7 @@ def settle_meter_balances(
     else:
         if coefficients is not None:
             raise ValueError("proportional allocation does not take fixed coefficients")
-        weights = np.where(receivers, consumption, 0.0)
+        weights = np.where(receivers & (consumption > _RESIDUE_WH), consumption, 0.0)
     denominator = _sum_in_id_order(weights)
     effective = np.divide(weights, denominator, out=np.zeros_like(weights), where=denominator > 0)
     allocated = effective * energy
