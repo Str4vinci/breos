@@ -133,9 +133,27 @@ def test_unpooled_export_still_excludes_exporter(allocation):
     assert frame.loc[("community", ""), "Energy_For_Sharing"] == 5500
 
 
-def test_fixed_idle_receiver_keeps_its_share_as_surplus():
-    frame = reference((0, 3000, 4000), allocation="fixed")
+@pytest.mark.parametrize("export", [0.0, 1.4e-14, 1e-11])
+def test_fixed_idle_receiver_keeps_its_share_as_surplus(export):
+    # A battery that takes the whole PV surplus can leave 1e-14 to 1e-11 Wh of
+    # export in the site ledger. Read as export, it moved hundreds of kWh a
+    # year of Shared_Allocated between households, and which steps carried it
+    # changed with the NumPy version.
+    frame = reference((0, 3000, 4000), exports=(export, 0, 0), allocation="fixed", pool=False)
     assert_participants(frame, Shared_Allocated=(3000, 1800, 1200), Participant_Surplus=(3000, 0, 0))
+
+
+def test_fixed_real_export_of_one_milliwatt_hour_still_excludes():
+    frame = reference((0, 3000, 4000), exports=(1e-3, 0, 0), allocation="fixed", pool=False)
+    assert_participants(frame, Shared_Allocated=(0, 3600, 2400))
+
+
+def test_proportional_import_residue_gets_no_weight():
+    # The same residue on import, with no real demand anywhere, took the whole
+    # interval's pool as Shared_Allocated and Participant_Surplus.
+    frame = reference((1.4e-14, 0, 0))
+    assert_participants(frame, Coefficient=(0, 0, 0), Shared_Allocated=(0, 0, 0), Participant_Surplus=(0, 0, 0))
+    assert frame.loc[("community", ""), "Community_Surplus"] == 6000
 
 
 @pytest.mark.parametrize("allocation", ["fixed", "proportional"])

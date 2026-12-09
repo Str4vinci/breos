@@ -209,6 +209,17 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 
 ### Fixed
 
+- Community settlement no longer lets float residue decide who shares.
+  Where a battery took the whole PV surplus or served the whole load, a
+  site ledger could keep 1e-14 to 1e-11 Wh of export or import. Residue
+  export excluded the participant from the fixed-allocation split, and
+  residue import gave a site with no demand a proportional weight. A flow
+  at or below 1 µWh per interval now counts as none for these two
+  decisions; metered and pooled energies are unchanged. In a two-household
+  example this moved about 775 kWh a year of `Shared_Allocated` between
+  them, and which intervals carried residue changed with the NumPy
+  version.
+
 - `plot_pv_loss_waterfall` no longer crashes on Matplotlib's SVG and PDF
   backends; it measured its labels with an Agg-only renderer call.
 

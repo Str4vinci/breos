@@ -8,7 +8,7 @@ from collections.abc import Mapping
 import numpy as np
 import pandas as pd
 
-from breos.community.settlement import SETTLEMENT_COLUMNS, SETTLEMENT_SCHEMA_VERSION
+from breos.community.settlement import _RESIDUE_WH, SETTLEMENT_COLUMNS, SETTLEMENT_SCHEMA_VERSION
 
 _SOURCES = ("PV", "Battery_PV_Origin", "Battery_Grid_Origin", "Battery_Unattributed")
 
@@ -81,14 +81,15 @@ def assert_settlement_closure(
             np.testing.assert_allclose(sites[f"{attributed}_{source}"], sites[attributed] * fraction, rtol=0, atol=atol)
     assert (sites["Shared_Used"] <= np.minimum(sites["Shared_Allocated"], sites["Metered_Import"])).all()
 
-    receivers = participants["Metered_Export"] == 0
+    receivers = participants["Metered_Export"] <= _RESIDUE_WH
     if frame.attrs["allocation"] == "fixed":
         assert coefficients is not None
         weights = pd.Series(
             [coefficients[key] for key in participants.index.get_level_values("site_id")], index=participants.index
         ).where(receivers, 0.0)
     else:
-        weights = participants["Metered_Import"].where(receivers, 0.0)
+        imports = participants["Metered_Import"]
+        weights = imports.where(receivers & (imports > _RESIDUE_WH), 0.0)
     denominator = weights.groupby(level="interval").sum()
     expected_allocated = energy.where(denominator > 0, 0.0)
     balanced(allocated, expected_allocated, "allocation with positive receiver denominator")
