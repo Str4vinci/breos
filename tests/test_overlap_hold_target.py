@@ -19,8 +19,8 @@ from breos.battery import BatteryConfig, _simulate_detailed_run, simulate_energy
 from breos.dispatch_instructions import DispatchInstructions
 from breos.inverter import NO_CONVERSION
 from breos.smart_charging import FixedTargetDayController, SmartChargingSpec, period_layout, resolve_instructions
+from tests.controller_cases import SPEC, _project, _Recording, _scenario, _steps_per_day
 from tests.energy_conservation import assert_energy_conservation, assert_origin_reconciliation
-from tests.test_controller_seam import SPEC, _project, _Recording, _scenario, _steps_per_day
 from tests.test_smart_charging import BASE, FIXED, TOU
 from tools.parity.harness import build_instructed
 

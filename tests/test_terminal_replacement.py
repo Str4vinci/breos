@@ -34,16 +34,27 @@ from breos.projection import ProjectionYear, project_years, value_projection
 from breos.pv_modules import get_module
 from breos.smart_charging import FixedTargetDayController
 from tests.conftest import declare_instant_at_labels
+from tests.controller_cases import (
+    BACKENDS,
+    FREQS,
+    _battery,
+    _core,
+    _Recording,
+    _require,
+    _scenario,
+    _steps_per_day,
+)
+from tests.controller_cases import (
+    _assert_same_run as _assert_same_core_run,
+)
 from tests.offline_app import offline_weather
 from tests.project_year_runs import record_project_years
-from tests.test_controller_seam import _battery, _core, _Recording, _scenario
 from tests.test_daily_persistence import _small_grid
 
 # A threshold this close to full health is crossed when any period closes,
 # including the first period of a fresh pack, so every close replaces.
 EVERY_PERIOD_EOL = 0.99999
 BLAST = {"degradation_engine": "blast", "blast_model": "lfp_gr_250ah_prismatic"}
-FREQS = ["h", "15min"]
 # The columns a swap writes. Without one, each is zero or False.
 SWAP_COLUMNS = (
     "Battery_Replaced",
@@ -757,3 +768,27 @@ def test_app_daily_persistence_honours_the_guard_with_unchanged_decisions():
     assert default_record["final_stored_energy"]["unattributed_wh"] == default_record["final_stored_energy"]["total_wh"]
     assert default_record["final_stored_energy"]["total_wh"] == 5000.0 * 0.9
     assert guarded_record["final_stored_energy"] != default_record["final_stored_energy"]
+
+
+@pytest.mark.parametrize("freq", FREQS)
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_a_replacement_inside_a_civil_day_matches_the_static_ledger(freq, backend):
+    _require(backend)
+    # Berlin summer on a UTC index: a civil day begins two hours before the
+    # first positional window closes, and that close replaces the pack, so
+    # the swap lands inside the day's dispatch, between two of its segments.
+    steps_per_day = _steps_per_day(freq)
+    scenario = _scenario("2024-06-01T00:00Z", 3 * steps_per_day, freq, "Europe/Berlin")
+    recording = _Recording(FixedTargetDayController(scenario.instructions))
+    static = _core(scenario, backend, battery=_battery(initial_soh=70.01))
+    adapted = _core(scenario, backend, controller=recording, battery=_battery(initial_soh=70.01))
+
+    _assert_same_core_run(static, adapted)
+    assert np.flatnonzero(adapted.buffers.replaced).tolist() == [steps_per_day - 1]
+    assert adapted.buffers.columns["Grid_AC_To_Battery"].sum() > 0
+    interior, after = recording.days[1], recording.days[2]
+    assert interior.project_step_ordinal == steps_per_day - 2 * steps_per_day // 24
+    # Decided before the close: the retiring pack's health.
+    assert interior.battery_state.soh_fraction == pytest.approx(0.7001, rel=1e-12, abs=0.0)
+    # The next day is decided on the fresh pack, one window of aging later.
+    assert after.battery_state.soh_fraction > 0.99

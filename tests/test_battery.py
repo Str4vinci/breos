@@ -1681,3 +1681,29 @@ class TestAgingClockAndContinuation:
 
         expected = load["Load"].loc["2024-03-01 00:00":"2024-03-01 02:00"].tolist()
         assert align_simulation_inputs(pv, load).load_w.tolist() == expected
+
+
+def _resistance_run(**kwargs):
+    index = pd.date_range("2025-01-01", periods=48, freq="h", tz="UTC")
+    config = battery_module.BatteryConfig(
+        nominal_energy_wh=5000.0, enable_resistance_fade=True, initial_resistance_growth=0.3
+    )
+    results, *_ = battery_module.simulate_energy_balance(
+        pv_dc=pd.Series(3000.0 * (index.hour.isin(range(9, 16))), index=index),
+        houseload=pd.DataFrame({"Load": 600.0}, index=index),
+        battery_config=config,
+        freq="h",
+        **kwargs,
+    )
+    return results
+
+
+def test_a_carried_zero_resistance_growth_is_used():
+    # A replaced pack carries 0.0 into the next year; it used to be read as
+    # "not supplied" and replaced by the configured 0.3 (#175).
+    fresh = _resistance_run(initial_resistance_growth=0.0)
+    configured = _resistance_run()
+    aged = _resistance_run(initial_resistance_growth=0.3)
+
+    pd.testing.assert_frame_equal(configured, aged)
+    assert fresh["Battery_Charge_Loss"].sum() < configured["Battery_Charge_Loss"].sum()

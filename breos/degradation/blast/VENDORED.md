@@ -81,8 +81,8 @@ byte-for-byte identical.
   never hit the guards; the golden and parity fixtures are byte-identical.
 
 No scientific coefficient, equation, or calibration value was intentionally
-changed. The transformed models are checked against fixed all-model golden
-trajectories in `tests/test_blast_vendoring.py`.
+changed. The transformed models are checked against the pinned upstream
+BLAST-Lite trajectories in `tests/test_blast_multicondition_parity.py`.
 
 ## Derived parity fixture
 
