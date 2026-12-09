@@ -214,11 +214,20 @@ operating point, and the DC is split in proportion to each source's AC.
 | `Capacity_Window_Loss` | W | Energy explicitly removed when temperature/SOH lowers `Emax` |
 | `Battery_Energy_Beginning` / `Battery_Energy_End` | Wh | Stored energy at interval boundaries |
 | `Battery_Energy_Delta` | W-equivalent | End minus beginning, including explicit boundary adjustments |
+| `Battery_AC_Export` | W, AC | Stationary battery discharge exported in `smart_charging.export_periods`; not part of `PV_AC_Export` (3.2) |
+| `PV_Origin_Battery_AC_Export`, `Grid_Origin_Battery_AC_Export` | W, AC | Its PV- and grid-origin shares; the unattributed share is the rest (3.2) |
+| `Netted_At_Meter` | W, AC | Import and export that offset each other at the meter in the step: the smaller of `Import_From_Grid` and the meter's export |
+
+The export columns are gross flows by source. The meter's export is
+`PV_AC_Export + Battery_AC_Export + Vehicle_AC_Export`. Billing removes
+`Netted_At_Meter` from both import and export, and each export source
+receives its proportional share of the export that is billed.
 
 Ledger schema 3.1 adds `PV_AC_To_Battery`, `PV_Charge_Conversion_Loss` and
 the vehicle columns below. Ledger schema 3.2 adds the vehicle's export to the
-grid and the away origin (see [Vehicle ledger](#vehicle-ledger)); it renames
-and removes no column.
+grid and the away origin (see [Vehicle ledger](#vehicle-ledger)), and the
+stationary battery's export with its two origin shares; it renames and
+removes no column.
 With `"ac"`, `Battery_Charge_Input` is `PV_AC_To_Battery −
 PV_Charge_Conversion_Loss + Grid_DC_To_Battery`.
 
@@ -334,7 +343,7 @@ remaining AC export. PV and grid AC share one charger operating point.
 Their sum cannot exceed `charger_ac_rating_kw × 1000`, nor can
 `Vehicle_AC_To_Load + Vehicle_AC_Export`. Home charge and discharge never
 occur together, so a step never both charges and exports. The meter's export
-is `PV_AC_Export + Vehicle_AC_Export`.
+is `PV_AC_Export + Battery_AC_Export + Vehicle_AC_Export`.
 
 ### On-board and site balances
 
@@ -400,7 +409,9 @@ physical AC delivery through storage, and new KPIs do not derive from it.
 Self-consumed PV is `PV_AC_To_Load + PV_Origin_Battery_AC_To_Load`, plus
 `PV_Origin_Vehicle_AC_To_Load` with a vehicle. PV-origin driving is reported
 separately, not counted as house self-consumption. Usable system AC
-generation is self-consumed PV plus `PV_AC_Export`. Grid independence is
+generation is self-consumed PV plus `PV_AC_Export`, plus the PV-origin
+exports `PV_Origin_Battery_AC_Export` and, in `"v2g"`,
+`PV_Origin_Vehicle_AC_Export`. Grid independence is
 `1 − Import_From_Grid / Houseload`, and with a vehicle
 `1 − Import_From_Grid / (Houseload + PV_AC_To_Vehicle + Grid_AC_To_Vehicle − Vehicle_AC_To_Load)`:
 the home meter also serves the vehicle charger, and the house load already

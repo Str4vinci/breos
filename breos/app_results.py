@@ -408,11 +408,20 @@ def yearly_to_dicts(yearly_df: pd.DataFrame, period: dict[str, Any] | None = Non
         if row.get("Netted_At_Meter_kWh", 0.0) > 0.0:
             item["netted_at_meter_kwh"] = round(float(row["Netted_At_Meter_kWh"]), 2)
         if "Battery_Export_kWh" in row:
-            item["battery_export"] = {
+            battery_export = {
                 "pv_origin_kwh": round(float(row["PV_Origin_Battery_AC_Export_kWh"]), 2),
                 "grid_origin_kwh": round(float(row["Grid_Origin_Battery_AC_Export_kWh"]), 2),
-                "revenue_year1_prices": _round2(row["Battery_Export_Revenue"]),
             }
+            # Energy whose origin the battery does not track, such as its
+            # opening charge, so the origins add up to the export.
+            unattributed = _round2(
+                row["Battery_Export_kWh"]
+                - row["PV_Origin_Battery_AC_Export_kWh"]
+                - row["Grid_Origin_Battery_AC_Export_kWh"]
+            )
+            if unattributed:
+                battery_export["unattributed_kwh"] = unattributed
+            item["battery_export"] = {**battery_export, "revenue_year1_prices": _round2(row["Battery_Export_Revenue"])}
         if row["Battery_SOH_%"] is not None:
             item["soh_pct"] = round(float(row["Battery_SOH_%"]), 2)
         if "Vehicle_SOH" in row:

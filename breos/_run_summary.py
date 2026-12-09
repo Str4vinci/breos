@@ -125,13 +125,21 @@ def _energy_block(result: dict[str, Any]) -> list[str]:
     if vehicle_year is not None:
         import_note = f"house and vehicle, {import_note}" if import_note else "house and vehicle"
     lines += _metric_row(result, "Grid import", "grid_import_kwh", "kWh", note=import_note)
-    lines += _metric_row(result, "Grid export", "grid_export_kwh", "kWh")
+    lines += _metric_row(result, "Grid export", "grid_export_kwh", "kWh", note=_export_split_note(result))
     period = result.get("period") or {}
     if period:
         title = f"Energy, {period.get('start')} to {period.get('end')} (end exclusive, {period.get('days')} days)"
     else:
         title = "Year 1 energy"
     return [title, *lines] if lines else []
+
+
+def _export_split_note(result: dict[str, Any]) -> str:
+    """The PV, battery and vehicle shares of the grid export, when the battery or vehicle exports."""
+    values = [(name, _value(result, f"{name.lower()}_export_kwh")) for name in ("PV", "battery", "vehicle")]
+    if all(value is None for name, value in values[1:]):
+        return ""
+    return ", ".join(f"{name} {_number(value)}" for name, value in values if value is not None) + " kWh"
 
 
 def _vehicle_study_year1(result: dict[str, Any]) -> dict[str, Any] | None:

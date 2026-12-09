@@ -85,6 +85,16 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   GHI-only weather now fails with an error that names it. Unset, every
   result value is unchanged; `provenance.resolved_config` records the key as
   `null`, like other unset keys.
+- Export reporting for battery and vehicle export (#563). Each annual
+  `battery_export` block adds `unattributed_kwh` when part of the export has
+  no tracked origin, so its origins sum to `battery_export_kwh`. The V2G
+  waterfall's `ac_delivery` adds `pv_origin_vehicle_export_kwh` and
+  `vehicle_export_all_origins_kwh`. `breos run` shows the PV, battery and
+  vehicle shares of the grid export. The yearly and monthly energy plots
+  draw battery and vehicle export as their own series. V2G Monte Carlo runs
+  report `vehicle_benefit_vehicle_export_revenue_npv` and, with a V2H
+  reference, `vehicle_benefit_wear_npv_per_kwh_exported` per trajectory, as
+  App does.
 
 ### Changed
 
@@ -209,6 +219,11 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 
 ### Fixed
 
+- The PV loss waterfall no longer shows a false gain when PV charges a V2G
+  vehicle that later exports it. The vehicle-charging segment now leaves
+  out PV-origin vehicle export, and PV-origin battery and vehicle export
+  are end uses of their own (#563). In a test case, the false gain was
+  3249 kWh of 10 207 kWh. No result value changes; only the diagram does.
 - Community settlement no longer lets float residue decide who shares.
   Where a battery took the whole PV surplus or served the whole load, a
   site ledger could keep 1e-14 to 1e-11 Wh of export or import. Residue

@@ -169,6 +169,22 @@ export alone. `grid_export_kwh` includes both PV and vehicle export, with
 `pv_export_kwh` and `vehicle_export_kwh` beside it in the main result and
 its monthly and annual rows.
 
+When the stationary battery exports (`smart_charging.export_periods`),
+`grid_export_kwh` also includes `battery_export_kwh`, which is reported
+beside it in the same places. Each annual row has a `battery_export` block
+with `pv_origin_kwh`, `grid_origin_kwh` and `revenue_year1_prices`. It adds
+`unattributed_kwh` when part of the export has no tracked origin, such as a
+fresh battery's opening charge, so the origins sum to `battery_export_kwh`.
+These export figures are gross flows by source. The meter nets import and
+export within a step for billing (see [Site connection
+results](#site-connection-results)). `breos run` shows the PV, battery and
+vehicle shares beside the grid export line. In
+{py:func}`breos.plotting.plot_monthly_balance`,
+{py:func}`breos.plotting.plot_monthly_comparison` and
+{py:func}`breos.plotting.yearly_graphs`, the battery and vehicle export is a
+series of its own, labelled with its sources. The PV series is then labelled
+"Grid Export, direct PV".
+
 Energy reductions are kWh and `onboard_energy_end_wh` is Wh. Health is a
 fraction. Money uses
 the run's currency. Detailed vehicle amounts retain full precision;
@@ -273,6 +289,7 @@ across R0/R1/R2. Load scaling affects the house only. The `runs` table keeps
 | `vehicle_replacement_outlays_difference_r2_r0_npv`, `vehicle_replacement_outlays_difference_r2_r1_npv` | Outlays-only differences |
 | `vehicle_household_adjusted_…` | Away and unserved cost differences |
 | `vehicle_benefit_…` | Operating/home-bill/export/away/unserved savings and charger premium |
+| `vehicle_benefit_vehicle_export_revenue_npv`, `vehicle_benefit_wear_npv_per_kwh_exported` | V2G only: vehicle export revenue NPV and R2/R1 wear per exported kWh, as App reports them. The ratio needs a V2H reference and is computed per trajectory; NaN where it is undefined (no export, or no comparison) |
 | `vehicle_r0_…`, `vehicle_r1_…`, `vehicle_r2_…` | Household energy totals, misses, swaps, health, retirement, home imports/exports, P/H, operating costs and emissions |
 
 For example, `vehicle_r2_departures_short`, `vehicle_r2_drive_unserved_kwh`,
@@ -611,11 +628,14 @@ losses and stored energy" and drawn in grey: the data does not separate
 PV-origin battery losses from PV energy still stored at the period end.
 Without battery flow the remainder uses a general energy-balance label. A bar under
 the diagram splits the usable AC energy into direct use, use through the
-battery and grid export. With an AC-coupled battery the inverter row is the
+battery or vehicle, direct PV export, and PV-origin export through the battery
+(`ac_delivery.pv_origin_battery_export_kwh`) or the vehicle
+(`ac_delivery.pv_origin_vehicle_export_kwh`). Grid-origin storage export is not
+PV energy and is not part of the diagram. With an AC-coupled battery the inverter row is the
 PV inverter's whole conversion loss. With a vehicle, PV charging it is a use,
 not a loss: the bar adds `pv_to_vehicle_kwh` less
-`pv_origin_vehicle_to_load_kwh`, the PV energy the vehicle returned to the
-home, and the last band is the usable AC energy and vehicle charging. If
+`pv_origin_vehicle_to_load_kwh` and `pv_origin_vehicle_export_kwh`, the PV
+energy the vehicle returned to the home or exported, and the last band is the usable AC energy and vehicle charging. If
 returns exceed charging, the net energy carried into the period joins the
 band as an incoming flow and the final band equals usable AC energy. Pass `yearly=result["yearly"]` to add the PV DC
 output and usable AC energy over the project years, and `replacement_years`
