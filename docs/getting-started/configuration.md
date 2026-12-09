@@ -1870,7 +1870,8 @@ discharge_periods = ["peak"]        # required: the battery holds its charge in 
 - In a discharge period the battery may discharge to the load. In every
   other period it holds its charge. PV may charge the battery in every
   period, and the grid never does.
-- The mode takes `discharge_periods` only. `charge_periods`,
+- The mode takes `discharge_periods` and, optionally, the
+  [battery export](#battery-export) keys. `charge_periods`,
   `target_usable_fraction`, `grid_charge_efficiency`, `grid_import_limit_w`
   and the planner settings are errors, since no grid charging takes place.
 - A peak-only policy lists the peak period; a selected-period policy lists
@@ -1880,6 +1881,31 @@ discharge_periods = ["peak"]        # required: the battery holds its charge in 
   Carlo and projected optimization, on both execution backends.
   `provenance.smart_charging` records the mode, the discharge periods and
   the instruction and schedule hashes, with the grid-charge settings unset.
+
+### Battery export
+
+With `mode = "fixed_target"` or `"discharge_only"`, the battery can also export
+to the grid in the tariff periods that `export_periods` names:
+
+```toml
+[smart_charging]
+mode = "discharge_only"
+discharge_periods = ["peak"]
+export_periods = ["peak"]           # within discharge_periods, disjoint from charge_periods
+export_min_soc = 0.40               # optional; default battery_min_soc
+
+[export]
+prices = { peak = 0.20 }            # required: a price for each export period
+```
+
+- In an export period, the battery first serves the load. In a step where
+  PV does not charge it, it then exports down to `export_min_soc`, within its
+  discharge power, the inverter's spare capacity and any site export limit.
+- Storage export uses the `[export]` prices. PV exported directly keeps
+  `tariff.export_prices`. See [`[export]`](config-reference.md#export).
+- The result reports `battery_export_kwh` beside `pv_export_kwh`, and each
+  annual row has a `battery_export` block with the export split by origin. See
+  [Grid export results](interpreting-results.md#grid-export-results).
 
 ### Daily persistence (experimental)
 

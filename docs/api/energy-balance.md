@@ -216,7 +216,7 @@ operating point, and the DC is split in proportion to each source's AC.
 | `Battery_Energy_Delta` | W-equivalent | End minus beginning, including explicit boundary adjustments |
 | `Battery_AC_Export` | W, AC | Stationary battery discharge exported in `smart_charging.export_periods`; not part of `PV_AC_Export` (3.2) |
 | `PV_Origin_Battery_AC_Export`, `Grid_Origin_Battery_AC_Export` | W, AC | Its PV- and grid-origin shares; the unattributed share is the rest (3.2) |
-| `Netted_At_Meter` | W, AC | Import and export that offset each other at the meter in the step: the smaller of `Import_From_Grid` and the meter's export |
+| `Netted_At_Meter` | W, AC | Import and export that offset each other at the meter in the step: the smaller of `Import_From_Grid` and the meter's export (3.2) |
 
 The export columns are gross flows by source. The meter's export is
 `PV_AC_Export + Battery_AC_Export + Vehicle_AC_Export`. Billing removes
@@ -226,8 +226,8 @@ receives its proportional share of the export that is billed.
 Ledger schema 3.1 adds `PV_AC_To_Battery`, `PV_Charge_Conversion_Loss` and
 the vehicle columns below. Ledger schema 3.2 adds the vehicle's export to the
 grid and the away origin (see [Vehicle ledger](#vehicle-ledger)), and the
-stationary battery's export with its two origin shares; it renames and
-removes no column.
+stationary battery's export with its two origin shares and
+`Netted_At_Meter`; it renames and removes no column.
 With `"ac"`, `Battery_Charge_Input` is `PV_AC_To_Battery −
 PV_Charge_Conversion_Loss + Grid_DC_To_Battery`.
 

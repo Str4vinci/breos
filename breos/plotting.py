@@ -815,6 +815,7 @@ def _draw_lifetime_strip(
 def yearly_graphs(results_df: pd.DataFrame, results_directory: Optional[str] = None) -> Figure:
     """
     Create yearly aggregated summary.
+    Import and export are gross ledger flows, before meter netting.
 
     Args:
         results_df: Energy balance results DataFrame
@@ -1316,6 +1317,7 @@ def plot_monthly_comparison(
 ) -> Figure:
     """
     Compare PV production, load, import, and export by month.
+    Import and export are gross ledger flows, before meter netting.
 
     Creates a stacked/grouped bar chart showing energy flows for each month.
 
@@ -1390,6 +1392,7 @@ def plot_monthly_balance(results_df: pd.DataFrame, results_directory: Optional[s
     """
     Plot monthly energy balance with positive (PV, Export) and negative (Load, Import) bars.
     When the battery or the vehicle exports, its export stacks on the direct PV export.
+    Import and export are gross ledger flows, before meter netting.
     X-axis shows only month names (1-12).
 
     Args:

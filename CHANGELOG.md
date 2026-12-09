@@ -92,9 +92,10 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   `vehicle_export_all_origins_kwh`. `breos run` shows the PV, battery and
   vehicle shares of the grid export. The yearly and monthly energy plots
   draw battery and vehicle export as their own series. V2G Monte Carlo runs
-  report `vehicle_benefit_vehicle_export_revenue_npv` and, with a V2H
-  reference, `vehicle_benefit_wear_npv_per_kwh_exported` per trajectory, as
-  App does.
+  report `vehicle_benefit_vehicle_export_revenue_npv` and
+  `vehicle_benefit_wear_npv_per_kwh_exported` per trajectory, as App does,
+  NaN where App gives none. The configuration guide documents battery
+  export, and the results guide has a Grid export results section.
 
 ### Changed
 

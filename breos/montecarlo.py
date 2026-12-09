@@ -878,12 +878,9 @@ def _vehicle_run_metrics(block: dict[str, Any]) -> dict[str, Any]:
     households = block["households"]
     if households["R2"]["mode"] == "v2g":
         # App's V2G figures of the paired comparison, per trajectory. NaN
-        # where App gives none: no comparison (a [period] run), or no export
-        # to divide the wear by.
-        names = ["vehicle_export_revenue_npv"]
-        if "R1" in households and households["R1"]["mode"] == "v2h":
-            names.append("wear_npv_per_kwh_exported")
-        for name in names:
+        # where App gives none: no R1, an R1 that is not V2H (no wear
+        # ratio), or no export to divide the wear by.
+        for name in ("vehicle_export_revenue_npv", "wear_npv_per_kwh_exported"):
             value = None if benefit is None else benefit.get(name)
             metrics[f"vehicle_benefit_{name}"] = math.nan if value is None else value
     for key, household in households.items():
