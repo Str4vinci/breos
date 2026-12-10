@@ -8,6 +8,7 @@ validated by :mod:`breos.pv.model_options`.
 
 from __future__ import annotations
 
+import functools
 import math
 
 import numpy as np
@@ -35,6 +36,11 @@ _MARION_DIFFUSE_GRID_STEP_DEG = 0.5
 _marion_diffuse_grid_cache: dict[tuple[str, float, float, float], tuple[np.ndarray, dict[str, np.ndarray]]] = {}
 
 
+@functools.lru_cache(maxsize=256)
+def _marion_diffuse_scalar(iam_model: str, surface_tilt: float) -> tuple[tuple[str, float], ...]:
+    return tuple(pvlib.iam.marion_diffuse(iam_model, surface_tilt).items())
+
+
 def _marion_diffuse(surface_tilt, iam_model: str):
     """Return Marion diffuse IAM for *iam_model*, interpolating large tilt arrays.
 
@@ -43,6 +49,13 @@ def _marion_diffuse(surface_tilt, iam_model: str):
     sky/ground multipliers are smooth over tilt, so a cached 0.5 degree grid
     keeps tracker runs tractable without changing the scalar fixed-tilt path.
     """
+    # pvlib integrates numerically on every call, so a fixed tilt given as a
+    # Python int or float (or np.float64) is cached: pvlib computes those in
+    # float64 and returns floats. Other scalar types (float32, longdouble,
+    # bool) and 0-d arrays change pvlib's precision or return type, so they
+    # stay on the uncached path below.
+    if type(surface_tilt) in (int, float, np.float64):
+        return dict(_marion_diffuse_scalar(iam_model, float(surface_tilt)))
     tilt_array = np.asarray(surface_tilt, dtype=float)
     # Small inputs (scalar fixed tilt, or a handful of angles) go straight to
     # pvlib so the common case stays bit-for-bit exact.
