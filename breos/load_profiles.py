@@ -6,6 +6,7 @@ including loading from CSV files, scaling to annual consumption,
 and resampling between hourly and 15-minute intervals.
 """
 
+import functools
 import hashlib
 import math
 import os
@@ -356,13 +357,15 @@ def load_profile(
     # A dated E-REDES file is aligned by civil date, so its timestamps must be
     # on the civil clock, without UTC offsets.
     is_eredes = day_type is _btn_day_type
-    path_context = as_file(source.source) if source.packaged else nullcontext(source.source)
-    with path_context as csv_file:
-        csv_path = Path(csv_file)
-        df, native_freq, column, unit, source_start, instants = _load_profile_csv(
-            csv_path, columns, default_unit, source.native_freq, naive_timestamps=is_eredes
+    if source.packaged:
+        df, native_freq, column, unit, source_start, instants, sha256 = _packaged_profile_csv(
+            source.source.name, columns, default_unit, source.native_freq, is_eredes
         )
-        sha256 = hashlib.sha256(csv_path.read_bytes()).hexdigest()
+        df = df.copy()
+    else:
+        df, native_freq, column, unit, source_start, instants, sha256 = _read_profile_csv(
+            source.source, False, columns, default_unit, source.native_freq, is_eredes
+        )
 
     # Create a naive wall-clock index for one real calendar year; rows describe
     # household behavior at local clock time and are pinned to the timezone
@@ -467,7 +470,7 @@ def _localize_wall_clock_index(df: pd.DataFrame, timezone: Optional[str], freq: 
         int(step.total_seconds()), *(int((offset - offsets[0]).total_seconds()) for offset in offsets)
     )
     if sub_seconds == int(step.total_seconds()):
-        return _localize_rows(df, timezone, freq)
+        return _localize_rows(df, timezone, freq, instants)
     parts = int(step.total_seconds()) // sub_seconds
     sub_freq = pd.Timedelta(seconds=sub_seconds)
     split = pd.DataFrame(
@@ -481,12 +484,21 @@ def _localize_wall_clock_index(df: pd.DataFrame, timezone: Optional[str], freq: 
     return localized
 
 
-def _localize_rows(df: pd.DataFrame, timezone: str, freq: Any) -> pd.DataFrame:
-    """Pin evenly spaced wall-clock rows to ``timezone`` at their own step."""
+def _localize_rows(
+    df: pd.DataFrame, timezone: str, freq: Any, instants: Optional[pd.DatetimeIndex] = None
+) -> pd.DataFrame:
+    """Pin evenly spaced wall-clock rows to ``timezone`` at their own step.
+
+    ``instants`` are the rows' index already localized this way, when the
+    caller has them.
+    """
     localized = df.copy()
     target_totals = localized.sum()
-    idx = cast(pd.DatetimeIndex, localized.index).tz_localize(timezone, nonexistent="shift_forward", ambiguous=False)
-    localized.index = idx
+    if instants is None:
+        instants = cast(pd.DatetimeIndex, localized.index).tz_localize(
+            timezone, nonexistent="shift_forward", ambiguous=False
+        )
+    localized.index = instants
     localized = localized[~localized.index.duplicated(keep="last")]
     full = pd.date_range(localized.index[0], localized.index[-1], freq=freq)
     synthesized = ~full.isin(localized.index)
@@ -620,6 +632,39 @@ def _align_day_types(
 
 
 _ROWS_PER_YEAR = {8760: "h", 8784: "h", 35040: "15min", 35136: "15min"}
+
+
+_ProfileRead = tuple[pd.DataFrame, str, str, str, Optional[pd.Timestamp], Optional[pd.DatetimeIndex], str]
+
+
+def _read_profile_csv(
+    source: Any,
+    packaged: bool,
+    columns: tuple[tuple[str, str], ...],
+    default_unit: str,
+    native_freq: Optional[str],
+    naive_timestamps: bool,
+) -> _ProfileRead:
+    """Read and hash a profile file; see :func:`_load_profile_csv`."""
+    with as_file(source) if packaged else nullcontext(source) as csv_file:
+        csv_path = Path(csv_file)
+        loaded = _load_profile_csv(csv_path, columns, default_unit, native_freq, naive_timestamps=naive_timestamps)
+        return (*loaded, hashlib.sha256(csv_path.read_bytes()).hexdigest())
+
+
+@functools.lru_cache(maxsize=8)
+def _packaged_profile_csv(
+    name: str,
+    columns: tuple[tuple[str, str], ...],
+    default_unit: str,
+    native_freq: Optional[str],
+    naive_timestamps: bool,
+) -> _ProfileRead:
+    """The packaged profile ``name``, read once per session.
+
+    Callers copy the frame, since they relabel its index.
+    """
+    return _read_profile_csv(rlp_resource(name), True, columns, default_unit, native_freq, naive_timestamps)
 
 
 def _load_profile_csv(
