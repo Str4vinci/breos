@@ -64,7 +64,6 @@ from breos.inverter import (
 from breos.io import (
     InputRepairReport,
     export_results,
-    export_summary,
     load_results,
     repair_series,
 )
@@ -177,7 +176,6 @@ __all__ = [
     "MonteCarloYearCache",
     # I/O
     "export_results",
-    "export_summary",
     "load_results",
     # Input repair
     "repair_series",

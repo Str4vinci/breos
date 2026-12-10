@@ -206,6 +206,14 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 - An optimizer config that sets `optimization.objective_basis` is now
   refused, whatever its value. `"projected"` is the only basis, so remove
   the key.
+- `breos.export_summary` (`breos.io.export_summary`), with no deprecation
+  period. Nothing in BREOS called it. Write a summary DataFrame with
+  `DataFrame.to_csv`.
+- `tools/add_location.py`. It needed geopy, which BREOS no longer installs,
+  so it failed on import. Give App a `location` table with `latitude`,
+  `longitude` and `timezone`. In a source checkout, a new preset can also be
+  added as an entry in `breos/data/configs/locations.json`; an installed
+  wheel reads its own packaged copy.
 
 ### Fixed
 

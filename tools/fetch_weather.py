@@ -10,7 +10,7 @@ Usage:
     python tools/fetch_weather.py tmy --location porto --force
 
 Locations are the packaged presets (breos/data/configs/locations.json).
-Run the list subcommand to see them, and tools/add_location.py to add one.
+Run the list subcommand to see them; add one as an entry in that file.
 """
 
 import argparse
@@ -36,7 +36,7 @@ def resolve_location(name: str) -> dict:
         available = ", ".join(locations.keys())
         print(f"ERROR: Location '{name}' not found.")
         print(f"Available: {available}")
-        print('\nTo add a new location, run: python tools/add_location.py "<address>"')
+        print("\nTo add a location, add an entry to breos/data/configs/locations.json.")
         sys.exit(1)
     return locations[name]
 

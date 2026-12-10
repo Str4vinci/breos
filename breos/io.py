@@ -3,7 +3,6 @@ I/O module for data export and import.
 
 This module provides functions for:
 - Exporting simulation results to CSV/TXT
-- Generating formatted summary reports
 - Preparing result payloads for strict JSON
 - Repairing measured load and PV series before a simulation
 
@@ -78,52 +77,6 @@ def export_results(
         results_df.to_csv(filepath, index=index, sep="\t")
     else:
         raise ValueError(f"Unsupported format: {format}. Use 'csv' or 'txt'.")
-
-    return filepath
-
-
-def export_summary(
-    summary_df: pd.DataFrame,
-    results_directory: str,
-    prefix: str = "",
-    suffix: str = "",
-    format: str = "txt",
-) -> str:
-    """
-    Export summary statistics as formatted text or CSV.
-
-    Args:
-        summary_df: Summary DataFrame (typically single row with key metrics)
-        results_directory: Directory to save the file
-        prefix: Optional prefix for filename
-        suffix: Optional suffix for filename
-        format: Output format ('txt' for formatted text, 'csv' for raw)
-
-    Returns:
-        Path to the saved file
-    """
-    os.makedirs(results_directory, exist_ok=True)
-
-    parts = [p for p in [prefix, "summary", suffix] if p]
-    filename = "_".join(parts) + f".{format}"
-    filepath = os.path.join(results_directory, filename)
-
-    if format == "txt":
-        with open(filepath, "w") as f:
-            f.write("=" * 60 + "\n")
-            f.write("SIMULATION SUMMARY\n")
-            f.write("=" * 60 + "\n\n")
-
-            for col in summary_df.columns:
-                value = summary_df[col].iloc[0]
-                if isinstance(value, float):
-                    f.write(f"{col}: {value:.2f}\n")
-                else:
-                    f.write(f"{col}: {value}\n")
-
-            f.write("\n" + "=" * 60 + "\n")
-    else:
-        summary_df.to_csv(filepath, index=False)
 
     return filepath
 
