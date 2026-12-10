@@ -444,6 +444,7 @@ def _evaluate_with_app(
     economic=False,
     battery_kwh=5.0,
     use_tariff=True,
+    battery_eol=0.99,
 ):
     import breos.app as app_module
     from breos import App
@@ -474,7 +475,7 @@ def _evaluate_with_app(
         "start_date": "2026-01-01",
         "resolution": freq,
         "projection_years": 3,
-        "battery_eol_percentage": 0.99,
+        "battery_eol_percentage": battery_eol,
         "battery_temperature": 20.0,
         "enable_resistance_fade": True,
         "execution_backend": backend,
@@ -518,7 +519,7 @@ def _evaluate_with_app(
         "pv": {"module": cfg["pv_module"], "degradation_rate": cfg["pv_degradation_rate"]},
         "battery": {
             "temperature": 20.0,
-            "eol_percentage": 0.99,
+            "eol_percentage": battery_eol,
             "enable_resistance_fade": True,
             **({"replacement_decision": "economic"} if economic else {}),
             **({"coupling": "ac", "inverter_kw_per_kwh": 0.5, "inverter_efficiency": 0.95} if ac else {}),
@@ -614,8 +615,18 @@ def test_three_year_storage_export_with_binding_site_limits_matches_app(
         "site_export_limit_kva": 0.8,
         "site_power_factor": 0.8,
     }
+    # At 99 % the pack crosses end of life 49 times in three years, and the
+    # economic decision runs 2 * 49 + 1 projections; at 95 % it crosses 3 times.
     fixed, result, artifacts = _evaluate_with_app(
-        monkeypatch, open_meteo_weather, "h", backend, controls, coupling, export=export, economic=economic
+        monkeypatch,
+        open_meteo_weather,
+        "h",
+        backend,
+        controls,
+        coupling,
+        export=export,
+        economic=economic,
+        battery_eol=0.95 if economic else 0.99,
     )
     columns = [*EXPORT_METRICS.values(), *SITE_METRICS.values(), "Export_Revenue", "Grid_Independence_%"]
     pd.testing.assert_frame_equal(fixed.yearly[columns], artifacts.yearly_df[columns], rtol=1e-12, atol=1e-10)

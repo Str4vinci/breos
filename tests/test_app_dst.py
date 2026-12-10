@@ -8,7 +8,6 @@ import pytest
 
 from breos import App
 from breos.load_profiles import load_profile
-from breos.runners.app import run_app_simulation
 from tests.conftest import INSTANT_AT_LABELS
 
 _BERLIN = {
@@ -43,9 +42,8 @@ def _run(synthetic_weather, tz="UTC"):
         mock.patch("breos.app.load_weather", lambda **_kwargs: None),
     ):
         app = App(_BERLIN)
-        artifacts = run_app_simulation(app._resolved, app._runtime_dependencies())
         app.simulate()
-    return app.result(), artifacts.first_year_results_df
+    return app.result(), app.timeseries()
 
 
 def _civil_days(frame):
@@ -84,20 +82,14 @@ def test_weather_timezone_spelling_does_not_change_results(synthetic_weather, tz
 
     reference, _ = _run(synthetic_weather, "UTC")
     respelled, _ = _run(synthetic_weather, tz)
+
+    # A UTC year spelled in local time covers the year on UTC, so its months
+    # are cut on UTC, as for the UTC spelling (#180, #514).
+    assert respelled["monthly"] == reference["monthly"]
     reference, respelled = (
         {k: v for k, v in flatten(result).items() if not k.startswith(_EXCLUDED)} for result in (reference, respelled)
     )
-
     assert respelled == reference
-
-
-def test_monthly_rows_do_not_depend_on_the_weather_timezone_spelling(synthetic_weather):
-    # A UTC year spelled in Berlin time covers the year on UTC, so its months
-    # are cut on UTC, as for the UTC spelling (#180, #514).
-    reference, _ = _run(synthetic_weather, "UTC")
-    respelled, _ = _run(synthetic_weather, "Europe/Berlin")
-
-    assert respelled["monthly"] == reference["monthly"]
 
 
 def test_annual_monthly_rows_follow_the_civil_year_of_local_time_weather(tmp_path, monkeypatch, no_fetch):
