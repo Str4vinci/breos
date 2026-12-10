@@ -686,7 +686,8 @@ def test_fixed_profile_timestamp_fast_path(tmp_path, offset, fixed_naive):
             f"Load profile {path} has 1 timestamps with a UTC offset, one fixed offset "
             f"(+01:00; first at data row 1: {stamp!r}). A dated E-REDES file needs naive civil timestamps, "
             "the local wall-clock start of each interval, so each row keeps its civil date. "
-            "Remove the offsets, or convert the E-REDES publication with tools/convert_eredes_profiles.py."
+            "Remove the offsets, or convert the E-REDES publication with tools/convert_eredes_profiles.py "
+            "from the BREOS source tree; pip does not install it."
         )
 
 

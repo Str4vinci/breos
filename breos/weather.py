@@ -1588,7 +1588,8 @@ def _complete_weather_years(csv_file_path: str) -> Tuple[Dict[int, pd.DataFrame]
     if "date" not in df.columns:
         raise ValueError(
             f"Weather file {csv_file_path} has no 'date' column. A multi-year weather file needs one "
-            "timestamp column named 'date', as `tools/fetch_weather.py historical` writes; a "
+            "timestamp column named 'date', as `tools/fetch_weather.py historical` from the BREOS "
+            "source tree writes (pip does not install it); a "
             "single-year TMY cannot be sampled by year."
         )
     source_dates = df["date"].to_numpy()

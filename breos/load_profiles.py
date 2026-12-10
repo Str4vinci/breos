@@ -384,7 +384,8 @@ def load_profile(
             raise ValueError(
                 f"The {spec.name} file {source.label} starts at {source_start.strftime('%Y-%m-%d %H:%M')}; "
                 "a dated E-REDES file needs its first row at 1 January 00:00, the start of the first "
-                "interval. Convert the E-REDES publication with tools/convert_eredes_profiles.py."
+                "interval. Convert the E-REDES publication with tools/convert_eredes_profiles.py from the BREOS "
+                "source tree; pip does not install it."
             )
         # Both calendars are checked, even when the years are equal and the
         # rows load unchanged.
@@ -911,7 +912,7 @@ def _parse_profile_timestamps(
                 f"({', '.join(distinct)}; first at data row {row}: {timestamps.iloc[row]!r}). A dated E-REDES "
                 "file needs naive civil timestamps, the local wall-clock start of each interval, so each "
                 "row keeps its civil date. Remove the offsets, or convert the E-REDES publication with "
-                "tools/convert_eredes_profiles.py."
+                "tools/convert_eredes_profiles.py from the BREOS source tree; pip does not install it."
             )
     day_first = pd.to_datetime(timestamps, errors="coerce", utc=True, format="%d/%m/%Y %H:%M")
     best = day_first if day_first.notna().sum() > iso.notna().sum() else iso
