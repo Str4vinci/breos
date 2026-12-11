@@ -308,7 +308,6 @@ def _dispatch_cache_data_files(cache_dir):
     return sorted(Path(cache_dir).glob("**/_dispatch._dispatch_day-*.nbc"))
 
 
-@pytest.mark.slow
 def test_dispatch_kernel_cache_survives_a_new_process(tmp_path):
     """The on-disk cache must work across processes, not just within one.
 
