@@ -502,7 +502,7 @@ def test_dated_eredes_file_must_start_at_the_first_interval(tmp_path):
     # Interval-end stamps, as in the raw publication, start at 00:15.
     _write_eredes(tmp_path / "EREDES_2025_BTN_1000kwh_15min.csv", 35040, start="2025-01-01 00:15")
 
-    with pytest.raises(ValueError, match=r"starts at 2025-01-01 00:15.*tools/convert_eredes_profiles\.py"):
+    with pytest.raises(ValueError, match=r"starts at 2025-01-01 00:15.*tools/convert_eredes_profiles\.py.*source tree"):
         load_profile("eredes_btn_c", 1000, freq="15min", rlp_directory=str(tmp_path))
 
 

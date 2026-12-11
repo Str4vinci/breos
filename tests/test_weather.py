@@ -975,7 +975,7 @@ def test_preload_weather_by_year_names_a_missing_date_column(tmp_path):
     path = tmp_path / "porto_tmy_2005_2023_pvgis-sarah3.csv"
     path.write_text("time(UTC),ghi,dni,dhi,temp_air,wind_speed\n2025-01-01 00:00:00+00:00,0,0,0,11.7,5.1\n")
 
-    with pytest.raises(ValueError, match="has no 'date' column"):
+    with pytest.raises(ValueError, match="has no 'date' column.*BREOS source tree"):
         preload_weather_by_year(str(path), target_year=2025)
 
 
