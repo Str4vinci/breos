@@ -1078,7 +1078,8 @@ the tree, as VG1–VG6 were.
   period has such steps, and its bill is lower than the gross booking by
   the netted energy times the difference of the two prices.
 
-**Home-battery cases.** Described here; the numbers come with PR 7.
+**Home-battery cases.** Described here without reference numbers;
+`tests/test_battery_export_dispatch.py` checks their dispatch rules.
 
 - **VB1 — DC shared rating.** A DC-coupled battery with PV producing near
   the hybrid inverter's rating in an export period. Expected: PV DC is not
@@ -1290,7 +1291,7 @@ battery-inverter helpers of `aa6c6ac`, by a script that implements G2's
 rule beside the tree (`vg_reference_cases.py`, kept with this draft); it
 reproduces VH3's first step, 3320.753657. They are a calculation of the
 design, not a test of implemented V2G. The home-battery cases VB1–VB5 are
-described in G8 and are computed in PR 7.
+described in G8 without reference numbers.
 
 ## Alternatives considered
 
@@ -1335,33 +1336,6 @@ described in G8 and are computed in PR 7.
   annual costs and limits.** Rejected for now (G6, decision 8); annual
   cost and annual limit are roadmap items.
 - **Market services.** Out of scope (G1).
-
-## Implementation plan and effort
-
-A planning estimate for one developer, without review and platform CI
-runs, in the order of decision 2. The vehicle: about 10 working days in
-five PRs. The home battery: somewhat more, about 12.5 working days in
-five PRs; the DC-coupled shared rating and the stationary invariants
-(GB1–GB4, GQ3 with battery export, every `[smart_charging]` mode on both
-couplings) are the main cost, since every stationary golden must stay bit
-for bit. Net billing at the meter (decision 20) is a medium change of its
-own: it touches the priced flows of every run, Monte Carlo included.
-
-| PR | Content | Days |
-|---|---|---|
-| 1 | `[export]` section, per-step price array, vehicle keys, validation, refusals, warnings, margin table, provenance | 2 |
-| 2 | Vehicle kernel step, `c` array, `s_ret`, away origin, ledger 3.2 (vehicle columns), closure, VG1–VG6, parity | 3.5 |
-| 3 | Pricing, per-source year rows and result fields, households and `v2g_cost`, App result, emissions, revalue | 2.5 |
-| 4 | Monte Carlo columns and paired tests | 1 |
-| 5 | Vehicle docs, regulatory notes (Germany, Portugal, origin shares), gallery case, CHANGELOG | 1.5 |
-| 6 | Battery keys in `[smart_charging]`, refusals (planner, disabled, period overlaps with the vehicle), margin warning, provenance | 1.5 |
-| 7 | Battery export in the DC step (shared rating, clipped PV only) and the AC step, battery ledger columns, closure, VB1–VB5, GB1–GB4, parity, goldens | 5 |
-| 8 | Net billing per step: billed import and export, per-source split of billed export, `Netted_At_Meter` column and year row, scan of existing goldens, GB5 | 2.5 |
-| 9 | Battery pricing and year rows, App and Monte Carlo fields, emissions (two export arrays) and self-consumption paths | 2 |
-| 10 | Battery docs, export case in the gallery, CHANGELOG | 1.5 |
-
-About 22.5 working days in all. The site connection limit (#520) follows
-with its own design record and is not in this estimate.
 
 ## Questions resolved
 
