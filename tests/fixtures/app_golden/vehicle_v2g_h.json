@@ -612,9 +612,11 @@
   "pv_loss_waterfall.energy_balance.ac_delivery.direct_pv_to_load_kwh": 1739.86,
   "pv_loss_waterfall.energy_balance.ac_delivery.export_kwh": 1316.0,
   "pv_loss_waterfall.energy_balance.ac_delivery.pv_origin_battery_to_load_kwh": 908.72,
+  "pv_loss_waterfall.energy_balance.ac_delivery.pv_origin_vehicle_export_kwh": 0.0,
   "pv_loss_waterfall.energy_balance.ac_delivery.pv_origin_vehicle_to_load_kwh": 0.0,
   "pv_loss_waterfall.energy_balance.ac_delivery.pv_to_vehicle_kwh": 0.0,
   "pv_loss_waterfall.energy_balance.ac_delivery.usable_system_production_kwh": 3964.58,
+  "pv_loss_waterfall.energy_balance.ac_delivery.vehicle_export_all_origins_kwh": 587.22,
   "pv_loss_waterfall.energy_balance.battery_stored_energy.beginning_kwh": 4.5,
   "pv_loss_waterfall.energy_balance.battery_stored_energy.capacity_window_loss_kwh": 0.06,
   "pv_loss_waterfall.energy_balance.battery_stored_energy.charge_stored_kwh": 1026.33,
@@ -1375,11 +1377,11 @@
   "yearly[2].year": 3
  },
  "generated_with": {
-  "breos_commit": "356055fb7a54b57602638dd0603964e4989835de",
+  "breos_commit": "005884425393cbd2ffe270cca98f8916ef1f9953",
   "numpy": "2.4.6",
   "pandas": "3.0.5",
   "pvlib": "0.15.2",
-  "python": "3.12.13"
+  "python": "3.13.14"
  },
  "scenario": "vehicle_v2g_h",
  "schema": "breos-app-golden-v1"

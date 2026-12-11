@@ -711,6 +711,7 @@
   "yearly[0].battery_export.grid_origin_kwh": 0.0,
   "yearly[0].battery_export.pv_origin_kwh": 563.6,
   "yearly[0].battery_export.revenue_year1_prices": 124.59,
+  "yearly[0].battery_export.unattributed_kwh": 2.73,
   "yearly[0].battery_export_kwh": 566.33,
   "yearly[0].consumption_kwh": 4000.0,
   "yearly[0].curtailment_dc_kwh": 211.21,
@@ -770,11 +771,11 @@
   "yearly[2].year": 3
  },
  "generated_with": {
-  "breos_commit": "356055fb7a54b57602638dd0603964e4989835de",
+  "breos_commit": "005884425393cbd2ffe270cca98f8916ef1f9953",
   "numpy": "2.4.6",
   "pandas": "3.0.5",
   "pvlib": "0.15.2",
-  "python": "3.12.13"
+  "python": "3.13.14"
  },
  "scenario": "battery_export_site_limit_15min",
  "schema": "breos-app-golden-v1"
