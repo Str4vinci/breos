@@ -538,10 +538,8 @@ the community's boundary.
 - **Input reuse.** Sites that share PV inputs reuse their preparation
   through `reuse_prepared_inputs`.
 - **Memory.** Settlement needs every site's import and export for one year
-  at a time. PR 3 settles year by year and keeps one year of steps per site;
-  whether it drives the sites year by year through `project_years` with an
-  `initial_carry`, or keeps each projection's `priced_flows`, is chosen there
-  by measured memory.
+  at a time. Settlement runs year by year and keeps one year of steps per
+  site (see money interpretation 1, retention).
 - **Monte Carlo and the optimizer** are not part of 0.8.0 for communities.
 
 ### K10. Deferred: community storage
@@ -674,7 +672,7 @@ Implemented for 0.8.0 in #421. The maintainer accepted this ADR on
 2026-10-24, including the money interpretations 1–10 and the retained
 first-year frame default. Decisions 16–20 below record the remaining policy
 choices. `[vehicle]` in a community site and households with a battery but
-no PV are deferred to 0.9.
+no PV are deferred to 0.9 (decision 20).
 
 ### Money interpretations
 
@@ -718,8 +716,8 @@ assumption beyond the explicit study prices.
 5. **References and terminal credit.** The alone reference reuses the same
    physical projection, owns no asset shares and sells all its own export. Its
    no-system baseline uses its reference tariff, or its supplier tariff or flat
-   prices. All escalation rates remain community-wide as validated at
-   configuration, including refusal of per-site reference escalation. Optional
+   prices. All escalation rates are community-wide. Configuration
+   validation rejects per-site reference escalation. Optional
    terminal health credit remains App's separate pack-only sensitivity;
    unadjusted NPV determines community benefit. Identical physical terminal
    credit in the alone and community accounts cancels from that benefit.
@@ -769,9 +767,8 @@ assumption beyond the explicit study prices.
     Both fields remain, with zero for a zero denominator and no unqualified
     `coverage` field. Own PV self-consumption stays separate.
 
-The maintainer deferred `[vehicle]` in a community site and households with
-a battery but no PV to 0.9 on 2026-10-24; issues are to be filed. The prior
-producer-credit and coverage questions are resolved by decisions 18–19.
+The prior producer-credit and coverage questions are resolved by
+decisions 18–19.
 
 ### Public interface interpretations
 
@@ -807,7 +804,7 @@ producer-credit and coverage questions are resolved by decisions 18–19.
   such asset at configuration time; the supplier cap and ownership split
   are unchanged. No participant warning is added. `[vehicle]` in a community
   site and households with a battery but no PV remain refused and are
-  deferred to 0.9 (issues to be filed). No regulatory eligibility or updated
+  deferred to 0.9 (decision 20). No regulatory eligibility or updated
   tariff is inferred; the guide preserves the ADR's dated source limits.
 - **Documentation boundary.** The generated App key/option references
   remain App-specific. The community guide documents the separate tables

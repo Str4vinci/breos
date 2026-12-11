@@ -569,7 +569,9 @@ Decided 2026-10-06 (decision 7).
   planner's day loop would model the stationary battery exactly, since the
   vehicle acts after it, but its cost objective would ignore the vehicle's
   effect on import. Lifting the refusal needs the planner to carry the
-  vehicle; an amendment can do it.
+  vehicle; an amendment can do it. Direct `_simulate_core` calls with a
+  daily-target controller or planner are refused with a vehicle too,
+  regardless of forecast or decision boundary.
 - **Germany, §14a EnWG.** A study expresses a Modul 3 time-variable network
   charge as a custom schedule and the Modul 1 reduction as an
   `annual_network_credit` (ADR 0002 A15). The operator's right to reduce the
@@ -641,7 +643,8 @@ options were a wear price per kWh of V2H discharge, as the planner's
 `wear_cost_per_kwh` (ADR 0002 A17), which misses calendar ageing, and no
 wear. Limits the docs state: the native model is calibrated on LFP cells,
 many vehicles use NMC or NCA, and a BLAST key names one cell model, not a
-vehicle pack (battery degradation policy). The vehicle has its own
+vehicle pack (battery degradation policy), and the vehicle pack has no
+resistance-fade model. The vehicle has its own
 `degradation_engine`, `blast_model` and `calendar_model` keys, defaulting to
 the stationary battery's defaults.
 
@@ -649,6 +652,9 @@ the stationary battery's defaults.
 value or a CSV, as `battery_temperature` does, without the indoor model.
 Default `"weather"`. A vehicle's thermal management keeps its cells warmer
 in winter and cooler in summer than the air; this is an assumption, stated.
+At the lower level, an independently prepared `vehicle_temperature_series`
+can supply vehicle temperatures beside the stationary input; projection
+years carry it on both execution paths.
 
 **Capacity.** Fade lowers `cap_v`, and with it `T`, `F` and the window
 (A7's rule, applied to the vehicle). Stored energy above the new
@@ -1129,9 +1135,12 @@ settled a point the text left open:
 
 ### Vehicle pack lifecycle
 
-- Direct `_simulate_core` calls use `vehicle_allow_terminal_replacement`
-  (default true, as for the stationary pack) and `vehicle_replacement_years_after_span`; `project_years` supplies
-  the remaining horizon and allows earlier year-end swaps. The vehicle's
+- Direct `_simulate_core` calls take an optional
+  `vehicle_allow_terminal_replacement` override, which otherwise inherits
+  `VehicleConfig.allow_terminal_replacement` (default true, as for the
+  stationary pack), and `vehicle_replacement_years_after_span`;
+  `project_years` supplies the remaining horizon and allows earlier
+  year-end swaps. The vehicle's
   existing minimum-remaining-years key uses the same span/year convention
   as the stationary policy.
 - Outgoing unresolved cycles are settled before inventory changes. Any
@@ -1139,13 +1148,16 @@ settled a point the text left open:
   first; its remaining SOC determines the new pack's energy.
 - At exactly zero outgoing capacity, SOC is undefined. An enabled swap uses
   the last measured SOC bounded to the configured vehicle window, and books
-  all successor energy as replacement-added energy. A skipped kept pack at
-  zero health retires instead.
+  all successor energy as replacement-added energy. A pack kept after a
+  skipped replacement retires when its health reaches zero.
 - Closing ledger rows show the updated health, SOC and inventory. Lifecycle
   endpoints retain the actual pre-close samples consumed by the engine;
   the following sample sees the new capacity. Rewriting an ingested
   rainflow endpoint would break continuation and is not done. A replacement
   resets the lifecycle and starts it at the successor's same SOC.
+- A run's `vehicle_end_of_life_events` uses local step positions (also JSON
+  records in frame attrs); carried history uses cumulative project step
+  positions.
 
 ### Money conventions
 
@@ -1238,8 +1250,9 @@ questions on 2026-10-22 and confirmed the existing BLAST rule; the
 - **A1. The dependencies have landed.** #419's AC step and App exposure
   are available (`breos/_dispatch.py:918-1109`,
   `breos/projection.py:56-123`, `breos/runners/app.py:620-815`). PR 2 no
-  longer waits for #419 PR 2, nor PR 4 for #419 PR 4. The six V2H PRs keep
-  their own rollout gates and order. The before/after baseline for Q1, Q2
+  longer waits for #419 PR 2, nor PR 4 for #419 PR 4. The six V2H PRs kept
+  their own rollout gates and order (the plan is in git history). The
+  before/after baseline for Q1, Q2
   and ADR 0004's gates is now `4a3cc04`, including both topologies and the
   electrical options, rather than the pre-#419 release.
 - **A2. Vehicle columns join unreleased ledger 3.1.** Decided 2026-10-22:
@@ -1507,13 +1520,12 @@ decisions 15–18 and confirmed the existing BLAST rule below.
 17. **Several PV inverters** (Decided 2026-10-22): supported. The vehicle
     uses the summed AC residual, with no stationary battery or beside an
     AC one. A DC stationary battery beside several inverters stays refused,
-    and Monte Carlo keeps its refusal of several inverters. PR 2 runs
-    Q1–Q4 on this path, adding about 0.5 day to its estimate (A6).
+    and Monte Carlo keeps its refusal of several inverters. Q1–Q4 run on
+    this path (A6).
 18. **Site import limit** (Decided 2026-10-22):
     `[smart_charging].grid_import_limit_w` stays the one key, accepted
-    without a stationary battery when a vehicle is configured. PR 1 makes
-    this validation change; stationary instructions do not change. No new
-    key is added (A12).
+    without a stationary battery when a vehicle is configured. Stationary
+    instructions do not change. No new key is added (A12).
 19. **Acceptance and final amendments** (2026-10-24): the maintainer accepted
     the implemented interpretations: mode is required; the default reference
     is one step down (V2H → V1G → uncontrolled → none);

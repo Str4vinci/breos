@@ -326,9 +326,9 @@ civil time.
   not nanoseconds.
 
 `tests/test_result_index_timezone.py` (#184) pins the result index timezone
-for each weather source (PVGIS fetch, preset-named local file, naive CSV,
-timezone-aware CSV, injected weather and Monte Carlo), so a change in a
-source's offset fails a test before it moves tariff periods.
+of App results from PVGIS and cached CSV weather, and the UTC index of
+Monte Carlo historical weather, so a change in a source's offset fails a
+test before it moves tariff periods.
 
 ### A2. Project years replay the start-year calendar (#180) — Accepted 2026-09-27
 

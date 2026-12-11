@@ -1017,9 +1017,8 @@ steps on both backends and both battery couplings, with a vehicle that
 drives, charges away and is swapped, and a battery that exports.
 
 **Reference cases** VG1–VG6 below, compared to 1e-9 relative and the exact
-landings exactly, as ADR 0005's are; and the home-battery cases VB1–VB5,
-whose numbers are computed in the battery's kernel PR by a script beside
-the tree, as VG1–VG6 were.
+landings exactly, as ADR 0005's are. The home-battery cases VB1–VB5 are
+qualitative: they state the expected dispatch without reference numbers.
 
 **Invariants, vehicle.**
 
@@ -1078,8 +1077,10 @@ the tree, as VG1–VG6 were.
   period has such steps, and its bill is lower than the gross booking by
   the netted energy times the difference of the two prices.
 
-**Home-battery cases.** Described here without reference numbers;
-`tests/test_battery_export_dispatch.py` checks their dispatch rules.
+**Home-battery cases.** Described here without reference numbers.
+`tests/test_battery_export_dispatch.py` checks the shared DC rating, PV
+routing in an export period, load priority and the export floor; it does
+not check every expectation below.
 
 - **VB1 — DC shared rating.** A DC-coupled battery with PV producing near
   the hybrid inverter's rating in an export period. Expected: PV DC is not
@@ -1404,7 +1405,7 @@ export for energy community participants with PV.
    arbitrage in named tariff periods only; market services, dynamic
    prices and community sites out. Reason: the rules read treat both
    stores alike, and one design serves both.
-2. **Order of work** (G1, plan). One record; vehicle first, then the home
+2. **Order of work** (G1). One record; vehicle first, then the home
    battery, then the site connection limit (#520); all in 0.9.0. Reason:
    the vehicle design is the base the battery reuses.
 3. **Vehicle without `charge_periods`** (G2). Export only above `T`;
