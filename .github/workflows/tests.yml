@@ -109,6 +109,11 @@ jobs:
         # unmarked tests still spread over the runner's cores.
         run: uv run --no-sync pytest tests/ -v -n auto --dist loadgroup --durations=20
 
+      - name: Check the compiled-kernel cache across processes
+        if: env.RUN_SUITE == 'true' && env.PRIMARY == 'true'
+        # Marked slow to keep it out of local runs; every PR still runs it here.
+        run: uv run --no-sync pytest tests/test_execution_backend.py::test_dispatch_kernel_cache_survives_a_new_process -m slow -q
+
       - name: Verify release artifacts
         if: env.PRIMARY == 'true'
         run: uv run --no-sync python tools/verify_release_artifacts.py
