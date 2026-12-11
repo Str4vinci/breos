@@ -100,7 +100,7 @@ testpaths = ["tests"]
 # overrides this default marker expression.
 addopts = ["-m", "not slow"]
 markers = [
-    "slow: long-running endurance, multi-year integration and cross-process compile tests; deselected by default, run with -m slow",
+    "slow: long-running endurance and multi-year integration tests; deselected by default, run with -m slow",
 ]
 
 [tool.coverage.run]

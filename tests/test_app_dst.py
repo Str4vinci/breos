@@ -19,7 +19,7 @@ _BERLIN = {
     "projection_years": 1,
     "start_date": "2025-01-01",
 }
-_EXCLUDED = ("provenance.execution", "monthly")
+_EXCLUDED = ("provenance.execution",)
 
 
 def _fetch_spelled_in(tz, synthetic_weather):
@@ -83,13 +83,14 @@ def test_weather_timezone_spelling_does_not_change_results(synthetic_weather, tz
     reference, _ = _run(synthetic_weather, "UTC")
     respelled, _ = _run(synthetic_weather, tz)
 
-    flat_reference, flat_respelled = (
+    # A UTC year spelled in local time covers the year on UTC, so its months
+    # are cut on UTC, as for the UTC spelling, and the monthly rows match too
+    # (#180, #514).
+    reference, respelled = (
         {k: v for k, v in flatten(result).items() if not k.startswith(_EXCLUDED)} for result in (reference, respelled)
     )
-    assert flat_respelled == flat_reference
-    # A UTC year spelled in local time covers the year on UTC, so its months
-    # are cut on UTC, as for the UTC spelling (#180, #514).
-    assert respelled["monthly"] == reference["monthly"]
+    assert any(k.startswith("monthly") for k in reference)
+    assert respelled == reference
 
 
 def test_annual_monthly_rows_follow_the_civil_year_of_local_time_weather(tmp_path, monkeypatch, no_fetch):
