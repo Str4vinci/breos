@@ -615,8 +615,8 @@ def test_three_year_storage_export_with_binding_site_limits_matches_app(
         "site_export_limit_kva": 0.8,
         "site_power_factor": 0.8,
     }
-    # At 99 % the pack crosses end of life 49 times in three years, and the
-    # economic decision runs 2 * 49 + 1 projections; at 95 % it crosses 3 times.
+    # A lower end-of-life threshold means fewer crossings, so the economic
+    # decision runs fewer projections and stays fast.
     fixed, result, artifacts = _evaluate_with_app(
         monkeypatch,
         open_meteo_weather,
