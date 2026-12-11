@@ -1,11 +1,11 @@
 # 0006 — Collective self-consumption: a community entry point beside App
 
 - **Status:** Accepted 2026-10-24
-- **Implementation:** PRs 1–5 are implemented for 0.8.0 (#421).
+- **Implementation:** implemented for 0.8.0 (#421).
   `breos.Community` is exported with priced results, settlement,
-  provenance, example and documentation. See [Implementation status](#implementation-status).
+  provenance, example and documentation. See [Implementation notes](#implementation-notes).
 - **Date:** 2026-10-06; decisions taken 2026-10-06, 2026-10-22 and 2026-10-24;
-  amended 2026-10-22; implementation status recorded 2026-10-23;
+  amended 2026-10-22; implementation interpretations recorded 2026-10-23;
   accepted 2026-10-24
 
 ## Context
@@ -538,10 +538,8 @@ the community's boundary.
 - **Input reuse.** Sites that share PV inputs reuse their preparation
   through `reuse_prepared_inputs`.
 - **Memory.** Settlement needs every site's import and export for one year
-  at a time. PR 3 settles year by year and keeps one year of steps per site;
-  whether it drives the sites year by year through `project_years` with an
-  `initial_carry`, or keeps each projection's `priced_flows`, is chosen there
-  by measured memory.
+  at a time. Settlement runs year by year and keeps one year of steps per
+  site (see money interpretation 1, retention).
 - **Monte Carlo and the optimizer** are not part of 0.8.0 for communities.
 
 ### K10. Deferred: community storage
@@ -668,46 +666,22 @@ attributed 2500 to the asset, 300 to A and 200 to B.
   pilot, and it needs groups in the configuration.
 - **A community battery in 0.8.0.** Deferred by decision 5 (K10).
 
-## Implementation status
+## Implementation notes
 
-PRs 1–5 are implemented. This section replaces the effort plan with the
-implementation account, as ADR 0005 does. PR 5 is the first state that
-exports `breos.Community` (`510a2a0`). The maintainer accepted this ADR on
-2026-10-24, including PR 4's money interpretations 1–10 and the retained
+Implemented for 0.8.0 in #421. The maintainer accepted this ADR on
+2026-10-24, including the money interpretations 1–10 and the retained
 first-year frame default. Decisions 16–20 below record the remaining policy
-choices. Dynamic allocation remains a later experimental PR.
+choices. `[vehicle]` in a community site and households with a battery but
+no PV are deferred to 0.9 (decision 20).
 
-| PR | Implemented scope | Commit |
-|---|---|---|
-| 1 | NumPy settlement, stable ids, schema 1.0, closure, S1–S3/S5 and Q4–Q6. | `2e7301e` |
-| 2 | Community, participant and asset configuration; PV/load-only paths; explicit agreements and validation. | `170bdc7` |
-| 3 | Whole-horizon standalone physics and carry, input reuse, annual settlement, Q2/Q3 and backend parity. | `24c28fd` |
-| 4 | Supplier bills, transfers, ownership, references, NPVs and S4/money closure; first-year retention. | `2f97686` |
-| 5 | Public facade, typed result, provenance, Porto example, guide, ledger/API reference and CHANGELOG. | `510a2a0` |
-
-ACC follows #419 and #420 and uses the final PV defaults, including
-`solar_position = "auto"`. The separate App inverter-draw fix (decision 12,
-ADR 0004 M9, `d5a9897`) is in the history before the Q2/Q3 checks. ACC adds
-no meter netting and changes no App module, registry, result or golden.
-Contrary to the original plan's expectation that vehicle site keys would
-be usable immediately, `[vehicle]` in a community site and households with
-a battery but no PV are deferred to 0.9 (issues to be filed).
-
-The full Porto example uses twenty years, shared roof ownership and three
-households, including a load-only household and a home battery. Its prices
-are labelled study assumptions. Tests load that file with a shortened horizon
-and offline weather, check energy and money closure and compare per-site
-provenance with App. The regulatory context remains the dated 2026-10-06
-record above; it was not refreshed for this implementation.
-
-### PR 4 implementation interpretations
+### Money interpretations
 
 Recorded 2026-10-23 and accepted by the maintainer on 2026-10-24, with
 interpretations 8 and 10 resolved below. These choices describe the internal
 money implementation; they do not introduce an App key or regulatory
 assumption beyond the explicit study prices.
 
-1. **Retention (maintainer's PR 4 instruction).** Interpret K9's memory note
+1. **Retention (maintainer's instruction).** Interpret K9's memory note
    as keeping the full first-year settlement and every year's per-site and
    community energy totals by default. `run_community` can explicitly keep
    every year's settlement frame. `price_community` can independently retain
@@ -716,8 +690,8 @@ assumption beyond the explicit study prices.
    Later settlement frames are rebuilt one year at a time from the retained
    unrounded meter arrays, priced and released. The money result does not
    retain the physics run. A3's full-horizon projection, battery carry and
-   event clocks remain unchanged. This replaces PR 3's retention of every
-   settlement frame (about 410 MiB for 50 participants over two years).
+   event clocks remain unchanged. Retaining every settlement frame would
+   take about 410 MiB for 50 participants over two years.
 2. **Price basis and signs.** Interval ledgers and priced yearly site rows
    use year-1 currency/kWh prices; positive costs are outflows and positive
    receipts are inflows. Cashflows and community yearly totals are nominal
@@ -740,10 +714,10 @@ assumption beyond the explicit study prices.
    at year end, and pack replacements at App's actual swap instants, with
    inflation and cost learning. AC coupling retains both inverter costs.
 5. **References and terminal credit.** The alone reference reuses the same
-   physical projection, owns no asset shares and sells all its own export.
-   Its no-system baseline uses its reference tariff, or its supplier tariff
-   or flat prices. All escalation rates remain community-wide as validated
-   by PR 2, including refusal of per-site reference escalation. Optional
+   physical projection, owns no asset shares and sells all its own export. Its
+   no-system baseline uses its reference tariff, or its supplier tariff or flat
+   prices. All escalation rates are community-wide. Configuration
+   validation rejects per-site reference escalation. Optional
    terminal health credit remains App's separate pack-only sensitivity;
    unadjusted NPV determines community benefit. Identical physical terminal
    credit in the alone and community accounts cancels from that benefit.
@@ -763,18 +737,18 @@ assumption beyond the explicit study prices.
    shared payments, shared-network fees, direct shared receipts, surplus
    receipts, the credit change, and asset ownership. The ownership NPV part
    includes initial investment as well as annual net costs.
-8. **Annual credits.** Recompute the cap using remaining supplier imports
-   and the supplier's fixed network part only; shared-network charges never
-   increase it. Keep the alone and no-system credits unchanged. The signed
-   sharing line is after-sharing credit minus alone credit, escalated at the
-   import rate; a negative number reduces the participant's benefit. PR 2
-   also accepts an explicit credit in an asset tariff: the implementation
-   honors App's supplier cap on that asset's actual imports and splits it by
-   ownership. **Decided 2026-10-24:** keep accepting producer-only asset
-   credits and emit one `UserWarning` at configuration time per such asset,
-   naming its id: a producer-only connection rarely qualifies for a network
-   credit and BREOS does not judge eligibility. Participants receive no such
-   warning. No eligibility rule is inferred from a household example.
+8. **Annual credits.** Recompute the cap using remaining supplier imports and
+   the supplier's fixed network part only; shared-network charges never increase
+   it. Keep the alone and no-system credits unchanged. The signed sharing line
+   is after-sharing credit minus alone credit, escalated at the import rate; a
+   negative number reduces the participant's benefit. The configuration also
+   accepts an explicit credit in an asset tariff: the implementation honors
+   App's supplier cap on that asset's actual imports and splits it by ownership.
+   **Decided 2026-10-24:** keep accepting producer-only asset credits and emit
+   one `UserWarning` at configuration time per such asset, naming its id: a
+   producer-only connection rarely qualifies for a network credit and BREOS does
+   not judge eligibility. Participants receive no such warning. No eligibility
+   rule is inferred from a household example.
 9. **Closure and precision.** Shared payments close against receipts to all
    injectors. The interval boundary includes supplier energy bills, shared
    network charges, surplus sales and external-owner receipts; the annual
@@ -793,22 +767,21 @@ assumption beyond the explicit study prices.
     Both fields remain, with zero for a zero denominator and no unqualified
     `coverage` field. Own PV self-consumption stays separate.
 
-The maintainer deferred `[vehicle]` in a community site and households with
-a battery but no PV to 0.9 on 2026-10-24; issues are to be filed. The prior
-producer-credit and coverage questions are resolved by decisions 18–19.
+The prior producer-credit and coverage questions are resolved by
+decisions 18–19.
 
-### PR 5 implementation interpretations
+### Public interface interpretations
 
 - **Constructor and result shape.** App's Python constructor accepts a
   mapping, not a file path, so Community does the same; the guide uses
   `tomllib.load`. The public result is a frozen `CommunityResult` wrapper
-  around PR 4's existing account objects. As App has no exported result
+  around the existing account objects. As App has no exported result
   class or `summary()`/`to_dict()` method, no new root result export or such
   method is invented. Pandas tables and the provenance dict remain mutable,
   as App's result dict is. `settlement()` returns a deep copy, following
   App's `timeseries()` convention. A successful rerun replaces the result;
   a failed rerun leaves the previous successful result, as App does.
-- **Retention and coverage.** The facade uses PR 4's first-year frames and
+- **Retention and coverage.** The facade uses the first-year frames and
   all-year totals default and releases the physical run after provenance
   capture. The public fields are yearly Series: present
   `shared_coverage_of_import` first as coverage of household grid purchases,
@@ -831,7 +804,7 @@ producer-credit and coverage questions are resolved by decisions 18–19.
   such asset at configuration time; the supplier cap and ownership split
   are unchanged. No participant warning is added. `[vehicle]` in a community
   site and households with a battery but no PV remain refused and are
-  deferred to 0.9 (issues to be filed). No regulatory eligibility or updated
+  deferred to 0.9 (decision 20). No regulatory eligibility or updated
   tariff is inferred; the guide preserves the ADR's dated source limits.
 - **Documentation boundary.** The generated App key/option references
   remain App-specific. The community guide documents the separate tables
@@ -1048,8 +1021,7 @@ Taken by the maintainer on 2026-10-06. The body sections follow them.
    tariff, plus the no-system baseline (K8).
 10. **Out of 0.8.0:** Monte Carlo, the optimizer, hierarchical sharing and
     `revalue` for communities (K1, K9).
-11. **Release and order:** ships in 0.8.0, implemented after #419 and #420
-    (see [Implementation status](#implementation-status)).
+11. **Release and order:** ships in 0.8.0, implemented after #419 and #420.
     Changed from the proposal, which had no order.
 
 Decided 2026-10-22:
@@ -1086,8 +1058,9 @@ Decided 2026-10-24; this ADR is accepted on that date:
 16. **Retention default kept.** Keep full first-year settlement, money and
     residual frames plus every year's totals by default. Retain the internal
     all-year frame option; release later temporary frames after pricing.
-17. **Money interpretations accepted.** PR 4 implementation interpretations
-    1–10 are accepted, with the producer-credit and coverage choices below.
+17. **Money interpretations accepted.** The money interpretations 1–10 in
+    [Implementation notes](#implementation-notes) are accepted, with the
+    producer-credit and coverage choices below.
 18. **Producer-only asset credits accepted with a warning.** Keep accepting
     explicit `annual_network_credit` on an asset tariff, cap it against the
     asset's own eligible supplier network charges and split by ownership.

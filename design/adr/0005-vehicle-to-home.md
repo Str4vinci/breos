@@ -2,7 +2,8 @@
 
 - **Status:** Accepted 2026-10-24, with the decisions taken by the maintainer
   on 2026-10-06, 2026-10-07 and 2026-10-22 (see [Decisions](#decisions)).
-  Implemented for 0.8.0 after the AC-coupled battery work (#419). Tracked in #420.
+  Implemented for 0.8.0 after the AC-coupled battery work (#419). Tracked in #420
+  (see [Implementation notes](#implementation-notes)).
 - **Date:** 2026-10-06; decisions taken 2026-10-06, 2026-10-07 and
   2026-10-22; accepted and amended 2026-10-24
 
@@ -568,7 +569,9 @@ Decided 2026-10-06 (decision 7).
   planner's day loop would model the stationary battery exactly, since the
   vehicle acts after it, but its cost objective would ignore the vehicle's
   effect on import. Lifting the refusal needs the planner to carry the
-  vehicle; an amendment can do it.
+  vehicle; an amendment can do it. Direct `_simulate_core` calls with a
+  daily-target controller or planner are refused with a vehicle too,
+  regardless of forecast or decision boundary.
 - **Germany, §14a EnWG.** A study expresses a Modul 3 time-variable network
   charge as a custom schedule and the Modul 1 reduction as an
   `annual_network_credit` (ADR 0002 A15). The operator's right to reduce the
@@ -640,7 +643,8 @@ options were a wear price per kWh of V2H discharge, as the planner's
 `wear_cost_per_kwh` (ADR 0002 A17), which misses calendar ageing, and no
 wear. Limits the docs state: the native model is calibrated on LFP cells,
 many vehicles use NMC or NCA, and a BLAST key names one cell model, not a
-vehicle pack (battery degradation policy). The vehicle has its own
+vehicle pack (battery degradation policy), and the vehicle pack has no
+resistance-fade model. The vehicle has its own
 `degradation_engine`, `blast_model` and `calendar_model` keys, defaulting to
 the stationary battery's defaults.
 
@@ -648,6 +652,9 @@ the stationary battery's defaults.
 value or a CSV, as `battery_temperature` does, without the indoor model.
 Default `"weather"`. A vehicle's thermal management keeps its cells warmer
 in winter and cooler in summer than the air; this is an assumption, stated.
+At the lower level, an independently prepared `vehicle_temperature_series`
+can supply vehicle temperatures beside the stationary input; projection
+years carry it on both execution paths.
 
 **Capacity.** Fade lowers `cap_v`, and with it `T`, `F` and the window
 (A7's rule, applied to the vehicle). Stored energy above the new
@@ -757,7 +764,7 @@ Decided 2026-10-07 (decision 11).
 one ledger, zero without a vehicle. The other option was a second,
 vehicle-only frame. One ledger keeps one closure test over one frame and
 one row-write path in the day loop, as ADR 0004 C8 did. Its cost is memory
-and write time for every run; PR 2 measures it, and a later PR may drop
+and write time for every run; a later change may drop
 all-zero vehicle rows from summary buffers as the PV-only summary buffer
 does.
 
@@ -1065,199 +1072,94 @@ exact landings exactly, as ADR 0004's AC7 does.
 - **Whole-vehicle replacement.** Rejected (V9): it needs purchase, resale
   and non-battery depreciation that are not battery wear.
 
-## Implementation status
+## Implementation notes
 
-PRs 1–6 are implemented. App and paired Monte Carlo run complete vehicle
-households; the optimizer, `daily_persistence` with a vehicle, and BLAST or
-several PV inverters with Monte Carlo remain refused as specified. The plan
-table below records the implementation commits. This section is the final
-implementation account, with the original plan retained as history. The
-maintainer accepted the implemented interpretations on 2026-10-24 (decision 19).
+Implemented for 0.8.0 in #420. The maintainer accepted these
+interpretations on 2026-10-24 (decision 19). Where the implementation
+settled a point the text left open:
 
-The 2026-10-24 changes validate every source CSV absence before replay: each
-must overlap the explicit reference year, while an absence crossing either
-year edge remains valid as a whole. Invalid absences name their departure
-and the reference year. Year bounds use the first real instant when local
-1 January midnight does not exist. The `74dd805` fix continues to replay
-complete template absences from the explicit App/Monte Carlo reference year.
+- **Source absences (2026-10-24).** Every source CSV absence is validated
+  before replay: each must overlap the explicit reference year, while an
+  absence crossing either year edge remains valid as a whole. Invalid
+  absences name their departure and the reference year. Year bounds use the
+  first real instant when local 1 January midnight does not exist. App and
+  Monte Carlo replay complete template absences from the explicit reference
+  year.
+- **Unpriced comparability (2026-10-24).** The check runs on each resolved
+  continuous away interval, within 1e-9 kWh per absence. It uses retained
+  `Vehicle_Drive_Unserved` flows from the existing ledger, aligned by the
+  common schedule. A year tail and the following head are one absence;
+  initial/final partial absences compare only their in-project driving.
+  Sub-step gaps without a complete home step share the existing resolved
+  away interval, under the accepted time-step approximation. Failure reasons
+  identify the first departure and project year; an initial away window
+  retains its original departure for that diagnostic. Stating
+  `outside_charging_price`, including zero, keeps the priced rule.
+- **Names (2026-10-24).** R2/R1 is `vehicle_benefit`, including its
+  top-level fields and Monte Carlo column family. Comparison blocks state
+  `study_mode` and `reference_mode`. There is no result alias or
+  format-version change.
 
-Unpriced comparability now checks each resolved continuous away interval,
-within 1e-9 kWh per absence. It uses retained `Vehicle_Drive_Unserved` flows
-from the existing ledger, aligned by the common schedule. A year tail and
-the following head are one absence; initial/final partial absences compare
-only their in-project driving. Sub-step gaps without a complete home step
-share the existing resolved away interval, under the accepted time-step
-approximation. Failure reasons identify the first departure and project year;
-an initial away window retains its original departure for that diagnostic.
-Stating `outside_charging_price`, including zero, keeps the priced rule.
+### Home dispatch
 
-R2/R1 is now `vehicle_benefit`, including its top-level fields and Monte
-Carlo column family. Comparison blocks state `study_mode` and `reference_mode`.
-There is no result alias or format-version change. The Porto gallery shows
-operating savings, wear and premium separately, with a break-even premium
-computed from stored operating savings minus wear. Stored gallery files are
-left for the maintainer to regenerate on a committed clean tree.
+- A plugged step with `steps_to_departure = 0` (an empty trip file) has no
+  deadline. V1G/V2H use PV and charge periods; V2H may discharge to its floor.
+  Uncontrolled charging still charges toward the target.
+- The lower-level `grid_import_limit_w` argument carries the existing
+  `[smart_charging]` key without constructing stationary instructions for a
+  vehicle-only run. When instructions also provide a limit, the vehicle uses
+  the smaller limit and leaves the stationary instructions and their hash
+  unchanged.
+- Exact charge landings require that the requested stored energy fits one
+  full charger step: the converter inverse saturates above its rating and
+  cannot establish that an arbitrarily large target was reached.
+- ADR 0004 M9 refines identity 1's night term to grid-served night draw
+  (`night - min(PV AC surplus before charging, night)`). Identity 2 includes
+  that PV-served draw as an output before stationary/vehicle charging and
+  export. The vehicle still uses decision 16's literal deficit expression.
 
-PR 6 adds the configuration guide, site/on-board ledger documentation and
-results interpretation, including the model-validity and user-data limits.
-The `vehicle_to_home` gallery case stores R0/R1/R2 for a three-year hourly
-Porto study, using only the committed TMY and bundled H0 load and bi-hourly
-schedule. Its charger premium, efficiencies, pack price and energy prices
-are explicitly illustrative user inputs. The page reads stored files only;
-the offline case regenerates in 2.1 seconds. CHANGELOG describes the complete
-feature. The guide treats threshold replacement as study policy and states
-the charging-curve, thermal, driving-template and cell-ageing assumptions.
+### Departure, driving and away charging
 
-PR 1 implements configuration, schedule resolution and the App rollout refusal.
-PR 2(a) implements home dispatch in `_simulate_core` and the shared Python/Numba
-day loop: stationary first, then the vehicle on the AC residual, including
-missing and retired stationary packs. Those paths retain the vectorised house
-rows and run the shared loop with stationary dispatch disabled; no stationary
-capacity, health or standby state is invented. Without a vehicle the PV-only
-path remains vectorised. Ledger 3.1 includes all V11 vehicle columns, zero
-without a vehicle, plus PV/grid stored-charge and discharge-DC origin flows
-for stepwise reconciliation. States are Wh, SOC and vehicle SOH are fractions,
-and transfers are average W. PR 4 adds their year reductions and App results.
+- A fresh simulation starts where its first schedule step says. Starting
+  already away creates no synthetic departure, shortfall or arrival at the
+  initial instant, and deducts no driving that occurred before the span.
+  Explicit carry supplies the previous plug state when resuming a span.
+- The resolved arrays supply the remaining leg energy and parked hours;
+  the carried plug state supplies the position inside an absence needed for
+  boundary detection. Continuing away across a day/year seam never repeats
+  departure; the next home step books arrival once, before charging.
+- The away charging stopping target applies after the first driving leg,
+  before the second: an initially above-target vehicle may fall below the
+  target on its first leg and then charge. Away charging does not revise
+  the departure shortfall already booked at the start of the absence.
 
-PR 3 adds the independent vehicle lifecycle and lifts the lower-level
-replacement refusal. PR 4 lifts the App refusal. The vehicle still
-has no capacity-temperature derating, indoor temperature model, standby or
-resistance-fade model.
-PR 2(b) implements departure and arrival bookings, the ordered driving legs,
-and parked away charging in the shared Python/Numba loop. A departure books
-the pre-driving on-board energy and a shortfall only above `1e-9 × cap_v`;
-arrival books the pre-home-dispatch energy. Driving removes each origin in
-proportion, stops at `min_soc`, and reports the rest as unserved without
-borrowing from charging later in the step. Away charging uses its own power
-and purchased-energy efficiency, with stored energy added to the grid origin.
-Away purchases and driving never cross the site meter.
+### Vehicle pack lifecycle
 
-`VehicleCarry` holds on-board Wh, PV/grid origins and the previous plug state.
-It is returned by `_simulate_core`, detailed runs and summary reductions, and
-passed back through `vehicle_carry`. The shared `project_years` loop accepts a
-lower-level vehicle config plus each `ProjectionYear.vehicle_schedule`, and
-carries that state independently of a stationary pack on both frame and
-aligned-summary paths. PR 4 uses independent copies for App's R0/R1/R2. Closure checks now include
-identities 5–10 across home/away transitions, with Wh/W scaling, ordered
-withdrawals, parked-time power limits and a full site balance excluding away
-flows. VH4/VH5 and full-trip Q4/Q5 run hourly and at 15 minutes on both backends,
-including multi-day, day-window and year seams.
+- Direct `_simulate_core` calls take an optional
+  `vehicle_allow_terminal_replacement` override, which otherwise inherits
+  `VehicleConfig.allow_terminal_replacement` (default true, as for the
+  stationary pack), and `vehicle_replacement_years_after_span`;
+  `project_years` supplies the remaining horizon and allows earlier
+  year-end swaps. The vehicle's
+  existing minimum-remaining-years key uses the same span/year convention
+  as the stationary policy.
+- Outgoing unresolved cycles are settled before inventory changes. Any
+  energy above the outgoing pack's faded maximum is clipped and booked
+  first; its remaining SOC determines the new pack's energy.
+- At exactly zero outgoing capacity, SOC is undefined. An enabled swap uses
+  the last measured SOC bounded to the configured vehicle window, and books
+  all successor energy as replacement-added energy. A pack kept after a
+  skipped replacement retires when its health reaches zero.
+- Closing ledger rows show the updated health, SOC and inventory. Lifecycle
+  endpoints retain the actual pre-close samples consumed by the engine;
+  the following sample sees the new capacity. Rewriting an ingested
+  rainflow endpoint would break continuation and is not done. A replacement
+  resets the lifecycle and starts it at the successor's same SOC.
+- A run's `vehicle_end_of_life_events` uses local step positions (also JSON
+  records in frame attrs); carried history uses cumulative project step
+  positions.
 
-PR 3 advances a second `DegradationLifecycle` through `DegradationDay` at
-positional day closes, on real on-board SOC at home and away. Native LFP
-ageing is the default; a configured BLAST cell model uses its own snapshot.
-`breos.weather.build_battery_temperature_series` resolves weather, fixed and
-CSV inputs with the indoor model disabled. An independently prepared
-`vehicle_temperature_series` can supply vehicle temperatures alongside the
-stationary input; projection years carry it on both execution paths.
-
-Health changes the next day's capacity, targets and floors. Day close books
-excess energy as `Vehicle_Capacity_Window_Loss`, with proportional origins.
-A same-SOC swap explicitly removes the outgoing energy and origins and adds
-the successor's energy unattributed, at home or away. Replacement uses the
-shared stationary horizon guards, while a skipped swap keeps or retires the
-vehicle pack. A kept pack at zero health retires too. Retirement removes its
-remaining energy explicitly and disables home/away charging and discharge;
-subsequent scheduled driving is unserved.
-
-`VehicleCarry` now includes health, lifecycle/SOC/temperature endpoints,
-unresolved native rainflow state, retirement state, lifetime FEC and the
-project's swap history. Pending half cycles are finalized only at project
-end or when a pack leaves service. The year loop preserves this state on
-frame and aligned-summary paths. A run's `vehicle_end_of_life_events` uses
-local step positions (also JSON records in frame attrs); carried history
-uses cumulative project step positions. Core, detailed and summary results
-retain the vehicle's degradation tracking separately from the stationary
-tracking. Direct daily-target controllers/planners remain refused with a
-vehicle, regardless of forecast or decision boundary. VH6 and Q7 cover home
-and away swaps; VH1–VH5 retain their specified full-health fixture, with
-separate native/BLAST ageing, parity and stationary-bit-identity tests.
-
-PR 4 exposes the complete vehicle in App. The runner resolves its schedule
-and raw vehicle temperature once, then runs independent R0/R1/R2 projections
-with independent lifecycles and carry. R0 uses a zero-capacity stationary
-configuration without PV equipment, conversion overrides or inverter night
-draw. R1 is omitted when the reference mode is none. Static stationary
-instructions run directly through the core with a vehicle; the existing
-fixed-target controller produces the same instructions, but its daily-target
-controller seam remains refused with a vehicle. PR 5 lifts the native-vehicle
-Monte Carlo gate; the optimizer remains explicitly refused.
-
-Each projection retains first-year ledger rows, each year's priced exchange
-flows and all vehicle end-of-life events with individual booking instants.
-R0's actual import and network-credit cap replace the house-only baseline on
-flat, tariff and reference-tariff paths, including revalue. Vehicle year rows
-report home energy, driving, away purchases, missed departures, health and
-swaps. The vehicle result block contains the three household trajectories,
-outlays P, pack credits H, wear and both comparisons. Top-level
-`npv_savings_household_adjusted` and `vehicle_benefit_npv` repeat the labelled
-comparison values beside the existing system NPV, with comparable flags.
-Away purchases enter avoided emissions in each household; the R2 emissions
-caller now uses R0's site and away purchases. PV-origin vehicle AC delivered
-to the house joins yearly/monthly self-consumption and the loss waterfall.
-
-`provenance.vehicle` is null without a vehicle; otherwise it records the typed
-configuration, resolved schedule hash, rounding and household definitions.
-The six existing App goldens gain only that null provenance key. Revalue
-accepts vehicle money changes only and restates every nonzero vehicle price
-on a currency change. It reuses the three households' flows when dispatch
-cannot change; a vehicle period-control schedule change, or changed stationary
-instructions, runs the households again. A changed reference tariff is pricing
-only. PR 6 documents this behaviour and the remaining entry-point limits.
-
-PR 5 pairs independent R0/R1/R2 projections inside each Monte Carlo trajectory.
-The existing weather-year and house-load sampling callback is materialised
-exactly once per project year. Every household reads those same inputs, and
-the trajectory's existing persistent PV model factor is shared too. R0
-removes PV equipment and its night draw; load scaling changes house demand
-only. Each sampled weather year supplies the vehicle's own temperature,
-independently of stationary battery temperatures. All households keep their
-own vehicle lifecycle and carry across project years. BLAST and several PV
-inverters remain refused before weather is read.
-
-Monte Carlo uses the same retained-flow household valuation as App, including
-reference tariffs, annual network credits, replacement booking instants,
-pack-only credits, away purchases, outside-charging penalties and comparable
-flags. The runs table retains ordinary system `npv_savings` and adds
-`npv_savings_household_adjusted`, `household_adjusted_comparable`,
-`vehicle_benefit_npv` and `vehicle_benefit_comparable`. New `vehicle_` columns contain
-R2/R0 and R2/R1 wear and outlays-only differences, adjusted away/unserved cost
-differences, and the V2H operating/home/export/away/unserved savings and charger
-premium. Each `vehicle_r0_`, `vehicle_r1_` and `vehicle_r2_` family includes
-App's energy totals (home charge and discharge with origins, driving served
-and unserved, away purchases, departure shortfalls, capacity-window loss,
-replacement transfers), missed-departure and swap counts, replaced capacity,
-final health and retirement, home imports/exports, avoided emissions where
-configured, and discounted bills, exports, away purchases, unserved-driving
-penalties, operating costs, replacement outlays P and terminal pack credits H.
-Every finite new column gets the existing summary statistics and quantiles.
-Vehicle provenance records the configuration, schedule hash, households and
-pairing rule. No-vehicle runs keep their columns, provenance and aligned
-summary execution path.
-
-Implementation interpretations for PR 5:
-
-- The PV uncertainty factor keeps its existing persistent per-trajectory
-  child stream; it is not redrawn per household or year. Materialising the
-  year callback adds no random draws. Adjacent-seed tests compare weather,
-  load scale, PV output and stationary lifecycle quantities with and without
-  a vehicle.
-- Vehicle trajectories use the frame path so the common App valuation can
-  price actual exchanges. They bypass the PV-only conversion memo; they do
-  not cache or share dispatch-dependent results. Only one trajectory's three
-  households are retained per worker, then released after valuation. Sampled
-  year inputs are retained for that trajectory so the callback cannot resample.
-- R1 is omitted when `reference_mode = "none"`. Its column family and V2H
-  components are omitted, while V2H comparison scalars are NaN and the benefit
-  comparable flag is null. All-missing columns have no summary. Boolean
-  summaries use 0/1, so their means report the fraction comparable or retired.
-- All PR 4 money conventions above apply unchanged. There is no new pricing
-  rule or house-only fallback for Monte Carlo. Exact no-noise tests compare
-  App's entire unrounded vehicle block and ordinary NPV with one trajectory,
-  for flat and time-of-use prices, both backends, hourly and 15-minute steps,
-  and no, DC or AC stationary storage.
-
-Implementation interpretations and money conventions for PR 4:
+### Money conventions
 
 - Replacement keys mirror the stationary policy: `vehicle.allow_terminal_replacement`
   is a bool, default true, and is used by all three households. A lower-level
@@ -1312,239 +1214,25 @@ Implementation interpretations and money conventions for PR 4:
   components retain full precision internally and in the detailed block;
   headline NPVs use the existing two-decimal result convention.
 
-Implementation interpretations for PR 2(a):
+### Monte Carlo
 
-- A plugged step with `steps_to_departure = 0` (an empty trip file) has no
-  deadline. V1G/V2H use PV and charge periods; V2H may discharge to its floor.
-  Uncontrolled charging still charges toward the target.
-- The lower-level `grid_import_limit_w` argument carries the existing
-  `[smart_charging]` key without constructing stationary instructions for a
-  vehicle-only run. When instructions also provide a limit, the vehicle uses
-  the smaller limit and leaves the stationary instructions and their hash
-  unchanged. App wiring remains PR 4 work.
-- Exact charge landings require that the requested stored energy fits one
-  full charger step: the converter inverse saturates above its rating and
-  cannot establish that an arbitrarily large target was reached.
-- ADR 0004 M9 refines identity 1's night term to grid-served night draw
-  (`night - min(PV AC surplus before charging, night)`). Identity 2 includes
-  that PV-served draw as an output before stationary/vehicle charging and
-  export. The vehicle still uses decision 16's literal deficit expression.
-
-Implementation interpretations for PR 2(b):
-
-- A fresh simulation starts where its first schedule step says. Starting
-  already away creates no synthetic departure, shortfall or arrival at the
-  initial instant, and deducts no driving that occurred before the span.
-  Explicit carry supplies the previous plug state when resuming a span.
-- The resolved arrays supply the remaining leg energy and parked hours;
-  the carried plug state supplies the position inside an absence needed for
-  boundary detection. Continuing away across a day/year seam never repeats
-  departure; the next home step books arrival once, before charging.
-- The away charging stopping target applies after the first driving leg,
-  before the second: an initially above-target vehicle may fall below the
-  target on its first leg and then charge. Away charging does not revise
-  the departure shortfall already booked at the start of the absence.
-
-Implementation interpretations for PR 3:
-
-- PR 3 had no VehicleConfig terminal-swap key. Direct `_simulate_core` calls
-  used `vehicle_allow_terminal_replacement` (default true, as for the stationary
-  pack) and `vehicle_replacement_years_after_span`; `project_years` supplies
-  the remaining horizon and allows earlier year-end swaps. The vehicle's
-  existing minimum-remaining-years key uses the same span/year convention
-  as the stationary policy. No App configuration keys are added here.
-- Outgoing unresolved cycles are settled before inventory changes. Any
-  energy above the outgoing pack's faded maximum is clipped and booked
-  first; its remaining SOC determines the new pack's energy.
-- At exactly zero outgoing capacity, SOC is undefined. An enabled swap uses
-  the last measured SOC bounded to the configured vehicle window, and books
-  all successor energy as replacement-added energy. A skipped kept pack at
-  zero health retires instead.
-- Closing ledger rows show the updated health, SOC and inventory. Lifecycle
-  endpoints retain the actual pre-close samples consumed by the engine;
-  the following sample sees the new capacity. Rewriting an ingested
-  rainflow endpoint would break continuation and is not done. A replacement
-  resets the lifecycle and starts it at the successor's same SOC.
-
-PR 2(a) performance measured on 2026-10-23, against unchanged `2443c37`,
-using the same Python 3.12 environment and offline synthetic weather.
-`tools.generate_app_golden.run_scenario` ran `native_h_battery` (5 kWh)
-and `native_h_pv_only` with `projection_years = 1`, Python execution, one
-warm-up and five timed repetitions; the table reports medians. Cold and warm
-Numba first calls use `tools.benchmark_montecarlo.measure_compilation`, with
-a fresh temporary cache for the cold call and the same cache for the warm
-call. These are single-machine samples, not a platform performance guarantee.
-
-| No-vehicle measurement | Before | After |
-|---|---:|---:|
-| Hourly App year, stationary battery | 0.122921 s | 0.123874 s |
-| Hourly App year, PV-only | 0.036595 s | 0.037687 s |
-| Cold Numba first kernel call | 1.781 s | 2.369 s |
-| Warm-cache Numba first kernel call | 0.170 s | 0.175 s |
-
-PR 2(b) performance measured on 2026-10-23 against unchanged `a680092`,
-using the same offline synthetic App-year setup and compilation probes as
-part (a), with one warm-up and five repetitions for each Python App median.
-The small App differences are within the ranges of these single-machine
-samples; no-vehicle ledger values remain pinned by the golden and digest
-checks. Numba first calls use an isolated temporary cache.
-
-| No-vehicle measurement | Before part (b) | After part (b) |
-|---|---:|---:|
-| Hourly App year, stationary battery | 0.124105 s | 0.123167 s |
-| Hourly App year, PV-only | 0.037053 s | 0.036862 s |
-| Cold Numba first kernel call | 2.383 s | 2.528 s |
-| Warm-cache Numba first kernel call | 0.170 s | 0.166 s |
-
-PR 3 performance measured on 2026-10-23 against unchanged `04275e2`,
-using the same offline, hourly Python App-year scenarios as above. Three
-alternating before/after batches each warmed once and timed five runs;
-the App figures are medians of those 15 observations. Three alternating
-fresh-cache compilation probes per tree supply the Numba medians. No tests
-ran concurrently. Earlier isolated batches varied together by about 30 ms
-per App run, including PV-only, so the paired measurements below are used
-instead. These samples show no measurable no-vehicle regression.
-
-| No-vehicle measurement | Before PR 3 | After PR 3 |
-|---|---:|---:|
-| Hourly App year, stationary battery | 0.124205 s | 0.123454 s |
-| Hourly App year, PV-only | 0.037863 s | 0.037595 s |
-| Cold Numba first kernel call | 2.503 s | 2.512 s |
-| Warm-cache Numba first kernel call | 0.169 s | 0.168 s |
-
-PR 4 performance measured on 2026-10-23 against unchanged `01b9ba7`,
-Python 3.12, offline synthetic weather, hourly steps, one project year.
-The same `tools.generate_app_golden.run_scenario` wrapper (including JSON
-serialization and flattening), one warm-up and five timed repetitions were
-used before and after; figures are medians. Vehicle runs add the 60 kWh V2H
-vehicle from the config tests, its default V1G reference and uncontrolled
-R0, with native ageing. Cold/warm calls use the same isolated-cache
-`tools.benchmark_montecarlo.measure_compilation` probe as earlier PRs.
-No tests ran concurrently with the timed samples. The no-vehicle sample
-ranges overlap; there is no material no-vehicle regression in these samples.
-
-| Hourly App-year measurement | Before PR 4, no vehicle | After PR 4, no vehicle | After PR 4, vehicle |
-|---|---:|---:|---:|
-| 5 kWh stationary battery | 0.123759 s | 0.124328 s | 0.441431 s |
-| PV-only system | 0.038057 s | 0.037877 s | 0.250728 s |
-
-| Numba probe | Before PR 4 | After PR 4 |
-|---|---:|---:|
-| Cold first kernel call | 2.582 s | 2.474 s |
-| Warm-cache first kernel call | 0.169 s | 0.164 s |
-
-Three households cost 3.55 times the battery App-year sample and 6.62 times
-the PV-only sample. In addition to two configured-system dispatches, there
-are three vehicle lifecycles; a no-vehicle PV-only run keeps its vectorised
-path. These measured costs replace the rough runtime estimate in V8 for
-this implementation and environment.
-
-Memory measured separately on fresh App simulations after import/timing
-warm-ups, using `tracemalloc` for process-local allocations. Retained arrays
-sum each first-year DataFrame's deep memory usage and every distinct retained
-priced-flow array once; this excludes Python objects and model snapshots.
-The three projections retain one complete first-year ledger each; later
-years retain priced exchange arrays, year reductions and lifecycle carry.
-
-| Hourly projection memory | One household, no vehicle | R0/R1/R2 with vehicle |
-|---|---:|---:|
-| One year: retained frame/flow arrays | 6.49 MiB | 19.47 MiB |
-| One year: traced peak | 27.45 MiB | 41.14 MiB |
-| Twenty years: retained frame/flow arrays | 9.03 MiB | 25.82 MiB |
-| Twenty years: traced peak | 42.70 MiB | 60.43 MiB |
-
-At twenty years, R0 retains 7.76 MiB of arrays, R1 and R2 9.03 MiB each.
-Traced live allocations after the run were 9.32 MiB without a vehicle and
-26.94 MiB with one. Memory tracing was not used for the runtime figures.
-
-PR 5 performance measured on 2026-10-23, Python 3.12/native ageing, Python
-dispatch, 100 trajectories of three hourly project years, seed 42, two offline
-synthetic weather years, 5% house-load uncertainty and 5% persistent PV model
-uncertainty. The system has eight modules, a 5 kWh stationary battery and
-4,000 kWh/year house demand. Vehicle runs add the config tests' 60 kWh V2H
-vehicle, uncontrolled R0 and V1G R1. Yearly tables are not collected. Each
-fresh process builds a reusable year cache and warms one serial trajectory
-before timing. No tests or other measurements ran concurrently with timings.
-
-The worker count is the machine's multiprocessing default CPU count, 20,
-selected explicitly with `n_procs = os.cpu_count()`; the public settings/CLI
-default remains one worker. Existing pool initialization caps native BLAS and
-OpenMP pools to one thread per worker (`breos.execution.limit_worker_threads`,
-covered by `tests/test_worker_threads.py`), avoiding nested thread pools.
-
-| 100 trajectories, three years each | No vehicle | R0/R1/R2 with vehicle |
-|---|---:|---:|
-| Timed study, excluding year-cache build | 3.869 s | 15.391 s |
-| Separate year-cache build | 0.081 s | 0.080 s |
-| Parent peak RSS during timing | 178.97 MiB | 230.40 MiB |
-| Largest worker peak RSS during timing | 144.01 MiB | 182.11 MiB |
-| Separate sampled process-tree peak PSS | 517.31 MiB | 1,269.17 MiB |
-| One serial trajectory, traced allocation peak | 7.40 MiB | 54.19 MiB |
-| One serial trajectory, traced live after return | 0.62 MiB | 1.33 MiB |
-
-RSS uses `resource.getrusage` in fresh processes; worker RSS is the maximum
-child high-water mark, not the sum. PSS is sampled separately every 50 ms
-from `/proc/*/smaps_rollup` for the parent and its worker descendants, so
-shared fork pages count once. Per-trajectory peaks use `tracemalloc` after
-warm-up, include study setup and valuation, and exclude imports and the
-prepared year cache. Tracing and PSS sampling are absent from timed runs.
-These are single-machine samples, not a platform performance guarantee.
-
-## Implementation plan and effort
-
-Six PRs, about 22.5 working days for one developer, plus review and the
-platform CI runs each kernel change needs; the decisions of 2026-10-07
-(driving legs, away charging, vehicle pack replacement and the
-replacement-aware wear valuation) added about 4 to the draft's 18. The
-2026-10-22 decision to support several PV inverters adds about 0.5 day to
-PR 2. These were planning estimates. The table is retained as history;
-[Implementation status](#implementation-status) is the final account.
-
-**Dependency on ADR 0004 (#419).** At `4a3cc04`, #419 is implemented,
-including its amendments M1–M8 and App exposure; #417 and #418 have also
-landed. PR 2's wait for #419 PR 2 and PR 4's wait for #419 PR 4 are
-satisfied. V2H reuses the implemented conversion helpers, `P_wh`, the
-four-array PV chain and AC step. The six PRs below retain their own order
-and rollout gates, with the amendments decided on 2026-10-22, including
-ledger 3.1 (see A2). VH1–VH7 have been recomputed on this base and are
-unchanged; App goldens and invariants must use the current PV defaults.
-ADR 0006 remains planned after this work. See the amendments for the current
-edit locations. PR 2 added the no-stationary-pack routing described above.
-
-**Rollout gates.** No merged state runs a vehicle half-built:
-
-- PR 1 adds `VehicleConfig`, the `[vehicle]` table and the schedule, and
-  refuses to simulate a vehicle.
-- PR 2 lifts that refusal for a direct `_simulate_core` call only, with
-  replacement off.
-- PR 3 adds the vehicle's ageing and replacement; a direct call may then
-  turn replacement on.
-- PR 4 is the first PR that exposes `[vehicle]` in App, with R0, R1, R2 and
-  every required price.
-
-| PR | Implementation | Scope | Original effort | Main risk |
-|---|---|---|---|---|
-| 1 | Done: `c977927` | `VehicleConfig` and `[vehicle]` validation, with `[vehicle.away_charging]` and the replacement keys; accept `[smart_charging].grid_import_limit_w` without a stationary battery when a vehicle is configured, leaving stationary instructions unchanged (A12); schedule resolution to per-step arrays (civil time, rounding, year seam, the leg template, the trip file's drive and park segments, charging windows), its hash; simulation refused. No behaviour change. | 3 days | Civil-time edge cases (DST, year seam) and multi-day absences. |
-| 2 | Done: home `a680092`, trips `04275e2` | `_dispatch_vehicle_step` with the deadline guard and exact landings; departure, driving legs, away charging and arrival; vehicle rows in ledger schema 3.1 (see A2); on-board and site balances; origins; the day-loop branch and its arguments in `_day_arguments`; Numba registration; closure helper; reference cases VH1–VH5 and invariants Q1–Q5, with Q1–Q4 also on the several-PV-inverter path (A6); parity scenarios. | 6.5 days | Stationary bit identity (Q2), and the kernel's compile time and memory with more rows. |
-| 3 | Done: `01b9ba7` | The vehicle's degradation lifecycle between day windows, its temperature, capacity-window loss, replacement with the stationary rules and explicit replacement energy, plugged in or away, its carry between years; VH6 and Q7; refusal of `daily_persistence` with a vehicle. | 3.5 days | A second lifecycle and a second swap path in the day-close code without moving the stationary one. |
-| 4 | Done: `5c52ba5`; golden gallery `fa6f8f8` | App: R0 as a vehicle-only projection (invariant Q6), R1 and R2; the baseline with R0's charging; away purchases; `P_r`, `H_r` and the wear `W`; the household-adjusted NPV, the vehicle benefit and the `comparable` flags; `outside_charging_price`; `charger_cost` and `battery_cost_per_kwh` required and refused when missing; emissions with away purchases; year rows, the `vehicle` result block, provenance, regenerated config docs and golden provenance; VH7. | 5.5 days | A path that reaches economics before a price is checked, and three projections' memory. |
-| 5 | Done: `9ae659b` | Monte Carlo: R0, R1 and R2 paired per trajectory, load scale on the house only; optimizer refusal. | 2 days | Memory and run time of three households per trajectory. |
-| 6 | Done: `99e47ab`; stored gallery `be98612` | Docs: configuration guide (`[vehicle]`, the leg template and its approximation, away charging, replacement as a study policy, the assumptions in V5 and V9), energy-balance and results pages, a gallery case, CHANGELOG; ADR implementation status. | 2 days | None significant. |
-
-Risks across the work:
-
-- **Stationary bit identity.** Order V4 makes Q2 a test, not a hope; it runs
-  on PR 2 with every C10 gate of ADR 0004.
-- **Performance.** A V2H run is three households (V8). The new rows add
-  memory to every run; PR 2 measures it with `tools/benchmark_montecarlo.py`
-  and the cold-compile time, and PR 5 measures Monte Carlo with three
-  households.
-- **Model validity.** The charging direction of the part-load curve (ADR
-  0004 C4), the vehicle's temperature, the leg template, the use of cell
-  ageing models for a vehicle pack and replacement at a fixed threshold are
-  assumptions, and the docs say so.
-- **Data.** Charger premiums, charger efficiencies, away charging prices
-  and vehicle pack prices are user inputs; BREOS ships none.
+- The PV uncertainty factor keeps its existing persistent per-trajectory
+  child stream; it is not redrawn per household or year. Materialising the
+  year callback adds no random draws.
+- Vehicle trajectories use the frame path so the common App valuation can
+  price actual exchanges. They bypass the PV-only conversion memo; they do
+  not cache or share dispatch-dependent results. Only one trajectory's three
+  households are retained per worker, then released after valuation. Sampled
+  year inputs are retained for that trajectory so the callback cannot resample.
+- R1 is omitted when `reference_mode = "none"`. Its column family and V2H
+  components are omitted, while V2H comparison scalars are NaN and the benefit
+  comparable flag is null. All-missing columns have no summary. Boolean
+  summaries use 0/1, so their means report the fraction comparable or retired.
+- The App money conventions above apply unchanged. There is no new pricing
+  rule or house-only fallback for Monte Carlo. Exact no-noise tests compare
+  App's entire unrounded vehicle block and ordinary NPV with one trajectory,
+  for flat and time-of-use prices, both backends, hourly and 15-minute steps,
+  and no, DC or AC stationary storage.
 
 ## Amendments of 2026-10-22
 
@@ -1562,8 +1250,9 @@ questions on 2026-10-22 and confirmed the existing BLAST rule; the
 - **A1. The dependencies have landed.** #419's AC step and App exposure
   are available (`breos/_dispatch.py:918-1109`,
   `breos/projection.py:56-123`, `breos/runners/app.py:620-815`). PR 2 no
-  longer waits for #419 PR 2, nor PR 4 for #419 PR 4. The six V2H PRs keep
-  their own rollout gates and order. The before/after baseline for Q1, Q2
+  longer waits for #419 PR 2, nor PR 4 for #419 PR 4. The six V2H PRs kept
+  their own rollout gates and order (the plan is in git history). The
+  before/after baseline for Q1, Q2
   and ADR 0004's gates is now `4a3cc04`, including both topologies and the
   electrical options, rather than the pre-#419 release.
 - **A2. Vehicle columns join unreleased ledger 3.1.** Decided 2026-10-22:
@@ -1818,8 +1507,7 @@ decisions 15–18 and confirmed the existing BLAST rule below.
     it becomes 3.2 then (A2, decision 15).
 13. **Entry points** (2026-10-06): App and Monte Carlo; the optimizer
     refuses `[vehicle]` (V12).
-14. **Target release** (2026-10-06): 0.8.0, after #419 (see
-    [Implementation plan and effort](#implementation-plan-and-effort)).
+14. **Target release** (2026-10-06): 0.8.0, after #419.
 
 15. **Ledger version** (Decided 2026-10-22): the vehicle columns join
     unreleased ledger 3.1, as ADR 0004 M1 did; no 3.2 for 0.8.0. If V2H
@@ -1832,19 +1520,19 @@ decisions 15–18 and confirmed the existing BLAST rule below.
 17. **Several PV inverters** (Decided 2026-10-22): supported. The vehicle
     uses the summed AC residual, with no stationary battery or beside an
     AC one. A DC stationary battery beside several inverters stays refused,
-    and Monte Carlo keeps its refusal of several inverters. PR 2 runs
-    Q1–Q4 on this path, adding about 0.5 day to its estimate (A6).
+    and Monte Carlo keeps its refusal of several inverters. Q1–Q4 run on
+    this path (A6).
 18. **Site import limit** (Decided 2026-10-22):
     `[smart_charging].grid_import_limit_w` stays the one key, accepted
-    without a stationary battery when a vehicle is configured. PR 1 makes
-    this validation change; stationary instructions do not change. No new
-    key is added (A12).
+    without a stationary battery when a vehicle is configured. Stationary
+    instructions do not change. No new key is added (A12).
 19. **Acceptance and final amendments** (2026-10-24): the maintainer accepted
     the implemented interpretations: mode is required; the default reference
     is one step down (V2H → V1G → uncontrolled → none);
     `allow_terminal_replacement` defaults true; the schedule's rounding,
     DST, explicit reference calendar and whole-absence year-edge rules apply;
-    the implementation-status money conventions are accepted. The maintainer
+    the money conventions in [Implementation notes](#implementation-notes)
+    are accepted. The maintainer
     also decided the four changes of this date: refuse CSV absences wholly
     outside the reference year and use real year-start instants; compare
     unpriced driving per absence rather than by horizon totals; name R2/R1

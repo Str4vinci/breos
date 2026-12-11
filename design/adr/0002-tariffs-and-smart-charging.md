@@ -226,25 +226,10 @@ columns. Ledger schema 3.0 then took money out of the ledger, under
 - Live prices, FX, thermal storage, heat pumps, electro-thermal dispatch, V2H,
   and community settlement are outside this decision.
 
-## Implementation gates
+## Implementation notes
 
-Implementation followed a delivery plan that was completed in 0.7.0 and then
-removed; [Tariffs and smart charging](../architecture/tariffs-and-smart-charging.md)
-describes the result. The gates were:
-
-1. tariff resolution and valuation land before dispatch changes;
-2. no-op instruction parity covers native and BLAST degradation;
-3. fixed-target charging lands only with per-step conservation and origin
-   reconciliation tests; and
-4. persistence controllers and perfect-information oracles remain experimental
-   or tooling-only and replay every schedule through production physics.
-
-All four gates were met in 0.7.0.
-
-## Implementation status (0.7.0)
-
-The decision and amendments A1–A14 are implemented, with these exceptions
-and additions:
+The decision and amendments A1–A14 are implemented in 0.7.0, with these
+exceptions and additions:
 
 - **A1, monthly rows.** Monthly rows group by civil month in the configured
   zone only for a `[period]` run. A full-year run groups them on the result
@@ -340,11 +325,10 @@ civil time.
   microsecond indexes, so without `.as_unit("ns")` the hashed integers are
   not nanoseconds.
 
-Follow-up test (with #184): pin the result index timezone for each weather
-source (PVGIS fetch, preset-named local file, naive CSV, timezone-aware CSV,
-injected weather and Monte Carlo), so a change in a source's offset fails a
-test before it moves tariff periods. *(Done in
-`tests/test_result_index_timezone.py`.)*
+`tests/test_result_index_timezone.py` (#184) pins the result index timezone
+of App results from PVGIS and cached CSV weather, and the UTC index of
+Monte Carlo historical weather, so a change in a source's offset fails a
+test before it moves tariff periods.
 
 ### A2. Project years replay the start-year calendar (#180) — Accepted 2026-09-27
 
