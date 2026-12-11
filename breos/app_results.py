@@ -419,7 +419,7 @@ def yearly_to_dicts(yearly_df: pd.DataFrame, period: dict[str, Any] | None = Non
                 - row["PV_Origin_Battery_AC_Export_kWh"]
                 - row["Grid_Origin_Battery_AC_Export_kWh"]
             )
-            if unattributed:
+            if unattributed > 0:
                 battery_export["unattributed_kwh"] = unattributed
             item["battery_export"] = {**battery_export, "revenue_year1_prices": _round2(row["Battery_Export_Revenue"])}
         if row["Battery_SOH_%"] is not None:

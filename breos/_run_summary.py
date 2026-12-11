@@ -137,7 +137,7 @@ def _energy_block(result: dict[str, Any]) -> list[str]:
 def _export_split_note(result: dict[str, Any]) -> str:
     """The PV, battery and vehicle shares of the grid export, when the battery or vehicle exports."""
     values = [(name, _value(result, f"{name.lower()}_export_kwh")) for name in ("PV", "battery", "vehicle")]
-    if all(value is None for name, value in values[1:]):
+    if not any(value is not None and value > 0 for name, value in values[1:]):
         return ""
     return ", ".join(f"{name} {_number(value)}" for name, value in values if value is not None) + " kWh"
 

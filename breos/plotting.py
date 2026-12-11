@@ -107,6 +107,15 @@ def _energy_columns(df: pd.DataFrame) -> Tuple[pd.DataFrame, Dict[str, str]]:
     return frame, labels
 
 
+def _energy_ylabel(frame: pd.DataFrame) -> str:
+    """The y-axis label of an energy plot: gross ledger flows when storage exports.
+
+    With battery or vehicle export, a step can import and export at once, and
+    the bill nets them at the meter (``Netted_At_Meter``); the bars stay gross.
+    """
+    return "Energy (kWh, gross before meter netting)" if _STORAGE_EXPORT in frame.columns else "Energy (kWh)"
+
+
 def _scenario_suffix(scenario_name: str) -> str:
     """The file-name suffix of a scenario: ``_<name>``, or nothing without one."""
     return f"_{scenario_name}" if scenario_name else ""
@@ -453,8 +462,8 @@ def plot_pv_loss_waterfall(
     a use, not a loss. The bar gains a "Vehicle charging" segment:
     ``pv_to_vehicle_kwh`` less ``pv_origin_vehicle_to_load_kwh`` and
     ``pv_origin_vehicle_export_kwh``, the PV energy the vehicle gave back to
-    the home or exported, which is already in the usable AC energy. The waterfall does not split the vehicle's own losses by
-    origin, so the segment holds the charger and vehicle losses on the
+    the home or exported, which is already in the usable AC energy. The
+    waterfall does not split the vehicle's own losses by origin, so the segment holds the charger and vehicle losses on the
     returned energy, and the energy driven or still on board. The last band is
     then the usable AC energy and vehicle charging together. If returns
     exceed charging, the net energy carried into the period joins the band
@@ -836,7 +845,7 @@ def yearly_graphs(results_df: pd.DataFrame, results_directory: Optional[str] = N
     yearly.plot(kind="bar", ax=ax, width=0.8, alpha=0.8)
 
     ax.set_xticklabels([d.strftime("%Y") for d in yearly.index], rotation=0)
-    ax.set_ylabel("Energy (kWh)")
+    ax.set_ylabel(_energy_ylabel(frame))
     ax.legend([labels[column] for column in frame.columns])
     ax.grid(True, alpha=0.3, axis="y")
 
@@ -1336,6 +1345,8 @@ def plot_monthly_comparison(
 
     frame, labels = _energy_columns(df)
     columns = list(frame.columns)
+    if not columns:
+        raise ValueError(f"results_df has none of the energy-flow columns: {', '.join(_ENERGY_LABELS)}")
 
     monthly = _on_wall_clock(_power_frame_to_energy_kwh(frame, _result_instants(results_df))).resample("ME").sum()
     monthly["Month"] = cast(pd.DatetimeIndex, monthly.index).strftime("%b")
@@ -1366,7 +1377,7 @@ def plot_monthly_comparison(
 
     ax.set_xticks(x + width * (len(columns) - 1) / 2)
     ax.set_xticklabels(monthly["Month"], fontsize=11)
-    ax.set_ylabel("Energy (kWh)", fontsize=12)
+    ax.set_ylabel(_energy_ylabel(frame), fontsize=12)
     ax.set_xlabel("Month", fontsize=12)
     ax.legend(loc="upper right", fontsize=10)
     ax.grid(True, alpha=0.3, axis="y")
@@ -1461,7 +1472,7 @@ def plot_monthly_balance(results_df: pd.DataFrame, results_directory: Optional[s
 
     ax.set_xticks(months)
     ax.set_xticklabels(month_names)
-    ax.set_ylabel("Energy (kWh)")
+    ax.set_ylabel(_energy_ylabel(frame))
     ax.grid(True, alpha=0.3, axis="y")
     ax.legend(loc="upper right", ncol=2)
 

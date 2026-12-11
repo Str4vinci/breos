@@ -91,7 +91,8 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   waterfall's `ac_delivery` adds `pv_origin_vehicle_export_kwh` and
   `vehicle_export_all_origins_kwh`. `breos run` shows the PV, battery and
   vehicle shares of the grid export. The yearly and monthly energy plots
-  draw battery and vehicle export as their own series. V2G Monte Carlo runs
+  draw battery and vehicle export as their own series, and their y-axis
+  says the bars are gross flows before meter netting. V2G Monte Carlo runs
   report `vehicle_benefit_vehicle_export_revenue_npv` and
   `vehicle_benefit_wear_npv_per_kwh_exported` per trajectory, as App does,
   NaN where App gives none. The configuration guide documents battery
@@ -223,7 +224,9 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 - The PV loss waterfall no longer shows a false gain when PV charges a V2G
   vehicle that later exports it. The vehicle-charging segment now leaves
   out PV-origin vehicle export, and PV-origin battery and vehicle export
-  are end uses of their own (#563). In a test case, the false gain was
+  are end uses of their own (#563). With battery export, the end uses fell
+  short of the usable AC energy by the PV-origin battery export. In a test
+  case, the false gain was
   3249 kWh of 10 207 kWh. No result value changes; only the diagram does.
 - Community settlement no longer lets float residue decide who shares.
   Where a battery took the whole PV surplus or served the whole load, a

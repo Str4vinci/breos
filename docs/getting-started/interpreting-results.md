@@ -296,7 +296,7 @@ across R0/R1/R2. Load scaling affects the house only. The `runs` table keeps
 | `vehicle_replacement_outlays_difference_r2_r0_npv`, `vehicle_replacement_outlays_difference_r2_r1_npv` | Outlays-only differences |
 | `vehicle_household_adjusted_…` | Away and unserved cost differences |
 | `vehicle_benefit_…` | Operating/home-bill/export/away/unserved savings and charger premium |
-| `vehicle_benefit_vehicle_export_revenue_npv`, `vehicle_benefit_wear_npv_per_kwh_exported` | V2G only: vehicle export revenue NPV and R2/R1 wear per exported kWh, as App reports them. The ratio needs a V2H reference and is computed per trajectory; NaN where it is undefined (no export, or no comparison) |
+| `vehicle_benefit_vehicle_export_revenue_npv`, `vehicle_benefit_wear_npv_per_kwh_exported` | V2G only: vehicle export revenue NPV and R2 − R1 wear NPV per exported kWh, as App reports them. The ratio needs a V2H reference and is computed per trajectory; NaN where it is undefined (no export, or no comparison) |
 | `vehicle_r0_…`, `vehicle_r1_…`, `vehicle_r2_…` | Household energy totals, misses, swaps, health, retirement, home imports/exports, P/H, operating costs and emissions |
 
 For example, `vehicle_r2_departures_short`, `vehicle_r2_drive_unserved_kwh`,
