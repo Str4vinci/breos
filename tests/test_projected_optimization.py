@@ -13,6 +13,7 @@ from breos.optimization import (
 )
 from breos.projection import _ROW_SUM_COLUMNS
 from breos.pv_modules import get_module
+from tests.conftest import _build_synthetic_weather
 
 # The rates resolve_optimization_config fills in; the private evaluator reads
 # them from the resolved financials rather than defaulting them again.
@@ -193,6 +194,53 @@ class TestZeroModuleDesign:
         weather = pd.DataFrame({"temp_air": np.full(periods, 20.0)}, index=idx)
         load = pd.DataFrame({"Load": np.full(periods, 500.0)}, index=idx)
         return idx, weather, load
+
+    @pytest.mark.parametrize("modules", [-0.5, 1.5, True])
+    def test_module_count_must_be_an_integer(self, modules):
+        _, weather, load = self._inputs(periods=2)
+        with pytest.raises(ValueError, match="n_modules must be an integer"):
+            evaluate_projected_design(
+                weather, load, self._config(), n_modules=modules, battery_kwh=0, tilt=35, azimuth=180
+            )
+
+    def test_zero_demand_has_zero_grid_independence(self, synthetic_weather):
+        load = pd.Series(0.0, index=synthetic_weather.index)
+        result = evaluate_projected_design(
+            synthetic_weather, load, self._config(), n_modules=4, battery_kwh=0, tilt=35, azimuth=180
+        )
+        assert (
+            result.metrics["Projected_Grid_Independence_%"]
+            == result.metrics["Projected_Grid_Independence_Year1_%"]
+            == 0
+        )
+
+    def test_weather_years_must_share_utc_offsets(self, synthetic_weather):
+        cfg = self._config()
+        cfg["simulation"]["years_projection"] = cfg["financials"]["project_lifespan"] = 2
+        load = pd.Series(500.0, index=synthetic_weather.index)
+        other = synthetic_weather.tz_localize(None).tz_localize("Etc/GMT-1")
+        with pytest.raises(ValueError, match="weather_by_year frame 2 must use the time zone of frame 1"):
+            evaluate_projected_design(
+                synthetic_weather,
+                load,
+                cfg,
+                n_modules=4,
+                battery_kwh=0,
+                tilt=35,
+                azimuth=180,
+                weather_by_year=[synthetic_weather, other],
+            )
+
+    def test_weather_years_in_one_daylight_saving_zone_are_accepted(self):
+        # Lisbon moves its clocks on 30 March 2025 and 29 March 2026.
+        first, second = (_build_synthetic_weather(year).tz_convert("Europe/Lisbon") for year in (2025, 2026))
+        cfg = self._config()
+        cfg["simulation"]["years_projection"] = cfg["financials"]["project_lifespan"] = 2
+        load = pd.Series(500.0, index=first.index)
+        result = evaluate_projected_design(
+            first, load, cfg, n_modules=4, battery_kwh=0, tilt=35, azimuth=180, weather_by_year=[first, second]
+        )
+        assert len(result.yearly) == 2
 
     def test_a_negative_module_count_is_still_rejected(self):
         _idx, weather, load = self._inputs(periods=2)

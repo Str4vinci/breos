@@ -23,7 +23,7 @@ from breos.degradation.results import DegradationEngineName, build_degradation_s
 from breos.dispatch_instructions import DispatchInstructions
 from breos.economics import TerminalHealthCredit, find_payback_year
 from breos.execution import aggregate_jit_cache_states, backend_provenance, config_has_battery
-from breos.inverter import InverterUnits, convert_units
+from breos.inverter import InverterUnits, _cable_loss_from_net, convert_units
 from breos.load_profiles import LOAD_PROFILE_METADATA_KEY
 from breos.projection import (
     BASELINE_NETWORK_CREDIT_COLUMNS,
@@ -261,6 +261,7 @@ def _inverter_model_fields(
     first_year_results_df: pd.DataFrame,
     freq: str,
     inverter_ac_derate: pd.Series | None,
+    inverter_units: InverterUnits | None,
 ) -> dict[str, Any]:
     """The inverter block's records of an efficiency curve, an AC cable, temperature derating and night draw.
 
@@ -295,39 +296,29 @@ def _inverter_model_fields(
                 operating_voltage_v=None if mean is None else _rounded(mean, digits=1),
             )
     cable = resolved.ac_cable
-    if cable is not None:
-        k = cable.loss_coefficient_per_w
-        # The cable carries the PV inverter's output: with a hybrid inverter
-        # that includes the battery's discharge; beside an AC-coupled
-        # battery it is PV alone, including the AC it sends the battery.
-        third = "PV_AC_To_Battery" if resolved.cfg["battery_coupling"] == "ac" else "Battery_AC_To_Load"
-        delivered = (
-            first_year_results_df["PV_AC_To_Load"]
-            + first_year_results_df["PV_AC_Export"]
-            + first_year_results_df[third]
-        ).to_numpy(dtype=float)
-        if electrical is not None and len(electrical.inverters) > 1:
-            # The cable also delivered PV AC that served idle units before
-            # battery charging or export (ADR 0004 M9).
-            surplus = (
-                first_year_results_df["PV_DC_To_Inverter"]
-                - first_year_results_df["PV_Direct_Inverter_Loss"]
-                - first_year_results_df["PV_AC_To_Load"]
-            ).clip(lower=0.0)
-            delivered = delivered + np.minimum(
-                surplus.to_numpy(dtype=float), first_year_results_df["Inverter_Night_Consumption"].to_numpy(dtype=float)
-            )
+    if inverter_units is not None:
+        fields["inverters"], cable_loss_kwh = _inverter_units_summary(
+            resolved, pv_breakdown.dc_after_losses, inverter_units, freq, first_year_results_df
+        )
+    elif cable is not None:
+        # A hybrid inverter carries battery discharge to the house and grid.
+        # An AC-coupled battery has its own inverter beside the PV inverter.
+        frame = first_year_results_df
+        delivered = frame["PV_AC_To_Load"] + frame["PV_AC_Export"]
+        if resolved.cfg["battery_coupling"] == "ac":
+            delivered += frame["PV_AC_To_Battery"]
+        else:
+            delivered += frame["Battery_AC_To_Load"] + frame["Battery_AC_Export"]
         if resolved.vehicle is not None:
-            # Not in place: the array to_numpy returned can be read-only.
-            delivered = delivered + first_year_results_df["PV_AC_To_Vehicle"].to_numpy(dtype=float)
-        root = np.sqrt(np.clip(1.0 - 4.0 * k * delivered, 0.0, None))
-        gross = 2.0 * delivered / (1.0 + root)
-        loss = pd.Series(gross - delivered, index=first_year_results_df.index)
+            delivered += frame["PV_AC_To_Vehicle"]
+        loss = _cable_loss_from_net(delivered.to_numpy(dtype=float), cable.loss_coefficient_per_w)
+        cable_loss_kwh = _series_energy_kwh(pd.Series(loss, index=frame.index), freq)
+    if cable is not None:
         fields["ac_cable"] = {
             "conductor_resistance_ohm": _rounded(cable.conductor_resistance_ohm, digits=6),
             "conductor_temp_c": cable.conductor_c,
             "conductor_temp_stated": cable.conductor_temp_c is not None,
-            "loss_kwh": _rounded(_series_energy_kwh(loss, freq)),
+            "loss_kwh": _rounded(cable_loss_kwh),
             "loss_pct_at_nameplate": _rounded(cable.loss_pct_at(resolved.inverter_ac_capacity_w or 0.0), digits=4),
         }
     if electrical is not None and any(i.night_consumption_w is not None for i in electrical.inverters):
@@ -348,15 +339,14 @@ def _inverter_model_fields(
 
 
 def _inverter_units_summary(
-    resolved: ResolvedAppConfig, pv_dc: pd.Series, units: InverterUnits | None, freq: str
-) -> list[dict[str, Any]] | None:
-    """Each inverter's year-1 energy when string-level energy converts several, or None.
+    resolved: ResolvedAppConfig, pv_dc: pd.Series, units: InverterUnits, freq: str, frame: pd.DataFrame
+) -> tuple[list[dict[str, Any]], float]:
+    """Each inverter's year-1 energy and the shared feeder loss in kWh.
 
     The dispatch's own conversion (:func:`breos.inverter.convert_units`),
     repeated on year 1's DC, which no PV degradation has yet reduced.
     """
-    if units is None or resolved.electrical is None:
-        return None
+    assert resolved.electrical is not None
     hours = get_hours_per_step(freq)
     aligned = units.aligned(pd.DatetimeIndex(pv_dc.index))
     battery_config = build_pv_only_battery_config(resolved.cfg, resolved)
@@ -368,6 +358,15 @@ def _inverter_units_summary(
         hours_per_step=hours,
         execution_backend=resolved.cfg["execution_backend"],
     )
+    # Dispatch removes a proportional share of converted DC, including its
+    # loss, after physical clipping. Apply that same share to every unit.
+    curtailed = frame["Site_PV_DC_Curtailed"].to_numpy(dtype=float)
+    before_limit = frame["PV_DC_To_Inverter"].to_numpy(dtype=float) + curtailed
+    cut = np.divide(curtailed, before_limit, out=np.zeros_like(curtailed), where=before_limit > 0)
+    kept = 1.0 - cut
+    # An import cap may also cut the draw of idle units.
+    night = frame["Inverter_Night_Consumption"].to_numpy(dtype=float) * hours
+    night_share = np.divide(night, converted.night, out=np.zeros_like(night), where=converted.night > 0)
     efficiencies = units.efficiencies(battery_config.inverter_efficiency)
     rows = []
     for number, (inverter, flows) in enumerate(zip(resolved.electrical.inverters, converted.inverters, strict=True)):
@@ -378,18 +377,20 @@ def _inverter_units_summary(
             "efficiency_pct": _rounded(efficiencies[number] * 100.0),
             "dc_input_kwh": _rounded(float(flows["dc"].sum()) / 1000.0),
             "clipping_kwh": _rounded(float(flows["clipping"].sum()) / 1000.0),
-            "conversion_loss_kwh": _rounded(float(flows["conversion_loss"].sum()) / 1000.0),
-            "ac_cable_loss_kwh": _rounded(float(flows["cable_loss"].sum()) / 1000.0),
-            "ac_output_kwh": _rounded(float(flows["ac"].sum()) / 1000.0),
-            "night_consumption_kwh": _rounded(float(flows["night"].sum()) / 1000.0),
+            "conversion_loss_kwh": _rounded(float((flows["conversion_loss"] * kept).sum()) / 1000.0),
+            "ac_cable_loss_kwh": _rounded(float((flows["cable_loss"] * kept).sum()) / 1000.0),
+            "ac_output_kwh": _rounded(float((flows["ac"] * kept).sum()) / 1000.0),
+            "night_consumption_kwh": _rounded(float((flows["night"] * night_share).sum()) / 1000.0),
         }
+        if resolved.export is not None and resolved.export.has_site_limit:
+            row["site_curtailment_kwh"] = _rounded(float(((flows["dc"] - flows["clipping"]) * cut).sum()) / 1000.0)
         if inverter.temperature_derating is not None:
             row["temperature_derating"] = {
                 "min_output_fraction": _rounded(float(derate.min()), digits=4),
                 "derated_hours": _rounded(float((derate < 1.0).sum()) * hours),
             }
         rows.append(row)
-    return rows
+    return rows, float((converted.feeder_cable_loss * kept).sum()) / 1000.0
 
 
 def _near_shading_summary(resolved: ResolvedAppConfig, poa_dc: float, poa_shaded_dc: float) -> dict[str, Any] | None:
@@ -632,13 +633,8 @@ def _build_pv_loss_waterfall(
             "conversion_loss_kwh": _rounded(inverter_conversion),
             "direct_pv_conversion_loss_kwh": _rounded(direct_pv_conversion),
             "battery_discharge_conversion_loss_kwh": _rounded(battery_discharge_conversion),
-            **_inverter_model_fields(resolved, pv_breakdown, first_year_results_df, freq, inverter_ac_derate),
-            **(
-                {}
-                if inverter_units is None
-                else {
-                    "inverters": _inverter_units_summary(resolved, pv_breakdown.dc_after_losses, inverter_units, freq)
-                }
+            **_inverter_model_fields(
+                resolved, pv_breakdown, first_year_results_df, freq, inverter_ac_derate, inverter_units
             ),
         },
         **({} if battery_inverter is None else {"battery_inverter": battery_inverter}),

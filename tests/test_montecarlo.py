@@ -402,6 +402,9 @@ def test_pv_chain_cache_is_declined_when_it_cannot_pay_off(monkeypatch):
     # Enough reuse, small enough, forkable: worth it.
     monkeypatch.setattr(montecarlo_module.multiprocessing, "get_start_method", lambda: "fork")
     assert _pv_chain_cache_is_worthwhile(10000, 19, 20, 35040, 19)
+    # Per-step derating and curve rows also occupy a snapshot for each pair.
+    assert _pv_chain_cache_is_worthwhile(10000, 19, 40, 35040, 19)
+    assert not _pv_chain_cache_is_worthwhile(10000, 19, 40, 35040, 19, arrays_per_pair=6)
     # Python 3.14 defaults to forkserver. Multiple workers cannot share the
     # parent-built cache through that context, so decline it rather than copy
     # the arrays into every worker.
@@ -601,6 +604,14 @@ def test_montecarlo_cli_labels_conditional_payback_statistics(monkeypatch, tmp_p
     payback_row = next(line for line in out.splitlines() if line.startswith("payback_year "))
     assert payback_row.split()[1] == "1/10"
     assert "Paid back within the horizon: 1 of 10 runs (10.0%)" in out
+
+
+def test_zero_yield_preserves_runs_without_exceedance(tmp_path, write_multiyear_weather):
+    weather = write_multiyear_weather(tmp_path / "weather.csv")
+    cfg = {**_base_config(), "battery_kwh": 0.0, "pv_loss_overrides": {"shading": 100}}
+    result = run_montecarlo(cfg, MonteCarloSettings(str(weather), n_runs=1, years_per_run=1, seed=1))
+    assert result.runs["mean_usable_ac_system_production_kwh"].tolist() == [0.0]
+    assert result.yield_exceedance is None
 
 
 def test_run_montecarlo_reports_yield_exceedance_and_keeps_its_draws(tmp_path, write_multiyear_weather):

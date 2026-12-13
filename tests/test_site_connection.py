@@ -2,6 +2,7 @@
 
 import pytest
 
+from breos._run_summary import format_run_summary
 from tests.backend_parity import BACKENDS
 from tests.energy_conservation import assert_energy_conservation, assert_vehicle_conservation
 from tests.offline_app import BASE, simulate_offline
@@ -27,6 +28,9 @@ def test_pv_only_site_respects_zero_export_and_counts_unserved_load(freq):
     assert frame["Site_PV_DC_Curtailed"].sum() > 0.0
     assert result["site_load_unserved_kwh"] > 0.0 and result["site_pv_dc_curtailed_kwh"] > 0.0
     assert result["provenance"]["site_connection"]["import_limit_w"] == pytest.approx(90.0)
+    summary = format_run_summary(result)
+    assert "Unserved load" in summary and f"{result['site_load_unserved_kwh']:.2f} kWh" in summary
+    assert "Site PV curtailment" in summary and f"{result['site_pv_dc_curtailed_kwh']:.2f} kWh DC" in summary
     assert result["site_baseline_grid_import_kwh"] < result["consumption_kwh"]
     assert result["grid_independence_pct"] == pytest.approx(
         100.0 * (1 - (result["site_load_unserved_kwh"] + result["grid_import_kwh"]) / result["consumption_kwh"]),

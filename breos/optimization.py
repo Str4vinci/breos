@@ -375,7 +375,8 @@ def _summarize_projected_lifetime_metrics(yearly_summary_df: pd.DataFrame) -> Di
     imports = yearly_summary_df["Import_kWh"].astype(float).sum()
     if "Site_Load_Unserved_kWh" in yearly_summary_df:
         imports += yearly_summary_df["Site_Load_Unserved_kWh"].sum()
-    lifetime_gi = 100.0 * (1.0 - _safe_ratio(imports, site_demand_kwh(yearly_summary_df).sum()))
+    demand = site_demand_kwh(yearly_summary_df).sum()
+    lifetime_gi = 100.0 * (1.0 - imports / demand) if demand > 0 else 0.0
     annual_gi = yearly_summary_df["Grid_Independence_%"].astype(float)
     annual_zeb = np.divide(
         production.to_numpy(dtype=float),
@@ -834,6 +835,12 @@ def _prepare_study_weather(weather: pd.DataFrame, config: dict[str, Any], loc_ob
     )
 
 
+def _utc_offsets(index: pd.DatetimeIndex) -> pd.TimedeltaIndex:
+    """UTC offset at each weather step. Naive weather is read as UTC."""
+    utc = index.tz_convert(None) if index.tz is not None else index
+    return index.tz_localize(None) - utc
+
+
 def _seconds_into_hour(index: pd.DatetimeIndex, timezone: Optional[str] = None) -> np.ndarray:
     """The distinct seconds past the whole hour of the stamps, on the UTC clock or on ``timezone``'s.
 
@@ -1073,6 +1080,21 @@ class _DesignStudy:
         years = config["simulation"]["years_projection"]
         if frames is not None and len(frames) != years:
             raise ValueError(f"weather_by_year has {len(frames)} years, expected {years}")
+        # Later years reuse the first year's load and temperature by position.
+        if frames and len(frames) > 1:
+            offsets = _utc_offsets(grid)
+            for number, frame in enumerate(frames[1:], start=2):
+                index = cast(pd.DatetimeIndex, frame.index)
+                if len(index) != len(grid):
+                    raise ValueError(
+                        f"every weather_by_year frame must produce the same number of timesteps; got {len(index)} against {len(grid)}"
+                    )
+                # One named zone is one clock, although daylight saving starts on a different date each year.
+                if str(index.tz) != str(grid.tz) and not (_utc_offsets(index) == offsets).all():
+                    raise ValueError(
+                        f"weather_by_year frame {number} must use the time zone of frame 1 ({grid.tz}), "
+                        f"or the same UTC offsets; got {index.tz}"
+                    )
         pv_cfg = config["pv"]
         if pv_cfg.get("params"):
             pv_params = _pv_params_from_config(pv_cfg["params"])
@@ -1161,11 +1183,6 @@ class _DesignStudy:
         series = [reference]
         for frame_index, frame in enumerate(self.weather_by_year[1:], start=1):
             year_dc = dc_for(frame, frame_index)
-            if len(year_dc) != len(reference):
-                raise ValueError(
-                    "every weather_by_year frame must produce the same number of "
-                    f"timesteps; got {len(year_dc)} against {len(reference)}"
-                )
             year_dc.index = reference.index
             series.append(year_dc)
         return series
@@ -1287,7 +1304,12 @@ def evaluate_projected_design(
             battery temperature series and must remain a representative year;
             its temperatures are restamped onto the calendar year of the
             first sequence frame.
-            The sequence length must equal the projected horizon.
+            The sequence length must equal the projected horizon. All frames
+            must have the same number of steps and the first frame's time
+            zone, or the same UTC offset at each step. Naive timestamps are
+            treated as UTC. Later frames take the first frame's steps by
+            position, so in a zone with daylight saving the clock change
+            can fall a few days apart between years.
         execution_backend: ``"auto"``, ``"python"`` or ``"numba"``. The
             provenance's ``execution`` record holds the backend that ran
             (``execution_backend``) and this request
@@ -1303,7 +1325,9 @@ def evaluate_projected_design(
     # lattice enumerates it so the battery-only slice is measured rather than
     # assumed dominated. It produces no PV, so its inverter rating is zero and
     # its LCOE is undefined.
-    if int(n_modules) < 0:
+    if isinstance(n_modules, bool) or not isinstance(n_modules, (int, np.integer)):
+        raise ValueError("n_modules must be an integer")
+    if n_modules < 0:
         raise ValueError("n_modules must be non-negative")
     if float(battery_kwh) < 0.0:
         raise ValueError("battery_kwh must be non-negative")

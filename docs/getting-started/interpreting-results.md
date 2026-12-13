@@ -469,7 +469,9 @@ Present only when `emissions_country` is set:
 | `co2_avoided_export_lifetime_kg` | Lifetime exported-generation benefit |
 | `co2_avoided_total_lifetime_kg` | Sum of the two lifetime pathways |
 
-Self-consumption uses the preset's avoided-grid factor. Export uses
+Self-consumption uses the preset's avoided-grid factor. Grid purchases
+for inverter night draw reduce avoided emissions, including at sites
+without a connection limit. Export uses
 `export_emissions_factor_gco2_kwh` when configured; otherwise it explicitly
 falls back to the same avoided-grid factor. Curtailed energy, conversion and
 storage losses, initial SOC, and PV energy remaining stored at the reporting
@@ -596,8 +598,14 @@ evaluated (`offset_minutes`); see
 
 The `pvwatts` block contains fixed-loss percentages and attributed kWh. The
 `inverter` block reports AC rating plus separate direct-PV and
-battery-discharge conversion losses. With an
-[efficiency curve](configuration.md#inverter-efficiency-curve) it adds
+battery-discharge conversion losses. With several inverters, each row
+reports AC output and conversion loss after any site export limit. The row's
+`site_curtailment_kwh` is DC withheld by a site limit, separate from physical
+`clipping_kwh`. Add shared cable loss to the sum of the individual conversion
+losses to recover the site total, subject to rounding. A hybrid inverter's
+cable carries battery exports as well as discharge to the house.
+
+With an [efficiency curve](configuration.md#inverter-efficiency-curve) it adds
 `efficiency_curve`: the `row_position` the curve was read at, its `voltage_v`
 and the `voltage_basis`. That is `"fixed"`, or `"operating"` when
 string-level energy reads each step's operating voltage; then

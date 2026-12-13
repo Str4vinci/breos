@@ -145,6 +145,52 @@ def test_shared_cable_report_includes_ac_serving_an_idle_inverter(trina, _patch_
     assert result["pv_loss_waterfall"]["inverter"]["ac_cable"]["loss_kwh"] == round(expected_kwh, 2)
 
 
+def test_inactive_site_limit_preserves_emissions_including_night_draw(trina, _patch_weather):
+    cfg = {**TWO_INVERTERS, "projection_years": 1, "resolution": "h", "emissions_country": "PT"}
+    frame, result = timeseries(cfg)
+    limited, capped = timeseries({**cfg, "export": {"site_export_limit_kva": 100}})
+    assert frame.Inverter_Night_Consumption.sum() > 0
+    for column in ("Import_From_Grid", "PV_AC_Export", "Inverter_Night_Consumption"):
+        pd.testing.assert_series_equal(frame[column], limited[column])
+    assert result["co2_avoided_total_year1_kg"] == capped["co2_avoided_total_year1_kg"]
+    intensity = resolve_app_config(cfg).emissions_params.avoided_intensity_gco2_kwh
+    avoided_wh = (frame.Houseload - frame.Import_From_Grid).sum()
+    assert result["co2_avoided_self_consumption_year1_kg"] == round(avoided_wh * intensity / 1e6, 2)
+
+
+@pytest.mark.parametrize("feeder", [False, True])
+def test_inverter_losses_reconcile_after_site_curtailment(trina, _patch_weather, feeder):
+    cable = {"length_m": 25, "cross_section_mm2": 4, "phases": 1, "voltage_v": 230}
+    cfg = {
+        **TWO_INVERTERS,
+        "projection_years": 1,
+        "resolution": "h",
+        "inverters": [{**SMALL, "ac_cable": cable}, FRONIUS_GEN24_6],
+        "export": {"site_export_limit_kva": 0, "site_import_limit_kva": 0.1},
+    }
+    if feeder:
+        cfg["ac_cable"] = cable
+    _, result = timeseries(cfg)
+    block = result["pv_loss_waterfall"]["inverter"]
+    rows = block["inverters"]
+    shared = block["ac_cable"]["loss_kwh"] if feeder else 0
+    assert result["site_pv_dc_curtailed_kwh"] > 0
+    assert sum(row["site_curtailment_kwh"] for row in rows) == pytest.approx(
+        result["site_pv_dc_curtailed_kwh"], abs=0.02
+    )
+    assert sum(row["conversion_loss_kwh"] for row in rows) + shared == pytest.approx(
+        block["direct_pv_conversion_loss_kwh"], abs=0.02
+    )
+    assert sum(row["night_consumption_kwh"] for row in rows) == pytest.approx(
+        block["night_consumption"]["energy_kwh"], abs=0.02
+    )
+    for row in rows:
+        assert row["dc_input_kwh"] == pytest.approx(
+            row["clipping_kwh"] + row["site_curtailment_kwh"] + row["conversion_loss_kwh"] + row["ac_output_kwh"],
+            abs=0.03,
+        )
+
+
 def test_monte_carlo_refuses_several_string_inverters(trina):
     with pytest.raises(ValueError, match="runs in breos.App only"):
         run_montecarlo(TWO_INVERTERS, MonteCarloSettings(weather_file="unread.csv", n_runs=1))

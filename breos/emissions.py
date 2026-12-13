@@ -89,8 +89,9 @@ def calculate_co2_projection(
             the grid AC imported to charge the battery; zero or negative.
             None without grid charging.
         yearly_baseline_import_kwh, yearly_baseline_away_kwh: The no-system
-            household's (R0) purchases in each year, replacing the house-only
-            baseline with a vehicle.
+            household's purchases each year. The site baseline is the house
+            load, subject to any import limit. A vehicle uses its reference
+            household (R0) including any purchases away from home.
         yearly_import_kwh, yearly_away_kwh: The study household's site and
             away purchases, kept apart at their respective meter boundaries.
         yearly_unattributed_battery_kwh: Stationary unattributed AC to the
@@ -104,18 +105,21 @@ def calculate_co2_projection(
     export_ci = emissions_params.export_displacement_intensity_gco2_kwh
     n_years = len(yearly_pv_kwh)
 
-    pv_export = yearly_export_kwh if yearly_pv_export_kwh is None else yearly_pv_export_kwh
-    yearly_self_consumed = yearly_pv_kwh - pv_export
-    if yearly_grid_shift_kwh is not None:
-        yearly_self_consumed = yearly_self_consumed + yearly_grid_shift_kwh
-    if yearly_baseline_import_kwh is not None:
+    if yearly_baseline_import_kwh is None:
+        pv_export = yearly_export_kwh if yearly_pv_export_kwh is None else yearly_pv_export_kwh
+        yearly_self_consumed = yearly_pv_kwh - pv_export
+        if yearly_grid_shift_kwh is not None:
+            yearly_self_consumed = yearly_self_consumed + yearly_grid_shift_kwh
+    else:
         if (
             yearly_baseline_away_kwh is None
             or yearly_import_kwh is None
             or yearly_away_kwh is None
             or yearly_unattributed_battery_kwh is None
         ):
-            raise ValueError("vehicle emissions needs all household import, away and unattributed-energy inputs")
+            raise ValueError(
+                "avoided-purchase emissions need all household import, away and unattributed-energy inputs"
+            )
         yearly_self_consumed = (
             (yearly_baseline_import_kwh - yearly_import_kwh)
             + (yearly_baseline_away_kwh - yearly_away_kwh)

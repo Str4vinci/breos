@@ -228,6 +228,20 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   short of the usable AC energy by the PV-origin battery export. In a test
   case, the false gain was
   3249 kWh of 10 207 kWh. No result value changes; only the diagram does.
+- Grid purchases for inverter night draw now reduce avoided emissions
+  with or without a site limit. The two-inverter shading example reports
+  526.25 kg of avoided CO₂ in year one, down from 528.67 kg.
+- Per-inverter loss reports now account for site curtailment. Hybrid
+  inverter cable losses include battery exports. The terminal summary
+  shows unserved demand and PV curtailed by a site limit.
+- Monte Carlo refuses output paths that overwrite inputs or other outputs
+  and records the input hashes from the run. A study with no PV yield
+  returns its runs with no exceedance estimate.
+- Projected designs reject fractional module counts and weather years
+  on a different time zone from the first year. Grid independence is zero
+  at zero demand, consistent with the annual figure.
+- Fixed charges fall back to simulated duration for each row missing
+  billed days. Cached PV conversion keeps its own copy of inverter inputs.
 - Community settlement no longer lets float residue decide who shares.
   Where a battery took the whole PV surplus or served the whole load, a
   site ledger could keep 1e-14 to 1e-11 Wh of export or import. Residue

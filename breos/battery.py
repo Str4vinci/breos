@@ -10,7 +10,7 @@ This module handles battery energy storage simulation including:
 
 import dataclasses
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple, Union, cast
 
@@ -686,16 +686,13 @@ class AlignedSimulationInputs:
         self,
         battery_config: "BatteryConfig",
         hours_per_step: float,
-        *,
-        pv_dc_w: Optional[np.ndarray] = None,
     ) -> Tuple[Any, ...]:
         """Identify the aligned PV values and inverter settings used by the memo."""
         cap_wh = _step_energy_cap(battery_config.inverter_ac_capacity_w, hours_per_step)
-        pv_values = self.pv_dc_w if pv_dc_w is None else pv_dc_w
         return (
             id(self.index),
-            id(pv_values),
-            len(pv_values),
+            id(self.pv_dc_w),
+            len(self.pv_dc_w),
             float(hours_per_step),
             float(cap_wh),
             float(battery_config.inverter_efficiency),
@@ -723,39 +720,40 @@ class AlignedSimulationInputs:
         expressions as a run that does not. There is no second arithmetic
         path to keep in step.
 
-        The returned inputs own a read-only copy of the PV array and
+        The returned inputs own read-only PV and inverter inputs and
         read-only conversion arrays. That keeps the memo stable without
         changing write access to the caller's aligned arrays.
         """
         hours_per_step = get_hours_per_step(self.resolve_freq(freq))
         cap_wh = _step_energy_cap(battery_config.inverter_ac_capacity_w, hours_per_step)
-        pv_dc_w = self.pv_dc_w.copy()
-        pv_dc_w.setflags(write=False)
-        pv_dc_wh = np.maximum(0.0, pv_dc_w * hours_per_step)
+
+        def frozen_copy(values: np.ndarray) -> np.ndarray:
+            copy = values.copy()
+            copy.setflags(write=False)
+            return copy
+
+        snapshot = replace(
+            self,
+            pv_dc_w=frozen_copy(self.pv_dc_w),
+            inverter_ac_derate=None if self.inverter_ac_derate is None else frozen_copy(self.inverter_ac_derate),
+            inverter_curve_row=None if self.inverter_curve_row is None else frozen_copy(self.inverter_curve_row),
+        )
+        pv_dc_wh = np.maximum(0.0, snapshot.pv_dc_w * hours_per_step)
         chain = _calculate_dc_ac_power_arrays(
             pv_dc_wh,
             cap_wh,
             battery_config.inverter_efficiency,
             battery_config.ac_output_scale,
             conversion=battery_config.conversion,
-            ac_derate=self.inverter_ac_derate,
-            curve_rows=self.inverter_curve_row,
+            ac_derate=snapshot.inverter_ac_derate,
+            curve_rows=snapshot.inverter_curve_row,
             hours_per_step=hours_per_step,
             execution_backend=execution_backend,
         )
         for values in chain:
             values.setflags(write=False)
-        pv_chain_key = self._pv_chain_cache_key(battery_config, hours_per_step, pv_dc_w=pv_dc_w)
-        return AlignedSimulationInputs(
-            index=self.index,
-            pv_dc_w=pv_dc_w,
-            load_w=self.load_w,
-            temperature_c=self.temperature_c,
-            freq=self.freq,
-            pv_chain=chain,
-            pv_chain_key=pv_chain_key,
-            inverter_ac_derate=self.inverter_ac_derate,
-            inverter_curve_row=self.inverter_curve_row,
+        return replace(
+            snapshot, pv_chain=chain, pv_chain_key=snapshot._pv_chain_cache_key(battery_config, hours_per_step)
         )
 
 
