@@ -172,7 +172,8 @@ TABLES: tuple[tuple[str, TableSpec, str], ...] = (
         "`target_levels`, `soc_states`, `wear_cost_per_kwh` and `decision_boundary`. `grid_import_limit_w` is "
         "optional in both. "
         '`mode = "discharge_only"` '
-        "takes `discharge_periods` alone and refuses every grid-charging and planner key: it never charges from "
+        "takes `discharge_periods`, optionally with `export_periods` and `export_min_soc`, and refuses every "
+        "grid-charging and planner key: it never charges from "
         'the grid. `mode = "disabled"` takes no other key, except `grid_import_limit_w` when `[vehicle]` is present. '
         '`overlap_policy` defaults to `"reject"`; '
         '`"hold_target"` permits overlapping periods for `fixed_target` and `daily_persistence`, retaining the target '

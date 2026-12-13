@@ -301,3 +301,31 @@ def test_energy_plots_read_a_dst_crossing_results_csv(name, tmp_path):
     DST_PLOTS[name](results, str(out))
 
     assert list(out.rglob("*.png"))
+
+
+def test_waterfall_counts_pv_exported_through_the_vehicle_once():
+    """PV that charges a V2G vehicle and is exported later is an end use, not a gain (#563)."""
+    ac = {
+        "direct_pv_to_load_kwh": 1985.37,
+        "export_kwh": 2894.78,
+        "usable_system_production_kwh": 8341.99,
+        "pv_origin_vehicle_to_load_kwh": 212.82,
+        "pv_to_vehicle_kwh": 5326.77,
+        "pv_origin_vehicle_export_kwh": 3249.02,
+    }
+    waterfall = {
+        "stages": [
+            {"key": "horizontal_reference_dc", "energy_kwh": 11000.0},
+            {"key": "transposition", "energy_kwh": 10691.48},
+        ],
+        "inverter": {"direct_pv_conversion_loss_kwh": 484.56},
+        "energy_balance": {"pv_dc": {"curtailed_kwh": 0.0}, "ac_delivery": ac},
+    }
+
+    rows = plotting._flow_rows(waterfall, waterfall["stages"])
+    after_dc = rows[[label for _, label, _ in rows].index("PV DC output") + 1 :]
+
+    assert all(value <= 1e-9 for kind, _, value in after_dc if kind == "step")
+    end_uses = plotting._flow_end_uses(ac)
+    assert after_dc[-1][2] == pytest.approx(sum(value for *_, value in end_uses))
+    assert ("Grid export via vehicle", "#3a2a9a", 3249.02) in end_uses

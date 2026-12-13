@@ -28,7 +28,7 @@ and the ``.png`` extension, for example ``"breakeven_cumulative"``.
 import math
 import os
 import warnings
-from typing import Any, List, Literal, Mapping, Optional, Sequence, Tuple, TypeVar, Union, cast
+from typing import Any, Dict, List, Literal, Mapping, Optional, Sequence, Tuple, TypeVar, Union, cast
 
 import numpy as np
 import pandas as pd
@@ -82,6 +82,38 @@ _ENERGY_LABELS = {
     "Import_From_Grid": "Grid Import",
     "PV_AC_Export": "Grid Export",
 }
+# Grid export from the stationary battery and the vehicle, in that order.
+_STORAGE_EXPORT_SOURCES = (("Battery_AC_Export", "battery"), ("Vehicle_AC_Export", "vehicle"))
+_STORAGE_EXPORT = "Storage_Export"
+
+
+def _energy_columns(df: pd.DataFrame) -> Tuple[pd.DataFrame, Dict[str, str]]:
+    """The energy-flow columns of ``df`` and their legend labels.
+
+    When the battery or the vehicle exports, their export is one more column
+    and ``PV_AC_Export`` is labelled as the direct PV export, so the export
+    series together give the whole grid export.
+    """
+    columns = [c for c in _ENERGY_LABELS if c in df.columns]
+    frame = df[columns].copy()
+    labels = {c: _ENERGY_LABELS[c] for c in columns}
+    sources = [
+        (column, name) for column, name in _STORAGE_EXPORT_SOURCES if column in df.columns and (df[column] > 0).any()
+    ]
+    if sources:
+        frame[_STORAGE_EXPORT] = df[[column for column, _ in sources]].sum(axis=1)
+        labels["PV_AC_Export"] = "Grid Export, direct PV"
+        labels[_STORAGE_EXPORT] = "Grid Export, " + " and ".join(name for _, name in sources)
+    return frame, labels
+
+
+def _energy_ylabel(frame: pd.DataFrame) -> str:
+    """The y-axis label of an energy plot: gross ledger flows when storage exports.
+
+    With battery or vehicle export, a step can import and export at once, and
+    the bill nets them at the meter (``Netted_At_Meter``); the bars stay gross.
+    """
+    return "Energy (kWh, gross before meter netting)" if _STORAGE_EXPORT in frame.columns else "Energy (kWh)"
 
 
 def _scenario_suffix(scenario_name: str) -> str:
@@ -244,7 +276,9 @@ _FLOW_END_USES = (
     ("direct_pv_to_load_kwh", "Direct to load", "#1baf7a"),
     ("pv_origin_battery_to_load_kwh", "Via battery to load", "#eda100"),
     ("pv_origin_vehicle_to_load_kwh", "Via vehicle to load", "#e9a3c6"),
-    ("export_kwh", "Grid export", "#6250d6"),
+    ("export_kwh", "Grid export, direct PV", "#6250d6"),
+    ("pv_origin_battery_export_kwh", "Grid export via battery", "#9a8cf0"),
+    ("pv_origin_vehicle_export_kwh", "Grid export via vehicle", "#3a2a9a"),
 )
 _FLOW_VEHICLE_CHARGING = ("Vehicle charging, net of energy returned", "#c2387f")
 _FLOW_STAGE_LABELS = {
@@ -353,6 +387,7 @@ def _flow_rows(waterfall: Mapping[str, Any], stages: Sequence[Mapping[str, Any]]
             ("to_battery_kwh", pv.get("to_battery_kwh", 0)),
             ("pv_to_battery_kwh", ac.get("pv_to_battery_kwh", 0)),
             ("pv_origin_battery_to_load_kwh", ac.get("pv_origin_battery_to_load_kwh", 0)),
+            ("pv_origin_battery_export_kwh", ac.get("pv_origin_battery_export_kwh", 0)),
         )
     )
     if abs(remainder) > 1e-9:
@@ -373,12 +408,13 @@ def _flow_rows(waterfall: Mapping[str, Any], stages: Sequence[Mapping[str, Any]]
 
 
 def _flow_vehicle_charging(ac: Mapping[str, Any]) -> Optional[float]:
-    """PV AC sent to the charger less PV-origin energy returned to the load, counted once."""
+    """PV AC sent to the charger less PV-origin energy returned to the load or exported, counted once."""
     if "pv_to_vehicle_kwh" not in ac:
         return None
-    return _flow_kwh(ac["pv_to_vehicle_kwh"], "pv_to_vehicle_kwh") - _flow_kwh(
-        ac.get("pv_origin_vehicle_to_load_kwh", 0), "pv_origin_vehicle_to_load_kwh"
+    returned = sum(
+        _flow_kwh(ac.get(key, 0), key) for key in ("pv_origin_vehicle_to_load_kwh", "pv_origin_vehicle_export_kwh")
     )
+    return _flow_kwh(ac["pv_to_vehicle_kwh"], "pv_to_vehicle_kwh") - returned
 
 
 def _flow_end_uses(ac: Mapping[str, Any]) -> List[Tuple[str, str, float]]:
@@ -415,7 +451,8 @@ def plot_pv_loss_waterfall(
     ``battery_inverter`` block) all PV passes through the PV inverter, so its
     row reads "PV inverter conversion", and the remainder includes the
     battery inverter. A bar under the last band splits the usable AC energy
-    into direct use, use through the battery or vehicle and grid export.
+    into direct use, use through the battery or vehicle, direct PV export, and
+    PV-origin export through the battery or vehicle.
     Small static components share the residual row, preserving continuity.
     A waterfall without the
     ``pvwatts``, ``inverter`` or ``energy_balance`` block draws the stages it
@@ -423,10 +460,10 @@ def plot_pv_loss_waterfall(
 
     With a vehicle (``ac_delivery.pv_to_vehicle_kwh``), charging it from PV is
     a use, not a loss. The bar gains a "Vehicle charging" segment:
-    ``pv_to_vehicle_kwh`` less ``pv_origin_vehicle_to_load_kwh``, the PV
-    energy the vehicle gave back to the home, which is already in the usable
-    AC energy. The waterfall does not split the vehicle's own losses by
-    origin, so the segment holds the charger and vehicle losses on the
+    ``pv_to_vehicle_kwh`` less ``pv_origin_vehicle_to_load_kwh`` and
+    ``pv_origin_vehicle_export_kwh``, the PV energy the vehicle gave back to
+    the home or exported, which is already in the usable AC energy. The
+    waterfall does not split the vehicle's own losses by origin, so the segment holds the charger and vehicle losses on the
     returned energy, and the energy driven or still on board. The last band is
     then the usable AC energy and vehicle charging together. If returns
     exceed charging, the net energy carried into the period joins the band
@@ -787,6 +824,7 @@ def _draw_lifetime_strip(
 def yearly_graphs(results_df: pd.DataFrame, results_directory: Optional[str] = None) -> Figure:
     """
     Create yearly aggregated summary.
+    Import and export are gross ledger flows, before meter netting.
 
     Args:
         results_df: Energy balance results DataFrame
@@ -798,17 +836,17 @@ def yearly_graphs(results_df: pd.DataFrame, results_directory: Optional[str] = N
     """
     df = _local_time_indexed(results_df)
 
-    columns = [c for c in _ENERGY_LABELS if c in df.columns]
+    frame, labels = _energy_columns(df)
 
-    yearly = _on_wall_clock(_power_frame_to_energy_kwh(df[columns], _result_instants(results_df))).resample("YE").sum()
+    yearly = _on_wall_clock(_power_frame_to_energy_kwh(frame, _result_instants(results_df))).resample("YE").sum()
 
     fig, ax = plt.subplots(figsize=(10, 6))
 
     yearly.plot(kind="bar", ax=ax, width=0.8, alpha=0.8)
 
     ax.set_xticklabels([d.strftime("%Y") for d in yearly.index], rotation=0)
-    ax.set_ylabel("Energy (kWh)")
-    ax.legend([_ENERGY_LABELS[column] for column in columns])
+    ax.set_ylabel(_energy_ylabel(frame))
+    ax.legend([labels[column] for column in frame.columns])
     ax.grid(True, alpha=0.3, axis="y")
 
     fig.tight_layout()
@@ -1288,6 +1326,7 @@ def plot_monthly_comparison(
 ) -> Figure:
     """
     Compare PV production, load, import, and export by month.
+    Import and export are gross ledger flows, before meter netting.
 
     Creates a stacked/grouped bar chart showing energy flows for each month.
 
@@ -1304,28 +1343,32 @@ def plot_monthly_comparison(
 
     df = _local_time_indexed(results_df)
 
-    columns = [c for c in _ENERGY_LABELS if c in df.columns]
+    frame, labels = _energy_columns(df)
+    columns = list(frame.columns)
+    if not columns:
+        raise ValueError(f"results_df has none of the energy-flow columns: {', '.join(_ENERGY_LABELS)}")
 
-    monthly = _on_wall_clock(_power_frame_to_energy_kwh(df[columns], _result_instants(results_df))).resample("ME").sum()
+    monthly = _on_wall_clock(_power_frame_to_energy_kwh(frame, _result_instants(results_df))).resample("ME").sum()
     monthly["Month"] = cast(pd.DatetimeIndex, monthly.index).strftime("%b")
 
     fig, ax = plt.subplots(figsize=(14, 7))
 
     x = np.arange(len(monthly))
-    width = 0.2
+    width = 0.8 / len(columns)
 
     colors = {
         "PV_Production": "#FFD700",
         "Houseload": "#4169E1",
         "Import_From_Grid": "#FF6347",
         "PV_AC_Export": "#32CD32",
+        _STORAGE_EXPORT: "#1E7B1E",
     }
     for i, col in enumerate(columns):
         ax.bar(
             x + i * width,
             monthly[col],
             width,
-            label=_ENERGY_LABELS[col],
+            label=labels[col],
             color=colors.get(col, "gray"),
             alpha=0.85,
             edgecolor="black",
@@ -1334,7 +1377,7 @@ def plot_monthly_comparison(
 
     ax.set_xticks(x + width * (len(columns) - 1) / 2)
     ax.set_xticklabels(monthly["Month"], fontsize=11)
-    ax.set_ylabel("Energy (kWh)", fontsize=12)
+    ax.set_ylabel(_energy_ylabel(frame), fontsize=12)
     ax.set_xlabel("Month", fontsize=12)
     ax.legend(loc="upper right", fontsize=10)
     ax.grid(True, alpha=0.3, axis="y")
@@ -1359,6 +1402,8 @@ def plot_monthly_comparison(
 def plot_monthly_balance(results_df: pd.DataFrame, results_directory: Optional[str] = None) -> Figure:
     """
     Plot monthly energy balance with positive (PV, Export) and negative (Load, Import) bars.
+    When the battery or the vehicle exports, its export stacks on the direct PV export.
+    Import and export are gross ledger flows, before meter netting.
     X-axis shows only month names (1-12).
 
     Args:
@@ -1376,12 +1421,9 @@ def plot_monthly_balance(results_df: pd.DataFrame, results_directory: Optional[s
     if missing:
         raise ValueError(f"Missing energy-balance column(s): {', '.join(missing)}")
 
+    frame, labels = _energy_columns(df)
     # Convert power to interval energy before monthly aggregation.
-    monthly = (
-        _on_wall_clock(_power_frame_to_energy_kwh(df[energy_columns], _result_instants(results_df)))
-        .resample("ME")
-        .sum()
-    )
+    monthly = _on_wall_clock(_power_frame_to_energy_kwh(frame, _result_instants(results_df))).resample("ME").sum()
 
     # Group by month (1-12) to aggregate multi-year data
     monthly_avg = monthly.groupby(_index_months(monthly)).mean()
@@ -1396,13 +1438,22 @@ def plot_monthly_balance(results_df: pd.DataFrame, results_directory: Optional[s
     width = 0.35
 
     # Positives
-    labels = _ENERGY_LABELS
     ax.bar(
         months - width / 2, monthly_avg["PV_Production"], width, label=labels["PV_Production"], color="gold", alpha=0.9
     )
     ax.bar(
         months + width / 2, monthly_avg["PV_AC_Export"], width, label=labels["PV_AC_Export"], color="green", alpha=0.9
     )
+    if _STORAGE_EXPORT in monthly_avg:
+        ax.bar(
+            months + width / 2,
+            monthly_avg[_STORAGE_EXPORT],
+            width,
+            bottom=monthly_avg["PV_AC_Export"],
+            label=labels[_STORAGE_EXPORT],
+            color="darkgreen",
+            alpha=0.9,
+        )
 
     # Negatives (Load and Import)
     ax.bar(
@@ -1421,7 +1472,7 @@ def plot_monthly_balance(results_df: pd.DataFrame, results_directory: Optional[s
 
     ax.set_xticks(months)
     ax.set_xticklabels(month_names)
-    ax.set_ylabel("Energy (kWh)")
+    ax.set_ylabel(_energy_ylabel(frame))
     ax.grid(True, alpha=0.3, axis="y")
     ax.legend(loc="upper right", ncol=2)
 

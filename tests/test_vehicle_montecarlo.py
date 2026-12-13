@@ -315,7 +315,7 @@ def test_v2g_trajectory_matches_app_revenue_and_export_sources(weather, monkeypa
         resolution="15min",
         execution_backend=backend,
         tariff=TRI,
-        vehicle=V2G,
+        vehicle={**V2G, "reference_mode": "v2h"},
         export=EXPORT,
     )
     options = settings(weather, target_year=2026)
@@ -331,6 +331,10 @@ def test_v2g_trajectory_matches_app_revenue_and_export_sources(weather, monkeypa
     assert row["mean_vehicle_export_kwh"] > 0.0
     assert row["mean_export_kwh"] == pytest.approx(row["mean_pv_export_kwh"] + row["mean_vehicle_export_kwh"])
     assert row["vehicle_r2_vehicle_export_revenue_npv"] == study["vehicle_export_revenue_npv"]
+    benefit = app.result()["vehicle"]["vehicle_benefit"]
+    for name in ("vehicle_export_revenue_npv", "wear_npv_per_kwh_exported"):
+        assert row[f"vehicle_benefit_{name}"] == benefit[name]
+    assert result.summary["vehicle_benefit_wear_npv_per_kwh_exported"]["count"] == 1
     for key in ("export_kwh", "pv_origin_export_kwh", "grid_origin_export_kwh", "away_origin_export_kwh"):
         assert row[f"vehicle_r2_{key}"] == study["totals"][key]
     assert "vehicle_r1_export_kwh" not in result.runs

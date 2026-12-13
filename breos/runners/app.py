@@ -497,10 +497,16 @@ def _build_pv_loss_waterfall(
     pv_origin_battery_ac = e("PV_Origin_Battery_AC_To_Load")
     pv_origin_vehicle_ac = e("PV_Origin_Vehicle_AC_To_Load") if resolved.vehicle is not None else 0.0
     usable_system_production = direct_pv_ac + pv_origin_battery_ac + export_ac
+    vehicle_exports = {}
     if resolved.vehicle is not None:
         usable_system_production += pv_origin_vehicle_ac
         if resolved.vehicle.mode == "v2g":
-            usable_system_production += e("PV_Origin_Vehicle_AC_Export")
+            pv_origin_vehicle_export = e("PV_Origin_Vehicle_AC_Export")
+            usable_system_production += pv_origin_vehicle_export
+            vehicle_exports = {
+                "pv_origin_vehicle_export_kwh": _rounded(pv_origin_vehicle_export),
+                "vehicle_export_all_origins_kwh": _rounded(e("Vehicle_AC_Export")),
+            }
     battery_exports = {}
     if resolved.smart_charging is not None and resolved.smart_charging.export_periods:
         pv_origin_battery_export = e("PV_Origin_Battery_AC_Export")
@@ -660,6 +666,7 @@ def _build_pv_loss_waterfall(
                     if resolved.vehicle is not None
                     else {}
                 ),
+                **vehicle_exports,
                 **({} if battery_inverter is None else {"pv_to_battery_kwh": _rounded(e("PV_AC_To_Battery"))}),
             },
             "battery_stored_energy": {
