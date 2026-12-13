@@ -507,7 +507,7 @@ def price_year_rows(yearly_summary_df: pd.DataFrame, costs: Dict[str, float]) ->
             counts, position = np.zeros(len(priced)), len(priced.columns)
         each = _replacement_cost_each(costs, float(np.sum(counts)))
         priced.insert(position, "Replacement_Cost", _replacement_outlays_t0(counts, each))
-    days: Any = priced["Simulated_Hours"].fillna(8760.0) / 24 if "Simulated_Hours" in priced else 365
+    days: Any = priced["Simulated_Hours"].astype(float).fillna(8760.0) / 24 if "Simulated_Hours" in priced else 365
     if "Billed_Days" in priced:
         # A [period] window bills its civil days, whatever DST does to its hours.
         days = priced["Billed_Days"].astype(float).fillna(days)
@@ -921,7 +921,10 @@ def add_co2_projection(proj: pd.DataFrame, year_rows: pd.DataFrame, emissions_pa
         baseline = "Baseline_Import_kWh"
     elif "Site_Baseline_Grid_Import_kWh" in year_rows:
         baseline = "Site_Baseline_Grid_Import_kWh"
-    if {
+    # A vehicle's import is valued against its reference household only.
+    # Without that baseline, the house-only baselines would credit vehicle charging.
+    raw_vehicle = "Grid_AC_To_Vehicle_kWh" in year_rows and baseline != "Baseline_Import_kWh"
+    if not raw_vehicle and {
         baseline,
         "Import_kWh",
         "Battery_AC_To_Load_kWh",

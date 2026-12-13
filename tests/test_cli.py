@@ -203,6 +203,25 @@ def test_montecarlo_refuses_collisions_before_writing(tmp_path, monkeypatch, cap
     assert not (tmp_path / "runs.csv").exists()
 
 
+def test_montecarlo_plots_without_the_extra_fail_before_the_run(tmp_path, monkeypatch, capsys):
+    import sys
+
+    from breos import montecarlo
+
+    monkeypatch.chdir(tmp_path)
+    config = _montecarlo_config(tmp_path)
+    weather = tmp_path / "weather.csv"
+    weather.write_text("weather")
+    monkeypatch.setitem(sys.modules, "breos.plotting", None)
+
+    def never(*_args, **_kwargs):
+        raise AssertionError("the study ran")
+
+    monkeypatch.setattr(montecarlo, "run_montecarlo", never)
+    assert cli.main(["montecarlo", "--config", str(config), "--weather-file", str(weather), "--plots"]) == 1
+    assert "breos.plotting" in capsys.readouterr().err
+
+
 def test_montecarlo_flags_beat_the_checked_table(tmp_path, monkeypatch):
     from breos import montecarlo
 

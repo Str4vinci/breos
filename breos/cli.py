@@ -682,6 +682,9 @@ def _montecarlo(args: argparse.Namespace) -> int:
     if sidecar.exists():
         inputs.append(sidecar)
     _check_montecarlo_paths(inputs, outputs)
+    if args.plots:
+        # Fail before the run, not after it, when the plots extra is missing.
+        import breos.plotting  # noqa: F401
 
     result = run_montecarlo(config, settings)
     # The weather loader records the digest when it reads the source, which
@@ -699,27 +702,6 @@ def _montecarlo(args: argparse.Namespace) -> int:
         if isinstance(temperature, str) and temperature.lower() != "weather":
             inputs.append(Path(temperature))
     _check_montecarlo_paths(inputs, outputs)
-
-    plots_dir = None
-    if args.plots:
-        from contextlib import ExitStack
-
-        from matplotlib import pyplot as plt
-
-        from breos.plotting import _finish, plot_montecarlo_simulation
-
-        # The available metrics determine which plots exist. Check their
-        # actual filenames before saving any of the study's outputs.
-        plots_dir = out_path.parent / "plots"
-        figures = plot_montecarlo_simulation(result.runs, verbose=False)
-        with ExitStack() as stack:
-            for figure in figures.values():
-                stack.callback(plt.close, figure)
-            _check_montecarlo_paths(inputs + outputs, [plots_dir / f"{name}.png" for name in figures])
-            for name, figure in figures.items():
-                _finish(figure, str(plots_dir), f"{name}.png")
-        if not args.json:
-            print(f"Monte Carlo plots saved to: {plots_dir}")
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     # A CSV keeps no attrs, so each row names the currency of its money.
@@ -753,6 +735,27 @@ def _montecarlo(args: argparse.Namespace) -> int:
     provenance["external_rlp_file_sha256"] = profile.get("sha256") if external is not None else None
     provenance_path.parent.mkdir(parents=True, exist_ok=True)
     provenance_path.write_text(_json_text(provenance, "the Monte Carlo provenance", indent=2, default=str) + "\n")
+
+    plots_dir = None
+    if args.plots:
+        from contextlib import ExitStack
+
+        from matplotlib import pyplot as plt
+
+        from breos.plotting import _finish, plot_montecarlo_simulation
+
+        # The available metrics determine which plots exist. Check their
+        # actual filenames before saving any plot.
+        plots_dir = out_path.parent / "plots"
+        figures = plot_montecarlo_simulation(result.runs, verbose=False)
+        with ExitStack() as stack:
+            for figure in figures.values():
+                stack.callback(plt.close, figure)
+            _check_montecarlo_paths(inputs + outputs, [plots_dir / f"{name}.png" for name in figures])
+            for name, figure in figures.items():
+                _finish(figure, str(plots_dir), f"{name}.png")
+        if not args.json:
+            print(f"Monte Carlo plots saved to: {plots_dir}")
 
     if args.json:
         payload = {

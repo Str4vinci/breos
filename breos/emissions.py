@@ -117,7 +117,9 @@ def calculate_co2_projection(
             or yearly_away_kwh is None
             or yearly_unattributed_battery_kwh is None
         ):
-            raise ValueError("vehicle emissions needs all household import, away and unattributed-energy inputs")
+            raise ValueError(
+                "avoided-purchase emissions need all household import, away and unattributed-energy inputs"
+            )
         yearly_self_consumed = (
             (yearly_baseline_import_kwh - yearly_import_kwh)
             + (yearly_baseline_away_kwh - yearly_away_kwh)
