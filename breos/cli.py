@@ -37,7 +37,7 @@ from breos.execution import EXECUTION_BACKENDS
 from breos.io import nonfinite_to_none
 from breos.load_profiles import PROFILES, resolve_profile_file
 from breos.pv_modules import MODULES
-from breos.resources import load_config_json
+from breos.resources import load_config_json, rlp_resource
 from breos.solar import resolve_pvwatts_losses
 from breos.utils import package_version
 
@@ -51,19 +51,22 @@ def _sha256(path: Path) -> str:
 
 
 def _load_config(path: Path) -> dict[str, Any]:
+    return _parse_config(path, path.read_bytes())
+
+
+def _parse_config(path: Path, raw: bytes) -> dict[str, Any]:
     suffix = path.suffix.lower()
-    with path.open("rb") as f:
-        try:
-            if suffix == ".toml":
-                data = tomllib.load(f)
-            elif suffix == ".json":
-                data = json.load(f)
-            else:
-                raise ValueError("Config file must be TOML or JSON")
-        except json.JSONDecodeError as exc:
-            raise ValueError(f"Invalid JSON in {path}: line {exc.lineno}, column {exc.colno}: {exc.msg}") from exc
-        except tomllib.TOMLDecodeError as exc:
-            raise ValueError(f"Invalid TOML in {path}: {exc}") from exc
+    try:
+        if suffix == ".toml":
+            data = tomllib.loads(raw.decode("utf-8"))
+        elif suffix == ".json":
+            data = json.loads(raw)
+        else:
+            raise ValueError("Config file must be TOML or JSON")
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"Invalid JSON in {path}: line {exc.lineno}, column {exc.colno}: {exc.msg}") from exc
+    except tomllib.TOMLDecodeError as exc:
+        raise ValueError(f"Invalid TOML in {path}: {exc}") from exc
 
     if not isinstance(data, dict):
         raise ValueError("Config file must contain an object at the top level")
@@ -609,10 +612,24 @@ def _sweep(args: argparse.Namespace) -> int:
     return 0
 
 
+def _check_montecarlo_paths(inputs: list[Path], outputs: list[Path]) -> None:
+    """Check all destinations before writing any file, including links to existing files."""
+    protected = [path.resolve() for path in inputs]
+    for output in outputs:
+        path = output.resolve()
+        for other in protected:
+            if path == other or (path.exists() and other.exists() and path.samefile(other)):
+                raise ValueError(f"Monte Carlo output {output} conflicts with an input or another output ({other})")
+        protected.append(path)
+
+
 def _montecarlo(args: argparse.Namespace) -> int:
     from breos.montecarlo import MonteCarloSettings, run_montecarlo
+    from breos.weather import _weather_metadata_sidecar_path
 
-    config = _load_config(args.config)
+    raw_config = args.config.read_bytes()
+    config_digest = hashlib.sha256(raw_config).hexdigest()
+    config = _parse_config(args.config, raw_config)
     _ignore_unused_runner_sections(config, command="montecarlo", used_sections=frozenset({"montecarlo"}))
     if args.rlp_directory is not None:
         config["rlp_directory"] = str(args.rlp_directory)
@@ -651,27 +668,74 @@ def _montecarlo(args: argparse.Namespace) -> int:
     chosen.update({name: value for name, value in flags.items() if value is not None})
     settings = MonteCarloSettings(weather_file=str(weather_file), **chosen)
 
-    result = run_montecarlo(config, settings)
-
     out_path = args.output or Path("monte_carlo_results.csv")
+    provenance_path = args.provenance_output or out_path.with_name(f"{out_path.stem}.provenance.json")
+    outputs = [out_path, provenance_path]
+    yearly_path = None
+    if settings.collect_yearly:
+        yearly_path = args.yearly_output or out_path.with_name(f"{out_path.stem}_yearly.csv")
+        outputs.append(yearly_path)
+
+    weather_path = Path(settings.weather_file)
+    inputs = [args.config, weather_path]
+    sidecar = _weather_metadata_sidecar_path(weather_path)
+    if sidecar.exists():
+        inputs.append(sidecar)
+    _check_montecarlo_paths(inputs, outputs)
+
+    result = run_montecarlo(config, settings)
+    # The weather loader records the digest when it reads the source, which
+    # may have changed by the time a long simulation finishes.
+    metadata = result.provenance.get("runtime_weather", {}).get("metadata", {})
+    weather_digest = metadata.get("sha256") or _sha256(weather_path)
+    profile = result.provenance.get("load_profile", {})
+    if profile.get("file"):
+        source = rlp_resource(profile["file"]) if profile.get("packaged") else Path(profile["file"])
+        if isinstance(source, Path):
+            inputs.append(source)
+    resolved = result.provenance.get("resolved_config", config)
+    for section in (resolved, resolved.get("vehicle") or {}):
+        temperature = section.get("battery_temperature")
+        if isinstance(temperature, str) and temperature.lower() != "weather":
+            inputs.append(Path(temperature))
+    _check_montecarlo_paths(inputs, outputs)
+
+    plots_dir = None
+    if args.plots:
+        from contextlib import ExitStack
+
+        from matplotlib import pyplot as plt
+
+        from breos.plotting import _finish, plot_montecarlo_simulation
+
+        # The available metrics determine which plots exist. Check their
+        # actual filenames before saving any of the study's outputs.
+        plots_dir = out_path.parent / "plots"
+        figures = plot_montecarlo_simulation(result.runs, verbose=False)
+        with ExitStack() as stack:
+            for figure in figures.values():
+                stack.callback(plt.close, figure)
+            _check_montecarlo_paths(inputs + outputs, [plots_dir / f"{name}.png" for name in figures])
+            for name, figure in figures.items():
+                _finish(figure, str(plots_dir), f"{name}.png")
+        if not args.json:
+            print(f"Monte Carlo plots saved to: {plots_dir}")
+
     out_path.parent.mkdir(parents=True, exist_ok=True)
     # A CSV keeps no attrs, so each row names the currency of its money.
     currency = result.provenance["currency"]
     result.runs.assign(currency=currency).to_csv(out_path, index=False)
-    yearly_path = None
-    if result.yearly is not None:
-        yearly_path = args.yearly_output or out_path.with_name(f"{out_path.stem}_yearly.csv")
+    if yearly_path is not None and result.yearly is not None:
         yearly_path.parent.mkdir(parents=True, exist_ok=True)
         result.yearly.assign(currency=currency).to_csv(yearly_path, index=False)
 
-    provenance_path = args.provenance_output or out_path.with_name(f"{out_path.stem}.provenance.json")
     provenance = {
         **result.provenance,
         "command": shlex.join([sys.executable, *sys.argv]),
         "config_file": str(args.config.resolve()),
-        "config_file_sha256": _sha256(args.config),
+        "config_file_sha256": config_digest,
         "weather_file": str(Path(settings.weather_file).resolve()),
-        "weather_file_sha256": _sha256(Path(settings.weather_file)),
+        "weather_file_sha256": weather_digest,
         "runs_csv": str(out_path),
         "runs_csv_sha256": _sha256(out_path),
         "yearly_csv": str(yearly_path) if yearly_path is not None else None,
@@ -684,18 +748,11 @@ def _montecarlo(args: argparse.Namespace) -> int:
     # The load profile's file and hash come from the run's provenance
     # (load_profile.file, load_profile.sha256); these keys repeat them for an
     # external file.
-    profile = result.provenance.get("load_profile", {})
     external = profile.get("file") if profile.get("packaged") is False else None
     provenance["external_rlp_file"] = external
     provenance["external_rlp_file_sha256"] = profile.get("sha256") if external is not None else None
     provenance_path.parent.mkdir(parents=True, exist_ok=True)
     provenance_path.write_text(_json_text(provenance, "the Monte Carlo provenance", indent=2, default=str) + "\n")
-    plots_dir = None
-    if args.plots:
-        from breos.plotting import plot_montecarlo_simulation
-
-        plot_montecarlo_simulation(result.runs, str(out_path.parent), verbose=not args.json)
-        plots_dir = out_path.parent / "plots"
 
     if args.json:
         payload = {

@@ -481,6 +481,27 @@ class TestSimulateEnergyBalance:
         with pytest.raises(ValueError, match="read-only"):
             cached.pv_dc_w[0] = 1.0
 
+    def test_memoized_pv_chain_owns_its_inverter_inputs(self):
+        index = pd.date_range("2025-01-01", periods=2, freq="h", tz="UTC")
+        inputs = align_simulation_inputs(
+            pd.Series(1800.0, index=index),
+            pd.DataFrame({"Load": 10.0}, index=index),
+            inverter_ac_derate=pd.Series(1.0, index=index),
+        )
+        inputs = dataclasses.replace(inputs, inverter_curve_row=np.zeros(len(index)))
+        config = BatteryConfig(nominal_energy_wh=0.0, inverter_ac_capacity_w=1000.0)
+        cached = inputs.with_pv_only_chain(config)
+        inputs.inverter_ac_derate[:] = 0.5
+        inputs.inverter_curve_row[:] = 1.0
+        assert not cached.inverter_ac_derate.flags.writeable
+        assert not cached.inverter_curve_row.flags.writeable
+        np.testing.assert_array_equal(cached.inverter_curve_row, 0)
+        recomputed = cached.with_pv_only_chain(config)
+        assert (
+            simulate_energy_balance_summary(aligned=cached, battery_config=config).total_pv_wh
+            == simulate_energy_balance_summary(aligned=recomputed, battery_config=config).total_pv_wh
+        )
+
     def test_memoized_pv_chain_rejects_a_different_inverter_config(self):
         index = pd.date_range("2025-01-01", periods=48, freq="h", tz="UTC")
         pv_dc = pd.Series(4000.0, index=index)

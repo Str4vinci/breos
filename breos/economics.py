@@ -507,12 +507,10 @@ def price_year_rows(yearly_summary_df: pd.DataFrame, costs: Dict[str, float]) ->
             counts, position = np.zeros(len(priced)), len(priced.columns)
         each = _replacement_cost_each(costs, float(np.sum(counts)))
         priced.insert(position, "Replacement_Cost", _replacement_outlays_t0(counts, each))
-    days: Any
-    if "Billed_Days" in priced.columns:
+    days: Any = priced["Simulated_Hours"].fillna(8760.0) / 24 if "Simulated_Hours" in priced else 365
+    if "Billed_Days" in priced:
         # A [period] window bills its civil days, whatever DST does to its hours.
-        days = priced["Billed_Days"]
-    else:
-        days = priced["Simulated_Hours"] / 24 if "Simulated_Hours" in priced.columns else 365
+        days = priced["Billed_Days"].astype(float).fillna(days)
     netted = priced.get("Netted_At_Meter_kWh", 0.0)
     computed = {
         "Import_Cost": lambda: (priced["Import_kWh"] - netted) * costs["electricity_cost"],
@@ -911,33 +909,32 @@ def discount_cashflows(
 def add_co2_projection(proj: pd.DataFrame, year_rows: pd.DataFrame, emissions_params) -> None:
     """Add each year's avoided CO2 to a cost projection, in place (the emissions stage).
 
-    Self-consumption is ``PV_Production_kWh - Export_kWh`` plus any grid
-    shift through the battery. Sets
-    ``attrs["lifetime_co2_avoided_total_kg"]`` and
-    ``attrs["lifetime_co2_avoided_self_consumed_kg"]``.
+    Use avoided purchases on a full ledger. This includes grid-supplied
+    inverter night draw and excludes energy from an unattributed initial
+    battery charge. Partial ledgers retain the generation-based calculation.
     """
     from breos.emissions import calculate_co2_projection
 
-    vehicle_inputs = {}
+    household = {}
+    baseline = "Load_kWh"
     if "Baseline_Import_kWh" in year_rows:
-        vehicle_inputs = {
-            "yearly_baseline_import_kwh": year_rows["Baseline_Import_kWh"].to_numpy(),
-            "yearly_baseline_away_kwh": year_rows["Baseline_Away_kWh"].to_numpy(),
-            "yearly_import_kwh": year_rows["Import_kWh"].to_numpy(),
-            "yearly_away_kwh": year_rows["Vehicle_Away_Charge_Purchased_kWh"].to_numpy(),
-            "yearly_unattributed_battery_kwh": (
-                year_rows["Battery_AC_To_Load_kWh"]
-                - year_rows["PV_Origin_Battery_AC_Load_kWh"]
-                - year_rows["Grid_Origin_Battery_AC_Load_kWh"]
-            ).to_numpy(),
-        }
+        baseline = "Baseline_Import_kWh"
     elif "Site_Baseline_Grid_Import_kWh" in year_rows:
+        baseline = "Site_Baseline_Grid_Import_kWh"
+    if {
+        baseline,
+        "Import_kWh",
+        "Battery_AC_To_Load_kWh",
+        "PV_Origin_Battery_AC_Load_kWh",
+        "Grid_Origin_Battery_AC_Load_kWh",
+    }.issubset(year_rows):
+        vehicle = baseline == "Baseline_Import_kWh"
         zeros = np.zeros(len(year_rows))
-        vehicle_inputs = {
-            "yearly_baseline_import_kwh": year_rows["Site_Baseline_Grid_Import_kWh"].to_numpy(),
-            "yearly_baseline_away_kwh": zeros,
+        household = {
+            "yearly_baseline_import_kwh": year_rows[baseline].to_numpy(),
+            "yearly_baseline_away_kwh": year_rows["Baseline_Away_kWh"].to_numpy() if vehicle else zeros,
             "yearly_import_kwh": year_rows["Import_kWh"].to_numpy(),
-            "yearly_away_kwh": zeros,
+            "yearly_away_kwh": year_rows["Vehicle_Away_Charge_Purchased_kWh"].to_numpy() if vehicle else zeros,
             "yearly_unattributed_battery_kwh": (
                 year_rows["Battery_AC_To_Load_kWh"]
                 - year_rows["PV_Origin_Battery_AC_Load_kWh"]
@@ -945,7 +942,7 @@ def add_co2_projection(proj: pd.DataFrame, year_rows: pd.DataFrame, emissions_pa
             ).to_numpy(),
         }
     pv_export = None
-    if "PV_Export_kWh" in year_rows:
+    if not household and "PV_Export_kWh" in year_rows:
         pv_export = year_rows["PV_Export_kWh"].to_numpy(copy=True)
         for source in ("Battery", "Vehicle"):
             column = f"PV_Origin_{source}_AC_Export_kWh"
@@ -955,9 +952,9 @@ def add_co2_projection(proj: pd.DataFrame, year_rows: pd.DataFrame, emissions_pa
         proj["PV_Production_kWh"].to_numpy(),
         proj["Export_kWh"].to_numpy(),
         emissions_params,
-        _grid_shift_kwh(year_rows),
+        None if household else _grid_shift_kwh(year_rows),
         yearly_pv_export_kwh=pv_export,
-        **vehicle_inputs,
+        **household,
     )
     for col in (
         "CO2_Avoided_Total_kg",

@@ -81,6 +81,30 @@ def test_montecarlo_example_config_smoke(tmp_path, write_multiyear_weather):
     assert provenance["weather_file_sha256"] == hashlib.sha256(weather_file.read_bytes()).hexdigest()
 
 
+def test_montecarlo_provenance_matches_inputs_at_read_time(tmp_path, write_multiyear_weather, monkeypatch):
+    from breos import montecarlo
+
+    weather = write_multiyear_weather(tmp_path / "weather.csv", years=(2021,))
+    config = tmp_path / "config.json"
+    config.write_text(
+        json.dumps({"location": "porto", "n_modules": 8, "annual_consumption_kwh": 4000, "resolution": "h"})
+    )
+    expected = [hashlib.sha256(path.read_bytes()).hexdigest() for path in (config, weather)]
+    run = montecarlo.run_montecarlo
+
+    def change_sources_after_simulation(*args, **kwargs):
+        result = run(*args, **kwargs)
+        config.write_text("{}")
+        weather.write_text("updated")
+        return result
+
+    monkeypatch.setattr(montecarlo, "run_montecarlo", change_sources_after_simulation)
+    args = ["montecarlo", "--config", str(config), "--weather-file", str(weather)]
+    assert cli.main([*args, "--runs", "1", "--years", "1", "--output", str(tmp_path / "runs.csv")]) == 0
+    record = json.loads((tmp_path / "runs.provenance.json").read_text())
+    assert [record["config_file_sha256"], record["weather_file_sha256"]] == expected
+
+
 def test_multi_objective_optimization_smoke(open_meteo_weather):
     pytest.importorskip("pymoo")
 

@@ -126,6 +126,8 @@ def _energy_block(result: dict[str, Any]) -> list[str]:
         import_note = f"house and vehicle, {import_note}" if import_note else "house and vehicle"
     lines += _metric_row(result, "Grid import", "grid_import_kwh", "kWh", note=import_note)
     lines += _metric_row(result, "Grid export", "grid_export_kwh", "kWh", note=_export_split_note(result))
+    lines += _metric_row(result, "Unserved load", "site_load_unserved_kwh", "kWh", decimals=2)
+    lines += _metric_row(result, "Site PV curtailment", "site_pv_dc_curtailed_kwh", "kWh DC", decimals=2)
     period = result.get("period") or {}
     if period:
         title = f"Energy, {period.get('start')} to {period.get('end')} (end exclusive, {period.get('days')} days)"

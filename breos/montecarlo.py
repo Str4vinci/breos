@@ -234,7 +234,7 @@ class MonteCarloResult:
     yearly: pd.DataFrame | None = None
     provenance: dict[str, Any] = field(default_factory=dict)
     # P50/P75/P90/P99 annual yield over the weather years, for one year and
-    # the study horizon (breos.exceedance); None with fewer than two years.
+    # the study horizon (breos.exceedance). None with fewer than two years or zero mean yield.
     yield_exceedance: dict[str, Any] | None = None
     # Recoveries in the parent's prepared inputs, by source weather year and
     # summed over those years; not multiplied by trajectory sampling.
@@ -719,13 +719,10 @@ def _align_years(
     }
 
 
-# A PV-only study memoizes the DC-to-AC conversion for every distinct
-# (weather year, project year) pair. That is bounded work, but it is not
-# bounded memory: four arrays per pair (the PV input and three conversion
-# outputs), at eight bytes per timestep. Nineteen weather years over a
-# 20-year project at 15-minute resolution come to about 407 MiB. Past this
-# budget the study runs without the cache
-# rather than exhausting the machine -- same numbers, less speed.
+# Each (weather year, project year) pair holds the PV input, three conversion
+# outputs and any per-step derating and curve rows. At eight bytes per value,
+# 19 weather years over 20 project years at 15-minute resolution take about
+# 407 MiB without the optional inputs. Above the budget, skip the cache.
 _PV_CHAIN_CACHE_MAX_BYTES = 1 << 30
 
 # Below this many trajectories per distinct weather year there is not enough
@@ -739,6 +736,8 @@ def _pv_chain_cache_is_worthwhile(
     years_per_run: int,
     n_steps: int,
     n_procs: int,
+    *,
+    arrays_per_pair: int = 4,
 ) -> bool:
     """Decide whether memoizing the PV chain pays for this study.
 
@@ -752,7 +751,7 @@ def _pv_chain_cache_is_worthwhile(
     """
     if n_runs < _PV_CHAIN_CACHE_MIN_REUSE * n_years:
         return False
-    if 4 * n_years * years_per_run * n_steps * 8 > _PV_CHAIN_CACHE_MAX_BYTES:
+    if arrays_per_pair * n_years * years_per_run * n_steps * 8 > _PV_CHAIN_CACHE_MAX_BYTES:
         return False
     return n_procs == 1 or multiprocessing.get_start_method() == "fork"
 
@@ -789,6 +788,7 @@ def _prepare_pv_chains(
         years_per_run,
         len(any_year.index),
         settings.n_procs,
+        arrays_per_pair=4 + (any_year.inverter_ac_derate is not None) + (any_year.inverter_curve_row is not None),
     ):
         return None
 
@@ -1148,7 +1148,7 @@ def _yield_exceedance(
 
     Each weather year's yield is the system's first-year, undegraded AC output
     without a battery, so it measures the weather and the PV system alone.
-    None with fewer than two weather years.
+    None with fewer than two weather years or no production in any year.
     """
     if len(aligned_by_year) < 2:
         return None
@@ -1157,6 +1157,8 @@ def _yield_exceedance(
         year: simulate_energy_balance_summary(aligned=aligned, battery_config=battery_config).total_pv_wh / 1000.0
         for year, aligned in aligned_by_year.items()
     }
+    if all(value == 0.0 for value in yields.values()):
+        return None
     result = yield_exceedance(yields, model_uncertainty_pct=settings.model_uncertainty_pct)
     return result.as_dict(horizons=(1, years_per_run))
 

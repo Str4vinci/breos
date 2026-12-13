@@ -48,6 +48,14 @@ def _rows():
     )
 
 
+def test_missing_billed_days_fall_back_per_row():
+    rows = _rows()
+    rows["Billed_Days"] = pd.Series([30, None, None], dtype="Int64")
+    rows.loc[1, "Simulated_Hours"] = None
+    assert price_year_rows(rows, COSTS)["Fixed_Charge"].tolist() == pytest.approx([9.0, 109.5, 109.8])
+    assert cost_analysis_projection(rows, COSTS, num_years=3)["Cost_Daily"].notna().all()
+
+
 def test_the_stages_compose_to_the_projection(tmp_path):
     whole = cost_analysis_projection(
         _rows(),

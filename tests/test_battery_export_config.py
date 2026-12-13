@@ -1,5 +1,6 @@
 """Configuration rules for stationary storage export."""
 
+import numpy as np
 import pytest
 
 from breos.app_config import resolve_app_config
@@ -57,6 +58,27 @@ def test_stationary_export_resolves_the_floor_and_prices(smart):
 def test_stationary_export_refuses_incoherent_controls(settings, error):
     with pytest.raises(ValueError, match=error):
         resolve_app_config(settings)
+
+
+@pytest.mark.parametrize("coupling", ["ac", "dc"])
+def test_only_the_hybrid_cable_carries_battery_exports(coupling):
+    cable = {"length_m": 25, "cross_section_mm2": 4, "phases": 1, "voltage_v": 230}
+    cfg = config(dict(TARGET), projection_years=1, resolution="15min", ac_cable=cable, battery_coupling=coupling)
+    if coupling == "ac":
+        cfg["smart_charging"].pop("grid_charge_efficiency")
+        cfg.update(
+            battery_inverter_ac_rating_kw=2.5,
+            battery_inverter_efficiency=0.94,
+            costs={"battery_inverter_cost_per_kw": 120},
+        )
+    app = simulate_offline(cfg)
+    frame = app.timeseries()
+    assert frame.Battery_AC_Export.sum() > 0
+    net = frame.PV_AC_To_Load + frame.PV_AC_Export
+    net += frame.Battery_AC_To_Load + frame.Battery_AC_Export if coupling == "dc" else frame.PV_AC_To_Battery
+    k = app._resolved.ac_cable.loss_coefficient_per_w
+    gross = 2 * net / (1 + np.sqrt(1 - 4 * k * net))
+    assert app.result()["pv_loss_waterfall"]["inverter"]["ac_cable"]["loss_kwh"] == round((gross - net).sum() / 4000, 2)
 
 
 def test_app_reports_the_stationary_margin_at_the_revalued_export_price():

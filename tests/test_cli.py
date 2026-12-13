@@ -180,6 +180,29 @@ def test_montecarlo_refuses_a_bad_setting_instead_of_coercing_it(tmp_path, capsy
     assert message in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("collision", ["default", "config", "yearly", "provenance", "outputs"])
+def test_montecarlo_refuses_collisions_before_writing(tmp_path, monkeypatch, capsys, collision):
+    monkeypatch.chdir(tmp_path)
+    config = _montecarlo_config(tmp_path)
+    weather = tmp_path / "monte_carlo_results.csv"
+    weather.write_text("weather")
+    alias = tmp_path / "alias.csv"
+    alias.hardlink_to(weather)
+    original = config.read_bytes()
+    options = {
+        "default": [],
+        "config": ["--output", str(config)],
+        "yearly": ["--output", "runs.csv", "--collect-yearly", "--yearly-output", str(alias)],
+        "provenance": ["--output", "runs.csv", "--provenance-output", str(config)],
+        "outputs": ["--output", "runs.csv", "--provenance-output", "./runs.csv"],
+    }
+    assert cli.main(["montecarlo", "--config", str(config), "--weather-file", str(weather), *options[collision]]) == 1
+    assert "conflicts with" in capsys.readouterr().err
+    assert config.read_bytes() == original
+    assert weather.read_text() == "weather"
+    assert not (tmp_path / "runs.csv").exists()
+
+
 def test_montecarlo_flags_beat_the_checked_table(tmp_path, monkeypatch):
     from breos import montecarlo
 
