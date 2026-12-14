@@ -825,6 +825,15 @@ def test_settlement_rows_out_of_site_order_are_refused():
     misaligned = pd.concat([frame, later]).set_axis(pd.MultiIndex.from_tuples(rows, names=frame.index.names))
     with pytest.raises(ValueError, match="same sites in the same order"):
         price_settlement(run, 1, misaligned)
+    # The asset labelled as a participant in every interval.
+    with pytest.raises(ValueError, match="same sites in the same order"):
+        price_settlement(run, 1, frame.rename(index={"asset": "participant"}, level="site_type"))
+    # A missing site label (code -1) with the level itself intact.
+    codes = np.array(frame.index.codes[frame.index.names.index("site_id")])
+    codes[frame.index.get_level_values("site_id") == "roof"] = -1
+    missing = frame.set_axis(frame.index.set_codes(codes, level="site_id"))
+    with pytest.raises(ValueError, match="same sites in the same order"):
+        price_settlement(run, 1, missing)
     with pytest.raises(ValueError, match="retain_settlement_frames needs settle_later_years"):
         run_community(run.config, retain_settlement_frames=True, settle_later_years=False)
 

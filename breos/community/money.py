@@ -7,7 +7,7 @@ Those are booked in annual accounts, never distributed over arbitrary steps.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import Any, cast
@@ -113,30 +113,29 @@ class CommunityMoney:
     interval_closure: Mapping[int, pd.DataFrame]
 
 
-def _check_site_order(frame: pd.DataFrame, sites: Sequence[str]) -> None:
-    """Check that ``frame`` holds, interval by interval, one row per site in ``sites`` order, then the community row.
+def _check_site_order(frame: pd.DataFrame, roles: Mapping[str, str]) -> None:
+    """Check that ``frame`` holds, interval by interval, one row per site in id order, then the community row.
 
-    Each block of ``len(sites) + 1`` rows must share one interval, and no
-    two blocks the same interval. Only the last row of a block is the
-    community's.
+    ``roles`` maps each site id to its ``site_type`` ("participant" or
+    "asset"). Each block of ``len(roles) + 1`` rows must share one interval,
+    and no two blocks the same interval. Every label must be present.
     """
     index = cast(pd.MultiIndex, frame.index)
+    sites = sorted(roles)
     width = len(sites) + 1
 
     def blocks(name: str) -> tuple[pd.Index, np.ndarray]:
         level = index.names.index(name)
         return index.levels[level], np.asarray(index.codes[level]).reshape(-1, width)
 
-    if len(index) == 0 or len(index) % width:
+    if len(index) == 0 or len(index) % width or any((np.asarray(codes) < 0).any() for codes in index.codes):
         raise ValueError("settlement rows must list the same sites in the same order in every interval")
     names, site_codes = blocks("site_id")
     types, type_codes = blocks("site_type")
     _, interval_codes = blocks("interval")
-    block_types = [str(name) for name in types[type_codes[0]]]
     if (
         [str(name) for name in names[site_codes[0]]] != [*sites, ""]
-        or block_types[-1] != "community"
-        or "community" in block_types[:-1]
+        or [str(name) for name in types[type_codes[0]]] != [*(roles[key] for key in sites), "community"]
         or not (site_codes == site_codes[0]).all()
         or not (type_codes == type_codes[0]).all()
         or not (interval_codes == interval_codes[:, :1]).all()
@@ -182,8 +181,14 @@ def price_settlement(
     index = pd.DatetimeIndex(frame.index.get_level_values("interval").unique())
     shared, network, surplus = _community_prices(run, index) if prices is None else prices
     ids = sorted(run.sites)
+    roles = {
+        **{participant.id: "participant" for participant in run.config.participants},
+        **{asset.id: "asset" for asset in run.config.assets},
+    }
+    if sorted(roles) != ids:
+        raise ValueError("the run's sites must be the community's participants and assets")
     # Each interval lists the sites in id order, then the community row.
-    _check_site_order(frame, ids)
+    _check_site_order(frame, roles)
     columns = {
         name: _by_site(frame, name, len(ids) + 1)
         for name in (
