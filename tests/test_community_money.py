@@ -572,6 +572,13 @@ def test_retention_reordering_and_battery_pooling_without_battery_export_are_bit
     assert list(full.settlements) == list(full.ledgers) == [1, 2, 3]
     assert list(full.interval_closure) == [1, 2, 3]
     pd.testing.assert_frame_equal(result.yearly, full.yearly, check_exact=True)
+    # The facade settles each later year once, while pricing it.
+    once = price_community(run_community(parsed, deps=offline_deps, settle_later_years=False))
+    pd.testing.assert_frame_equal(once.yearly, result.yearly, check_exact=True)
+    assert once.totals == result.totals
+    assert list(once.settlement_totals) == [1, 2, 3]
+    for year, totals in run.settlement_totals.items():
+        pd.testing.assert_frame_equal(once.settlement_totals[year], totals, check_exact=True)
     raw["participants"].reverse()
     raw["assets"][0]["ownership"] = {"z": 0.3, "a": 0.7}
     raw["community"]["pool_battery_export"] = True
@@ -802,3 +809,41 @@ def test_network_credit_includes_supplier_fixed_part_but_excludes_shared_network
         atol=1e-9,
     )
     assert_closure(result)
+
+
+def test_settlement_rows_out_of_site_order_are_refused():
+    run = tiny_run()
+    frame = run.settlements[1]
+    with pytest.raises(ValueError, match="same sites in the same order"):
+        price_settlement(run, 1, frame.iloc[::-1])
+    # Two intervals with one site's rows swapped between them: the site order
+    # repeats, but each interval's rows are no longer together.
+    later = frame.rename(index=lambda stamp: stamp + pd.Timedelta(minutes=15), level="interval")
+    rows = list(pd.concat([frame, later]).index)
+    width = len(frame)
+    rows[1], rows[width + 1] = (rows[width + 1][0], *rows[1][1:]), (rows[1][0], *rows[width + 1][1:])
+    misaligned = pd.concat([frame, later]).set_axis(pd.MultiIndex.from_tuples(rows, names=frame.index.names))
+    with pytest.raises(ValueError, match="same sites in the same order"):
+        price_settlement(run, 1, misaligned)
+    # The asset labelled as a participant in every interval.
+    with pytest.raises(ValueError, match="same sites in the same order"):
+        price_settlement(run, 1, frame.rename(index={"asset": "participant"}, level="site_type"))
+    # A missing site label (code -1) with the level itself intact.
+    codes = np.array(frame.index.codes[frame.index.names.index("site_id")])
+    codes[frame.index.get_level_values("site_id") == "roof"] = -1
+    missing = frame.set_axis(frame.index.set_codes(codes, level="site_id"))
+    with pytest.raises(ValueError, match="same sites in the same order"):
+        price_settlement(run, 1, missing)
+    with pytest.raises(ValueError, match="retain_settlement_frames needs settle_later_years"):
+        run_community(run.config, retain_settlement_frames=True, settle_later_years=False)
+
+
+def test_a_retained_year_on_other_intervals_gets_its_own_prices():
+    run = tiny_run(years=2, scheduled=True, hour=0)
+    evening = tiny_run(years=2, scheduled=True, hour=19).settlements[2]
+    mixed = replace(run, settlements={1: run.settlements[1], 2: evening})
+    priced = price_community(mixed, retain_year_frames=True)
+    own = price_settlement(mixed, 2, evening).ledger
+    pd.testing.assert_frame_equal(priced.ledgers[2], own, check_exact=True)
+    first = priced.ledgers[1]["Shared_Energy_Payment"].sum()
+    assert priced.ledgers[2]["Shared_Energy_Payment"].sum() != first
