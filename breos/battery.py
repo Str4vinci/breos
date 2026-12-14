@@ -1123,6 +1123,8 @@ _PV_ONLY_ROWS: Tuple[str, ...] = (
     "PV_Direct_Inverter_Loss",
     "Inverter_Night_Consumption",
 )
+# Rows the meter limits add to a PV-only run.
+_SITE_LIMIT_ROWS: Tuple[str, ...] = ("Site_Load_Unserved", "Site_PV_DC_Curtailed", "Site_Baseline_Grid_Import")
 # Rows a PV-only run fills with values it already wrote under another name.
 _PV_ONLY_ALIASES: Dict[str, str] = {
     "Inverter_Loss": "PV_Direct_Inverter_Loss",
@@ -1148,15 +1150,18 @@ class _PvOnlySummaryBuffers:
 
     __slots__ = ("zeros", "replaced", "replaced_capacity", "columns")
 
-    def __init__(self, n_steps: int) -> None:
+    def __init__(self, n_steps: int, site_limited: bool = False) -> None:
         self.zeros: np.ndarray = np.zeros(n_steps)
         self.replaced: np.ndarray = np.zeros(n_steps, dtype=bool)
         self.replaced_capacity: np.ndarray = self.zeros
         # Written rows are left uninitialised; the dispatch overwrites every
         # element of each one before anything reads it. An aliased row keeps
         # every reported sum identical and drops one more full-length
-        # allocation per simulated year.
+        # allocation per simulated year. The meter limits write their rows
+        # only at the steps they cut, so those rows start at zero.
         rows: Dict[str, np.ndarray] = {name: np.empty(n_steps) for name in _PV_ONLY_ROWS}
+        if site_limited:
+            rows.update((name, np.zeros(n_steps)) for name in _SITE_LIMIT_ROWS)
         for alias, name in _PV_ONLY_ALIASES.items():
             rows[alias] = rows[name]
         for name in _ROW_COLUMNS:
@@ -1595,9 +1600,82 @@ def _dispatch_no_battery_vectorized(
     )
     out.columns["Inverter_Loss"][steps] = conversion_w
     if battery_config.has_site_limit and not defer_site_limit:
-        assert isinstance(out, _ResultBuffers)
-        for step in range(*steps.indices(out.matrix.shape[1])):
-            _apply_site_limits(out.matrix, step, battery_config.site_import_limit_w, battery_config.site_export_limit_w)
+        _apply_site_limits_to_steps(
+            out.columns, steps, battery_config.site_import_limit_w, battery_config.site_export_limit_w
+        )
+
+
+def _positive(values: np.ndarray) -> np.ndarray:
+    """``max(0.0, value)`` for each element, as Python computes it."""
+    return np.where(values > 0.0, values, 0.0)
+
+
+def _apply_site_limits_to_steps(
+    columns: Mapping[str, np.ndarray], steps: slice, import_cap_w: float, export_cap_w: float
+) -> None:
+    """:func:`~breos._dispatch._apply_site_limits` on every step of ``steps`` at once.
+
+    Each step reads only its own values, so the element-wise expressions
+    below give each step the scalar function's result: ``np.where`` repeats
+    Python's ``min`` and ``max`` choices, and each arithmetic operation is
+    the same IEEE operation. Every value is read before any is written, and
+    each row is assigned once from those values, so an aliased row (the
+    reduced summary buffer's ``Inverter_Loss``) takes the same values as the
+    row it shares.
+    """
+
+    def column(name: str) -> np.ndarray:
+        return np.array(columns[name][steps])
+
+    load = column("Houseload")
+    pv_export = column("PV_AC_Export")
+    storage_export = column("Battery_AC_Export") + column("Vehicle_AC_Export")
+    pv_dc = column("PV_DC_To_Inverter")
+    pv_loss = column("PV_Direct_Inverter_Loss")
+    inverter_loss = column("Inverter_Loss")
+    curtailed = column("PV_DC_Curtailed")
+    production = column("PV_Production")
+    delta = column("PV_Delta")
+    pv_to_load = column("PV_AC_To_Load")
+    imported = column("Import_From_Grid")
+    night = column("Inverter_Night_Consumption")
+    site_curtailed = column("Site_PV_DC_Curtailed")
+    unserved = column("Site_Load_Unserved")
+
+    columns["Site_Baseline_Grid_Import"][steps] = np.where(import_cap_w < load, import_cap_w, load)
+    cut_ac = _positive(pv_export - _positive(export_cap_w - storage_export))
+    # The AC before curtailment, which the night draw below also reads.
+    pv_ac = _positive(pv_dc - pv_loss)
+    cut = (cut_ac > 0.0) & (pv_ac > 0.0)
+    if cut.any():
+        ratio = cut_ac[cut] / pv_ac[cut]
+        share = np.where(ratio < 1.0, ratio, 1.0)
+        cut_dc, cut_loss = pv_dc[cut] * share, pv_loss[cut] * share
+        for name, values, change in (
+            ("PV_AC_Export", pv_export, -cut_ac[cut]),
+            ("PV_DC_To_Inverter", pv_dc, -cut_dc),
+            ("PV_DC_Curtailed", curtailed, cut_dc),
+            ("PV_Direct_Inverter_Loss", pv_loss, -cut_loss),
+            ("Inverter_Loss", inverter_loss, -cut_loss),
+            ("PV_Production", production, -cut_ac[cut]),
+            ("PV_Delta", delta, -cut_ac[cut]),
+        ):
+            updated = values.copy()
+            updated[cut] = values[cut] + change
+            columns[name][steps] = updated
+        site_curtailed[cut] = cut_dc
+        columns["Site_PV_DC_Curtailed"][steps] = site_curtailed
+    over = imported > import_cap_w
+    if over.any():
+        excess = imported[over] - import_cap_w
+        night_import = _positive(night[over] - _positive(pv_ac[over] - pv_to_load[over]))
+        cut_night = np.where(night_import < excess, night_import, excess)
+        night[over] = night[over] - cut_night
+        unserved[over] = excess - cut_night
+        imported[over] = import_cap_w
+        columns["Inverter_Night_Consumption"][steps] = night
+        columns["Site_Load_Unserved"][steps] = unserved
+        columns["Import_From_Grid"][steps] = imported
 
 
 def _read_only_view(values: np.ndarray) -> np.ndarray:
@@ -2491,10 +2569,14 @@ def _simulate_core(
     # most columns at zero, so it is the only one whose output can be served
     # from the reduced buffer -- and only when the caller wants a summary,
     # since the detailed frame must own a writable array per column.
-    pv_only_summary = summary_only and not has_battery and vehicle_config is None and not battery_config.has_site_limit
+    pv_only_summary = summary_only and not has_battery and vehicle_config is None
 
     # Pre-allocate result arrays (avoids per-timestep dict creation)
-    out = _PvOnlySummaryBuffers(n_steps) if pv_only_summary else _ResultBuffers(n_steps)
+    out = (
+        _PvOnlySummaryBuffers(n_steps, site_limited=battery_config.has_site_limit)
+        if pv_only_summary
+        else _ResultBuffers(n_steps)
+    )
     if has_battery and battery_soh_decimal > 0.0:
         degradation_day_start_soc = min(
             1.0,

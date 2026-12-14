@@ -1,8 +1,11 @@
 """Site import and export constraints through the App facade."""
 
+import numpy as np
 import pytest
 
+from breos._dispatch import _ROW, _apply_site_limits
 from breos._run_summary import format_run_summary
+from breos.battery import _PV_ONLY_ROWS, _apply_site_limits_to_steps, _PvOnlySummaryBuffers, _ResultBuffers
 from tests.backend_parity import BACKENDS
 from tests.energy_conservation import assert_energy_conservation, assert_vehicle_conservation
 from tests.offline_app import BASE, simulate_offline
@@ -91,3 +94,58 @@ def test_site_limit_is_shared_by_pv_stationary_battery_and_vehicle(backend, coup
     assert households["R2"]["totals"]["site_load_unserved_kwh"] == pytest.approx(
         result["site_load_unserved_kwh"], abs=0.01
     )
+
+
+def _limit_inputs(n_steps, storage_export):
+    """Per-step flows that reach every branch of the meter limits: no cut, a
+    partial cut, a cut capped at the whole AC, and imports above the cap
+    with and without night draw."""
+    rng = np.random.default_rng(7)
+    rows = {}
+    for name in _PV_ONLY_ROWS + ("Battery_AC_Export", "Vehicle_AC_Export"):
+        values = rng.uniform(0.0, 3000.0, n_steps)
+        values[rng.random(n_steps) < 0.2] = 0.0
+        rows[name] = values
+    rows["Inverter_Loss"] = rows["PV_Direct_Inverter_Loss"]
+    if not storage_export:
+        rows["Battery_AC_Export"] = rows["Vehicle_AC_Export"] = np.zeros(n_steps)
+    return rows
+
+
+def _step_by_step(rows, steps, caps):
+    reference = _ResultBuffers(len(rows["PV_DC"]))
+    reference.zero_fill()
+    for name, values in rows.items():
+        reference.matrix[_ROW[name]] = values
+    for step in range(*steps.indices(reference.matrix.shape[1])):
+        _apply_site_limits(reference.matrix, step, *caps)
+    return reference.matrix
+
+
+CAPS = [(1500.0, 800.0), (float("inf"), 0.0), (2000.0, float("inf"))]
+
+
+@pytest.mark.parametrize("caps", CAPS)
+@pytest.mark.parametrize("steps", [slice(None), slice(40, 170)])
+def test_meter_limits_on_many_steps_equal_the_step_by_step_limits(caps, steps):
+    rows = _limit_inputs(200, storage_export=True)
+    vectorized = _ResultBuffers(200)
+    vectorized.zero_fill()
+    for name, values in rows.items():
+        vectorized.matrix[_ROW[name]] = values
+    _apply_site_limits_to_steps(vectorized.columns, steps, *caps)
+    assert vectorized.matrix.tobytes() == _step_by_step(rows, steps, caps).tobytes()
+
+
+@pytest.mark.parametrize("caps", CAPS)
+def test_meter_limits_on_the_summary_buffer_equal_the_full_buffer(caps):
+    # The reduced buffer shares one array between the two inverter-loss rows.
+    rows = _limit_inputs(200, storage_export=False)
+    summary = _PvOnlySummaryBuffers(200, site_limited=True)
+    for name in _PV_ONLY_ROWS:
+        summary.columns[name][:] = rows[name]
+    _apply_site_limits_to_steps(summary.columns, slice(None), *caps)
+    reference = _step_by_step(rows, slice(None), caps)
+    for name, values in summary.columns.items():
+        if name in _ROW:
+            assert values.tobytes() == reference[_ROW[name]].tobytes(), name
