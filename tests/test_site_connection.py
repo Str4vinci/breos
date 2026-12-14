@@ -149,3 +149,18 @@ def test_meter_limits_on_the_summary_buffer_equal_the_full_buffer(caps):
     for name, values in summary.columns.items():
         if name in _ROW:
             assert values.tobytes() == reference[_ROW[name]].tobytes(), name
+
+
+def test_a_longdouble_site_limit_keeps_the_step_by_step_arithmetic(monkeypatch):
+    # A wider limit type sets the scalar version's precision, which the
+    # element-wise version cannot repeat, so those runs stay step by step.
+    import breos.battery as battery_module
+    from tests.test_ac_coupling import _simulate
+
+    def refuse(*args):
+        raise AssertionError("element-wise limits ran on a longdouble limit")
+
+    monkeypatch.setattr(battery_module, "_apply_site_limits_to_steps", refuse)
+    config = battery_module.BatteryConfig(nominal_energy_wh=0.0, site_export_limit_w=np.longdouble("800.1"))
+    frame = _simulate(config)
+    assert (frame["PV_AC_Export"] <= 800.1 + 1e-9).all()

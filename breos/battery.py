@@ -1600,9 +1600,27 @@ def _dispatch_no_battery_vectorized(
     )
     out.columns["Inverter_Loss"][steps] = conversion_w
     if battery_config.has_site_limit and not defer_site_limit:
-        _apply_site_limits_to_steps(
-            out.columns, steps, battery_config.site_import_limit_w, battery_config.site_export_limit_w
-        )
+        if _float_site_limits(battery_config):
+            _apply_site_limits_to_steps(
+                out.columns, steps, battery_config.site_import_limit_w, battery_config.site_export_limit_w
+            )
+        else:
+            assert isinstance(out, _ResultBuffers)
+            for step in range(*steps.indices(out.matrix.shape[1])):
+                _apply_site_limits(
+                    out.matrix, step, battery_config.site_import_limit_w, battery_config.site_export_limit_w
+                )
+
+
+def _float_site_limits(battery_config: BatteryConfig) -> bool:
+    """Whether both site limits are floats, which the element-wise limits repeat exactly.
+
+    A limit of another type, such as ``np.longdouble``, sets the precision
+    of the scalar version's arithmetic, so its steps keep the scalar version.
+    """
+    return isinstance(battery_config.site_import_limit_w, float) and isinstance(
+        battery_config.site_export_limit_w, float
+    )
 
 
 def _positive(values: np.ndarray) -> np.ndarray:
@@ -2569,7 +2587,12 @@ def _simulate_core(
     # most columns at zero, so it is the only one whose output can be served
     # from the reduced buffer -- and only when the caller wants a summary,
     # since the detailed frame must own a writable array per column.
-    pv_only_summary = summary_only and not has_battery and vehicle_config is None
+    pv_only_summary = (
+        summary_only
+        and not has_battery
+        and vehicle_config is None
+        and (not battery_config.has_site_limit or _float_site_limits(battery_config))
+    )
 
     # Pre-allocate result arrays (avoids per-timestep dict creation)
     out = (
