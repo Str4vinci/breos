@@ -361,3 +361,25 @@ def test_azores_missing_midnight_settlement_and_no_sharing_app_parity():
     assert account.community_benefit == 0
     for column in ("Cost_System_Annual", "Cost_No_Sys_Annual", "Savings_Cumulative_NPV"):
         assert_bits(account.cashflows[column], expected[column])
+
+
+def test_simulate_settles_each_year_once_and_resolves_prices_once(config, monkeypatch):
+    from breos.community import money, runner
+
+    config["community"]["projection_years"] = 3
+    calls = {"settle": 0, "prices": 0}
+    settle, prices = runner.settle_meter_balances, money._community_prices
+
+    def counted_settle(*args, **kwargs):
+        calls["settle"] += 1
+        return settle(*args, **kwargs)
+
+    def counted_prices(*args, **kwargs):
+        calls["prices"] += 1
+        return prices(*args, **kwargs)
+
+    monkeypatch.setattr(runner, "settle_meter_balances", counted_settle)
+    monkeypatch.setattr(money, "_community_prices", counted_prices)
+    community = simulate(config)
+    assert calls == {"settle": 3, "prices": 1}
+    assert list(community.result().settlement_totals) == [1, 2, 3]

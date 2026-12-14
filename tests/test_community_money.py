@@ -816,5 +816,25 @@ def test_settlement_rows_out_of_site_order_are_refused():
     frame = run.settlements[1]
     with pytest.raises(ValueError, match="same sites in the same order"):
         price_settlement(run, 1, frame.iloc[::-1])
+    # Two intervals with one site's rows swapped between them: the site order
+    # repeats, but each interval's rows are no longer together.
+    later = frame.rename(index=lambda stamp: stamp + pd.Timedelta(minutes=15), level="interval")
+    rows = list(pd.concat([frame, later]).index)
+    width = len(frame)
+    rows[1], rows[width + 1] = (rows[width + 1][0], *rows[1][1:]), (rows[1][0], *rows[width + 1][1:])
+    misaligned = pd.concat([frame, later]).set_axis(pd.MultiIndex.from_tuples(rows, names=frame.index.names))
+    with pytest.raises(ValueError, match="same sites in the same order"):
+        price_settlement(run, 1, misaligned)
     with pytest.raises(ValueError, match="retain_settlement_frames needs settle_later_years"):
         run_community(run.config, retain_settlement_frames=True, settle_later_years=False)
+
+
+def test_a_retained_year_on_other_intervals_gets_its_own_prices():
+    run = tiny_run(years=2, scheduled=True, hour=0)
+    evening = tiny_run(years=2, scheduled=True, hour=19).settlements[2]
+    mixed = replace(run, settlements={1: run.settlements[1], 2: evening})
+    priced = price_community(mixed, retain_year_frames=True)
+    own = price_settlement(mixed, 2, evening).ledger
+    pd.testing.assert_frame_equal(priced.ledgers[2], own, check_exact=True)
+    first = priced.ledgers[1]["Shared_Energy_Payment"].sum()
+    assert priced.ledgers[2]["Shared_Energy_Payment"].sum() != first

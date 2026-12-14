@@ -114,15 +114,33 @@ class CommunityMoney:
 
 
 def _check_site_order(frame: pd.DataFrame, sites: Sequence[str]) -> None:
-    """Check that each interval of ``frame`` holds one row per entry of ``sites``, in that order."""
+    """Check that ``frame`` holds, interval by interval, one row per site in ``sites`` order, then the community row.
+
+    Each block of ``len(sites) + 1`` rows must share one interval, and no
+    two blocks the same interval. Only the last row of a block is the
+    community's.
+    """
     index = cast(pd.MultiIndex, frame.index)
-    level = index.names.index("site_id")
-    codes = np.asarray(index.codes[level])
-    width = len(sites)
+    width = len(sites) + 1
+
+    def blocks(name: str) -> tuple[pd.Index, np.ndarray]:
+        level = index.names.index(name)
+        return index.levels[level], np.asarray(index.codes[level]).reshape(-1, width)
+
+    if len(index) == 0 or len(index) % width:
+        raise ValueError("settlement rows must list the same sites in the same order in every interval")
+    names, site_codes = blocks("site_id")
+    types, type_codes = blocks("site_type")
+    _, interval_codes = blocks("interval")
+    block_types = [str(name) for name in types[type_codes[0]]]
     if (
-        len(codes) % width
-        or [str(name) for name in index.levels[level][codes[:width]]] != list(sites)
-        or not (codes.reshape(-1, width) == codes[:width]).all()
+        [str(name) for name in names[site_codes[0]]] != [*sites, ""]
+        or block_types[-1] != "community"
+        or "community" in block_types[:-1]
+        or not (site_codes == site_codes[0]).all()
+        or not (type_codes == type_codes[0]).all()
+        or not (interval_codes == interval_codes[:, :1]).all()
+        or len(np.unique(interval_codes[:, 0])) != len(interval_codes)
     ):
         raise ValueError("settlement rows must list the same sites in the same order in every interval")
 
@@ -165,7 +183,7 @@ def price_settlement(
     shared, network, surplus = _community_prices(run, index) if prices is None else prices
     ids = sorted(run.sites)
     # Each interval lists the sites in id order, then the community row.
-    _check_site_order(frame, [*ids, ""])
+    _check_site_order(frame, ids)
     columns = {
         name: _by_site(frame, name, len(ids) + 1)
         for name in (
@@ -439,14 +457,17 @@ def price_community(run: CommunityRun, *, retain_year_frames: bool = False) -> C
     settlements, ledgers, residuals = {}, {}, {}
     shared_maxima, boundary_maxima = [], []
     settlement_totals = dict(run.settlement_totals)
-    prices = None
+    prices: tuple[np.ndarray, ...] | None = None
+    priced_index: pd.DatetimeIndex | None = None
     energy_columns = None
     for year, frame in iter_settlements(run):
         if year not in settlement_totals:
             settlement_totals[year] = settlement_totals_of(frame)
-        if prices is None:
-            # Every year replays the commissioning calendar, so the prices are the same.
-            prices = _community_prices(run, pd.DatetimeIndex(frame.index.get_level_values("interval").unique()))
+        # Settled years replay the commissioning calendar, so their prices are
+        # resolved once. A retained frame on other intervals gets its own.
+        index = pd.DatetimeIndex(frame.index.get_level_values("interval").unique())
+        if priced_index is None or not index.equals(priced_index):
+            prices, priced_index = _community_prices(run, index), index
         invoice = price_settlement(run, year, frame, prices=prices)
         width = len(ids) + 1
         if energy_columns is None:

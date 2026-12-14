@@ -173,7 +173,7 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 - Load profiles with fixed `YYYY-MM-DD HH:MM:SS` timestamps, including both
   bundled demandlib H0 files, load faster with unchanged simulation results (#543).
 
-- `Community.simulate()` settles each project year once instead of twice,
+- `Community.simulate()` settles years 2 onward once instead of twice,
   resolves the community prices once per study, and splits each settlement
   by site in one step. A 20-year community of 100 sites runs about 40 %
   faster, with bit-identical results. `run_community` gains
