@@ -7,17 +7,17 @@ Those are booked in annual accounts, never distributed over arbitrary steps.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from types import MappingProxyType
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import pandas as pd
 
 from breos.app_config import ResolvedAppConfig, build_costs_dict
 from breos.community.config import CommunityConfig
-from breos.community.runner import CommunityRun, SiteRun, iter_settlements
+from breos.community.runner import CommunityRun, SiteRun, iter_settlements, settlement_totals_of
 from breos.economics import (
     TerminalHealthCredit,
     discount_cashflows,
@@ -113,6 +113,28 @@ class CommunityMoney:
     interval_closure: Mapping[int, pd.DataFrame]
 
 
+def _check_site_order(frame: pd.DataFrame, sites: Sequence[str]) -> None:
+    """Check that each interval of ``frame`` holds one row per entry of ``sites``, in that order."""
+    index = cast(pd.MultiIndex, frame.index)
+    level = index.names.index("site_id")
+    codes = np.asarray(index.codes[level])
+    width = len(sites)
+    if (
+        len(codes) % width
+        or [str(name) for name in index.levels[level][codes[:width]]] != list(sites)
+        or not (codes.reshape(-1, width) == codes[:width]).all()
+    ):
+        raise ValueError("settlement rows must list the same sites in the same order in every interval")
+
+
+def _by_site(frame: pd.DataFrame, name: str, width: int) -> np.ndarray:
+    """One column as a (site, interval) array, from a frame checked by :func:`_check_site_order`.
+
+    Each site's row is contiguous, so its sum equals the sum of that site's selection.
+    """
+    return frame[name].to_numpy().reshape(-1, width).T.copy()
+
+
 def _community_prices(run: CommunityRun, index: pd.DatetimeIndex) -> tuple[np.ndarray, ...]:
     settings = run.config.community
     timezone = next(iter(run.sites.values())).config.timezone
@@ -128,21 +150,37 @@ def _community_prices(run: CommunityRun, index: pd.DatetimeIndex) -> tuple[np.nd
     return tuple(out)
 
 
-def price_settlement(run: CommunityRun, year: int, frame: pd.DataFrame) -> IntervalMoney:
+def price_settlement(
+    run: CommunityRun, year: int, frame: pd.DataFrame, *, prices: tuple[np.ndarray, ...] | None = None
+) -> IntervalMoney:
     """Price one settlement in year-1 currency/kWh, with interval closure.
 
     Supplier prices follow each site's calendar; agreements follow the
     community schedule. Assets receive their own attributed injection income.
     Ownership is applied in the accounts, not to injection attribution.
+    ``prices`` are the community's shared, network and surplus prices for the
+    frame's intervals; without them they are resolved here.
     """
     index = pd.DatetimeIndex(frame.index.get_level_values("interval").unique())
-    shared, network, surplus = _community_prices(run, index)
+    shared, network, surplus = _community_prices(run, index) if prices is None else prices
     ids = sorted(run.sites)
+    # Each interval lists the sites in id order, then the community row.
+    _check_site_order(frame, [*ids, ""])
+    columns = {
+        name: _by_site(frame, name, len(ids) + 1)
+        for name in (
+            "Supplier_Import",
+            "Own_PV_Export",
+            "Shared_Used",
+            "Attributed_Shared_Used",
+            "Attributed_Surplus",
+            "Own_Battery_Export",
+        )
+    }
     values = np.zeros((len(index), len(ids), len(INTERVAL_MONEY_COLUMNS)))
     external = {asset.id for asset in run.config.assets if asset.ownership == "external"}
     for position, key in enumerate(ids):
         site = run.sites[key]
-        rows = frame.xs(key, level="site_id")
         import_price = site.tariff.import_price_per_kwh if site.tariff else site.config.cost_params.electricity_cost
         export_price = (
             site.tariff.export_price_per_kwh if site.tariff else site.config.cost_params.electricity_sold_cost
@@ -155,8 +193,8 @@ def price_settlement(run: CommunityRun, year: int, frame: pd.DataFrame) -> Inter
             (4, "Attributed_Shared_Used", shared),
             (5, "Attributed_Surplus", surplus),
         ):
-            values[:, position, column] = rows[energy].to_numpy() * price / 1000.0
-        battery_export = rows["Own_Battery_Export"].to_numpy()
+            values[:, position, column] = columns[energy][position] * price / 1000.0
+        battery_export = columns["Own_Battery_Export"][position]
         if battery_export.any():
             assert site.tariff is not None and site.config.export is not None
             storage_prices = site.config.export.resolve(site.tariff)
@@ -249,7 +287,7 @@ def _bill_row(
     own_pv_export_wh: np.ndarray,
     *,
     asset: bool,
-    battery_settlement: pd.DataFrame | None = None,
+    battery_settlement: Mapping[str, np.ndarray] | None = None,
 ) -> pd.DataFrame:
     """Reuse App's weighted-power arithmetic, including its flat-price order."""
     row = rows.iloc[[year - 1]].copy()
@@ -279,7 +317,7 @@ def _bill_row(
         if site_limited:
             flows["Site_Baseline_Grid_Import"] = baseline_w
         if battery_settlement is not None:
-            battery_export_w = battery_settlement["Own_Battery_Export"].to_numpy() * 4.0
+            battery_export_w = battery_settlement["Own_Battery_Export"] * 4.0
             flows["Battery_AC_Export"] = battery_export_w
             row["PV_Export_kWh"] = row["Export_kWh"]
             row["Battery_Export_kWh"] = float(np.sum(battery_export_w)) / 1000.0 * 0.25
@@ -400,31 +438,56 @@ def price_community(run: CommunityRun, *, retain_year_frames: bool = False) -> C
     energy: dict[str, list[dict[str, float]]] = {key: [] for key in ids}
     settlements, ledgers, residuals = {}, {}, {}
     shared_maxima, boundary_maxima = [], []
+    settlement_totals = dict(run.settlement_totals)
+    prices = None
+    energy_columns = None
     for year, frame in iter_settlements(run):
-        invoice = price_settlement(run, year, frame)
+        if year not in settlement_totals:
+            settlement_totals[year] = settlement_totals_of(frame)
+        if prices is None:
+            # Every year replays the commissioning calendar, so the prices are the same.
+            prices = _community_prices(run, pd.DatetimeIndex(frame.index.get_level_values("interval").unique()))
+        invoice = price_settlement(run, year, frame, prices=prices)
+        width = len(ids) + 1
+        if energy_columns is None:
+            energy_columns = [str(name) for name in frame.columns if name != "Coefficient"]
+        # price_settlement checked the site order; one array per column replaces a lookup per site.
+        sums = {name: _by_site(frame, name, width).sum(axis=1) for name in energy_columns}
+        settled = {
+            name: _by_site(frame, name, width)
+            for name in (
+                "Supplier_Import",
+                "Own_PV_Export",
+                "Own_Battery_Export",
+                "Own_Battery_PV_Origin",
+                "Own_Battery_Grid_Origin",
+            )
+        }
+        transfers = {name: _by_site(invoice.ledger, name, len(ids)).sum(axis=1) for name in _TRANSFERS}
         if year == 1 or retain_year_frames:
             settlements[year], ledgers[year] = frame, invoice.ledger
             residuals[year] = invoice.closure[["Shared_Residual", "Boundary_Residual"]].copy()
         shared_maxima.append(float(invoice.closure["Shared_Residual"].abs().max()))
         boundary_maxima.append(float(invoice.closure["Boundary_Residual"].abs().max()))
-        for key in ids:
+        for position, key in enumerate(ids):
             site = run.sites[key]
-            site_frame = frame.xs(key, level="site_id")
-            assert isinstance(site_frame, pd.DataFrame)
             meter = site.meters[year - 1]
             row = _bill_row(
                 site,
                 year,
                 physical[key],
                 costs[key],
-                site_frame["Supplier_Import"].to_numpy(),
-                site_frame["Own_PV_Export"].to_numpy(),
+                settled["Supplier_Import"][position],
+                settled["Own_PV_Export"][position],
                 asset=key in asset_ids,
-                battery_settlement=site_frame if meter.battery_export_wh is not None else None,
+                battery_settlement=(
+                    {name: values[position] for name, values in settled.items()}
+                    if meter.battery_export_wh is not None
+                    else None
+                ),
             )
-            money = invoice.ledger.xs(key, level="site_id")
             for name in _TRANSFERS:
-                row[name] = float(money[name].sum())
+                row[name] = float(transfers[name][position])
             old_credit = (
                 float(references[key][0].iloc[year - 1].get("Network_Credit", 0.0)) if key in references else 0.0
             )
@@ -432,21 +495,21 @@ def price_community(run: CommunityRun, *, retain_year_frames: bool = False) -> C
                 float(row.iloc[0].get("Network_Credit", 0.0)) - old_credit if key in references else 0.0
             )
             billed[key].append(row)
-            sums = {str(name): float(site_frame[name].sum()) for name in site_frame.columns if name != "Coefficient"}
+            site_sums = {name: float(values[position]) for name, values in sums.items()}
             year_physics = physical[key].iloc[year - 1]
             if site_limited:
-                sums.update(
+                site_sums.update(
                     {f"{name}_Wh": float(year_physics.get(f"{name}_kWh", 0.0)) * 1000 for name in _SITE_LIMIT_ENERGY}
                 )
             energy[key].append(
                 {
                     "Year": year,
-                    **sums,
+                    **site_sums,
                     "Load_Wh": float(year_physics["Load_kWh"]) * 1000,
                     "Own_PV_Production_Wh": float(year_physics["PV_Production_kWh"]) * 1000,
                 }
             )
-        del invoice, frame, site_frame, money
+        del invoice, frame, sums, settled, transfers
     rows = {key: pd.concat(billed[key], ignore_index=True) for key in ids}
     assets = {}
     for key in sorted(asset_ids):
@@ -595,7 +658,7 @@ def price_community(run: CommunityRun, *, retain_year_frames: bool = False) -> C
     )
     for source in ("Energy_For_Sharing", "Shared_Used_Total", "Community_Surplus"):
         annual[f"{source}_Wh"] = [
-            run.settlement_totals[y].loc[("community", ""), source] for y in run.settlement_totals
+            settlement_totals[y].loc[("community", ""), source] for y in sorted(settlement_totals)
         ]
     load_wh = sum((participants[key].energy["Load_Wh"].to_numpy() for key in pids), np.zeros(years))
     import_wh = sum((participants[key].energy["Metered_Import"].to_numpy() for key in pids), np.zeros(years))
@@ -638,7 +701,7 @@ def price_community(run: CommunityRun, *, retain_year_frames: bool = False) -> C
         annual,
         MappingProxyType(totals),
         MappingProxyType(settlements),
-        run.settlement_totals,
+        MappingProxyType({year: settlement_totals[year] for year in sorted(settlement_totals)}),
         MappingProxyType(ledgers),
         MappingProxyType(residuals),
     )

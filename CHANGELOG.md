@@ -173,6 +173,13 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 - Load profiles with fixed `YYYY-MM-DD HH:MM:SS` timestamps, including both
   bundled demandlib H0 files, load faster with unchanged simulation results (#543).
 
+- `Community.simulate()` settles each project year once instead of twice,
+  resolves the community prices once per study, and splits each settlement
+  by site in one step. A 20-year community of 100 sites runs about 40 %
+  faster, with bit-identical results. `run_community` gains
+  `settle_later_years=False` for callers that let `price_community` settle
+  the later years.
+
 - PV runs now default to Perez sky transposition (`transposition_model =
   "perez"`, was `"isotropic"`) with Marion's diffuse incidence-angle loss
   (`diffuse_iam = "marion"`, was `"none"`). Perez is what PVWatts, SAM and

@@ -90,6 +90,11 @@ class CommunityRun:
     provenance: Mapping[str, Any]
 
 
+def settlement_totals_of(frame: pd.DataFrame) -> pd.DataFrame:
+    """One settlement's energy totals per site, without the allocation coefficient."""
+    return frame.drop(columns="Coefficient").groupby(level=["site_type", "site_id"], sort=True).sum()
+
+
 def iter_settlements(run: CommunityRun) -> Iterator[tuple[int, pd.DataFrame]]:
     """Yield each project year's settlement, rebuilding unretained frames.
 
@@ -369,6 +374,7 @@ def run_community(
     deps: AppRuntimeDependencies | None = None,
     retain_site_frames: bool = False,
     retain_settlement_frames: bool = False,
+    settle_later_years: bool = True,
 ) -> CommunityRun:
     """Run standalone sites for the whole horizon, then settle each year.
 
@@ -393,8 +399,13 @@ def run_community(
     frame attrs identifies its position in the horizon. The full first-year
     settlement and every year's energy totals are retained by default; set
     ``retain_settlement_frames`` to retain every frame. Later frames can be
-    rebuilt lazily with ``iter_settlements`` from the meter arrays.
+    rebuilt lazily with ``iter_settlements`` from the meter arrays. With
+    ``settle_later_years=False`` only the first year is settled, and its
+    totals are the only ones kept; ``price_community`` settles the later
+    years once while it prices them.
     """
+    if retain_settlement_frames and not settle_later_years:
+        raise ValueError("retain_settlement_frames needs settle_later_years")
     deps = deps or _dependencies()
     asset_deps = replace(deps, load_profile=_zero_load_profile)
     definitions: dict[str, ResolvedAppConfig | HouseholdConfig] = {
@@ -440,7 +451,7 @@ def run_community(
             raise ValueError(f"site '{site_id}': {exc}") from exc
     settlements = {}
     settlement_totals = {}
-    for year_idx in range(shared.projection_years):
+    for year_idx in range(shared.projection_years if settle_later_years else 1):
         frame = settle_meter_balances(
             {site.id: sites[site.id].meters[year_idx] for site in config.participants},
             {asset.id: sites[asset.id].meters[year_idx] for asset in config.assets},
@@ -451,9 +462,7 @@ def run_community(
             pool_battery_export=config.community.pool_battery_export,
         )
         frame.attrs["project_year"] = year_idx + 1
-        settlement_totals[year_idx + 1] = (
-            frame.drop(columns="Coefficient").groupby(level=["site_type", "site_id"], sort=True).sum()
-        )
+        settlement_totals[year_idx + 1] = settlement_totals_of(frame)
         if year_idx == 0 or retain_settlement_frames:
             settlements[year_idx + 1] = frame
         del frame

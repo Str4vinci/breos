@@ -572,6 +572,13 @@ def test_retention_reordering_and_battery_pooling_without_battery_export_are_bit
     assert list(full.settlements) == list(full.ledgers) == [1, 2, 3]
     assert list(full.interval_closure) == [1, 2, 3]
     pd.testing.assert_frame_equal(result.yearly, full.yearly, check_exact=True)
+    # The facade settles each later year once, while pricing it.
+    once = price_community(run_community(parsed, deps=offline_deps, settle_later_years=False))
+    pd.testing.assert_frame_equal(once.yearly, result.yearly, check_exact=True)
+    assert once.totals == result.totals
+    assert list(once.settlement_totals) == [1, 2, 3]
+    for year, totals in run.settlement_totals.items():
+        pd.testing.assert_frame_equal(once.settlement_totals[year], totals, check_exact=True)
     raw["participants"].reverse()
     raw["assets"][0]["ownership"] = {"z": 0.3, "a": 0.7}
     raw["community"]["pool_battery_export"] = True
@@ -802,3 +809,12 @@ def test_network_credit_includes_supplier_fixed_part_but_excludes_shared_network
         atol=1e-9,
     )
     assert_closure(result)
+
+
+def test_settlement_rows_out_of_site_order_are_refused():
+    run = tiny_run()
+    frame = run.settlements[1]
+    with pytest.raises(ValueError, match="same sites in the same order"):
+        price_settlement(run, 1, frame.iloc[::-1])
+    with pytest.raises(ValueError, match="retain_settlement_frames needs settle_later_years"):
+        run_community(run.config, retain_settlement_frames=True, settle_later_years=False)
