@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, Sequence
 
 from breos._run_summary import format_run_summary
-from breos.app import App
+from breos.app import App, _revalued_config
 from breos.app_config import (
     ALLOWED_CONFIG_KEYS,
     APP_CONFIG_FIELDS,
@@ -567,6 +567,48 @@ def _sweep_row(
     return row
 
 
+# Money keys a sweep re-prices with App.revalue instead of simulating again.
+# Re-pricing them gives the same floats as a new simulation. Tariff, export,
+# vehicle, currency and cost-preset changes still simulate: a tariff on its own
+# schedule is summed by period and agrees only to rounding, and a cost preset
+# can change the currency.
+_SWEEP_PRICE_KEYS = frozenset(
+    {
+        "battery_replacement_cost",
+        "costs",
+        "discount_rate",
+        "import_price_escalation",
+        "inflation_rate",
+        "om_escalation",
+        "replacement_cost_learning",
+        "sell_price_inflation",
+        "terminal_value",
+    }
+)
+
+
+def _sweep_price_group_key(run_config: dict[str, Any]) -> str | None:
+    """The run's config without its re-priced money keys, or None if it always simulates.
+
+    Economic replacement decides its replacements on the prices, so each such
+    run simulates.
+    """
+    config = normalize_config_keys(run_config)
+    if config.get("battery_replacement_decision") == "economic":
+        return None
+    physical = {key: value for key, value in config.items() if key not in _SWEEP_PRICE_KEYS}
+    return json.dumps(physical, sort_keys=True, default=repr)
+
+
+def _sweep_price_changes(base: dict[str, Any], run_config: dict[str, Any]) -> dict[str, Any] | None:
+    """The revalue() changes that turn ``base`` into ``run_config``, or None if they cannot."""
+    old, new = normalize_config_keys(base), normalize_config_keys(run_config)
+    if any(key in old and key not in new for key in _SWEEP_PRICE_KEYS):
+        return None
+    changes = {key: new[key] for key in _SWEEP_PRICE_KEYS if key in new and new[key] != old.get(key)}
+    return changes if _revalued_config(old, changes) == new else None
+
+
 def _sweep(args: argparse.Namespace) -> int:
     config = _load_config(args.config)
     _ignore_unused_runner_sections(config, command="sweep", used_sections=frozenset({"sweep"}))
@@ -589,17 +631,41 @@ def _sweep(args: argparse.Namespace) -> int:
         resolved = resolve_app_config(run_config)
         runs.append((varied, run_config, _config_summary(resolved)))
         input_keys.append(_input_cache_key(resolved.cfg, resolved))
+    # Runs that differ only in money keys whose re-pricing gives the same
+    # floats as a new simulation share one simulation: the first run of the
+    # group simulates, and App.revalue prices the others.
+    price_keys = [_sweep_price_group_key(run_config) for _, run_config, _ in runs]
     first_seen: dict[str | None, int] = {}
     for index, key in enumerate(input_keys):
         first_seen.setdefault(key, index)
-    order = sorted(range(len(runs)), key=lambda index: first_seen[input_keys[index]])
+    first_priced: dict[str | None, int] = {}
+    for index, key in enumerate(price_keys):
+        first_priced.setdefault(key, index)
+    order = sorted(
+        range(len(runs)),
+        key=lambda index: (first_seen[input_keys[index]], first_priced[price_keys[index]]),
+    )
     by_index: dict[int, dict[str, Any]] = {}
+    base: tuple[str, dict[str, Any], App] | None = None
     with reuse_prepared_inputs():
         for index in order:
             varied, run_config, summary = runs[index]
-            app = App(run_config)
-            app.simulate()
-            by_index[index] = _sweep_row(index + 1, varied, summary, app.result())
+            price_key = price_keys[index]
+            changes = (
+                _sweep_price_changes(base[1], run_config)
+                if price_key is not None and base is not None and base[0] == price_key
+                else None
+            )
+            if changes is not None:
+                assert base is not None
+                result = base[2].revalue(changes)
+            else:
+                app = App(run_config)
+                app.simulate()
+                result = app.result()
+                # One finished run is kept at a time; the order keeps each group together.
+                base = (price_key, run_config, app) if price_key is not None else None
+            by_index[index] = _sweep_row(index + 1, varied, summary, result)
     rows = [by_index[index] for index in range(len(runs))]
 
     _write_sweep_csv(rows, args.output)
