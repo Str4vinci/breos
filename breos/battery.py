@@ -1613,14 +1613,19 @@ def _dispatch_no_battery_vectorized(
 
 
 def _float_site_limits(battery_config: BatteryConfig) -> bool:
-    """Whether both site limits are floats, which the element-wise limits repeat exactly.
+    """Whether both site limits are exactly ``float`` or ``np.float64``, which the element-wise limits repeat.
 
-    A limit of another type, such as ``np.longdouble``, sets the precision
-    of the scalar version's arithmetic, so its steps keep the scalar version.
+    Another type, such as ``np.longdouble`` or a subclass with its own
+    arithmetic, sets the scalar version's arithmetic, so its steps keep the
+    scalar version.
     """
-    return isinstance(battery_config.site_import_limit_w, float) and isinstance(
-        battery_config.site_export_limit_w, float
+    return (
+        type(battery_config.site_import_limit_w) in _FLOAT_TYPES
+        and type(battery_config.site_export_limit_w) in _FLOAT_TYPES
     )
+
+
+_FLOAT_TYPES = (float, np.float64)
 
 
 def _positive(values: np.ndarray) -> np.ndarray:
