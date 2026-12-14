@@ -16,6 +16,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 import re
 import threading
 from dataclasses import dataclass
@@ -94,7 +95,7 @@ def _period_labels(period_labels: Sequence[object]) -> tuple[str, ...]:
         texts = cast(tuple[str, ...], values)
         try:
             names = {value: _period_name(value, "period_labels") for value in set(texts)}
-        except ValueError:
+        except (TypeError, ValueError):
             names = None
     if names is None:
         # Check each step, so an error names the first bad position.
@@ -1452,6 +1453,16 @@ def resolve_tariff(
 _SCHEDULE_HASHES: dict[tuple[Any, ...], str] = {}
 _SCHEDULE_HASHES_KEPT = 8
 _SCHEDULE_HASHES_LOCK = threading.Lock()
+
+
+def _new_schedule_hashes_lock_after_fork() -> None:
+    # A worker forked while another thread held the lock would inherit it held.
+    global _SCHEDULE_HASHES_LOCK
+    _SCHEDULE_HASHES_LOCK = threading.Lock()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_new_schedule_hashes_lock_after_fork)
 
 
 def _schedule_hash(
