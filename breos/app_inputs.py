@@ -779,7 +779,7 @@ def prepare_simulation_inputs(
         temperature_series=temperature_series,
         inverter_ac_derate=build_inverter_ac_derate(resolved, weather, pd.DatetimeIndex(dc_system_base.index)),
         inverter_curve_row=build_inverter_curve_row(resolved, pv_breakdown),
-        inverter_units=build_inverter_units(cfg, resolved, weather, pv_breakdown),
+        inverter_units=build_inverter_units(resolved, weather, pv_breakdown),
     )
 
 
@@ -839,7 +839,7 @@ def build_inverter_ac_derate(
 
 
 def build_inverter_units(
-    cfg: dict[str, Any], resolved: ResolvedAppConfig, weather: pd.DataFrame, pv_breakdown: PVProductionBreakdown
+    resolved: ResolvedAppConfig, weather: pd.DataFrame, pv_breakdown: PVProductionBreakdown
 ) -> InverterUnits | None:
     """Each inverter's share of the DC and its own conversion, with string-level energy and several inverters.
 

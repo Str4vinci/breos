@@ -180,21 +180,11 @@ def test_battery_replacement_cost_must_be_a_finite_non_negative_number(value):
 # --- results -----------------------------------------------------------------
 
 
-def _without_coupling(result):
-    """``result`` without the fields that name the coupling, which P2 lets differ."""
-    resolved = {
-        key: value
-        for key, value in result["provenance"]["resolved_config"].items()
-        if key not in ("battery_coupling", "costs")
-    }
-    return {**result, "provenance": {**result["provenance"], "resolved_config": resolved}}
-
-
 def test_p2_an_ac_pv_only_app_run_is_the_dc_pv_only_run():
     dc = _result({"battery_kwh": 0})
     ac = _result({"battery_kwh": 0, **AC})
     for key in ("npv_savings", "pv_loss_waterfall", "yearly", "financial", "monthly"):
-        assert _without_coupling(ac)[key] == _without_coupling(dc)[key], key
+        assert ac[key] == dc[key], key
     assert ac["provenance"]["resolved_config"]["battery_coupling"] == "ac"
 
 

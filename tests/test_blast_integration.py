@@ -20,7 +20,7 @@ from breos.app_inputs import PreparedSimulationInputs
 from breos.battery import BatteryConfig, simulate_energy_balance
 from breos.degradation.validation import BlastAgingHorizonWarning, BlastExperimentalRangeWarning
 from breos.runners import app as app_runner
-from breos.solar import PVProductionBreakdown
+from tests.conftest import lossless_pv_breakdown
 from tests.energy_conservation import assert_energy_conservation
 from tests.project_year_runs import keep_every_frame, record_project_years
 
@@ -89,25 +89,6 @@ def test_blast_15min_resolution_two_days():
 # ---------------------------------------------------------------------------
 
 
-def _pv_breakdown(pv: pd.Series) -> PVProductionBreakdown:
-    zeros = pd.Series(0.0, index=pv.index)
-    return PVProductionBreakdown(
-        horizontal_reference_dc=pv,
-        poa_global_dc=pv,
-        front_effective_irradiance_dc=pv,
-        rear_gain_dc=zeros,
-        effective_irradiance_dc=pv,
-        module_dc=pv,
-        dc_after_static_losses=pv,
-        dc_after_losses=pv,
-        pvwatts_component_losses={},
-        pvwatts_components_pct={},
-        pvwatts_combined_pct=0.0,
-        age_degradation_pct=0.0,
-        age_degradation_loss=zeros,
-    )
-
-
 def test_blast_multiple_replacements_through_runner(monkeypatch):
     """A 20-year projection with the real LG MJ1 model triggers several replacements."""
     idx = pd.date_range("2025-01-01 00:00", periods=8760, freq="h", tz="UTC")
@@ -122,7 +103,7 @@ def test_blast_multiple_replacements_through_runner(monkeypatch):
         dc_system_base=pv,
         load_data=load,
         temperature_series=temperature,
-        pv_breakdown=_pv_breakdown(pv),
+        pv_breakdown=lossless_pv_breakdown(pv),
     )
 
     costs = {
@@ -445,7 +426,7 @@ def test_blast_capacity_gain_above_nameplate_carries_into_the_next_year(monkeypa
         dc_system_base=pv,
         load_data=load,
         temperature_series=pd.Series(22.0, index=idx),
-        pv_breakdown=_pv_breakdown(pv),
+        pv_breakdown=lossless_pv_breakdown(pv),
     )
     monkeypatch.setattr("breos.app_inputs.prepare_simulation_inputs", lambda cfg, resolved, deps: inputs)
     resolved = resolve_app_config(
