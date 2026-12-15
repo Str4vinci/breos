@@ -100,6 +100,15 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 
 ### Changed
 
+- `fixed_target` and `discharge_only` runs are up to 3.5 times faster, with
+  bit-identical results. App and community runs pass the resolved
+  instructions to the dispatch core once instead of handing each civil day
+  its slice through the daily controller. Warm, with the Numba backend, a
+  20-year 15-minute `fixed_target` run takes 0.31 s instead of 1.01 s, a
+  20-year hourly run 0.17 s instead of 0.62 s, a 5-year 15-minute
+  `discharge_only` run 0.14 s instead of 0.31 s, and a 5-year 15-minute
+  community of three sites, two with smart charging, 0.63 s instead of
+  0.99 s.
 - Faster setup and dispatch, with bit-identical results. A time-of-use
   tariff checks each period label once instead of once per step and keeps
   the schedule hash of recent calendars. A fixed tilt reuses its Marion

@@ -33,6 +33,25 @@ SPEC = SmartChargingSpec(
 )
 
 
+@dataclass(frozen=True)
+class FixedTargetDayController:
+    """Static instructions as a daily controller (ADR 0002 A11), to test the controller seam.
+
+    ``instructions`` are :func:`resolve_instructions`' output on the replayed
+    tariff calendar. Each day's decision is their slice at the day's calendar
+    positions, so a run through this controller must dispatch exactly what
+    the static path dispatches, which is how the App runs them. It reads the
+    known tariff calendar only, and keeps no policy state.
+    """
+
+    instructions: DispatchInstructions
+    tariff_horizon_days: int = 1
+
+    def decide_day(self, day: ControllerDayInput, policy_state: object | None) -> ControllerDayDecision:
+        positions = np.asarray(day.tariff.calendar_positions[: day.decision_step_count], dtype=np.intp)
+        return ControllerDayDecision(self.instructions.take(positions), policy_state)
+
+
 def _require(backend: str) -> None:
     if backend == "numba":
         pytest.importorskip("numba", reason="the compiled backend needs the breos[fast] extra")

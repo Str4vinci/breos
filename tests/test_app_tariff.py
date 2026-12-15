@@ -17,6 +17,7 @@ from breos.projection import ProjectionYear, run_projection
 from breos.runners.app import run_app_simulation
 from breos.smart_charging import SmartChargingSpec, resolve_instructions
 from breos.tariffs import ScheduleDefinition
+from tests.controller_cases import FixedTargetDayController
 from tests.offline_app import result_fields, revalue_offline, simulate_offline
 
 BASE = {"location": "porto", "n_modules": 8, "annual_consumption_kwh": 4000, "battery_kwh": 5.0, "projection_years": 3}
@@ -269,21 +270,37 @@ SMART = {
 @pytest.mark.usefixtures("_patch_weather")
 @pytest.mark.parametrize("resolution", ["h", "15min"])
 @pytest.mark.parametrize("backend", ["python", "numba"])
-def test_app_fixed_target_runs_through_the_daily_controller_unchanged(resolution, backend):
-    # ADR 0002 A11: App's configured fixed target runs through the civil-day
-    # controller seam; a replayed schedule stays on the static path. The two
-    # must give the same ledger, year rows and carried state bit for bit.
+def test_app_fixed_target_runs_static_as_the_daily_controller_would(resolution, backend, monkeypatch):
+    # App runs its configured fixed target on the static path. Run through
+    # the civil-day controller seam (ADR 0002 A11) instead, it must give the
+    # same ledger, year rows and carried state bit for bit.
+    import breos.runners.app as app_runner
+    from breos._controller import concatenate_instructions
+
     if backend == "numba":
         pytest.importorskip("numba", reason="the compiled backend needs the breos[fast] extra")
     app = App({**BASE, "resolution": resolution, "execution_backend": backend, "tariff": TOU, "smart_charging": SMART})
     deps = app._runtime_dependencies()
+    static = run_app_simulation(app._resolved, deps)
+    assert static.projection.carry.controller_carry is None
+
+    project = app_runner.run_projection
+
+    def through_controller(*args, instructions, day_controller, **kwargs):
+        assert day_controller is None and instructions is not None
+        controller = FixedTargetDayController(instructions)
+        return project(*args, instructions=None, day_controller=controller, **kwargs)
+
+    monkeypatch.setattr(app_runner, "run_projection", through_controller)
     controlled = run_app_simulation(app._resolved, deps)
-    static = run_app_simulation(app._resolved, deps, instructions=controlled.instructions)
 
     pd.testing.assert_frame_equal(controlled.first_year_results_df, static.first_year_results_df, check_exact=True)
     pd.testing.assert_frame_equal(controlled.yearly_df, static.yearly_df, check_exact=True)
     assert dataclasses.replace(controlled.projection.carry, controller_carry=None) == static.projection.carry
-    assert controlled.smart_charging["instruction_hash"] == controlled.instructions.instruction_hash()
+    assert controlled.smart_charging == static.smart_charging
+    # The controller executed the static instructions in every project year.
+    assert controlled.projection.controller_instructions == concatenate_instructions([static.instructions] * 3)
+    assert static.smart_charging["instruction_hash"] == static.instructions.instruction_hash()
     assert controlled.first_year_results_df["Grid_AC_To_Battery"].sum() > 0
     carry = controlled.projection.carry.controller_carry
     assert carry.next_project_step_ordinal == 3 * len(controlled.first_year_results_df)
