@@ -19,10 +19,8 @@ discharge period and hold its charge on every other step. The grid never
 charges it, so it takes no grid-charging settings; PV may still charge the
 battery on every step. Discharging in every period is greedy dispatch.
 
-App runs ``fixed_target`` and ``discharge_only`` through the private
-civil-day controller seam (ADR 0002 A11) with
-:class:`FixedTargetDayController`, which hands each day its slice of the
-resolved instructions.
+App runs ``fixed_target`` and ``discharge_only`` on their resolved
+instructions, which the tariff calendar fixes before the run.
 
 ``daily_persistence`` is experimental and App-only (ADR 0002 A12). It keeps
 the fixed-target layout but chooses each day's target at runtime: a private
@@ -44,7 +42,6 @@ from typing import Any, Collection
 
 import numpy as np
 
-from breos._controller import ControllerDayDecision, ControllerDayInput
 from breos._daily_targets import DEFAULT_HORIZON_DAYS, DEFAULT_SOC_STATES, DEFAULT_TARGET_LEVELS, check_wear_cost
 from breos.constants import BATTERY_COUPLINGS
 from breos.dispatch_instructions import DispatchInstructions
@@ -411,28 +408,6 @@ def discharge_layout(spec: SmartChargingSpec, period_labels: Any) -> DispatchIns
         grid_import_limit_w=math.inf,
         export_soc_floor=_export_floors(spec, labels),
     )
-
-
-@dataclass(frozen=True)
-class FixedTargetDayController:
-    """Static smart-charging instructions as a private daily controller (ADR 0002 A11).
-
-    It runs ``fixed_target`` and ``discharge_only``, whose instructions are
-    fixed by the tariff calendar.
-
-    ``instructions`` are :func:`resolve_instructions`' output on the replayed
-    tariff calendar. Each day's decision is their slice at the day's
-    calendar positions, so a run through this controller dispatches exactly
-    the static instructions. It reads the known tariff calendar only, and
-    keeps no policy state.
-    """
-
-    instructions: DispatchInstructions
-    tariff_horizon_days: int = 1
-
-    def decide_day(self, day: ControllerDayInput, policy_state: object | None) -> ControllerDayDecision:
-        positions = np.asarray(day.tariff.calendar_positions[: day.decision_step_count], dtype=np.intp)
-        return ControllerDayDecision(self.instructions.take(positions), policy_state)
 
 
 def stored_energy_by_origin(energy_wh: float, pv_origin_wh: float, grid_origin_wh: float) -> dict[str, float]:

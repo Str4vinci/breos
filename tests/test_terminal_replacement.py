@@ -32,11 +32,11 @@ from breos.economics import cost_analysis_projection, price_year_rows, replaceme
 from breos.optimization import _evaluate_projected_design_metrics, evaluate_projected_design
 from breos.projection import ProjectionYear, project_years, value_projection
 from breos.pv_modules import get_module
-from breos.smart_charging import FixedTargetDayController
 from tests.conftest import declare_instant_at_labels
 from tests.controller_cases import (
     BACKENDS,
     FREQS,
+    FixedTargetDayController,
     _battery,
     _core,
     _Recording,

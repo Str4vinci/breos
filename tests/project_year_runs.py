@@ -1,7 +1,7 @@
 """Each per-step project year as the projection loop runs it, for tests that read a year's steps.
 
 The loop builds a per-step frame for its first project year only: through
-``simulate_energy_balance`` (greedy) or ``_simulate_detailed_run`` (a
+``simulate_energy_balance`` (greedy or static instructions) or ``_simulate_detailed_run`` (a
 controller, a year planner or a vehicle). Every later year runs
 ``_simulate_core`` without frames and is reduced from the core's arrays by
 ``_build_simulation_summary``. :func:`record_project_years` spies on all four

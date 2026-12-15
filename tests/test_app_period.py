@@ -6,6 +6,7 @@ then weather, PV, load and battery temperature are cut to the window, which
 runs once. Lifetime economics are None for it; energy covers the window.
 """
 
+import dataclasses
 import json
 import warnings
 from contextlib import contextmanager
@@ -23,6 +24,7 @@ from breos.load_profiles import load_profile
 from breos.montecarlo import MonteCarloSettings, build_year_cache, run_montecarlo
 from breos.optimization_config import resolve_optimization_config
 from tests.conftest import INSTANT_AT_LABELS
+from tests.controller_cases import run_app_through_controller
 from tools.generate_app_golden import synthetic_weather
 
 BASE = {
@@ -350,28 +352,58 @@ def test_revalue_reprices_the_window_and_keeps_lifetime_economics_none(battery_r
         week.revalue({"period": {"start": "2025-07-01", "end": "2025-07-08"}})
 
 
-def test_a_smart_charging_window_is_one_standalone_controller_span():
-    # ADR 0002 A11: a [period] runs its fixed target through the daily
-    # controller as one standalone span, never stitched to its own start.
+@pytest.mark.parametrize(
+    "smart",
+    [
+        {
+            "mode": "fixed_target",
+            "target_usable_fraction": 0.6,
+            "charge_periods": ["off_peak"],
+            "grid_charge_efficiency": 0.95,
+        },
+        {"mode": "discharge_only"},
+    ],
+    ids=lambda smart: smart["mode"],
+)
+def test_a_static_window_runs_as_the_daily_controller_would(smart, monkeypatch):
+    # The window holds the 23-hour Lisbon day of 30 March 2025.
+    from breos.runners.app import run_app_simulation
+
+    window = {"start": "2025-03-28", "end": "2025-04-02"}
+    smart = {**smart, "discharge_periods": ["peak"]}
+    config = {**BASE, "battery_kwh": 5, "tariff": TOU, "smart_charging": smart, "period": window}
+    config.pop("cost_preset")
+    with _weather(None):
+        app = App(config)
+        static = run_app_simulation(app._resolved, app._runtime_dependencies())
+        run_app_through_controller(monkeypatch)
+        controlled = run_app_simulation(app._resolved, app._runtime_dependencies())
+
+    assert controlled.projection.carry.controller_carry.complete_days_observed == 5
+    pd.testing.assert_frame_equal(controlled.first_year_results_df, static.first_year_results_df, check_exact=True)
+    pd.testing.assert_frame_equal(controlled.yearly_df, static.yearly_df, check_exact=True)
+    assert dataclasses.replace(controlled.projection.carry, controller_carry=None) == static.projection.carry
+
+
+def test_a_planner_window_is_one_standalone_controller_span():
+    # ADR 0002 A11: a [period] runs its daily controller as one standalone
+    # span, never stitched to its own start.
     from breos.runners.app import run_app_simulation
 
     smart = {
-        "mode": "fixed_target",
-        "target_usable_fraction": 0.6,
+        "mode": "daily_persistence",
         "charge_periods": ["off_peak"],
         "discharge_periods": ["peak"],
         "grid_charge_efficiency": 0.95,
+        "target_levels": 4,
+        "soc_states": 5,
     }
     config = {**BASE, "battery_kwh": 5, "tariff": TOU, "smart_charging": smart, "period": JUNE_WEEK}
     config.pop("cost_preset")
     with _weather(None):
         app = App(config)
-        deps = app._runtime_dependencies()
-        controlled = run_app_simulation(app._resolved, deps)
-        static = run_app_simulation(app._resolved, deps, instructions=controlled.instructions)
+        controlled = run_app_simulation(app._resolved, app._runtime_dependencies())
 
-    pd.testing.assert_frame_equal(controlled.first_year_results_df, static.first_year_results_df, check_exact=True)
-    pd.testing.assert_frame_equal(controlled.yearly_df, static.yearly_df, check_exact=True)
     carry = controlled.projection.carry.controller_carry
     # The window is seven whole Lisbon days on a UTC index.
     assert (carry.complete_days_observed, carry.next_project_day_ordinal) == (7, 7)

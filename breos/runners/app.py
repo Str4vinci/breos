@@ -50,7 +50,6 @@ from breos.pv.model_options import (
 from breos.pv.shading import CIRCUMSOLAR_MODELS, as_shading_table
 from breos.smart_charging import (
     PLANNER_MODES,
-    FixedTargetDayController,
     resolve_instructions,
     smart_charging_provenance,
     stored_energy_by_origin,
@@ -798,7 +797,7 @@ def run_app_simulation(
     # The instructions follow the tariff's calendar, so they too are resolved
     # once and replayed every year.
     from_spec = instructions is None
-    day_controller: FixedTargetDayController | DailyPersistenceController | None = None
+    day_controller: DailyPersistenceController | None = None
     if planned:
         # daily_persistence decides each civil day while the run goes (ADR
         # 0002 A12); it has no static instructions to resolve.
@@ -815,11 +814,10 @@ def run_app_simulation(
             standalone_tariff=resolved.tariff if resolved.period is not None else None,
         )
     elif from_spec:
+        # Static instructions run on the static path: slicing them per civil
+        # day through the controller seam (ADR 0002 A11) dispatches the same
+        # steps, only slower.
         instructions = resolve_instructions(spec, tariff) if spec is not None and has_battery else None
-        # The configured table runs through the civil-day controller seam
-        # (ADR 0002 A11); a replayed schedule stays on the static path.
-        if instructions is not None and vehicle is None:
-            day_controller = FixedTargetDayController(instructions)
     projection = run_projection(
         cfg,
         resolved,

@@ -41,7 +41,6 @@ from breos.pv.model_options import solar_position_record, solar_position_warning
 from breos.runners.app import _bifacial_summary, _series_energy_kwh
 from breos.smart_charging import (
     PLANNER_MODES,
-    FixedTargetDayController,
     resolve_instructions,
     smart_charging_provenance,
     stored_energy_by_origin,
@@ -251,7 +250,7 @@ def _run_pv_site(site: ResolvedAppConfig, deps: AppRuntimeDependencies, *, retai
     reference = site.reference_tariff.resolve(index, site.timezone) if site.reference_tariff else None
     spec = site.smart_charging
     instructions = None
-    controller: DailyPersistenceController | FixedTargetDayController | None = None
+    controller: DailyPersistenceController | None = None
     if spec is not None and spec.mode in PLANNER_MODES and has_battery:
         assert tariff is not None
         forecast = prepare_planner_forecast(cfg, site, deps, inputs, index)
@@ -260,8 +259,6 @@ def _run_pv_site(site: ResolvedAppConfig, deps: AppRuntimeDependencies, *, retai
         )
     elif spec is not None and has_battery:
         instructions = resolve_instructions(spec, tariff)
-        if instructions is not None:
-            controller = FixedTargetDayController(instructions)
 
     def year_inputs(year_idx: int) -> ProjectionYear:
         factor = (1 - cfg["pv_degradation_rate"]) ** year_idx
@@ -285,6 +282,7 @@ def _run_pv_site(site: ResolvedAppConfig, deps: AppRuntimeDependencies, *, retai
         observe_jit_per_year=True,
         tariff=tariff,
         reference_tariff=reference,
+        instructions=instructions,
         day_controller=controller,
         record_period_energy=True,
         record_priced_flows=True,
@@ -318,8 +316,8 @@ def _run_pv_site(site: ResolvedAppConfig, deps: AppRuntimeDependencies, *, retai
             state=projection.carry.degradation_state,
         ),
     }
-    if spec is not None and tariff is not None and controller is not None:
-        if isinstance(controller, DailyPersistenceController):
+    if spec is not None and tariff is not None and (controller is not None or instructions is not None):
+        if controller is not None:
             executed = projection.controller_instructions
             assert executed is not None
             first, carry = first_frame.iloc[0], projection.carry
