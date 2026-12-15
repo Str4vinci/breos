@@ -225,6 +225,14 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 - An optimizer config that sets `optimization.objective_basis` is now
   refused, whatever its value. `"projected"` is the only basis, so remove
   the key.
+- `breos.export_summary` (`breos.io.export_summary`), with no deprecation
+  period. Nothing in BREOS called it. Write a summary DataFrame with
+  `DataFrame.to_csv`.
+- `tools/add_location.py`. It needed geopy, which BREOS no longer installs,
+  so it failed on import. Give App a `location` table with `latitude`,
+  `longitude` and `timezone`. In a source checkout, a new preset can also be
+  added as an entry in `breos/data/configs/locations.json`; an installed
+  wheel reads its own packaged copy.
 
 ### Fixed
 
@@ -262,6 +270,10 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 
 - `plot_pv_loss_waterfall` no longer crashes on Matplotlib's SVG and PDF
   backends; it measured its labels with an Agg-only renderer call.
+
+- Errors about E-REDES load profiles and multi-year weather files now say
+  that `tools/convert_eredes_profiles.py` and `tools/fetch_weather.py` are in
+  the BREOS source tree. pip does not install them.
 
 - When a step has grid import and export at the same time, billing prices
   the net exchange at the meter. `Netted_At_Meter` records the offset and
