@@ -596,8 +596,7 @@ def _sweep_price_group_key(run_config: dict[str, Any]) -> str | None:
     config = normalize_config_keys(run_config)
     if config.get("battery_replacement_decision") == "economic":
         return None
-    physical = {key: value for key, value in config.items() if key not in _SWEEP_PRICE_KEYS}
-    return json.dumps(physical, sort_keys=True, default=repr)
+    return _config_text({key: value for key, value in config.items() if key not in _SWEEP_PRICE_KEYS})
 
 
 def _sweep_price_changes(base: dict[str, Any], run_config: dict[str, Any]) -> dict[str, Any] | None:
@@ -605,8 +604,17 @@ def _sweep_price_changes(base: dict[str, Any], run_config: dict[str, Any]) -> di
     old, new = normalize_config_keys(base), normalize_config_keys(run_config)
     if any(key in old and key not in new for key in _SWEEP_PRICE_KEYS):
         return None
-    changes = {key: new[key] for key in _SWEEP_PRICE_KEYS if key in new and new[key] != old.get(key)}
-    return changes if _revalued_config(old, changes) == new else None
+    changes = {
+        key: new[key]
+        for key in _SWEEP_PRICE_KEYS
+        if key in new and _config_text(new[key]) != _config_text(old.get(key))
+    }
+    return changes if _config_text(_revalued_config(old, changes)) == _config_text(new) else None
+
+
+def _config_text(value: Any) -> str:
+    """Compare configs as text: 0.0 equals -0.0, which a result can still tell apart."""
+    return json.dumps(value, sort_keys=True, default=repr)
 
 
 def _sweep(args: argparse.Namespace) -> int:
@@ -638,13 +646,19 @@ def _sweep(args: argparse.Namespace) -> int:
     first_seen: dict[str | None, int] = {}
     for index, key in enumerate(input_keys):
         first_seen.setdefault(key, index)
-    first_priced: dict[str | None, int] = {}
+    # A price group runs where its first run prepares inputs, whole: a
+    # price key such as battery_replacement_cost is also in the input key.
+    first_priced: dict[str, int] = {}
     for index, key in enumerate(price_keys):
-        first_priced.setdefault(key, index)
-    order = sorted(
-        range(len(runs)),
-        key=lambda index: (first_seen[input_keys[index]], first_priced[price_keys[index]]),
-    )
+        if key is not None:
+            first_priced.setdefault(key, index)
+
+    def run_order(index: int) -> tuple[int, int]:
+        key = price_keys[index]
+        first = index if key is None else first_priced[key]
+        return first_seen[input_keys[first]], first
+
+    order = sorted(range(len(runs)), key=run_order)
     by_index: dict[int, dict[str, Any]] = {}
     base: tuple[str, dict[str, Any], App] | None = None
     with reuse_prepared_inputs():
@@ -660,11 +674,13 @@ def _sweep(args: argparse.Namespace) -> int:
                 assert base is not None
                 result = base[2].revalue(changes)
             else:
+                # One finished run is kept at a time; the order keeps each group together.
+                base = None
                 app = App(run_config)
                 app.simulate()
                 result = app.result()
-                # One finished run is kept at a time; the order keeps each group together.
-                base = (price_key, run_config, app) if price_key is not None else None
+                if price_key is not None:
+                    base = (price_key, run_config, app)
             by_index[index] = _sweep_row(index + 1, varied, summary, result)
     rows = [by_index[index] for index in range(len(runs))]
 

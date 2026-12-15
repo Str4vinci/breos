@@ -228,6 +228,10 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 
 ### Fixed
 
+- `App.revalue` no longer fails with an `AssertionError` on a run with
+  storage export periods whose battery is too small to dispatch (1 Wh or
+  less). Such a run has no smart-charging instructions; it is now re-priced
+  like any other run, with the same result as a new simulation.
 - The PV loss waterfall no longer shows a false gain when PV charges a V2G
   vehicle that later exports it. The vehicle-charging segment now leaves
   out PV-origin vehicle export, and PV-origin battery and vehicle export

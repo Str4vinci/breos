@@ -5,6 +5,7 @@ import json
 import logging
 import re
 import tomllib
+import weakref
 from pathlib import Path
 
 import pytest
@@ -587,8 +588,70 @@ battery_kwh = [0.0, 5.0]
         assert float(row["no_system_import_cost_year1_prices"]) > float(row["grid_import_cost_year1_prices"])
 
 
+_SWEEP_BASE = """
+location = "porto"
+n_modules = 8
+annual_consumption_kwh = 3500
+projection_years = 3
+cost_preset = "residential_pt"
+"""
+_STORAGE_EXPORT = """
+[tariff]
+schedule = "pt_mainland_2026_daily_bi"
+currency = "EUR"
+import_prices = { peak = 0.28, off_peak = 0.11 }
+export_prices = { all = 0.05 }
+
+[smart_charging]
+mode = "fixed_target"
+target_usable_fraction = 0.5
+charge_periods = ["off_peak"]
+discharge_periods = ["peak"]
+export_periods = ["peak"]
+grid_charge_efficiency = 0.95
+
+[export]
+prices = { all = 0.05 }
+"""
+
+
 @pytest.mark.usefixtures("_patch_weather")
-def test_sweep_reprices_money_keys_and_writes_the_csv_of_one_simulation_per_run(monkeypatch, tmp_path):
+@pytest.mark.parametrize(
+    ("extra", "grid", "simulated"),
+    [
+        pytest.param(
+            "",
+            'discount_rate = [0.03, 0.07]\nbattery_kwh = [5.0, 10.0]\n"costs.storage_cost_per_kwh" = [300.0, 500.0]',
+            [5.0, 10.0],
+            id="one simulation per battery size",
+        ),
+        # The replacement cost is also in the prepared-input key; its price
+        # group still runs together, so it is simulated once per size.
+        pytest.param(
+            "",
+            "battery_replacement_cost = [300.0, 600.0]\nbattery_kwh = [5.0, 10.0]",
+            [5.0, 10.0],
+            id="price key in the input key",
+        ),
+        # Equal as numbers, but the residual value keeps the sign of zero.
+        pytest.param(
+            'battery_kwh = 5.0\n\n[terminal_value]\nbasis = "battery_health_fraction"\n',
+            '"costs.storage_cost_per_kwh" = [0.0, -0.0]',
+            [5.0],
+            id="signed zero",
+        ),
+        # A battery too small to dispatch has no smart-charging instructions.
+        pytest.param(
+            "battery_kwh = 0.001\n" + _STORAGE_EXPORT,
+            "discount_rate = [0.03, 0.07]",
+            [0.001],
+            id="storage export without a dispatchable battery",
+        ),
+    ],
+)
+def test_sweep_reprices_money_keys_and_writes_the_csv_of_one_simulation_per_run(
+    monkeypatch, tmp_path, extra, grid, simulated
+):
     simulations = []
 
     class CountingApp(cli.App):
@@ -598,33 +661,48 @@ def test_sweep_reprices_money_keys_and_writes_the_csv_of_one_simulation_per_run(
 
     monkeypatch.setattr(cli, "App", CountingApp)
     config_path = tmp_path / "price-sweep.toml"
-    config_path.write_text(
-        """
-location = "porto"
-n_modules = 8
-annual_consumption_kwh = 3500
-projection_years = 3
-cost_preset = "residential_pt"
-
-[sweep]
-discount_rate = [0.03, 0.07]
-battery_kwh = [5.0, 10.0]
-"costs.storage_cost_per_kwh" = [300.0, 500.0]
-""".strip(),
-        encoding="utf-8",
-    )
+    # Top-level keys go before the first table.
+    head, _, tables = extra.partition("\n\n")
+    config_path.write_text(f"{_SWEEP_BASE}{head}\n\n{tables}\n[sweep]\n{grid}\n", encoding="utf-8")
 
     grouped = tmp_path / "grouped.csv"
     assert cli.main(["sweep", "--config", str(config_path), "--output", str(grouped)]) == 0
-    # One simulation per battery size; the other runs of each size are re-priced.
-    assert simulations == [5.0, 10.0]
+    assert simulations == simulated
 
+    runs = len(list(csv.DictReader(grouped.open(encoding="utf-8"))))
     simulations.clear()
     monkeypatch.setattr(cli, "_SWEEP_PRICE_KEYS", frozenset())
     each = tmp_path / "each.csv"
     assert cli.main(["sweep", "--config", str(config_path), "--output", str(each)]) == 0
-    assert len(simulations) == 8
+    assert len(simulations) == runs
     assert grouped.read_bytes() == each.read_bytes()
+
+
+def test_sweep_holds_one_finished_app_at_a_time(monkeypatch, tmp_path):
+    finished = weakref.WeakSet()
+
+    class SweepFakeApp:
+        def __init__(self, config):
+            self.config = config
+
+        def simulate(self):
+            assert not finished, "the previous group's App is still held"
+            finished.add(self)
+
+        def result(self):
+            return {}
+
+        def revalue(self, changes):
+            return {}
+
+    monkeypatch.setattr(cli, "App", SweepFakeApp)
+    config_path = tmp_path / "held-sweep.toml"
+    config_path.write_text(
+        'location = "porto"\nn_modules = 8\nannual_consumption_kwh = 3500\n\n'
+        "[sweep]\nbattery_kwh = [5.0, 10.0]\ndiscount_rate = [0.03, 0.07]\n"
+    )
+
+    assert cli.main(["sweep", "--config", str(config_path), "--output", str(tmp_path / "out.csv")]) == 0
 
 
 def test_sweep_simulates_each_run_of_an_economic_replacement_decision(monkeypatch, tmp_path):

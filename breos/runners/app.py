@@ -1116,11 +1116,14 @@ def revalue_app_simulation(
             ].to_numpy(dtype=float)
             yearly = price_reference_year_rows(yearly, load, reference, cfg["resolution"])
         value = value_projection(cfg, resolved, replace(run, yearly_df=yearly))
-        assert artifacts.smart_charging is not None and artifacts.instructions is not None
-        smart_charging = {
-            **artifacts.smart_charging,
-            **smart_charging_provenance(resolved.smart_charging, artifacts.instructions, tariff),
-        }
+        # A battery too small to dispatch ran without smart charging, so it
+        # has no instructions or smart-charging provenance to update.
+        smart_charging = artifacts.smart_charging
+        if smart_charging is not None and artifacts.instructions is not None:
+            smart_charging = {
+                **smart_charging,
+                **smart_charging_provenance(resolved.smart_charging, artifacts.instructions, tariff),
+            }
         return replace(
             artifacts,
             **_economics_fields(value, resolved.period),
