@@ -205,6 +205,16 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   `diffuse_iam = "none"`. The validation suite states both keys in every
   configuration, so its stored baselines are unchanged.
 
+- `breos sweep` simulates once for each group of runs that differ only in
+  the discount rate, the escalators, `[costs]`, `battery_replacement_cost`,
+  `replacement_cost_learning` or `terminal_value`, and prices the other runs
+  of the group with `App.revalue`. The CSV is byte-identical. Runs with
+  `battery_replacement_decision = "economic"`, and sweeps of the tariff,
+  export, vehicle, currency or cost preset, still simulate every run. A
+  sweep of 50 discount rates on a 20-year 15-minute battery run takes 4.0 s
+  instead of 16.1 s, and a 32-run sweep of the escalators, terminal value and
+  replacement cost 1.4 s instead of 5.8 s, including process start-up.
+
 ### Removed
 
 - `fetch_weather_data` no longer takes `tilt` and `azimuth`. They only set
