@@ -52,6 +52,19 @@ class FixedTargetDayController:
         return ControllerDayDecision(self.instructions.take(positions), policy_state)
 
 
+def run_app_through_controller(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Send the App's static instructions through :class:`FixedTargetDayController` from here on."""
+    import breos.runners.app as app_runner
+
+    project = app_runner.run_projection
+
+    def through_controller(*args, instructions, day_controller, **kwargs):
+        assert day_controller is None and instructions is not None
+        return project(*args, instructions=None, day_controller=FixedTargetDayController(instructions), **kwargs)
+
+    monkeypatch.setattr(app_runner, "run_projection", through_controller)
+
+
 def _require(backend: str) -> None:
     if backend == "numba":
         pytest.importorskip("numba", reason="the compiled backend needs the breos[fast] extra")

@@ -17,7 +17,7 @@ from breos.projection import ProjectionYear, run_projection
 from breos.runners.app import run_app_simulation
 from breos.smart_charging import SmartChargingSpec, resolve_instructions
 from breos.tariffs import ScheduleDefinition
-from tests.controller_cases import FixedTargetDayController
+from tests.controller_cases import run_app_through_controller
 from tests.offline_app import result_fields, revalue_offline, simulate_offline
 
 BASE = {"location": "porto", "n_modules": 8, "annual_consumption_kwh": 4000, "battery_kwh": 5.0, "projection_years": 3}
@@ -274,7 +274,6 @@ def test_app_fixed_target_runs_static_as_the_daily_controller_would(resolution, 
     # App runs its configured fixed target on the static path. Run through
     # the civil-day controller seam (ADR 0002 A11) instead, it must give the
     # same ledger, year rows and carried state bit for bit.
-    import breos.runners.app as app_runner
     from breos._controller import concatenate_instructions
 
     if backend == "numba":
@@ -284,14 +283,7 @@ def test_app_fixed_target_runs_static_as_the_daily_controller_would(resolution, 
     static = run_app_simulation(app._resolved, deps)
     assert static.projection.carry.controller_carry is None
 
-    project = app_runner.run_projection
-
-    def through_controller(*args, instructions, day_controller, **kwargs):
-        assert day_controller is None and instructions is not None
-        controller = FixedTargetDayController(instructions)
-        return project(*args, instructions=None, day_controller=controller, **kwargs)
-
-    monkeypatch.setattr(app_runner, "run_projection", through_controller)
+    run_app_through_controller(monkeypatch)
     controlled = run_app_simulation(app._resolved, deps)
 
     pd.testing.assert_frame_equal(controlled.first_year_results_df, static.first_year_results_df, check_exact=True)
