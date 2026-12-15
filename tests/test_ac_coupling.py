@@ -10,7 +10,14 @@ import pandas as pd
 import pytest
 
 import breos.battery as battery_module
-from breos._dispatch import _LEDGER_COLUMNS, LEDGER_SCHEMA_VERSION
+from breos._dispatch import (
+    _LEDGER_COLUMNS,
+    L_BATTERY_AC_EXPORT,
+    L_PV_AC_TO_VEHICLE,
+    LEDGER_SCHEMA_VERSION,
+    R_VEHICLE_AWAY_ORIGIN_ENERGY_END,
+    R_VEHICLE_PLUGGED,
+)
 from breos.battery import BatteryConfig, simulate_energy_balance, simulate_energy_balance_summary
 from tests.backend_parity import BACKENDS
 from tests.energy_conservation import assert_energy_conservation
@@ -132,12 +139,18 @@ def test_pv_only_summary_and_retired_pack_report_the_ac_columns_as_zero():
 
 @pytest.mark.parametrize("backend", BACKENDS)
 def test_every_buffer_row_is_written_whatever_the_buffer_held(monkeypatch, backend):
-    # The matrix comes from np.empty: poison it so an unwritten row shows.
+    # Poison every row so an unwritten one shows. A run without a vehicle
+    # leaves the vehicle rows as allocated, so only those start at zero.
     original = battery_module._ResultBuffers.__init__
+    vehicle_rows = np.r_[
+        R_VEHICLE_PLUGGED : R_VEHICLE_AWAY_ORIGIN_ENERGY_END + 1, L_PV_AC_TO_VEHICLE:L_BATTERY_AC_EXPORT
+    ]
 
     def poisoned(self, n_steps):
         original(self, n_steps)
+        assert not self.matrix.any()
         self.matrix.fill(np.nan)
+        self.matrix[vehicle_rows] = 0.0
 
     monkeypatch.setattr(battery_module._ResultBuffers, "__init__", poisoned)
     config = BatteryConfig(nominal_energy_wh=10000.0, inverter_ac_capacity_w=3000.0)

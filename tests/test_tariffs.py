@@ -1,3 +1,4 @@
+import re
 from dataclasses import FrozenInstanceError
 from datetime import date
 
@@ -333,3 +334,32 @@ def test_flat_tariff_has_a_neutral_identity():
     assert (resolved.prices.identifier, resolved.prices.version) == ("flat", "1")
     assert resolved.import_price_per_kwh == (0.2, 0.2, 0.2)
     assert resolved.n_days == 1
+
+
+@pytest.mark.parametrize(
+    ("labels", "error", "where"),
+    [
+        (("peak", "", "peak"), TypeError, "period_labels[1]"),
+        (("peak", "BAD", " "), ValueError, "period_labels[1]"),
+        (("peak", " ", "BAD"), TypeError, "period_labels[1]"),
+    ],
+)
+def test_period_labels_error_names_the_first_bad_position(labels, error, where):
+    from breos.tariffs import _period_labels
+
+    with pytest.raises(error, match=re.escape(where)):
+        _period_labels(labels)
+
+
+def test_schedule_hash_lock_is_new_after_fork():
+    import breos.tariffs as tariffs
+
+    held = tariffs._SCHEDULE_HASHES_LOCK
+    held.acquire()
+    try:
+        tariffs._new_schedule_hashes_lock_after_fork()
+        assert tariffs._SCHEDULE_HASHES_LOCK is not held
+        assert tariffs._SCHEDULE_HASHES_LOCK.acquire(blocking=False)
+        tariffs._SCHEDULE_HASHES_LOCK.release()
+    finally:
+        held.release()

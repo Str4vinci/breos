@@ -2007,10 +2007,16 @@ def _dispatch_day(
     ``battery_inverter_eff``. A DC-coupled run passes empty chain arrays.
 
     Nothing is returned: the state the next window and the day-close
-    replacement path need is the final step's row of *matrix*.
+    replacement path need is the final step's row of *matrix*. When
+    ``vehicle_enabled`` is false, the vehicle rows of *matrix* must already
+    be zero, as :class:`breos.battery._ResultBuffers` allocates them.
     """
-    matrix[R_VEHICLE_PLUGGED : R_VEHICLE_AWAY_ORIGIN_ENERGY_END + 1, lo:hi] = 0.0
-    matrix[L_PV_AC_TO_VEHICLE:, lo:hi] = 0.0
+    # The stationary ledger rows after the vehicle ones are cleared every day.
+    # Without a vehicle, the vehicle rows stay as allocated: zero.
+    matrix[L_BATTERY_AC_EXPORT:, lo:hi] = 0.0
+    if vehicle_enabled:
+        matrix[R_VEHICLE_PLUGGED : R_VEHICLE_AWAY_ORIGIN_ENERGY_END + 1, lo:hi] = 0.0
+        matrix[L_PV_AC_TO_VEHICLE:L_BATTERY_AC_EXPORT, lo:hi] = 0.0
     soh_percent = soh_fraction * 100.0
     # Empty curve arrays of the right types: the battery inverter's PVWatts curve.
     flat_ac = curve_ac[:0]

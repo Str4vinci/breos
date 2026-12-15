@@ -1059,7 +1059,8 @@ class _ResultBuffers:
         # handed to a compiled kernel as a single contiguous array. Each
         # column below is a view on its row, not a copy.
         self.vehicle_events: List[Dict[str, Any]] = []
-        self.matrix: np.ndarray = np.empty((_N_ROWS, n_steps))
+        # Zeroed, because a run without a vehicle never clears the vehicle rows.
+        self.matrix: np.ndarray = np.zeros((_N_ROWS, n_steps))
         self.replaced: np.ndarray = np.zeros(n_steps, dtype=bool)
         self.replaced_capacity: np.ndarray = np.zeros(n_steps)
         rows = {name: self.matrix[row] for row, name in enumerate(_ROW_COLUMNS)}

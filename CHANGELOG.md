@@ -100,6 +100,15 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 
 ### Changed
 
+- Faster setup and dispatch, with bit-identical results. A time-of-use
+  tariff checks each period label once instead of once per step and keeps
+  the schedule hash of recent calendars. A fixed tilt reuses its Marion
+  diffuse multipliers. The bundled load profile is read and hashed once per
+  session. A run without a vehicle no longer clears the vehicle rows every
+  day. Warm, with the Numba backend, a one-year hourly time-of-use run takes
+  0.048 s instead of 0.062 s, a one-year hourly PV-only run 0.040 s instead
+  of 0.050 s, and a two-year 15-minute `fixed_target` run 0.175 s instead of
+  0.202 s. Cold first runs are unchanged.
 - A DC-coupled battery without a power limit is now limited to 0.5 C
   (`battery_power_limit_c_rate = 0.5`), the continuous rating of most home
   batteries. It was unlimited, so a small battery could absorb a whole PV
