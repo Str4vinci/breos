@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import functools
 import math
+from typing import Any
 
 import numpy as np
 import pvlib
@@ -36,12 +37,25 @@ _MARION_DIFFUSE_GRID_STEP_DEG = 0.5
 _marion_diffuse_grid_cache: dict[tuple[str, float, float, float], tuple[np.ndarray, dict[str, np.ndarray]]] = {}
 
 
-@functools.lru_cache(maxsize=256)
-def _marion_diffuse_scalar(iam_model: str, surface_tilt: float) -> tuple[tuple[str, float], ...]:
-    return tuple(pvlib.iam.marion_diffuse(iam_model, surface_tilt).items())
+def _marion_sky_ground(surface_tilt, iam_model: str) -> dict[str, Any]:
+    """pvlib's ``marion_diffuse`` sky and ground multipliers, without its horizon.
+
+    ``marion_diffuse`` integrates each region on its own, and BREOS never reads
+    the horizon, so this makes the same two ``marion_integrate`` calls and
+    returns the same floats for about a fifth less work.
+    """
+    iam_function = functools.partial(_IAM_MODELS[iam_model])
+    return {region: pvlib.iam.marion_integrate(iam_function, surface_tilt, region) for region in ("sky", "ground")}
 
 
-def _marion_diffuse(surface_tilt, iam_model: str):
+@functools.lru_cache(maxsize=1024)
+def _marion_sky_ground_at(iam_model: str, surface_tilt: float) -> tuple[float, float]:
+    """:func:`_marion_sky_ground` at one float64 tilt, cached for fixed tilts and tracker grid points alike."""
+    multipliers = _marion_sky_ground(surface_tilt, iam_model)
+    return float(multipliers["sky"]), float(multipliers["ground"])
+
+
+def _marion_diffuse(surface_tilt, iam_model: str) -> dict[str, Any]:
     """Return Marion diffuse IAM for *iam_model*, interpolating large tilt arrays.
 
     pvlib's exact Marion integration is fast for fixed tilt but expensive for
@@ -55,12 +69,13 @@ def _marion_diffuse(surface_tilt, iam_model: str):
     # bool) and 0-d arrays change pvlib's precision or return type, so they
     # stay on the uncached path below.
     if type(surface_tilt) in (int, float, np.float64):
-        return dict(_marion_diffuse_scalar(iam_model, float(surface_tilt)))
+        sky, ground = _marion_sky_ground_at(iam_model, float(surface_tilt))
+        return {"sky": sky, "ground": ground}
     tilt_array = np.asarray(surface_tilt, dtype=float)
     # Small inputs (scalar fixed tilt, or a handful of angles) go straight to
     # pvlib so the common case stays bit-for-bit exact.
     if tilt_array.ndim == 0 or tilt_array.size <= 16:
-        return pvlib.iam.marion_diffuse(iam_model, surface_tilt)
+        return _marion_sky_ground(surface_tilt, iam_model)
 
     finite = tilt_array[np.isfinite(tilt_array)]
     if finite.size == 0:
@@ -74,15 +89,8 @@ def _marion_diffuse(surface_tilt, iam_model: str):
 
     if key not in _marion_diffuse_grid_cache:
         grid = np.arange(lo, hi + step / 2.0, step)
-        samples: dict[str, list[float]] = {"sky": [], "ground": []}
-        for tilt in grid:
-            exact = pvlib.iam.marion_diffuse(iam_model, float(tilt))
-            samples["sky"].append(float(exact["sky"]))
-            samples["ground"].append(float(exact["ground"]))
-        _marion_diffuse_grid_cache[key] = (
-            grid,
-            {region: np.asarray(region_values) for region, region_values in samples.items()},
-        )
+        points = np.array([_marion_sky_ground_at(iam_model, float(tilt)) for tilt in grid])
+        _marion_diffuse_grid_cache[key] = (grid, {"sky": points[:, 0].copy(), "ground": points[:, 1].copy()})
 
     grid, values = _marion_diffuse_grid_cache[key]
     # NaN tilts (below-horizon tracker steps) are pinned to the grid floor;
