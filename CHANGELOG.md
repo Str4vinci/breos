@@ -109,6 +109,15 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   0.048 s instead of 0.062 s, a one-year hourly PV-only run 0.040 s instead
   of 0.050 s, and a two-year 15-minute `fixed_target` run 0.175 s instead of
   0.202 s. Cold first runs are unchanged.
+- A system without a battery or vehicle applies its site import and export
+  limits to every step at once instead of one step at a time, and a Monte
+  Carlo or other summary-only run of it now uses the reduced PV-only buffers.
+  Results are bit-identical. Warm, with the Numba backend, a 20-year
+  15-minute PV-only run with both limits takes 0.145 s instead of 0.767 s
+  (5.3×), a 20-year hourly run with an export limit 0.066 s instead of
+  0.238 s, and a PV-only Monte Carlo study of 4 runs × 10 years 0.73 s
+  instead of 2.32 s. The retired years of a battery run gain less, about
+  1.3× on a four-year run.
 - A DC-coupled battery without a power limit is now limited to 0.5 C
   (`battery_power_limit_c_rate = 0.5`), the continuous rating of most home
   batteries. It was unlimited, so a small battery could absorb a whole PV

@@ -1,8 +1,18 @@
 """Site import and export constraints through the App facade."""
 
+import numpy as np
 import pytest
 
+from breos._dispatch import _ROW, _apply_site_limits
 from breos._run_summary import format_run_summary
+from breos.battery import (
+    _PV_ONLY_ROWS,
+    BatteryConfig,
+    _apply_site_limits_to_steps,
+    _PvOnlySummaryBuffers,
+    _ResultBuffers,
+    simulate_energy_balance_summary,
+)
 from tests.backend_parity import BACKENDS
 from tests.energy_conservation import assert_energy_conservation, assert_vehicle_conservation
 from tests.offline_app import BASE, simulate_offline
@@ -90,4 +100,104 @@ def test_site_limit_is_shared_by_pv_stationary_battery_and_vehicle(backend, coup
         )
     assert households["R2"]["totals"]["site_load_unserved_kwh"] == pytest.approx(
         result["site_load_unserved_kwh"], abs=0.01
+    )
+
+
+def _limit_inputs(n_steps, storage_export):
+    """Per-step flows that reach every branch of the meter limits: no cut, a
+    partial cut, a cut capped at the whole AC, and imports above the cap
+    with and without night draw. Some zeros are negative."""
+    rng = np.random.default_rng(7)
+    rows = {}
+    for name in _PV_ONLY_ROWS + ("Battery_AC_Export", "Vehicle_AC_Export"):
+        values = rng.uniform(0.0, 3000.0, n_steps)
+        values[rng.random(n_steps) < 0.2] = 0.0
+        values[rng.random(n_steps) < 0.05] = -0.0
+        rows[name] = values
+    rows["Inverter_Loss"] = rows["PV_Direct_Inverter_Loss"]
+    if not storage_export:
+        rows["Battery_AC_Export"] = rows["Vehicle_AC_Export"] = np.zeros(n_steps)
+    return rows
+
+
+def _step_by_step(rows, steps, caps):
+    reference = _ResultBuffers(len(rows["PV_DC"]))
+    reference.zero_fill()
+    for name, values in rows.items():
+        reference.matrix[_ROW[name]] = values
+    for step in range(*steps.indices(reference.matrix.shape[1])):
+        _apply_site_limits(reference.matrix, step, *caps)
+    return reference.matrix
+
+
+CAPS = [(1500.0, 800.0), (float("inf"), 0.0), (2000.0, float("inf")), (0.0, 0.0)]
+
+
+@pytest.mark.parametrize("caps", CAPS)
+@pytest.mark.parametrize("steps", [slice(None), slice(40, 170)])
+def test_meter_limits_on_many_steps_equal_the_step_by_step_limits(caps, steps):
+    rows = _limit_inputs(200, storage_export=True)
+    # Each loss row must be cut from its own values.
+    rows["Inverter_Loss"] = rows["PV_Direct_Inverter_Loss"] + 25.0
+    vectorized = _ResultBuffers(200)
+    vectorized.zero_fill()
+    for name, values in rows.items():
+        vectorized.matrix[_ROW[name]] = values
+    _apply_site_limits_to_steps(vectorized.columns, steps, *caps)
+    assert vectorized.matrix.tobytes() == _step_by_step(rows, steps, caps).tobytes()
+
+
+@pytest.mark.parametrize("caps", CAPS)
+def test_meter_limits_on_the_summary_buffer_equal_the_full_buffer(caps):
+    # The reduced buffer shares one array between the two inverter-loss rows.
+    rows = _limit_inputs(200, storage_export=False)
+    summary = _PvOnlySummaryBuffers(200, site_limited=True)
+    for name in _PV_ONLY_ROWS:
+        summary.columns[name][:] = rows[name]
+    _apply_site_limits_to_steps(summary.columns, slice(None), *caps)
+    reference = _step_by_step(rows, slice(None), caps)
+    for name, values in summary.columns.items():
+        if name in _ROW:
+            assert values.tobytes() == reference[_ROW[name]].tobytes(), name
+
+
+def test_a_longdouble_site_limit_keeps_the_step_by_step_arithmetic(monkeypatch):
+    # A wider limit type sets the scalar version's precision, which the
+    # element-wise version cannot repeat, so those runs stay step by step.
+    import breos.battery as battery_module
+    from tests.test_ac_coupling import _day, _simulate
+
+    def refuse(*args):
+        raise AssertionError("element-wise limits ran on a longdouble limit")
+
+    monkeypatch.setattr(battery_module, "_apply_site_limits_to_steps", refuse)
+    config = BatteryConfig(nominal_energy_wh=0.0, site_export_limit_w=np.longdouble("800.1"))
+    frame = _simulate(config)
+    assert (frame["PV_AC_Export"] <= 800.1 + 1e-9).all()
+    pv, load, temperature = _day()
+    summary = simulate_energy_balance_summary(pv, load, config, freq="h", temperature_series=temperature)
+    assert summary.column_sums["PV_AC_Export"] == frame["PV_AC_Export"].sum()
+
+
+def test_a_summary_run_with_site_limits_equals_the_detailed_run():
+    from tests.test_ac_coupling import _day, _simulate
+
+    config = BatteryConfig(nominal_energy_wh=0.0, site_import_limit_w=300.0, site_export_limit_w=800.0)
+    frame = _simulate(config)
+    pv, load, temperature = _day()
+    weight = np.linspace(0.1, 0.3, len(frame))
+    summary = simulate_energy_balance_summary(
+        pv,
+        load,
+        config,
+        freq="h",
+        temperature_series=temperature,
+        weights={"baseline": ("Site_Baseline_Grid_Import", weight)},
+    )
+    assert summary.column_sums["Site_PV_DC_Curtailed"] > 0.0
+    assert summary.column_sums["Site_Load_Unserved"] > 0.0
+    for name, total in summary.column_sums.items():
+        assert total == frame[name].sum(), name
+    assert summary.weighted_sums["baseline"] == pytest.approx(
+        (frame["Site_Baseline_Grid_Import"] * weight).sum(), rel=1e-12
     )
