@@ -115,6 +115,13 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   checks it passes by construction. Warm, with the Numba backend, a
   20-year 15-minute run with `lfp_gr_250ah_prismatic` takes 1.12 s
   instead of 1.17 s, and a 20-year hourly run 0.95 s instead of 1.02 s.
+- Tracker runs with the Marion diffuse IAM start faster, with
+  bit-identical results. BREOS integrates only the sky and ground
+  multipliers it reads, not the horizon, and fixed tilts and tracker
+  grid points share one cache of them. A cold one-year 15-minute
+  single-axis run takes 0.94 s instead of 1.06 s, and a dual-axis run
+  1.20 s instead of 1.36 s. Warm runs were already cached and are
+  unchanged.
 - Faster setup and dispatch, with bit-identical results. A time-of-use
   tariff checks each period label once instead of once per step and keeps
   the schedule hash of recent calendars. A fixed tilt reuses its Marion
