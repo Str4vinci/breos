@@ -985,7 +985,6 @@ def _dispatch_dc_step(
     pv_dc: float,
     load: float,
     battery_energy: float,
-    emin: float,
     emax: float,
     eff_charge: float,
     eff_discharge: float,
@@ -1042,7 +1041,7 @@ def _dispatch_dc_step(
     never below ``discharge_floor``. A finite ``grid_target_energy`` then
     grid-charges toward it with what PV left of each shared limit, but not
     while PV is exported or the battery has discharged. With
-    ``discharge_allowed`` true, ``discharge_floor == emin`` and a NaN target
+    ``discharge_allowed`` true, ``discharge_floor`` at the minimum energy and a NaN target
     the step is the greedy step, operation for operation.
 
     Returns the stored energy after the step followed by the step's ledger:
@@ -2173,7 +2172,6 @@ def _dispatch_day(
                     pv_dc_power,
                     load,
                     battery_energy,
-                    emin,
                     emax,
                     eff_charge,
                     eff_discharge,

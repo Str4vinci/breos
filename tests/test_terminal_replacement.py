@@ -79,10 +79,6 @@ def _require_numba() -> None:
     pytest.importorskip("numba", reason="the compiled backend needs the breos[fast] extra")
 
 
-def _steps_per_day(freq: str) -> int:
-    return 24 if freq == "h" else 96
-
-
 def _inputs(n_steps: int, freq: str = "h"):
     """A hard-cycled series: PV by day, load morning and evening."""
     idx = pd.date_range("2025-01-01 00:00", periods=n_steps, freq=freq, tz="UTC")

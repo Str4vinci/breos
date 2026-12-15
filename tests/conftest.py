@@ -15,7 +15,7 @@ from breos.economics import CostParams
 from breos.emissions import EmissionsParams
 from breos.load_profiles import load_profile
 from breos.pv_modules import get_module
-from breos.solar import calculate_pv_production_dc
+from breos.solar import PVProductionBreakdown, calculate_pv_production_dc
 from breos.weather import WEATHER_METADATA_KEY, apply_indoor_temperature_model, extract_ambient_temperature
 
 
@@ -46,6 +46,26 @@ def declare_instant_at_labels(weather: pd.DataFrame) -> pd.DataFrame:
     metadata = dict(weather.attrs.get(WEATHER_METADATA_KEY) or {})
     weather.attrs[WEATHER_METADATA_KEY] = {**metadata, **INSTANT_AT_LABELS}
     return weather
+
+
+def lossless_pv_breakdown(pv: pd.Series) -> PVProductionBreakdown:
+    """A breakdown whose every DC stage is ``pv``: no losses, no rear gain, no ageing."""
+    zeros = pd.Series(0.0, index=pv.index)
+    return PVProductionBreakdown(
+        horizontal_reference_dc=pv,
+        poa_global_dc=pv,
+        front_effective_irradiance_dc=pv,
+        rear_gain_dc=zeros,
+        effective_irradiance_dc=pv,
+        module_dc=pv,
+        dc_after_static_losses=pv,
+        dc_after_losses=pv,
+        pvwatts_component_losses={},
+        pvwatts_components_pct={},
+        pvwatts_combined_pct=0.0,
+        age_degradation_pct=0.0,
+        age_degradation_loss=zeros,
+    )
 
 
 def write_instant_at_labels_sidecar(path) -> None:

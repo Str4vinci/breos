@@ -19,7 +19,6 @@ pytestmark = pytest.mark.usefixtures("vehicle_full_health")
 
 PERIODS = ("peak", "off_peak", "standard")
 # The vehicle of ADR 0010's reference cases: T = 32 000, F_h = 12 000, F_g = 20 000.
-CAPACITY = 40000.0
 TARGET = 32000.0
 S_MAX = 6678.5
 REL = 1e-9

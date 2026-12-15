@@ -87,7 +87,6 @@ def _step(
     pv=0.0,
     load=1e6,
     eff_discharge=0.8611525595091509,
-    emin=604.219051517796,
     emax=6042.190515177959,
     inverter_cap=1e9,
 ):
@@ -95,7 +94,6 @@ def _step(
         pv,
         load,
         energy,
-        emin,
         emax,
         0.95,
         eff_discharge,
@@ -131,14 +129,14 @@ def test_binding_grid_target_has_no_next_step_charge_or_discharge_dust(step):
         emax = rng.uniform(100.0, 10_000.0)
         emin = 0.1 * emax
         floor = emin + rng.uniform(0.1, 0.9) * (emax - emin)
-        charged = _step(step, emin, floor, emin=emin, emax=emax)
+        charged = _step(step, emin, floor, emax=emax)
         assert charged[0] == floor and charged[-2] > 0.0 and charged[7] == 0.0
-        held = _step(step, charged[0], floor, emin=emin, emax=emax)
+        held = _step(step, charged[0], floor, emax=emax)
         assert held[0] == floor and held[7] == held[-2] == 0.0
 
 
 def test_pv_surplus_can_charge_above_the_overlap_target_and_export(step):
-    result = _step(step, 3000.0, 2500.0, pv=10_000.0, load=500.0, emin=500.0, emax=5000.0, inverter_cap=10_000.0)
+    result = _step(step, 3000.0, 2500.0, pv=10_000.0, load=500.0, emax=5000.0, inverter_cap=10_000.0)
     assert result[0] == 5000.0 and result[1] > 0.0 and result[5] > 0.0
     assert result[7] == result[-2] == 0.0
 

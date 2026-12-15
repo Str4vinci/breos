@@ -10,8 +10,7 @@ from breos.app_config import resolve_app_config
 from breos.app_inputs import PreparedSimulationInputs
 from breos.battery import BatteryConfig, simulate_energy_balance
 from breos.runners import app as app_runner
-from breos.solar import PVProductionBreakdown
-from tests.conftest import declare_instant_at_labels
+from tests.conftest import declare_instant_at_labels, lossless_pv_breakdown
 
 
 def _empty_projection() -> pd.DataFrame:
@@ -19,25 +18,6 @@ def _empty_projection() -> pd.DataFrame:
     projection = pd.DataFrame()
     projection.attrs.update({"lcoe_per_kwh": 0.0, "total_replacement_cost": 0.0})
     return projection
-
-
-def _pv_breakdown(pv: pd.Series) -> PVProductionBreakdown:
-    zeros = pd.Series(0.0, index=pv.index)
-    return PVProductionBreakdown(
-        horizontal_reference_dc=pv,
-        poa_global_dc=pv,
-        front_effective_irradiance_dc=pv,
-        rear_gain_dc=zeros,
-        effective_irradiance_dc=pv,
-        module_dc=pv,
-        dc_after_static_losses=pv,
-        dc_after_losses=pv,
-        pvwatts_component_losses={},
-        pvwatts_components_pct={},
-        pvwatts_combined_pct=0.0,
-        age_degradation_pct=0.0,
-        age_degradation_loss=zeros,
-    )
 
 
 def test_app_runner_threads_blast_state_across_projection_years(monkeypatch):
@@ -50,7 +30,7 @@ def test_app_runner_threads_blast_state_across_projection_years(monkeypatch):
         dc_system_base=one_day_pv,
         load_data=one_day_load,
         temperature_series=one_day_temperature,
-        pv_breakdown=_pv_breakdown(one_day_pv),
+        pv_breakdown=lossless_pv_breakdown(one_day_pv),
     )
 
     monkeypatch.setattr("breos.app_inputs.prepare_simulation_inputs", lambda cfg, resolved, deps: inputs)

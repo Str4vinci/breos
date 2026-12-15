@@ -15,7 +15,6 @@ CI runs this with ``--check`` and fails when the committed page is stale.
 
 from __future__ import annotations
 
-import argparse
 import json
 import sys
 from dataclasses import fields
@@ -47,6 +46,7 @@ from breos.app_config import (  # noqa: E402
 from breos.config_schema import TableSpec  # noqa: E402
 from breos.economics import COST_CONFIG_KEY_TO_PARAM, CostParams  # noqa: E402
 from breos.vehicle.config import AWAY_CHARGING_TABLE, DAY_SCHEDULE_TABLE, VEHICLE_SCHEDULE_TABLE  # noqa: E402
+from tools._generated_page import run  # noqa: E402
 
 OUTPUT_PATH = REPO_ROOT / "docs" / "getting-started" / "config-reference.md"
 
@@ -350,30 +350,14 @@ def generate() -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--check",
-        action="store_true",
-        help="Exit non-zero if the committed page differs from the generated content.",
+    return run(
+        argv,
+        description=__doc__,
+        generate=generate,
+        output_path=OUTPUT_PATH,
+        source="config registry",
+        script="tools/generate_config_docs.py",
     )
-    args = parser.parse_args(argv)
-
-    content = generate()
-    if args.check:
-        committed = OUTPUT_PATH.read_text(encoding="utf-8") if OUTPUT_PATH.exists() else ""
-        if committed != content:
-            print(
-                f"{OUTPUT_PATH.relative_to(REPO_ROOT)} is out of date with the config registry."
-                " Run: uv run python tools/generate_config_docs.py",
-                file=sys.stderr,
-            )
-            return 1
-        print(f"{OUTPUT_PATH.relative_to(REPO_ROOT)} is up to date.")
-        return 0
-
-    OUTPUT_PATH.write_text(content, encoding="utf-8")
-    print(f"Wrote {OUTPUT_PATH.relative_to(REPO_ROOT)}")
-    return 0
 
 
 if __name__ == "__main__":
