@@ -136,14 +136,18 @@ check nonzero night draw, multiple inverters and partial retirement spans.
 simulates every point. For 50 discount rates from 1.0% through 10.8% in
 0.2 percentage point increments, the current sweep took **14.88 s**.
 One simulation plus 49 calls to [App.revalue](../../breos/app.py#L218)
-took **0.98–1.19 s**, a **12.5–15.2×** speedup. All three CSV files were
-byte-identical. The case used the synthetic Porto `native_h_battery`
+took **0.98–1.19 s**, a **12.5–15.2×** speedup. The baseline and
+prototype CSV files were byte-identical. The case used the synthetic Porto `native_h_battery`
 scenario with 20 years, 15-minute steps and warm `auto` execution.
 
-Start with discount-rate-only sweeps. Group by all inputs that can alter
-dispatch, preserve grid order, and let `revalue` decide when to simulate
-again. The prepared-input key alone is insufficient because it omits
-battery size. Economic replacement and price-sensitive planning can change
+Start with discount-rate-only sweeps. Group the points so that only keys in
+`REVALUATION_KEYS` differ within a group, preserve grid order, and let
+`revalue` decide when to simulate again. `revalue` raises an error for any
+other key, for a changed site connection limit or vehicle equipment, and for
+a changed currency when `smart_charging.wear_cost_per_kwh` is not zero. The
+prepared-input key alone is insufficient because it omits every key that does
+not affect input preparation, such as battery size, `projection_years` and
+`emissions_country`. Economic replacement and price-sensitive planning can change
 physical decisions. Check tariff rounding before promising CSV identity.
 
 ### 3. Other measured leads
@@ -156,9 +160,9 @@ physical decisions. Check tariff rounding before promising CSV identity.
 | [Community runner](../../breos/community/runner.py#L409) and [pricing](../../breos/community/money.py#L116) | Reuse exact duplicate site runs with separate mutable outputs and resolve agreement prices once. Use [the community benchmark](../../tools/benchmark_community.py) with eight participants, one asset and five years, including pricing. | 2.33 → 1.81 s, **1.29×**. Compared accounts and first-year settlement and money frames matched. Settlement still ran nine times for five years because pricing rebuilds later frames. #582 has since removed the repeated settlement and price resolution. |
 
 The community experiment used cloned participants. The benefit of reusing
-site runs depends on how many sites have identical inputs. Commit `92d1040b`
-already implements the pricing improvement on a separate branch. The timing
-above measures both changes together.
+site runs depends on how many sites have identical inputs. At the time
+of this measurement, commit `92d1040b` held the pricing improvement on a
+separate branch. The timing above measures both changes together.
 
 ### 4. Existing backend speedup and the general case
 
@@ -266,6 +270,7 @@ count $N$:
 
 Keeping settlement and pricing in `(sites, intervals)` NumPy arrays and only
 materializing the retained year-1 DataFrames (plus optional later frames when
+`run_community` gets `retain_settlement_frames=True` or `price_community` gets
 `retain_year_frames=True`) reduces total 50-site × 10-year wall time from
 ~68 s to ~11.5 s (~6×), and exceeds **10×** end-to-end as $N$ or $Y$ grows —
 independent of cloning identical participants.
@@ -292,11 +297,17 @@ simulated years in total):
    every day on a retired pack (109 500 daily degradation calls across the 300
    years).
 3. **Duplicate PV-only years across retire branches:** Every full year after
-   retirement in project year $y$ is the exact same PV-only simulation across
-   all $S$ retire branches and only needs to be computed once per project year.
+   retirement in project year $y$ has the same energy and billing flows across
+   all $S$ retire branches when there is no vehicle, so those flows only need
+   to be computed once per project year. The aging state is not shared: a
+   retired pack still accumulates calendar time, and under BLAST it can keep
+   losing health at zero SOC, from a retirement date that differs per branch.
 
 Combining prefix reuse, whole-year vectorized dispatch for retired years and
-PV-only year caching eliminates most of the $2S$ extra projections.
+caching the flows of PV-only years eliminates most of the $2S$ extra
+projections. Each branch must still advance its own degradation state. Stopping
+the aging of a retired pack would change reported results, so it is a separate
+decision.
 
 ### 3. Smart-charging controllers (`daily_persistence` and `fixed_target`)
 
@@ -308,7 +319,7 @@ PV-only year caching eliminates most of the $2S$ extra projections.
 
 - **`fixed_target` overhead (3.2×):** [run_app_simulation](../../breos/runners/app.py#L821)
   and [_run_pv_site](../../breos/community/runner.py#L258) wrap already-static
-  `fixed_target` instructions in `FixedTargetDayController` and run them
+  `fixed_target` and `discharge_only` instructions in `FixedTargetDayController` and run them
   through `_ControllerSession` day by day (7300 calls to `decide`, `_horizon`,
   `complete_segment`, `with_segment`, `DispatchInstructions.__post_init__`),
   adding ~1.24 s of pure controller-session overhead even though `_simulate_core`
@@ -339,13 +350,14 @@ PV-only year caching eliminates most of the $2S$ extra projections.
     `target <= start_soc` in a charge-only window, multiple targets yield the
     same trajectory).
   - [run_many](../../breos/_daily_targets.py#L475) serializes all step arrays
-    with `.tobytes()` on every call to query `self.memo`, which has a 0% hit
-    rate on a fresh `_DayEvaluator` with `horizon_days = 2`.
+    with `.tobytes()` on every call to query `self.memo`, which had a 0% hit
+    rate in this run with `horizon_days = 2`. Longer horizons repeat the same
+    forecast day and do use the memo, so keep it for them.
 - *(Note on the compiled candidate kernel itself, separate from the non-Numba
   items: [_dispatch_day_candidates](../../breos/_dispatch.py#L2568) takes
-  30.18 s across 21 897 calls — ~131 ns/step — because it calls full
-  `_dispatch_day`, writing all 107 matrix rows with 55 `/ hours_per_step`
-  divisions per step even though the planner reads only 4 outputs.)*
+  30.18 s across 21 897 calls — ~170 ns/step — because it calls full
+  `_dispatch_day`, which writes 56 matrix rows and makes 41 `/ hours_per_step`
+  divisions for them at each step, and clears the vehicle rows once per day, even though the planner reads only 4 outputs.)*
 
 ### 4. BLAST degradation engine
 
@@ -369,8 +381,10 @@ In a 20-year 15-minute `App` run (`blast_model = "lfp_gr_250ah_prismatic"`),
 
 On the BREOS side, skipping already-recorded warning checks in
 `BlastWarningCollector` and avoiding redundant `t_secs` monotonicity checks on
-`build_endpoint_day` outputs removes about 0.8 s of the wrapper overhead
-without touching BLAST. The `np.append` calls are inside the vendored source,
+`build_endpoint_day` outputs would remove part of the wrapper overhead without
+touching BLAST. The two functions take about 0.8 s together, which is the upper
+limit. A warning code that has not fired must still be checked every day, so
+the real saving is smaller. The `np.append` calls are inside the vendored source,
 which this audit keeps intact (see "Code size"). Replacing them with scalar or
 preallocated history updates would save up to about 0.84 s more (0.45 s of
 `np.append` plus 0.39 s of `_retire_history`), but it edits vendored code, so
@@ -383,10 +397,10 @@ it is a maintainer decision and not part of the exact BREOS-side changes.
 Profiling the `string_shading_two_inverters_h` golden scenario at `15min`:
 
 - [ShadedStringCurve._refine](../../breos/pv/mismatch.py#L528) ran 4 candidate
-  peak brackets × 30 golden-section iterations = 120 full `_voltage` passes,
-  spending **2.40 s** in 570 calls to `pvlib.singlediode._lambertw_v_from_i`
+  peak brackets × 35 evaluations (2 initial, 30 golden-section and 3 final) =
+  140 full `_voltage` passes, spending **2.40 s** in 570 calls to `pvlib.singlediode._lambertw_v_from_i`
   and **0.89 s** in 1071 calls to [_solver.py `invalid()`](../../breos/pv/_solver.py#L159).
-- Even though the string has only two illumination levels (at most 2 physical
+- Even though only one bypass-diode substring is shaded (at most 2 physical
   MPP peaks), `candidate` flagged **4 active peaks on 98.5% of steps** (11 329
   of 11 499 mismatched steps) and ran all 30 golden-section steps on all 11 499
   steps without masking inactive/converged rows or using superlinear
@@ -401,11 +415,12 @@ Profiling the `string_shading_two_inverters_h` golden scenario at `15min`:
 - **Quadrature weather resampling:** `resample_to_15min(..., irradiance_resampling="quadrature")`
   ([weather.py](../../breos/weather.py#L1438)) took **942 ms** (vs 15 ms for
   warm `clear_sky_energy_conserving`), with **850 ms (90%)** spent running
-  pure-Python `pvlib.spa` on 525 600 one-minute timestamps.
+  pure-Python `pvlib.spa` on the lit part (zenith below 95°, roughly half) of
+  the 525 600 one-minute timestamps.
 - **Core battery dispatch micro-breakdown (warm Numba, 20 years × 35 040 steps):**
   Isolating the compiled loop shows **92.9 ms** (4.65 ms/yr, ~133 ns/step)
-  inside `_dispatch_day` itself — dominated by 55 scalar `/ hours_per_step`
-  divisions (`fastmath=False`) and 107-row writes at a 280 KB row stride — plus
+  inside `_dispatch_day` itself — dominated by 41 scalar `/ hours_per_step`
+  divisions (`fastmath=False`) and 56 row writes per step at a 280 KB row stride — plus
   **17.5 ms** (2.4 µs/call × 7300 calls) of Python→Numba 80-argument unboxing
   and **53.5 ms** (2.67 ms/yr) allocating and summing all 107 columns of
   [_ResultBuffers](../../breos/battery.py#L1040).
@@ -415,11 +430,11 @@ Profiling the `string_shading_two_inverters_h` golden scenario at `15min`:
 | Workload | Primary bottleneck | Measured speedup potential |
 |---|---|---|
 | [Community settlement & pricing](../../breos/community/money.py#L131) | $O(N^2 \cdot Y \cdot T)$ `MultiIndex.xs()`, double settlement, throwaway DataFrames (the first two removed by #582) | **28.4×** on pricing (**6× to >10×** end-to-end at 50+ sites / 10–20 y), before #582 |
-| [PV-only with site limits](../../breos/battery.py#L1596) | 700 800 scalar Python `_apply_site_limits` calls + full 107-row buffers | **8.4×** (single App) to **12.9×** (Monte Carlo) |
+| [PV-only with site limits](../../breos/battery.py#L1596) | 700 800 scalar Python `_apply_site_limits` calls + full 107-row buffers | **5.4–5.9×** (single App, limits only), **8.4×** (single App, second pass), **12.9×** (Monte Carlo, with reduced buffers) |
 | [CLI economic sweeps](../../breos/cli.py#L597) | Full `App.simulate()` per point instead of `App.revalue()` | **12.5–15.2×** (scales with price-grid size) |
 | [Optimizer PV stage](../../breos/optimization.py#L1161) | DC cache keyed by `n_modules` instead of per-module output | **~27×** on PV generation (up to **2.3×** end-to-end) |
 | [Economic battery replacement](../../breos/projection.py#L1670) | $2S$ full-horizon replays from Year 0 + daily loops on retired packs | **~5–10×** (currently 9.6× slower than threshold) |
 | [`daily_persistence`](../../breos/_daily_targets.py#L646) & [`fixed_target`](../../breos/runners/app.py#L821) | Per-day Python controller/problem rebuilds, unpruned DP grid, unused forward day, static controller routing | **3.2×** on `fixed_target`; multi-fold on `daily_persistence` (currently 80× slower than greedy) |
 | [BLAST degradation](../../breos/degradation/engine.py#L122) | Repeated range/input validation (BREOS side); `116k` `np.append` + `_retire_history` (vendored, maintainer decision) | Currently **10×** slower than native |
-| [String partial-shading mismatch](../../breos/pv/mismatch.py#L528) | 4 peaks × 30 unmasked golden-section passes (`570` Lambert-W solves) | Major reduction on shaded 15-min runs (currently 6.4 s for 1 shaded module) |
+| [String partial-shading mismatch](../../breos/pv/mismatch.py#L528) | 4 peaks × 35 unmasked `_voltage` passes (`570` Lambert-W solves) | Major reduction on shaded 15-min runs (currently 6.4 s for 1 shaded module) |
 
