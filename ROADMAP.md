@@ -179,6 +179,25 @@ on it.
   weather resampling and annual demand multipliers say nothing about
   uncertainty in tariffs, degradation models, load timing, or future climate.
 
+## Feature backlog
+
+Features suggested by a comparison with the
+[PV-BESS-Analysis-Tool](https://github.com/ARa2of/PV-BESS-Analysis-Tool)
+(December 2026). They have priorities but are not scheduled for a release.
+
+| Feature | Priority |
+|---|---|
+| Xu degradation model as an additional, independent aging engine, beside the native model and BLAST | High |
+| Optimization of seasonal overnight charging targets | High |
+| Independent sizing of each replacement battery | High |
+| Financial scenarios based on the warranty compared with scenarios based on degradation | Medium |
+| The minimum subsidy that makes a system economically viable | Medium |
+
+Replacement sizing would extend the lifetime optimization. Today a 10 kWh
+battery is replaced with another 10 kWh battery. With falling storage
+prices, the optimizer could size each successive battery as a separate
+investment.
+
 ## Under consideration
 
 Suggestions borrowed from the islanded-HRES literature, recorded so they are
