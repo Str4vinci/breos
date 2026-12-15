@@ -49,7 +49,7 @@ def _marion_sky_ground(surface_tilt, iam_model: str) -> dict[str, Any]:
 
 
 @functools.lru_cache(maxsize=1024)
-def _marion_sky_ground_at(iam_model: str, surface_tilt: float) -> tuple[float, float]:
+def _marion_sky_ground_at(surface_tilt: float, iam_model: str) -> tuple[float, float]:
     """:func:`_marion_sky_ground` at one float64 tilt, cached for fixed tilts and tracker grid points alike."""
     multipliers = _marion_sky_ground(surface_tilt, iam_model)
     return float(multipliers["sky"]), float(multipliers["ground"])
@@ -69,7 +69,7 @@ def _marion_diffuse(surface_tilt, iam_model: str) -> dict[str, Any]:
     # bool) and 0-d arrays change pvlib's precision or return type, so they
     # stay on the uncached path below.
     if type(surface_tilt) in (int, float, np.float64):
-        sky, ground = _marion_sky_ground_at(iam_model, float(surface_tilt))
+        sky, ground = _marion_sky_ground_at(float(surface_tilt), iam_model)
         return {"sky": sky, "ground": ground}
     tilt_array = np.asarray(surface_tilt, dtype=float)
     # Small inputs (scalar fixed tilt, or a handful of angles) go straight to
@@ -89,7 +89,7 @@ def _marion_diffuse(surface_tilt, iam_model: str) -> dict[str, Any]:
 
     if key not in _marion_diffuse_grid_cache:
         grid = np.arange(lo, hi + step / 2.0, step)
-        points = np.array([_marion_sky_ground_at(iam_model, float(tilt)) for tilt in grid])
+        points = np.array([_marion_sky_ground_at(float(tilt), iam_model) for tilt in grid])
         _marion_diffuse_grid_cache[key] = (grid, {"sky": points[:, 0].copy(), "ground": points[:, 1].copy()})
 
     grid, values = _marion_diffuse_grid_cache[key]
