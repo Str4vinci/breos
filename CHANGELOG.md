@@ -100,7 +100,7 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 
 ### Changed
 
-- `fixed_target` and `discharge_only` runs are up to 3.5 times faster, with
+- `fixed_target` and `discharge_only` runs are up to 3.6 times faster, with
   bit-identical results. App and community runs pass the resolved
   instructions to the dispatch core once instead of handing each civil day
   its slice through the daily controller. Warm, with the Numba backend, a
