@@ -20,18 +20,18 @@ total and leave its source intact.
 
 | Area | Current lines | Illustrative target | Reduction |
 |---|---:|---:|---:|
-| First-party code under `breos/` | 51,117 | 36,000 | 30% |
-| Tests | 56,531 | 28,000 | 50% |
-| Tools | 9,122 | 5,000 | 45% |
-| Python under `docs/` | 3,137 | 2,500 | 20% |
+| First-party code under `breos/` | 51 117 | 36 000 | 30% |
+| Tests | 56 531 | 28 000 | 50% |
+| Tools | 9122 | 5000 | 45% |
+| Python under `docs/` | 3137 | 2500 | 20% |
 | Validation | 993 | 900 | 9% |
-| Vendored `breos/degradation/blast/` | 3,885 | 3,885 | 0% |
-| **Total** | **124,785** | **76,285** | **39%** |
+| Vendored `breos/degradation/blast/` | 3885 | 3885 | 0% |
+| **Total** | **124 785** | **76 285** | **39%** |
 
-These are planning targets. The audit has not identified 48,500 safe
-deletions. Halving the total would require reaching roughly 62,400 lines.
-For comparison, v0.7.1 had 89,137 Python lines and v0.8.1 had 123,066.
-First-party implementation grew from 31,701 to 47,731 to 51,117.
+These are planning targets. The audit has not identified 48 500 safe
+deletions. Halving the total would require reaching roughly 62 400 lines.
+For comparison, v0.7.1 had 89 137 Python lines and v0.8.1 had 123 066.
+First-party implementation grew from 31 701 to 47 731 to 51 117.
 
 To repeat the baseline from the repository root, run
 
@@ -40,11 +40,11 @@ git ls-files -z '*.py' | xargs -0 wc -l
 git ls-files '*.py' | cloc --list-file=- --by-file --skip-uniqueness
 ```
 
-In first-party implementation files, `cloc` counted 35,568 code lines,
-10,029 comment or docstring lines and 5,520 blanks. A separate scan counted
+In first-party implementation files, `cloc` counted 35 568 code lines,
+10 029 comment or docstring lines and 5520 blanks. A separate scan counted
 later occurrences of matching blocks of at least five consecutive code lines,
 ignoring indentation, comments, docstrings and blank lines. It found 876
-repeated lines in the implementation, 1,679 in tests and 54 in tools.
+repeated lines in the implementation, 1679 in tests and 54 in tools.
 These are gross matches. Some are useful explicit signatures, and a shared
 helper costs lines too. Most of the proposed savings require redesign.
 
@@ -73,7 +73,7 @@ helper costs lines too. Most of the proposed savings require redesign.
    For example, the AC golden case uses a fixed inverter rating, while
    `test_app_ac_coupling.py` also exercises capacity-based sizing.
 2. **Configuration.** The [App registry](../../breos/app_config.py#L322)
-   describes 94 fields in 1,048 lines. Of 57 explicit CLI flag declarations,
+   describes 94 fields in 1048 lines. Of 57 explicit CLI flag declarations,
    55 follow the key's hyphenated spelling. Derive those for CLI-enabled
    fields and preserve the `--sky-model` alias and `--perez-model` spelling.
    Share checks where App and optimization accept the same values.
@@ -102,7 +102,7 @@ prototypes were temporary and are not shipped benchmark modes.
 
 **About 13× for the tested Monte Carlo study, with Python forced throughout.**
 The [PV-only path](../../breos/battery.py#L1596) applies the final meter
-limits in a Python loop. A 20-year quarter-hourly trajectory makes 700,800
+limits in a Python loop. A 20-year quarter-hourly trajectory makes 700 800
 calls to [the scalar limiter](../../breos/_dispatch.py#L1866). A limit also
 [disables the reduced summary buffer](../../breos/battery.py#L2493), so each
 year allocates 107 rows even without a battery or vehicle.
@@ -115,7 +115,7 @@ year allocates 107 rows even without a battery or vehicle.
 
 The study used eight 20-year trajectories, two synthetic weather years
 from [the test weather builder](../../tests/conftest.py), 15-minute steps,
-Porto, 10 modules, 4,500 kWh/year, zero export, a 3.45 kVA import limit,
+Porto, 10 modules, 4500 kWh/year, zero export, a 3.45 kVA import limit,
 seed 42 and ±5% uniform load uncertainty. All 8 run rows, 160 annual rows
 and summary statistics matched exactly. In a single 20-year App run using
 the checked-in Porto PVGIS weather, vectorizing the limits cut runtime from
@@ -207,7 +207,7 @@ resampling and string mismatch confirms the conclusion above for a plain
 PVGIS weather: ~119 ms input prep, ~159 ms dispatch, ~116 ms daily degradation
 wrapper, ~80 ms buffer allocation/reductions, ~50 ms economics and assembly).
 It also confirms the PV-only site-limit loop (1.081 s vs 0.129 s on a single
-20-year 15-minute Porto App, **8.4×**; 0.70 s in 700,800 scalar Python calls to
+20-year 15-minute Porto App, **8.4×**; 0.70 s in 700 800 scalar Python calls to
 [_apply_site_limits](../../breos/_dispatch.py#L1866)) and the optimizer PV DC
 cache opportunity (0.887 s out of 2.508 s — 35% — in a 16-design 15-minute
 3-year NSGA-II search, with 204 calls to `bishop88`).
@@ -260,7 +260,7 @@ count $N$:
 | 50 participants × 10 years, 15-min, warm Numba (Porto TMY) | Wall time | Notes |
 |---|---:|---|
 | Current `run_community` | 25.70 s | ~10 s site physics (38 PV sites), ~15 s settlement DataFrames + `groupby` |
-| Current `price_community` | 42.46 s | 1,590 `.xs()` calls + 9 rebuilt settlements + 10 ledger DataFrames |
+| Current `price_community` | 42.46 s | 1590 `.xs()` calls + 9 rebuilt settlements + 10 ledger DataFrames |
 | **Current total** | **68.16 s** | |
 | Prototype: 3D NumPy settlement + pricing (all 10 years, no `.xs()`, no throwaway frames) | **1.49 s** | **28.4×** faster than `price_community` alone; `Shared_Energy_Payment` matched bit-for-bit (`diff = 0.0`) |
 
@@ -287,9 +287,9 @@ simulated years in total):
 2. **Day-by-day dispatch and rainflow on retired packs:** Once a pack is
    retired, [_simulate_core](../../breos/battery.py#L2952) still stays inside
    the 365-day Python loop, calling `_dispatch_no_battery_vectorized` on
-   96-step slices (`22,340` calls = 0.566 s in the profile) and still running
+   96-step slices (`22 340` calls = 0.566 s in the profile) and still running
    [_apply_daily_degradation](../../breos/battery.py#L3029) + rainflow counting
-   every day on a retired pack (109,500 daily degradation calls across the 300
+   every day on a retired pack (109 500 daily degradation calls across the 300
    years).
 3. **Duplicate PV-only years across retire branches:** Every full year after
    retirement in project year $y$ is the exact same PV-only simulation across
@@ -309,16 +309,16 @@ PV-only year caching eliminates most of the $2S$ extra projections.
 - **`fixed_target` overhead (3.2×):** [run_app_simulation](../../breos/runners/app.py#L821)
   and [_run_pv_site](../../breos/community/runner.py#L258) wrap already-static
   `fixed_target` instructions in `FixedTargetDayController` and run them
-  through `_ControllerSession` day by day (7,300 calls to `decide`, `_horizon`,
+  through `_ControllerSession` day by day (7300 calls to `decide`, `_horizon`,
   `complete_segment`, `with_segment`, `DispatchInstructions.__post_init__`),
   adding ~1.24 s of pure controller-session overhead even though `_simulate_core`
   already accepts static `dispatch_instructions`.
-- **`daily_persistence` non-Numba overhead (14.4 s of 45.3 s):** Across 7,300
+- **`daily_persistence` non-Numba overhead (14.4 s of 45.3 s):** Across 7300
   days, pure Python rebuilding takes 14.4 s: [_ControllerSession](../../breos/_controller.py#L538)
   (`_slot_keys`, `_local_date`, `_horizon`, `complete_segment` converting arrays
   via `.tolist()` to tuples and back to `np.asarray`),
   [persistence_forecast](../../breos/_daily_persistence.py#L117) (1.78 s),
-  29,220 calls to `DispatchInstructions.__post_init__` (1.69 s),
+  29 220 calls to `DispatchInstructions.__post_init__` (1.69 s),
   `_DayEvaluator.__init__` (1.07 s) and `DailyTargetProblem.__post_init__`.
 - **`daily_persistence` algorithmic DP waste (in addition to day-0-first pruning):**
   - On the Porto 15-minute run, evaluating day 0 first reduces required day-1
@@ -343,7 +343,7 @@ PV-only year caching eliminates most of the $2S$ extra projections.
     rate on a fresh `_DayEvaluator` with `horizon_days = 2`.
 - *(Note on the compiled candidate kernel itself, separate from the non-Numba
   items: [_dispatch_day_candidates](../../breos/_dispatch.py#L2568) takes
-  30.18 s across 21,897 calls — ~131 ns/step — because it calls full
+  30.18 s across 21 897 calls — ~131 ns/step — because it calls full
   `_dispatch_day`, writing all 107 matrix rows with 55 `/ hours_per_step`
   divisions per step even though the planner reads only 4 outputs.)*
 
@@ -352,19 +352,19 @@ PV-only year caching eliminates most of the $2S$ extra projections.
 **5.67 s for a 20-year 15-minute run (10× slower than native 0.57 s).**
 
 In a 20-year 15-minute `App` run (`blast_model = "lfp_gr_250ah_prismatic"`),
-3.71 s went to `_apply_daily_degradation` (7,300 daily calls):
+3.71 s went to `_apply_daily_degradation` (7300 daily calls):
 
-- `116,886` calls to `np.append` (0.45 s) inside vendored
+- `116 886` calls to `np.append` (0.45 s) inside vendored
   [update_battery_state](../../breos/degradation/blast/degradation_model.py#L412)
-  followed immediately by 7,300 calls to
+  followed immediately by 7300 calls to
   [_retire_history](../../breos/degradation/engine.py#L136) (0.39 s) slicing
   every array back to length 1.
-- 7,300 calls to [check_experimental_range](../../breos/degradation/validation.py#L67)
+- 7300 calls to [check_experimental_range](../../breos/degradation/validation.py#L67)
   (0.48 s), recomputing `np.min`, `np.max`, `np.ptp` and `np.diff` on `t_secs`
   and `soc` on every day even after a warning code has already been recorded.
-- 7,300 calls to [normalize_step_inputs](../../breos/degradation/engine.py#L37)
+- 7300 calls to [normalize_step_inputs](../../breos/degradation/engine.py#L37)
   (0.30 s) re-validating `np.diff(t_secs) > 0` on uniformly constructed grids,
-  plus 21,900 calls to `np.trapezoid` (0.29 s) and 58,431 calls to `np.diff`
+  plus 21 900 calls to `np.trapezoid` (0.29 s) and 58 431 calls to `np.diff`
   (0.25 s).
 
 On the BREOS side, skipping already-recorded warning checks in
@@ -385,10 +385,10 @@ Profiling the `string_shading_two_inverters_h` golden scenario at `15min`:
 - [ShadedStringCurve._refine](../../breos/pv/mismatch.py#L528) ran 4 candidate
   peak brackets × 30 golden-section iterations = 120 full `_voltage` passes,
   spending **2.40 s** in 570 calls to `pvlib.singlediode._lambertw_v_from_i`
-  and **0.89 s** in 1,071 calls to [_solver.py `invalid()`](../../breos/pv/_solver.py#L159).
+  and **0.89 s** in 1071 calls to [_solver.py `invalid()`](../../breos/pv/_solver.py#L159).
 - Even though the string has only two illumination levels (at most 2 physical
-  MPP peaks), `candidate` flagged **4 active peaks on 98.5% of steps** (11,329
-  of 11,499 mismatched steps) and ran all 30 golden-section steps on all 11,499
+  MPP peaks), `candidate` flagged **4 active peaks on 98.5% of steps** (11 329
+  of 11 499 mismatched steps) and ran all 30 golden-section steps on all 11 499
   steps without masking inactive/converged rows or using superlinear
   (Brent/parabolic) refinement.
 
@@ -401,12 +401,12 @@ Profiling the `string_shading_two_inverters_h` golden scenario at `15min`:
 - **Quadrature weather resampling:** `resample_to_15min(..., irradiance_resampling="quadrature")`
   ([weather.py](../../breos/weather.py#L1438)) took **942 ms** (vs 15 ms for
   warm `clear_sky_energy_conserving`), with **850 ms (90%)** spent running
-  pure-Python `pvlib.spa` on 525,600 one-minute timestamps.
-- **Core battery dispatch micro-breakdown (warm Numba, 20 years × 35,040 steps):**
+  pure-Python `pvlib.spa` on 525 600 one-minute timestamps.
+- **Core battery dispatch micro-breakdown (warm Numba, 20 years × 35 040 steps):**
   Isolating the compiled loop shows **92.9 ms** (4.65 ms/yr, ~133 ns/step)
   inside `_dispatch_day` itself — dominated by 55 scalar `/ hours_per_step`
   divisions (`fastmath=False`) and 107-row writes at a 280 KB row stride — plus
-  **17.5 ms** (2.4 µs/call × 7,300 calls) of Python→Numba 80-argument unboxing
+  **17.5 ms** (2.4 µs/call × 7300 calls) of Python→Numba 80-argument unboxing
   and **53.5 ms** (2.67 ms/yr) allocating and summing all 107 columns of
   [_ResultBuffers](../../breos/battery.py#L1040).
 
@@ -415,7 +415,7 @@ Profiling the `string_shading_two_inverters_h` golden scenario at `15min`:
 | Workload | Primary bottleneck | Measured speedup potential |
 |---|---|---|
 | [Community settlement & pricing](../../breos/community/money.py#L131) | $O(N^2 \cdot Y \cdot T)$ `MultiIndex.xs()`, double settlement, throwaway DataFrames (the first two removed by #582) | **28.4×** on pricing (**6× to >10×** end-to-end at 50+ sites / 10–20 y), before #582 |
-| [PV-only with site limits](../../breos/battery.py#L1596) | 700,800 scalar Python `_apply_site_limits` calls + full 107-row buffers | **8.4×** (single App) to **12.9×** (Monte Carlo) |
+| [PV-only with site limits](../../breos/battery.py#L1596) | 700 800 scalar Python `_apply_site_limits` calls + full 107-row buffers | **8.4×** (single App) to **12.9×** (Monte Carlo) |
 | [CLI economic sweeps](../../breos/cli.py#L597) | Full `App.simulate()` per point instead of `App.revalue()` | **12.5–15.2×** (scales with price-grid size) |
 | [Optimizer PV stage](../../breos/optimization.py#L1161) | DC cache keyed by `n_modules` instead of per-module output | **~27×** on PV generation (up to **2.3×** end-to-end) |
 | [Economic battery replacement](../../breos/projection.py#L1670) | $2S$ full-horizon replays from Year 0 + daily loops on retired packs | **~5–10×** (currently 9.6× slower than threshold) |
