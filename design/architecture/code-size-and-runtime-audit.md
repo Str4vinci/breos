@@ -140,11 +140,13 @@ took **0.98–1.19 s**, a **12.5–15.2×** speedup. The baseline and
 prototype CSV files were byte-identical. The case used the synthetic Porto `native_h_battery`
 scenario with 20 years, 15-minute steps and warm `auto` execution.
 
-Start with discount-rate-only sweeps. Group the points so that only keys in
-`REVALUATION_KEYS` differ within a group, preserve grid order, and let
-`revalue` decide when to simulate again. `revalue` raises an error for any
-other key, for a changed site connection limit or vehicle equipment, and for
-a changed currency when `smart_charging.wear_cost_per_kwh` is not zero. The
+Start with discount-rate-only sweeps. Group the points so that only changes
+that `revalue` accepts differ within a group, preserve grid order, and let
+`revalue` decide when to simulate again. A key in `REVALUATION_KEYS` is not
+enough: `revalue` also raises an error for a changed site connection setting
+in `export`, for a `vehicle` change other than a price, and for a `currency`
+change that leaves an amount in the old currency or a nonzero
+`smart_charging.wear_cost_per_kwh`. The
 prepared-input key alone is insufficient because it omits every key that does
 not affect input preparation, such as battery size, `projection_years` and
 `emissions_country`. Economic replacement and price-sensitive planning can change
@@ -419,8 +421,8 @@ Profiling the `string_shading_two_inverters_h` golden scenario at `15min`:
   the 525 600 one-minute timestamps.
 - **Core battery dispatch micro-breakdown (warm Numba, 20 years × 35 040 steps):**
   Isolating the compiled loop shows **92.9 ms** (4.65 ms/yr, ~133 ns/step)
-  inside `_dispatch_day` itself — dominated by 41 scalar `/ hours_per_step`
-  divisions (`fastmath=False`) and 56 row writes per step at a 280 KB row stride — plus
+  inside `_dispatch_day` itself — dominated by 56 row writes per step, 41 of them with a scalar
+  `/ hours_per_step` division (`fastmath=False`), at a 280 KB row stride — plus
   **17.5 ms** (2.4 µs/call × 7300 calls) of Python→Numba 80-argument unboxing
   and **53.5 ms** (2.67 ms/yr) allocating and summing all 107 columns of
   [_ResultBuffers](../../breos/battery.py#L1040).
