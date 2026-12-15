@@ -79,7 +79,7 @@ _TINY_LONG_DOUBLE = np.longdouble("1e-1000")  # positive, but a zero float64
 def test_build_endpoint_day_matches_the_full_input_check(step_seconds, start_soc, start_temperature_c, peak_soc, error):
     # build_endpoint_day skips checks its own grid already passes; it must
     # return what the full check returns and raise what it raises.
-    if step_seconds is _TINY_LONG_DOUBLE and float(step_seconds) != 0.0:
+    if step_seconds is _TINY_LONG_DOUBLE and not (step_seconds > 0 and float(step_seconds) == 0.0):
         pytest.skip("this platform's long double has no wider exponent range than float64")
     soc_post = np.linspace(0.4, peak_soc, 96)
     t_secs = np.arange(97, dtype=float) * float(step_seconds)
@@ -104,18 +104,33 @@ def test_recorded_range_fields_are_skipped_without_changing_the_records():
     # The collector skips fields already recorded. A fresh collector computes
     # every field, so the first record each fresh one makes per code is what
     # the run must report, in the same order, after a restored record.
-    key = "lfp_gr_250ah_prismatic"
+    # Supported: 0-50 degC, DoD 0.2-0.8, SOC 0.1-0.9, 1 C charge, 3 C discharge.
+    key = "nmc811_grsi_lgmj1_4ah"
     restored = {"code": "experimental_range.c_rate_charge", "message": "restored", "category": "experimental_range"}
     t_secs = np.arange(97, dtype=float) * 900.0
     rng = np.random.default_rng(11)
-    days = []
-    for day in range(12):
-        # DoD below 0.8 from day 0; from day 4 a 0.35 drop in one 15-minute step, 1.4 C.
-        soc = 0.5 + 0.05 * np.sin(np.linspace(0, 2 * np.pi, 97) + rng.uniform(0, 1))
-        if day >= 4:
-            soc = np.concatenate((np.full(60, 0.95), np.linspace(0.6, 0.05, 37)))
-        temperature = np.full(97, 25.0 if day < 7 else 5.0)  # too cold from day 7
-        days.append((t_secs, soc, temperature))
+
+    def day(charge=False, high=False, drop=False, temperature=25.0):
+        soc = 0.5 + 0.05 * np.sin(np.linspace(0, 2 * np.pi, 97) + rng.uniform(0, 1))  # DoD about 0.1
+        if charge:
+            soc[48:] += 0.3  # 0.3 in one 15-minute step: 1.2 C
+        if high:
+            soc[20] = 0.95  # above 0.9
+        if drop:
+            soc[60:62] = (0.85, 0.05)  # 0.8 in one step: 3.2 C, and below 0.1
+        return t_secs, soc, np.full(97, temperature)
+
+    days = [
+        day(),  # DoD below 0.2: the DoD warning
+        day(),
+        day(charge=True),  # against the restored charge record
+        day(high=True),  # the SOC warning, after the DoD one
+        day(),
+        day(drop=True),  # the discharge warning
+        day(temperature=-5.0),  # too cold: all five fields now recorded
+        day(charge=True, high=True, drop=True, temperature=-5.0),
+        day(drop=True),
+    ]
     collector = BlastWarningCollector(key, [restored])
     expected = {restored["code"]: restored}
     with warnings.catch_warnings():
@@ -130,9 +145,11 @@ def test_recorded_range_fields_are_skipped_without_changing_the_records():
     assert [record["code"] for record in collector.records()] == [
         "experimental_range.c_rate_charge",
         "experimental_range.dod",
+        "experimental_range.soc",
         "experimental_range.c_rate_discharge",
         "experimental_range.temperature_c",
     ]
+    assert collector.records()[0] == restored
 
 
 def test_all_models_snapshot_restore_continuity():
