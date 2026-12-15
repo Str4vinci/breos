@@ -678,6 +678,36 @@ def test_sweep_reprices_money_keys_and_writes_the_csv_of_one_simulation_per_run(
     assert grouped.read_bytes() == each.read_bytes()
 
 
+@pytest.mark.usefixtures("_patch_weather")
+def test_sweep_run_that_cannot_be_repriced_prepares_inputs_in_its_own_place(monkeypatch, tmp_path):
+    from breos import app_inputs
+
+    prepared = []
+    prepare = app_inputs.prepare_simulation_inputs
+
+    def counting_prepare(cfg, resolved, deps):
+        prepared.append(cfg["battery_kwh"])
+        return prepare(cfg, resolved, deps)
+
+    monkeypatch.setattr(app_inputs, "prepare_simulation_inputs", counting_prepare)
+    config_path = tmp_path / "fallback-sweep.toml"
+    # An empty table does not remove the basis the first table set, so revalue()
+    # cannot reach the second terminal_value, and those runs simulate.
+    config_path.write_text(
+        f'{_SWEEP_BASE}\n[sweep]\nterminal_value = [{{ basis = "battery_health_fraction" }}, {{}}]\n'
+        "battery_kwh = [5.0, 10.0]\n",
+        encoding="utf-8",
+    )
+
+    assert cli.main(["sweep", "--config", str(config_path), "--output", str(tmp_path / "grouped.csv")]) == 0
+    grouped = list(prepared)
+    prepared.clear()
+    monkeypatch.setattr(cli, "_SWEEP_PRICE_KEYS", frozenset())
+    assert cli.main(["sweep", "--config", str(config_path), "--output", str(tmp_path / "each.csv")]) == 0
+    assert grouped == prepared == [5.0, 5.0]
+    assert (tmp_path / "grouped.csv").read_bytes() == (tmp_path / "each.csv").read_bytes()
+
+
 def test_sweep_holds_one_finished_app_at_a_time(monkeypatch, tmp_path):
     finished = weakref.WeakSet()
 

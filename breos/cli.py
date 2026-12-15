@@ -642,45 +642,42 @@ def _sweep(args: argparse.Namespace) -> int:
     # Runs that differ only in money keys whose re-pricing gives the same
     # floats as a new simulation share one simulation: the first run of the
     # group simulates, and App.revalue prices the others.
-    price_keys = [_sweep_price_group_key(run_config) for _, run_config, _ in runs]
+    # simulated_by[index] is the run whose simulation prices this one: itself,
+    # or the first run of its price group when revalue() can reach it.
+    simulated_by = list(range(len(runs)))
+    changes_for: dict[int, dict[str, Any]] = {}
+    first_priced: dict[str, int] = {}
+    for index, (_, run_config, _) in enumerate(runs):
+        key = _sweep_price_group_key(run_config)
+        if key is None:
+            continue
+        first = first_priced.setdefault(key, index)
+        if first != index and (changes := _sweep_price_changes(runs[first][1], run_config)) is not None:
+            simulated_by[index] = first
+            changes_for[index] = changes
     first_seen: dict[str | None, int] = {}
     for index, key in enumerate(input_keys):
         first_seen.setdefault(key, index)
-    # A price group runs where its first run prepares inputs, whole: a
+    # A price group runs whole, where its simulated run prepares inputs: a
     # price key such as battery_replacement_cost is also in the input key.
-    first_priced: dict[str, int] = {}
-    for index, key in enumerate(price_keys):
-        if key is not None:
-            first_priced.setdefault(key, index)
-
-    def run_order(index: int) -> tuple[int, int]:
-        key = price_keys[index]
-        first = index if key is None else first_priced[key]
-        return first_seen[input_keys[first]], first
-
-    order = sorted(range(len(runs)), key=run_order)
+    order = sorted(
+        range(len(runs)), key=lambda index: (first_seen[input_keys[simulated_by[index]]], simulated_by[index])
+    )
     by_index: dict[int, dict[str, Any]] = {}
-    base: tuple[str, dict[str, Any], App] | None = None
+    base: tuple[int, App] | None = None
     with reuse_prepared_inputs():
         for index in order:
             varied, run_config, summary = runs[index]
-            price_key = price_keys[index]
-            changes = (
-                _sweep_price_changes(base[1], run_config)
-                if price_key is not None and base is not None and base[0] == price_key
-                else None
-            )
-            if changes is not None:
-                assert base is not None
-                result = base[2].revalue(changes)
+            if index in changes_for:
+                assert base is not None and base[0] == simulated_by[index]
+                result = base[1].revalue(changes_for[index])
             else:
                 # One finished run is kept at a time; the order keeps each group together.
                 base = None
                 app = App(run_config)
                 app.simulate()
                 result = app.result()
-                if price_key is not None:
-                    base = (price_key, run_config, app)
+                base = (index, app)
             by_index[index] = _sweep_row(index + 1, varied, summary, result)
     rows = [by_index[index] for index in range(len(runs))]
 
