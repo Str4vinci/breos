@@ -14,6 +14,7 @@ from breos.degradation.engine import (
     BlastEngine,
     BlastNumericalError,
     build_endpoint_day,
+    normalize_step_inputs,
 )
 from breos.degradation.validation import BlastAgingHorizonWarning, BlastExperimentalRangeWarning
 
@@ -51,6 +52,38 @@ def test_build_endpoint_day_rejects_mismatched_samples():
             start_soc=0.5,
             start_temperature_c=25.0,
         )
+
+
+@pytest.mark.parametrize(
+    ("step_seconds", "start_soc", "start_temperature_c", "error"),
+    [
+        (900.0, 0.5, 25.0, None),
+        (900.0, float("nan"), 25.0, "soc must contain only finite values"),
+        (900.0, 0.5, float("inf"), "temperature_c must contain only finite values"),
+        (900.0, 1.5, 25.0, "soc must be normalized"),
+        (1e308, 0.5, 25.0, "t_secs must contain only finite values"),
+    ],
+)
+def test_build_endpoint_day_matches_the_full_input_check(step_seconds, start_soc, start_temperature_c, error):
+    # build_endpoint_day skips checks its own grid already passes; it must
+    # return what the full check returns and raise what it raises.
+    soc_post = np.linspace(0.4, 0.6, 96)
+    t_secs = np.arange(97, dtype=float) * step_seconds
+    full = (t_secs, np.concatenate(([start_soc], soc_post)), np.concatenate(([start_temperature_c], np.full(96, 20.0))))
+    if error is None:
+        for got, want in zip(
+            build_endpoint_day(step_seconds, soc_post, 20.0, start_soc, start_temperature_c),
+            normalize_step_inputs(*full),
+            strict=True,
+        ):
+            np.testing.assert_array_equal(got, want)
+        return
+    for build in (
+        lambda: build_endpoint_day(step_seconds, soc_post, 20.0, start_soc, start_temperature_c),
+        lambda: normalize_step_inputs(*full),
+    ):
+        with pytest.raises(ValueError, match=error):
+            build()
 
 
 def test_all_models_snapshot_restore_continuity():

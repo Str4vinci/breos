@@ -109,6 +109,12 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   `discharge_only` run 0.14 s instead of 0.31 s, and a 5-year 15-minute
   community of three sites, two with smart charging, 0.64 s instead of
   0.98 s.
+- BLAST degradation runs check less per day, with bit-identical results and
+  warnings. The experimental-range check skips a field whose warning is
+  already recorded, and the daily grid skips the input checks it passes by
+  construction. Warm, with the Numba backend, a 20-year 15-minute run with
+  `lfp_gr_250ah_prismatic` takes 1.09 s instead of 1.17 s, and a 20-year
+  hourly run 0.95 s instead of 1.02 s.
 - Faster setup and dispatch, with bit-identical results. A time-of-use
   tariff checks each period label once instead of once per step and keeps
   the schedule hash of recent calendars. A fixed tilt reuses its Marion

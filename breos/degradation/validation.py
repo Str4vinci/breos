@@ -29,6 +29,10 @@ def experimental_range_code(field: str) -> str:
     return f"{EXPERIMENTAL_RANGE_CATEGORY}.{field}"
 
 
+_RANGE_FIELDS = ("temperature_c", "soc", "dod", "c_rate_charge", "c_rate_discharge")
+_RANGE_CODES = {field: experimental_range_code(field) for field in _RANGE_FIELDS}
+
+
 class BlastWarningCollector:
     """Evaluate BLAST validity limits and retain deduplicated JSON-safe warnings.
 
@@ -70,21 +74,35 @@ class BlastWarningCollector:
         soc: np.ndarray,
         temperature_c: np.ndarray,
     ) -> None:
-        """Record any input conditions outside the model's sourced test range."""
+        """Record any input conditions outside the model's sourced test range.
 
+        A field whose warning is already recorded is not computed again: its
+        record keeps the first observation either way.
+        """
+
+        recorded = self._records
+        pending = [field for field in _RANGE_FIELDS if _RANGE_CODES[field] not in recorded]
+        if not pending:
+            return
         limits = self._profile.experimental_range
-        checks = [
-            (
-                "temperature_c",
-                float(np.min(temperature_c)),
-                float(np.max(temperature_c)),
-                limits["cycling_temperature_c"],
-            ),
-            ("soc", float(np.min(soc)), float(np.max(soc)), limits["soc"]),
-        ]
-        observed_dod = float(np.ptp(soc))
-        if observed_dod > 1e-12:
-            checks.append(("dod", observed_dod, observed_dod, limits["dod"]))
+        checks = []
+        if "temperature_c" in pending:
+            checks.append(
+                (
+                    "temperature_c",
+                    float(np.min(temperature_c)),
+                    float(np.max(temperature_c)),
+                    limits["cycling_temperature_c"],
+                )
+            )
+        if "soc" in pending or "dod" in pending:
+            soc_min = np.min(soc)
+            soc_max = np.max(soc)
+            if "soc" in pending:
+                checks.append(("soc", float(soc_min), float(soc_max), limits["soc"]))
+            observed_dod = float(soc_max - soc_min)
+            if "dod" in pending and observed_dod > 1e-12:
+                checks.append(("dod", observed_dod, observed_dod, limits["dod"]))
         for field, observed_min, observed_max, supported in checks:
             supported_min = float(min(supported))
             supported_max = float(max(supported))
@@ -104,12 +122,17 @@ class BlastWarningCollector:
                     supported=[supported_min, supported_max],
                 )
 
+        if "c_rate_charge" not in pending and "c_rate_discharge" not in pending:
+            return
         elapsed_hours = np.diff(t_secs) / 3600.0
         rates = np.diff(soc) / elapsed_hours
-        rate_checks = (
-            ("c_rate_charge", float(max(0.0, np.max(rates))), float(limits["max_c_rate_charge"])),
-            ("c_rate_discharge", float(max(0.0, -np.min(rates))), float(limits["max_c_rate_discharge"])),
-        )
+        rate_checks = []
+        if "c_rate_charge" in pending:
+            rate_checks.append(("c_rate_charge", float(max(0.0, np.max(rates))), float(limits["max_c_rate_charge"])))
+        if "c_rate_discharge" in pending:
+            rate_checks.append(
+                ("c_rate_discharge", float(max(0.0, -np.min(rates))), float(limits["max_c_rate_discharge"]))
+            )
         for field, observed, supported in rate_checks:
             if observed > supported + 1e-12:
                 message = (
