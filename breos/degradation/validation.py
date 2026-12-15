@@ -100,9 +100,10 @@ class BlastWarningCollector:
             soc_max = np.max(soc)
             if "soc" in pending:
                 checks.append(("soc", float(soc_min), float(soc_max), limits["soc"]))
-            observed_dod = float(soc_max - soc_min)
-            if "dod" in pending and observed_dod > 1e-12:
-                checks.append(("dod", observed_dod, observed_dod, limits["dod"]))
+            if "dod" in pending:
+                observed_dod = float(soc_max - soc_min)
+                if observed_dod > 1e-12:
+                    checks.append(("dod", observed_dod, observed_dod, limits["dod"]))
         for field, observed_min, observed_max, supported in checks:
             supported_min = float(min(supported))
             supported_max = float(max(supported))

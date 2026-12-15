@@ -85,12 +85,13 @@ def build_endpoint_day(
     soc = np.concatenate(([float(start_soc)], soc_post))
     temperature_c = np.concatenate(([float(start_temperature_c)], temperature_post))
     # The arrays are one-dimensional, of one length of at least two, and
-    # finite apart from their new first elements. ``t_secs`` is evenly spaced
-    # by a positive finite step, so it is strictly increasing wherever it is
-    # finite, and it is finite if its last element is. Only the SOC range is
-    # left to check; any other failure goes through the full check, which
+    # finite apart from their new first elements. ``t_secs`` steps by
+    # ``float(step_seconds)``, so if its last element is positive and finite
+    # the step is a positive float64 and the grid is strictly increasing.
+    # (A positive long double can round to a zero step.) Only the SOC range
+    # is left to check; any other failure goes through the full check, which
     # raises the same error as before.
-    if not (np.isfinite(t_secs[-1]) and np.isfinite(soc[0]) and np.isfinite(temperature_c[0])):
+    if not (0.0 < t_secs[-1] < np.inf and np.isfinite(soc[0]) and np.isfinite(temperature_c[0])):
         return normalize_step_inputs(t_secs, soc, temperature_c)
     if np.any((soc < -1e-12) | (soc > 1 + 1e-12)):
         raise ValueError("soc must be normalized to the range [0, 1]")

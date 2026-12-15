@@ -16,7 +16,11 @@ from breos.degradation.engine import (
     build_endpoint_day,
     normalize_step_inputs,
 )
-from breos.degradation.validation import BlastAgingHorizonWarning, BlastExperimentalRangeWarning
+from breos.degradation.validation import (
+    BlastAgingHorizonWarning,
+    BlastExperimentalRangeWarning,
+    BlastWarningCollector,
+)
 
 
 def _daily_profile() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -54,21 +58,31 @@ def test_build_endpoint_day_rejects_mismatched_samples():
         )
 
 
+_TINY_LONG_DOUBLE = np.longdouble("1e-1000")  # positive, but a zero float64
+
+
 @pytest.mark.parametrize(
-    ("step_seconds", "start_soc", "start_temperature_c", "error"),
+    ("step_seconds", "start_soc", "start_temperature_c", "peak_soc", "error"),
     [
-        (900.0, 0.5, 25.0, None),
-        (900.0, float("nan"), 25.0, "soc must contain only finite values"),
-        (900.0, 0.5, float("inf"), "temperature_c must contain only finite values"),
-        (900.0, 1.5, 25.0, "soc must be normalized"),
-        (1e308, 0.5, 25.0, "t_secs must contain only finite values"),
+        (900.0, 0.5, 25.0, 0.6, None),
+        (900.0, float("nan"), 25.0, 0.6, "soc must contain only finite values"),
+        (900.0, 0.5, float("inf"), 0.6, "temperature_c must contain only finite values"),
+        (900.0, 1.5, 25.0, 0.6, "soc must be normalized"),
+        (900.0, 0.5, 25.0, 1.2, "soc must be normalized"),
+        (1e308, 0.5, 25.0, 0.6, "t_secs must contain only finite values"),
+        # Several bad inputs: the error the full check raises first.
+        (1e308, float("nan"), 25.0, 0.6, "t_secs must contain only finite values"),
+        (900.0, 1.5, float("inf"), 0.6, "temperature_c must contain only finite values"),
+        (_TINY_LONG_DOUBLE, 0.5, 25.0, 0.6, "t_secs must be strictly increasing"),
     ],
 )
-def test_build_endpoint_day_matches_the_full_input_check(step_seconds, start_soc, start_temperature_c, error):
+def test_build_endpoint_day_matches_the_full_input_check(step_seconds, start_soc, start_temperature_c, peak_soc, error):
     # build_endpoint_day skips checks its own grid already passes; it must
     # return what the full check returns and raise what it raises.
-    soc_post = np.linspace(0.4, 0.6, 96)
-    t_secs = np.arange(97, dtype=float) * step_seconds
+    if step_seconds is _TINY_LONG_DOUBLE and float(step_seconds) != 0.0:
+        pytest.skip("this platform's long double has no wider exponent range than float64")
+    soc_post = np.linspace(0.4, peak_soc, 96)
+    t_secs = np.arange(97, dtype=float) * float(step_seconds)
     full = (t_secs, np.concatenate(([start_soc], soc_post)), np.concatenate(([start_temperature_c], np.full(96, 20.0))))
     if error is None:
         for got, want in zip(
@@ -84,6 +98,41 @@ def test_build_endpoint_day_matches_the_full_input_check(step_seconds, start_soc
     ):
         with pytest.raises(ValueError, match=error):
             build()
+
+
+def test_recorded_range_fields_are_skipped_without_changing_the_records():
+    # The collector skips fields already recorded. A fresh collector computes
+    # every field, so the first record each fresh one makes per code is what
+    # the run must report, in the same order, after a restored record.
+    key = "lfp_gr_250ah_prismatic"
+    restored = {"code": "experimental_range.c_rate_charge", "message": "restored", "category": "experimental_range"}
+    t_secs = np.arange(97, dtype=float) * 900.0
+    rng = np.random.default_rng(11)
+    days = []
+    for day in range(12):
+        # DoD below 0.8 from day 0; from day 4 a 0.35 drop in one 15-minute step, 1.4 C.
+        soc = 0.5 + 0.05 * np.sin(np.linspace(0, 2 * np.pi, 97) + rng.uniform(0, 1))
+        if day >= 4:
+            soc = np.concatenate((np.full(60, 0.95), np.linspace(0.6, 0.05, 37)))
+        temperature = np.full(97, 25.0 if day < 7 else 5.0)  # too cold from day 7
+        days.append((t_secs, soc, temperature))
+    collector = BlastWarningCollector(key, [restored])
+    expected = {restored["code"]: restored}
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", BlastExperimentalRangeWarning)
+        for day in days:
+            collector.check_experimental_range(*day)
+            fresh = BlastWarningCollector(key)
+            fresh.check_experimental_range(*day)
+            for record in fresh.records():
+                expected.setdefault(record["code"], record)
+    assert collector.records() == list(expected.values())
+    assert [record["code"] for record in collector.records()] == [
+        "experimental_range.c_rate_charge",
+        "experimental_range.dod",
+        "experimental_range.c_rate_discharge",
+        "experimental_range.temperature_c",
+    ]
 
 
 def test_all_models_snapshot_restore_continuity():
