@@ -21,7 +21,6 @@ from breos.smart_charging import SmartChargingSpec, resolve_instructions
 from breos.tariffs import ResolvedTariff, TariffPrices, TariffSchedule, resolve_tariff
 from tests.project_year_runs import record_project_years
 
-BACKENDS = ["python", "numba"]
 FREQS = ["h", "15min"]
 SPEC = SmartChargingSpec(
     mode="fixed_target",

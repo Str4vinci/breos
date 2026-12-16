@@ -19,6 +19,7 @@ from breos.battery import BatteryConfig, _simulate_detailed_run, simulate_energy
 from breos.dispatch_instructions import DispatchInstructions
 from breos.inverter import NO_CONVERSION
 from breos.smart_charging import SmartChargingSpec, period_layout, resolve_instructions
+from tests.backend_parity import BACKENDS
 from tests.controller_cases import SPEC, FixedTargetDayController, _project, _Recording, _scenario, _steps_per_day
 from tests.energy_conservation import assert_energy_conservation, assert_origin_reconciliation
 from tests.test_smart_charging import BASE, FIXED, TOU
@@ -69,7 +70,7 @@ def test_only_overlap_steps_gain_a_floor_equal_to_the_target(target):
     )
 
 
-@pytest.fixture(scope="module", params=["python", "numba"])
+@pytest.fixture(scope="module", params=BACKENDS)
 def step(request):
     if request.param == "python":
         return _dispatch_dc_step
@@ -142,10 +143,8 @@ def test_pv_surplus_can_charge_above_the_overlap_target_and_export(step):
 
 
 @pytest.mark.parametrize("freq", ["h", "15min"])
-@pytest.mark.parametrize("backend", ["python", "numba"])
+@pytest.mark.parametrize("backend", BACKENDS)
 def test_floor_and_target_use_exactly_the_same_temperature_and_health_mapping(freq, backend):
-    if backend == "numba":
-        pytest.importorskip("numba")
     index = pd.date_range("2026-01-01", periods=3, freq=freq, tz="UTC")
     temperatures = [10.0, -10.0, 25.0]
     fraction = 0.63
@@ -264,10 +263,8 @@ def test_overlap_reconciles_with_aging_replacement_dst_and_backend_parity(freq, 
 
 
 @pytest.mark.parametrize("freq", ["h", "15min"])
-@pytest.mark.parametrize("backend", ["python", "numba"])
+@pytest.mark.parametrize("backend", BACKENDS)
 def test_overlap_controller_carries_exact_instructions_across_the_year_seam(freq, backend):
-    if backend == "numba":
-        pytest.importorskip("numba")
     scenario = _overlap_scenario("2023-01-01T00:00Z", freq, days=365)
     recording = _Recording(FixedTargetDayController(scenario.instructions))
     static, static_years = _project(scenario, backend, 2)

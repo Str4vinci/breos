@@ -1,7 +1,5 @@
 """Aligned inputs carry their resolution; PV_Production has one definition (#214)."""
 
-import importlib.util
-
 import numpy as np
 import pandas as pd
 import pytest
@@ -12,8 +10,7 @@ from breos.battery import (
     simulate_energy_balance,
     simulate_energy_balance_summary,
 )
-
-_BACKENDS = ["python"] + (["numba"] if importlib.util.find_spec("numba") else [])
+from tests.backend_parity import BACKENDS
 
 
 def _inputs(freq="h", periods=48):
@@ -63,7 +60,7 @@ def test_pv_only_chain_defaults_to_the_inputs_resolution():
     assert cached.column_sums == plain.column_sums
 
 
-@pytest.mark.parametrize("backend", _BACKENDS)
+@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("inverter_ac_capacity_w", [None, 10000.0, 2500.0])
 @pytest.mark.parametrize("battery_wh", [0.0, 3000.0])
 def test_pv_production_is_ac_to_load_and_export_plus_dc_to_battery(backend, inverter_ac_capacity_w, battery_wh):

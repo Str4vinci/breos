@@ -15,6 +15,7 @@ from breos.economics import terminal_health_credit
 from breos.montecarlo import MonteCarloSettings, _simulate_trajectory, _Study, _summarize, run_montecarlo
 from breos.optimization import evaluate_projected_design
 from breos.projection import ProjectionYear, run_projection, value_projection
+from tests.backend_parity import BACKENDS
 from tests.offline_app import offline_weather
 from tests.test_terminal_replacement import BLAST, EVERY_PERIOD_EOL, PRICING, _design_inputs, _inputs
 from tools.generate_app_golden import SCENARIOS
@@ -128,13 +129,11 @@ def test_off_and_enabled_keep_all_existing_results_bit_identical(app, table):
     pd.testing.assert_frame_equal(valued.cost_projection, original.cost_projection, check_exact=True)
 
 
-@pytest.mark.parametrize("backend", ["python", "numba"])
+@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("engine", [{}, BLAST], ids=["native", "blast"])
 @pytest.mark.parametrize("freq", ["h", "15min"])
 @pytest.mark.parametrize("allow", [True, False], ids=["final-replacement", "guarded"])
 def test_final_installed_pack_is_credited_without_changing_any_outlay_or_state(backend, engine, freq, allow):
-    if backend == "numba":
-        pytest.importorskip("numba")
     pv, load, temp = _inputs(72 if freq == "h" else 288, freq)
     resolved = resolve_app_config(
         {
