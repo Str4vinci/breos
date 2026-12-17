@@ -858,11 +858,12 @@ def _resolve_carried_energy(
     if initial_energy_wh is None:
         energy_wh = battery_config.nominal_energy_wh * battery_soh_decimal * battery_config.max_soc
     else:
+        nominal_wh = battery_config.nominal_energy_wh
         energy_wh = _finite("initial_energy_wh", initial_energy_wh)
-        if not 0.0 <= energy_wh <= battery_config.nominal_energy_wh:
-            raise ValueError(
-                f"initial_energy_wh must be between 0 and nominal_energy_wh ({battery_config.nominal_energy_wh:g} Wh)"
-            )
+        # With max_soc = 1 a full battery can end a run an ulp above nominal.
+        if not 0.0 <= energy_wh <= nominal_wh + 4.0 * math.ulp(nominal_wh):
+            raise ValueError(f"initial_energy_wh must be between 0 and nominal_energy_wh ({nominal_wh:g} Wh)")
+        energy_wh = min(energy_wh, nominal_wh)
 
     pv_origin_wh = _carried_origin(
         initial_pv_origin_energy_wh, "initial_pv_origin_energy_wh", energy_wh, "initial_energy_wh"

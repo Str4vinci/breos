@@ -11,6 +11,8 @@ import pytest
 from breos._dispatch import lfp_capacity_factor
 from breos.battery import BatteryConfig, simulate_energy_balance, simulate_energy_balance_summary
 from breos.dispatch_instructions import DispatchInstructions
+from breos.equipment import EfficiencyCurve
+from breos.inverter import InverterConversion
 from tests.backend_parity import BACKENDS
 from tests.energy_conservation import assert_energy_conservation, assert_origin_reconciliation
 
@@ -255,6 +257,47 @@ def test_grid_charge_runs_when_the_battery_takes_all_the_surplus(backend):
     assert (results["PV_DC_To_Battery"] > 0.0).all()
     assert (results["PV_AC_Export"] == 0.0).all()
     np.testing.assert_allclose(results["Grid_AC_To_Battery"], 500.0, rtol=1e-12)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_a_jump_in_the_efficiency_curve_keeps_its_export(backend):
+    """The battery takes the whole surplus, but the curve still gives 1 kWh more than the load."""
+    index = pd.date_range("2025-06-01", periods=1, freq="h", tz="UTC")
+    curve = EfficiencyCurve((0.25, 1.0), ((0.2, 0.7999999999999998),))
+    config = _pack(inverter_ac_capacity_w=3000.0, inverter_conversion=InverterConversion.build(curve))
+    results = _simulate(
+        pd.Series(4000.0, index=index),
+        pd.DataFrame({"Load": 2000.0}, index=index),
+        pd.Series(25.0, index=index),
+        config,
+        _charge_everywhere(1, 1.0, limit_w=500.0),
+        backend=backend,
+        initial_energy_wh=_window(config)[0],
+    )
+    assert results["PV_AC_Export"].iloc[0] == pytest.approx(1000.0)
+    assert results["Grid_AC_To_Battery"].iloc[0] == 0.0
+    assert_energy_conservation(results, config)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_a_battery_filled_to_nominal_can_start_the_next_run(backend):
+    index = pd.date_range("2025-06-01", periods=1, freq="h", tz="UTC")
+    inputs = (pd.Series(340.0, index=index), pd.DataFrame({"Load": 140.0}, index=index), pd.Series(25.0, index=index))
+    config = _pack(
+        nominal_energy_wh=4000.0,
+        min_soc=0.0,
+        max_soc=1.0,
+        charge_efficiency=0.95,
+        inverter_ac_capacity_w=6000.0,
+        power_limit_c_rate=math.inf,
+    )
+    instructions = _charge_everywhere(1, 1.0)
+    end = _simulate(*inputs, config, instructions, backend=backend, initial_energy_wh=0.0)["Battery_Energy_End"].iloc[
+        -1
+    ]
+    assert end == pytest.approx(4000.0, rel=1e-12)
+    again = _simulate(*inputs, config, instructions, backend=backend, initial_energy_wh=end)
+    assert again["Battery_Energy_Beginning"].iloc[0] == 4000.0
 
 
 def test_discharge_gate_and_reserve_floor():
