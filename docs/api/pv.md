@@ -154,6 +154,52 @@ check.status, [finding.code for finding in check.findings]
    breos.solar.dc_to_ac
 ```
 
+## Many panels at one site
+
+Panels that face the same way share the sun angles, the sky model and the
+reflection losses, and differ only in their near shading. To evaluate many of
+them, for example to rank the positions of a layout, prepare the site and the
+orientation once:
+
+```python
+import breos
+from pvlib.location import Location
+
+site = breos.prepare_site(weather, Location(41.15, -8.61), resolution="h")
+roof = site.orientation(tilt=30, azimuth=180, module="Suntech_STP550S_STC")
+power_w = roof.evaluate(shading=[panel_1, panel_2])  # one row per panel, one column per step
+```
+
+`panel_1` and `panel_2` are shading tables, in the form of
+[`pv_arrays[i].shading`](../how-to/sky-model-and-horizon.md#apply-near-shading-from-a-layout-tool).
+Each row is the DC power of one module in W, after losses, and equals
+`dc_after_losses` from {py:func}`breos.solar.calculate_array_breakdowns` for
+that panel alone, bit for bit. With 100 panels this is about 4.5 times faster.
+
+- A panel is one new module at its own maximum power point. Power lost because
+  the modules of a string share one current is not included.
+- Every panel needs a table. A panel without shade takes a table of zeros. The
+  tables replace the flat `shading` loss unless `loss_overrides` states that
+  loss.
+- Only fixed panels are supported. A tracker or `module_shading` raises an
+  error.
+- Prepared objects cannot be changed and can be pickled. To use several cores,
+  send the orientation to worker processes. Threads give the same values but
+  are not faster.
+
+The [panel positions example](../gallery/pv_design/plot_15_panel_positions.rst)
+ranks the positions of a roof with a chimney.
+
+```{eval-rst}
+.. autofunction:: breos.prepare_site
+
+.. autoclass:: breos.prepared_site.PreparedSite
+   :members:
+
+.. autoclass:: breos.prepared_site.PreparedOrientation
+   :members:
+```
+
 ## Module aging
 
 PV module degradation is counted at the start of each simulated year and

@@ -59,6 +59,15 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   settles on metered energy. Annual results report unserved load and
   curtailed PV, and the no-system bill uses the same import limit.
 
+- `breos.prepare_site` evaluates many panels that share one orientation, for
+  example to rank the module positions of a roof. It computes the sun angles,
+  sky model and reflection losses once, and then each panel's near shading.
+  `site.orientation(...)` takes the App's model options, and
+  `orientation.evaluate(shading)` returns each panel's DC power after losses
+  at every step, bit-identical to `calculate_array_breakdowns` for that panel
+  alone. 100 shaded panels over an hourly year take 0.28 s instead of 1.26 s.
+  Trackers and `module_shading` are not supported.
+
 - `timeseries_pv_stages = true` adds the PV model's inputs and loss stages
   to `App.timeseries()`, one column per quantity on the steps of `PV_DC`:
   the weather it read (`GHI`, `DNI`, `DHI`, `Air_Temperature`,
