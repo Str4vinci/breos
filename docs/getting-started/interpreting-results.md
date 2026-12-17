@@ -22,7 +22,6 @@ the result; the tables below define them.
 | Net present value | `npv_savings` | Discounted savings against the same household without the system, over the horizon |
 | Discounted payback | `payback_year` | First year from which the cumulative discounted savings stay at zero or above |
 | LCOE | `lcoe_per_kwh` | Lifetime cost of the system per kWh it produces |
-| `inverter_replacements` | Inverters replaced over the projection, without those replaced with their battery or priced at 0; see [Inverter replacement](configuration.md#inverter-replacement) |
 
 Money is in the currency named in the economics line (`provenance.currency`).
 
@@ -317,6 +316,7 @@ than 1 Wh):
 |---|---|
 | `battery_soh_end_pct` | State of health at the end of the projection horizon |
 | `battery_replacements` | Total number of replacements over the projection |
+| `inverter_replacements` | Inverters replaced over the projection, without those replaced with their battery or priced at 0; see [Inverter replacement](configuration.md#inverter-replacement) |
 | `battery_replacement_cost_t0_prices` | Total replacement cost at t = 0 prices, neither inflated nor discounted |
 | `battery_replacement_cost_npv` | The same replacements inflated to and discounted from each swap instant, as `npv_savings` counts them |
 | `battery_end_of_life_events` | Every end-of-life crossing over the projection, in order; see [End-of-life events](#end-of-life-events) |

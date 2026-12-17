@@ -123,7 +123,8 @@ Not yet scheduled: switching the system's tariff from a given project year
 - More pvlib physics behind the self-contained PV stage: extended
   cell-temperature and IAM options, and optional DC-side loss models
   (soiling, snow). DC cable losses are modelled from the string topology.
-- String-aware inverter validation and modeling. See
+- The later phases of string-inverter modelling; the electrical checks are in
+  0.8.0. See
   [design/architecture/string-inverter-sizing.md](design/architecture/string-inverter-sizing.md).
 
 ## Economics

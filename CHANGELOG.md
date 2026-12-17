@@ -20,7 +20,8 @@ because of these defaults. Each has a key that keeps the old behaviour:
 | PV or hybrid inverter replacement | never | every 15 years | `inverter_lifetime_years = "never"` | the same key under `[financials]` |
 
 A vehicle has its own `calendar_model` under `[vehicle]`. In an energy
-community, set the keys on each participant and asset. Replacing an
+community, set the PV and inverter keys on each site with PV, and the battery
+keys on each participant with a battery. Replacing an
 AC-coupled battery now also pays for its inverter; set
 `battery_inverter_lifetime_years = "never"` (`inverter_lifetime_years` under
 the optimizer's `[battery]`) to leave that out, as 0.8.1 did. These keys
@@ -231,8 +232,8 @@ them slightly. The result format stays `"1"`.
   `inverter_lifetime_years`, 15 by default, buys the inverter again at its
   year-0 price with inflation while at least one project year is left. NPV
   goes down, the levelised cost goes up and energy results stay the same: in
-  `configs/examples/quickstart.toml`, the 20-year NPV falls from 5035 to
-  4646 EUR. Set `"never"` to leave inverter replacements out, as before. App,
+  `configs/examples/quickstart.toml`, on the stored Porto weather of the example
+  gallery, the 20-year NPV falls from 5035 to 4646 EUR. Set `"never"` to leave inverter replacements out, as before. App,
   Monte Carlo, sweeps, energy communities and the optimizer
   (`[financials] inverter_lifetime_years`) all apply it, and so do direct
   calls to `cost_analysis_projection` and `value_year_rows` whose `costs` has
@@ -242,7 +243,8 @@ them slightly. The result format stays `"1"`.
   `lifetime_years`, and `battery_inverter_lifetime_years` replaces an
   AC-coupled battery's inverter on its own schedule.
 - Replacing an AC-coupled battery now pays for its inverter too, at its
-  year-0 price with inflation. Before, only the pack was paid for, so such a
+  year-0 price with inflation, unless `battery_inverter_lifetime_years` is
+  set. Before, only the pack was paid for, so such a
   system looked cheaper than it is after the first replacement: in
   `configs/examples/ac-coupled-battery.toml`, the 20-year NPV falls by
   322 EUR. Set `battery_replacement_cost` (the optimizer's
@@ -264,7 +266,9 @@ them slightly. The result format stays `"1"`.
 - The ledger schema is now "3.2" (`ledger_schema_version`). It adds columns
   and renames or removes none: the vehicle's export to the grid with its
   origins, the vehicle's away origin, the stationary battery's export with
-  its two origin shares, and `Netted_At_Meter` (#465, ADR 0010).
+  its two origin shares, `Netted_At_Meter`, and the site-limit columns
+  `Site_Load_Unserved`, `Site_PV_DC_Curtailed` and
+  `Site_Baseline_Grid_Import` (#465, #520, ADR 0010).
 - Faster runs. Times on one machine with the Numba backend, after a first
   run, except for the sweep, which includes process start-up:
 
@@ -281,7 +285,8 @@ them slightly. The result format stays `"1"`.
 
   `breos sweep` simulates once for each group of runs that differ only in
   the discount rate, the escalators, `[costs]`, `battery_replacement_cost`,
-  `replacement_cost_learning` or `terminal_value`, and prices the others with
+  `replacement_cost_learning`, the inverter lifetimes or `terminal_value`, and
+  prices the others with
   `App.revalue`. Runs with `battery_replacement_decision = "economic"`, and
   sweeps of the tariff, export, vehicle, currency or cost preset, still
   simulate every run. `fixed_target` and `discharge_only` runs pass their
@@ -337,8 +342,9 @@ them slightly. The result format stays `"1"`.
   multi-year run with "initial_energy_wh must be between 0 and
   nominal_energy_wh". Rounding could leave it at about -1e-13 Wh at the end
   of a year, which the next year refused. Runs with a higher minimum are
-  bit-identical. A battery with `max_soc = 1` that ends a run a rounding step
-  above its nominal capacity can start the next one too.
+  bit-identical. A battery with `max_soc = 1` that ends a run slightly
+  above its nominal capacity through rounding can start the next one too, and
+  so can a vehicle that ends slightly outside its SOC window.
 - Rounding no longer decides when a repeated charge swing ages the battery
   under the native model. A battery that fills every day repeats the same
   swing, and its last digit decided whether two such swings were equal and so

@@ -721,11 +721,11 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         cli_choices=tuple(DIFFUSE_IAM_METHODS),
         cli_help=(
             "Whether IAM is also applied to the diffuse POA components. 'marion' weighs sky- and "
-            "ground-diffuse with the view-factor-integrated selected IAM model (default: none, beam-only)."
+            "ground-diffuse with the view-factor-integrated selected IAM model (default); 'none' applies IAM to beam only."
         ),
         doc=(
             'Whether the incidence-angle modifier also applies to the diffuse POA components. `"marion"` weighs sky- '
-            "and ground-diffuse with the view-factor-integrated selected IAM model (Marion 2017); the default applies "
+            "and ground-diffuse with the view-factor-integrated selected IAM model (Marion 2017); `none` applies "
             "IAM to beam only, a known ~0.5-1% overestimate"
         ),
         summary="pv.diffuse_iam",
