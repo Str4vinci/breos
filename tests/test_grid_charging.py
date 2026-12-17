@@ -280,24 +280,25 @@ def test_a_jump_in_the_efficiency_curve_keeps_its_export(backend):
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
-def test_a_battery_filled_to_nominal_can_start_the_next_run(backend):
+@pytest.mark.parametrize("coupling", ["dc", "ac"])
+def test_a_battery_filled_to_nominal_can_start_the_next_run(coupling, backend):
+    """With max_soc = 1, rounding can end the charge a few ulps above nominal."""
     index = pd.date_range("2025-06-01", periods=1, freq="h", tz="UTC")
-    inputs = (pd.Series(340.0, index=index), pd.DataFrame({"Load": 140.0}, index=index), pd.Series(25.0, index=index))
-    config = _pack(
-        nominal_energy_wh=4000.0,
-        min_soc=0.0,
-        max_soc=1.0,
-        charge_efficiency=0.95,
-        inverter_ac_capacity_w=6000.0,
-        power_limit_c_rate=math.inf,
-    )
-    instructions = _charge_everywhere(1, 1.0)
-    end = _simulate(*inputs, config, instructions, backend=backend, initial_energy_wh=0.0)["Battery_Energy_End"].iloc[
-        -1
-    ]
-    assert end == pytest.approx(4000.0, rel=1e-12)
-    again = _simulate(*inputs, config, instructions, backend=backend, initial_energy_wh=end)
-    assert again["Battery_Energy_Beginning"].iloc[0] == 4000.0
+    pv, load, temperature = (pd.Series(value, index=index) for value in (340.0, 140.0, 25.0))
+    limits = {"inverter_ac_capacity_w": 6000.0, "power_limit_c_rate": math.inf}
+    if coupling == "ac":
+        pv[:] = load[:] = 0.0
+        limits = {"coupling": "ac", "battery_inverter_efficiency": 0.96, "battery_inverter_ac_capacity_w": 5000.0}
+    instructions = _charge_everywhere(1, 1.0, efficiency=None if coupling == "ac" else EFF)
+    above = 0
+    for nominal in np.linspace(1500.0, 4000.0, 26):
+        config = _pack(nominal_energy_wh=nominal, min_soc=0.0, max_soc=1.0, charge_efficiency=0.95, **limits)
+        inputs = (pv, load.to_frame("Load"), temperature, config, instructions, backend)
+        end = _simulate(*inputs, initial_energy_wh=0.0)["Battery_Energy_End"].iloc[-1]
+        assert end == pytest.approx(nominal, rel=1e-12)
+        above += end > nominal
+        _simulate(*inputs, initial_energy_wh=end, initial_grid_origin_energy_wh=end)
+    assert above > 0
 
 
 def test_discharge_gate_and_reserve_floor():

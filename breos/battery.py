@@ -842,6 +842,11 @@ def _carried_origin(value: Optional[float], name: str, limit_wh: float, limit_na
     return min(origin_wh, max(0.0, limit_wh)) + 0.0
 
 
+# Rounding can leave the energy a run ends with just outside the SOC window it
+# kept to. The next run accepts it within this fraction of the bound.
+_CARRY_TOLERANCE = 1e-12
+
+
 def _resolve_carried_energy(
     initial_energy_wh: Optional[float],
     initial_pv_origin_energy_wh: Optional[float],
@@ -860,10 +865,10 @@ def _resolve_carried_energy(
     else:
         nominal_wh = battery_config.nominal_energy_wh
         energy_wh = _finite("initial_energy_wh", initial_energy_wh)
-        # With max_soc = 1 a full battery can end a run an ulp above nominal.
-        if not 0.0 <= energy_wh <= nominal_wh + 4.0 * math.ulp(nominal_wh):
+        # With max_soc = 1 a full battery can end a run a few ulps above nominal.
+        # The first step books that excess as a capacity-window loss.
+        if not 0.0 <= energy_wh <= nominal_wh * (1.0 + _CARRY_TOLERANCE):
             raise ValueError(f"initial_energy_wh must be between 0 and nominal_energy_wh ({nominal_wh:g} Wh)")
-        energy_wh = min(energy_wh, nominal_wh)
 
     pv_origin_wh = _carried_origin(
         initial_pv_origin_energy_wh, "initial_pv_origin_energy_wh", energy_wh, "initial_energy_wh"
@@ -2788,9 +2793,9 @@ def _simulate_core(
         )
         if (
             not math.isfinite(energy_v)
-            or not (0.0 if retired_v else vehicle_config.min_soc * capacity_v)
+            or not (0.0 if retired_v else vehicle_config.min_soc * capacity_v * (1.0 - _CARRY_TOLERANCE))
             <= energy_v
-            <= vehicle_config.max_soc * capacity_v
+            <= vehicle_config.max_soc * capacity_v * (1.0 + _CARRY_TOLERANCE)
             or (retired_v and energy_v != 0.0)
         ):
             raise ValueError("initial_vehicle_energy_wh must be within the vehicle SOC window")
