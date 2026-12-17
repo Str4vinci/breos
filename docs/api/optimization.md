@@ -85,7 +85,7 @@ call takes them as DataFrames.
 | `financials` | `inflation_rate` (0.02), `sell_price_inflation` (0), `import_price_escalation`, `om_escalation`, `replacement_cost_learning`, `discount_rate` (0.03), `inverter_lifetime_years` (15, or `"never"`), `project_lifespan`, `pv_degradation_rate`, and the flat-price fallbacks `electricity_cost` and `electricity_sold_cost` |
 | `constraints` | see below |
 | `mode` | `fixed_azimuth` (none: azimuth is searched, 90–270° in the northern hemisphere, −90–90° in the southern); `layouts` (`["single"]`; add `"east_west"` to search East–West roofs too); `east_west_tilt_deg` (10), the fixed tilt of an East–West design |
-| `optimization` | `early_stop` (off; `true` or a table turns it on, and a table takes `enabled` (`true`), `metric` (`"objective_space"`, or `"front_hypervolume"`), `ftol` (0.0025, or 0.001 with `"front_hypervolume"`), `period` 10, `min_gen` min(20, `n_gen`), and with `"objective_space"` only `n_skip` 0 and `only_feasible` `true`; see [When the search stops](#when-the-search-stops)); `pareto_front` (`"final_population"`, or `"all_evaluated"`; see [Which designs the front holds](#which-designs-the-front-holds)); `pop_size` (40), `n_gen` (100), `n_offsprings` (pymoo's), `seed` (1) |
+| `optimization` | `early_stop` (off; `true` or a table turns it on, and a table takes `enabled` (`true`), `metric` (`"objective_space"`, or `"front_hypervolume"`), `ftol` (0.0025, or 0.001 with `"front_hypervolume"`), `period` 10, `min_gen` min(20, `n_gen`), and with `"objective_space"` only `n_skip` 0 and `only_feasible` `true`; see [When the search stops](#when-the-search-stops)); `pareto_front` (`"final_population"`, or `"all_evaluated"`; see [Which designs the front holds](#which-designs-the-front-holds)); `polish` (`"off"`, `"battery"` or `"all"`; see [Polishing the front](#polishing-the-front)); `pop_size` (40), `n_gen` (100), `n_offsprings` (pymoo's), `seed` (1) |
 | `simulation` | `resolution` (`"h"`, or `"15min"`); `irradiance_resampling` (`"auto"`); `years_projection` (20, or `financials.project_lifespan`) |
 | `inverter` | `efficiency`, used when the top-level `inverter_efficiency` (0.96) is not set |
 | `emissions` | the `EmissionsParams` fields; the search then reports `Projected_CO2_*` for every Pareto row |
@@ -208,6 +208,32 @@ decides when the search ends.
 
 `details["early_stop"]` records the settings used, `metric` included, or
 `None` when early stopping is off.
+
+### Polishing the front
+
+`optimization.polish` adds a local search after NSGA-II. Each round scores
+every unscored design one grid step from a design on the front of everything
+scored so far, and it repeats until a round leaves that front unchanged.
+
+- `"battery"` steps the battery by one kWh.
+- `"all"` steps any gene: a module, a kWh, 5° of tilt or azimuth, or the other
+  layout.
+- `"off"`, the default, skips it.
+
+Polish needs `pareto_front = "all_evaluated"`. A neighbour over the budget or
+the area limit is skipped without a simulation, because its cost and area are
+known. The NSGA-II search, its seed and its generation count stay the same.
+Polish runs on the search's worker processes, and its designs join
+`details["evaluated"]` and `details["evaluation_counts"]`, but not
+`details["pymoo_result"]`. `details["polish"]`, also in the provenance,
+records `genes`, `rounds`, `simulations` and `screened`, the neighbours it
+skipped.
+
+In the enumeration study above, battery polish cost 1 to 30 % more evaluations
+and was better than spending them on more generations, above all for the
+worst seed. Full polish reached the exact front in several scenarios. It cost
+2 to 5 % more where the front is short, and 50 to 120 % more when tilt and
+azimuth are both searched.
 
 Results expose `Projected_*` diagnostics. The ordinary `Grid_Independence_%`
 and `NPV` columns equal `Projected_Grid_Independence_%` and

@@ -93,6 +93,11 @@ DEFAULT_RUN_SETTINGS: Mapping[str, Any] = {"pop_size": 40, "n_gen": 100, "n_offs
 PARETO_FRONT_SOURCES = ("final_population", "all_evaluated")
 DEFAULT_PARETO_FRONT = "final_population"
 
+# Grid-neighbour polish of the front after NSGA-II: score the unscored designs
+# one battery step, or one step in any gene, from the front until it stops changing.
+POLISH_GENES = ("off", "battery", "all")
+DEFAULT_POLISH = "off"
+
 # What early stopping watches: pymoo's objective-space tolerance on the
 # population, or the hypervolume of the front of every design scored.
 EARLY_STOP_METRICS = ("objective_space", "front_hypervolume")
@@ -377,6 +382,7 @@ OPTIMIZATION_TABLE = TableSpec(
     keys={
         "early_stop": _early_stop,
         "pareto_front": choice(PARETO_FRONT_SOURCES),
+        "polish": choice(POLISH_GENES),
         "pop_size": _integer(1),
         "n_gen": _integer(1),
         "n_offsprings": _optional(_integer(1)),
@@ -725,6 +731,12 @@ def resolve_optimization_config(config: Mapping[str, Any], *, battery_kwh: float
             if key in early_stop:
                 raise ValueError(f"optimization.early_stop.{key} applies to metric = 'objective_space' only")
     optimization.setdefault("pareto_front", DEFAULT_PARETO_FRONT)
+    optimization.setdefault("polish", DEFAULT_POLISH)
+    if optimization["polish"] != "off" and optimization["pareto_front"] != "all_evaluated":
+        raise ValueError(
+            "optimization.polish refines the front of every design scored; set "
+            "optimization.pareto_front = 'all_evaluated' or optimization.polish = 'off'"
+        )
     for key in ("emissions", "tariff", "reference_tariff", "smart_charging", "export"):
         resolved.setdefault(key, None)
     return resolved

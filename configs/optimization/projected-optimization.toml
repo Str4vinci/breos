@@ -61,6 +61,8 @@ seed = 1                         # fix this; NSGA-II is stochastic
 # them as arguments; an argument that disagrees with its key raises.
 # pareto_front = "all_evaluated"  # front of every design scored, not only the
                                   # last population; default "final_population"
+# polish = "battery"   # with "all_evaluated": then score the front's unscored
+                       # one-kWh neighbours until it stops changing; "all" steps every gene
 
 [optimization.early_stop]
 # To stop once the front of every design scored grows by at most 0.1 % in

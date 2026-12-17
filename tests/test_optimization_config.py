@@ -29,6 +29,7 @@ def test_the_example_config_resolves():
     assert resolved["constraints"]["budget"] == 15000.0
     assert resolved["optimization"]["pop_size"] == 40
     assert resolved["optimization"]["pareto_front"] == "final_population"
+    assert resolved["optimization"]["polish"] == "off"
 
 
 def test_every_default_is_filled_in_by_name():
@@ -184,6 +185,8 @@ def test_an_inline_module_states_its_rating():
         ("constraints", {"enforce_zeb": "yes"}, "must be true or false"),
         ("optimization", {"early_stop": {"ftol": 0}}, "optimization.early_stop.ftol"),
         ("optimization", {"pareto_front": "archive"}, "must be one of: final_population, all_evaluated"),
+        ("optimization", {"polish": "tilt"}, "must be one of: off, battery, all"),
+        ("optimization", {"polish": "battery"}, "optimization.polish refines the front of every design scored"),
         ("optimization", {"early_stop": {"metric": "hv"}}, "must be one of: objective_space, front_hypervolume"),
         (
             "optimization",
