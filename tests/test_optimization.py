@@ -495,7 +495,8 @@ def test_projected_blast_scores_a_pv_only_candidate(synthetic_weather):
     assert 0.0 < out["Projected_Grid_Independence_%"] < 100.0
 
 
-def test_early_stopping_optimizer_result_pickles(monkeypatch):
+@pytest.mark.parametrize("metric", ["objective_space", "front_hypervolume"])
+def test_early_stopping_optimizer_result_pickles(monkeypatch, metric):
     # The minimum-generation wrapper was a local class, so a result run with
     # early stopping could not be pickled (#217).
     import pickle
@@ -508,7 +509,7 @@ def test_early_stopping_optimizer_result_pickles(monkeypatch):
     config = _config(
         simulation={"resolution": "h"},
         constraints={"budget": 1e5, "max_area_m2": 100.0, "max_modules": 4, "max_battery_kwh": 3.0},
-        optimization={"early_stop": {"min_gen": 1}},
+        optimization={"early_stop": {"min_gen": 1, "metric": metric}},
         battery={"temperature": 20.0},
     )
     result = optimize_system_multi_objective(
@@ -978,3 +979,88 @@ def test_the_front_keeps_equal_designs_and_drops_dominated_ones():
         points = rng.integers(0, 6, size=(rng.integers(0, 30), 2)).astype(float)
         better = [[(q <= p).all() and (q < p).any() for q in points] for p in points]
         assert _non_dominated(points).tolist() == [not any(row) for row in better]
+
+
+def test_front_hypervolume_is_measured_in_the_fronts_own_scale():
+    from breos.optimization import _hypervolume_2d, _relative_front_growth
+
+    reference = np.array([1.1, 1.1])
+    assert _hypervolume_2d(np.array([[0.0, 0.0]]), reference) == pytest.approx(1.21)
+    assert _hypervolume_2d(np.array([[1.0, 0.0], [0.0, 1.0], [0.5, 1.05]]), reference) == pytest.approx(0.21)
+    # A point beyond the reference adds nothing.
+    assert _hypervolume_2d(np.array([[1.2, 0.0]]), reference) == 0.0
+
+    current = np.array([[0.0, 10.0], [5.0, 0.0]])
+    assert _relative_front_growth(current, current) == 0.0
+    # Scaled to [0, 1] the front is the two-corner front above: HV 0.21,
+    # of which the corner (0, 1) alone covers 0.11.
+    assert _relative_front_growth(current[:1], current) == pytest.approx(0.10 / 0.21)
+    assert _relative_front_growth(np.empty((0, 2)), current) == 1.0
+
+
+class _ScoringAlgorithm:
+    """The part of a pymoo algorithm the front-hypervolume stop reads: the problem's scored designs."""
+
+    def __init__(self):
+        self.problem = type("Problem", (), {"scored": {}})()
+
+    def score(self, *points, feasible=True):
+        for point in points:
+            self.problem.scored[(len(self.problem.scored),)] = {"F": list(point), "G": [-1.0 if feasible else 1.0]}
+        return self
+
+
+def test_front_hypervolume_stops_after_period_generations_without_growth():
+    from breos.optimization import _FrontHypervolumeTermination
+
+    stop = _FrontHypervolumeTermination(tol=1e-3, period=3)
+    algorithm = _ScoringAlgorithm().score([0.0, 1.0], [1.0, 0.0])
+    # The front stays put from the first generation: the fourth is the first
+    # with three generations of history behind it.
+    assert [stop.update(algorithm) for _ in range(4)] == [0.0, 0.0, 0.0, 1.0]
+
+    stop = _FrontHypervolumeTermination(tol=1e-3, period=3)
+    algorithm = _ScoringAlgorithm().score([0.0, 1.0], [1.0, 0.0])
+    progress = [stop.update(algorithm), stop.update(algorithm)]
+    progress.append(stop.update(algorithm.score([0.4, 0.4])))
+    progress.append(stop.update(algorithm.score([2.0, 2.0])))
+    progress.append(stop.update(algorithm.score([0.0, 0.0], feasible=False)))
+    progress += [stop.update(algorithm) for _ in range(2)]
+    # (0.4, 0.4) in generation 3 grows the front, so the stop waits until
+    # generation 6, three generations after it.
+    assert progress == [0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0]
+    # Neither the dominated (2, 2) nor the infeasible (0, 0) joins the front.
+    assert len(stop.front) == 3
+
+
+def test_front_hypervolume_early_stop_ends_a_search_whose_front_is_flat(monkeypatch):
+    idx = pd.date_range("2025-01-01 00:00", periods=4, freq="h", tz="UTC")
+    monkeypatch.setattr(
+        "breos.optimization.calculate_pv_production_dc", lambda **kwargs: pd.Series([0.0, 1e3, 1e3, 0.0], index=idx)
+    )
+    # Every design scores the same, so the front never grows.
+    monkeypatch.setattr("breos.optimization._evaluate_projected_design_metrics", lambda **kwargs: _PROJECTED_STUB)
+    config = _config(
+        simulation={"resolution": "h"},
+        constraints={"budget": 1e5, "max_area_m2": 100.0, "max_modules": 4, "max_battery_kwh": 3.0},
+        optimization={"early_stop": {"metric": "front_hypervolume", "period": 3, "min_gen": 1}},
+        battery={"temperature": 20.0},
+    )
+
+    result = optimize_system_multi_objective(
+        declare_instant_at_labels(pd.DataFrame({"temp_air": 15.0, "ghi": 0.0}, index=idx)),
+        pd.DataFrame({"Load": 500.0}, index=idx),
+        config,
+        pop_size=4,
+        n_gen=50,
+        seed=1,
+    )
+
+    assert result.iterations == 4
+    assert result.details["early_stop"] == {
+        "n_gen_cap": 50,
+        "metric": "front_hypervolume",
+        "ftol": 0.001,
+        "period": 3,
+        "min_gen": 1,
+    }

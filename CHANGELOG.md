@@ -37,6 +37,10 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   last population. The front is never worse, can have more rows than
   `pop_size`, and costs no extra simulation. The default,
   `"final_population"`, gives the same results as before.
+- `[optimization.early_stop] metric = "front_hypervolume"` stops the
+  optimizer once the front of every design scored has stopped growing: when
+  its hypervolume grew by at most `ftol` (0.001) over the last `period`
+  generations. The default, `"objective_space"`, stops as before.
 
 - Energy communities support site connection limits for participants and
   PV-only assets. Load-only households can set an import limit. Sharing

@@ -63,6 +63,9 @@ seed = 1                         # fix this; NSGA-II is stochastic
                                   # last population; default "final_population"
 
 [optimization.early_stop]
+# To stop once the front of every design scored grows by at most 0.1 % in
+# `period` generations instead, set metric = "front_hypervolume" and
+# ftol = 0.001, and remove n_skip, which applies to the default metric only.
 ftol = 0.0025
 period = 10
 min_gen = 20

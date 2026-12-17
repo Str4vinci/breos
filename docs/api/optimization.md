@@ -85,7 +85,7 @@ call takes them as DataFrames.
 | `financials` | `inflation_rate` (0.02), `sell_price_inflation` (0), `import_price_escalation`, `om_escalation`, `replacement_cost_learning`, `discount_rate` (0.03), `project_lifespan`, `pv_degradation_rate`, and the flat-price fallbacks `electricity_cost` and `electricity_sold_cost` |
 | `constraints` | see below |
 | `mode` | `fixed_azimuth` (none: azimuth is searched, 90–270° in the northern hemisphere, −90–90° in the southern); `layouts` (`["single"]`; add `"east_west"` to search East–West roofs too); `east_west_tilt_deg` (10), the fixed tilt of an East–West design |
-| `optimization` | `early_stop` (off; `true` or a table turns it on, and a table takes `enabled` (`true`), `ftol` 0.0025, `period` 10, `n_skip` 0, `min_gen` min(20, `n_gen`), `only_feasible` `true`); `pareto_front` (`"final_population"`, or `"all_evaluated"`; see [Which designs the front holds](#which-designs-the-front-holds)); `pop_size` (40), `n_gen` (100), `n_offsprings` (pymoo's), `seed` (1) |
+| `optimization` | `early_stop` (off; `true` or a table turns it on, and a table takes `enabled` (`true`), `metric` (`"objective_space"`, or `"front_hypervolume"`), `ftol` (0.0025, or 0.001 with `"front_hypervolume"`), `period` 10, `min_gen` min(20, `n_gen`), and with `"objective_space"` only `n_skip` 0 and `only_feasible` `true`; see [When the search stops](#when-the-search-stops)); `pareto_front` (`"final_population"`, or `"all_evaluated"`; see [Which designs the front holds](#which-designs-the-front-holds)); `pop_size` (40), `n_gen` (100), `n_offsprings` (pymoo's), `seed` (1) |
 | `simulation` | `resolution` (`"h"`, or `"15min"`); `irradiance_resampling` (`"auto"`); `years_projection` (20, or `financials.project_lifespan`) |
 | `inverter` | `efficiency`, used when the top-level `inverter_efficiency` (0.96) is not set |
 | `emissions` | the `EmissionsParams` fields; the search then reports `Projected_CO2_*` for every Pareto row |
@@ -182,6 +182,32 @@ scenarios and 100 seeds each, shortly before BREOS 0.8.1. Hypervolume is the are
 front dominates. The shipped search, a population of 40 for 40 generations,
 reached a median of 0.991 to 0.997 of the exact front's hypervolume with
 `"final_population"` and 0.994 to 0.999 with `"all_evaluated"`.
+
+### When the search stops
+
+The search runs `n_gen` generations unless `optimization.early_stop` is on.
+Early stopping never ends a search before `min_gen` generations.
+`early_stop.metric` picks what it watches:
+
+- `"objective_space"`, the default, is pymoo's tolerance on NSGA-II's
+  population. The search stops once the population's front moved by less
+  than `ftol` in each of the last `period` generations.
+- `"front_hypervolume"` watches the front of every design scored, the one
+  that `pareto_front = "all_evaluated"` returns. The search stops once that
+  front's hypervolume grew by at most `ftol`, as a share, over the last
+  `period` generations. Both fronts are measured in the current front's own
+  scale, with its best and worst values at 0 and 1 and the reference point
+  at 1.1. It watches this front whichever `pareto_front` is set.
+
+On two problems whose exact fronts were enumerated, with the shipped settings
+and 10 seeds each, `"front_hypervolume"` saved 11 % and 13 % of the simulations
+against running all 40 generations. The worst front still had 0.999 of the
+exact front's hypervolume. A larger `period` or a smaller `ftol` stops later.
+With a large population the front can be complete before `min_gen`, which then
+decides when the search ends.
+
+`details["early_stop"]` records the settings used, `metric` included, or
+`None` when early stopping is off.
 
 Results expose `Projected_*` diagnostics. The ordinary `Grid_Independence_%`
 and `NPV` columns equal `Projected_Grid_Independence_%` and
