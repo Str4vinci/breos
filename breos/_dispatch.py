@@ -367,41 +367,7 @@ def _dc_for_ac(
 # Version of the ledger: the per-step columns below and the App's PV loss
 # waterfall built from them. Bump it with any change a consumer could see.
 # App, Monte Carlo and SimulationSummary all report it.
-# 1.1 adds the bifacial_rear_gain PV loss-waterfall stage, relabels the iam
-# stage to name the front side explicitly, and adds the pv_model provenance
-# block. All three are additive, so 1.0 consumers keep reading the fields they
-# already knew.
-# 1.2 removes the year_1_degradation loss-waterfall stage. PV module age is
-# counted at the start of each year, so year 1 has no degradation and the stage
-# was always 0; pvwatts_static is now the last stage.
-# 2.0 splits stored energy into PV, grid and unattributed origins (ADR 0002
-# A8, A9): grid-origin balances and per-origin charge, discharge, standby,
-# capacity-window and replacement columns. It drops four columns that
-# repeated another under a second name: Sell_To_Grid (read PV_AC_Export),
-# PV_Curtailment (PV_DC_Curtailed), Battery_Standby_Loss (Standby_Loss) and
-# Battery_AC_To_Load_PV (PV_Origin_Battery_AC_To_Load).
-# 3.0 takes money out of the ledger (ADR 0003 E4): the per-step
-# Replacement_Cost becomes Battery_Replaced_Capacity_Wh, the nominal capacity
-# swapped in at that step, and the summary row's Replacement_Cost becomes
-# Replaced_Capacity_kWh. The economics prices replacements.
-# 3.1 adds, without changing a field 3.0 consumers read: the
-# Inverter_Night_Consumption column (within Import_From_Grid); the
-# near_shading, shading_mismatch, dc_wiring, parallel_mismatch and
-# mppt_limits loss-waterfall stages, present only when their inputs are; the
-# waterfall's near_shading, shading_mismatch, parallel_mismatch and dc_wiring
-# blocks; and the inverter block's AC cable, efficiency curve, temperature
-# derating and night consumption entries. It also adds PV_AC_To_Battery and
-# PV_Charge_Conversion_Loss, the PV inverter's AC that an AC-coupled battery
-# inverter takes in and that inverter's charging loss on it (ADR 0004 C8);
-# both are zero in a DC-coupled or PV-only run. Vehicle states, home,
-# boundary, away and origin flows also join unreleased 3.1 (ADR 0005 A2).
-# 3.2 adds, without renaming or removing a column: the vehicle's export to
-# the grid in "v2g", Vehicle_AC_Export, with its PV-, grid- and away-origin
-# shares; and the away origin, a part of the grid origin, as the state
-# Vehicle_Away_Origin_Energy_End and the Away_Origin_ part of each grid-origin
-# vehicle removal (ADR 0010 G4). Every added column is zero without "v2g",
-# except the away origin, which is zero without away charging. Stationary
-# export adds Battery_AC_Export and its two origin shares (ADR 0010 G4).
+# The changelog says what each version changed.
 LEDGER_SCHEMA_VERSION = "3.2"
 
 # Per-step state columns, by results-frame name, in their row order inside the

@@ -12,6 +12,7 @@ import pytest
 
 from breos import cli
 from breos.app import _revalued_config
+from breos.app_config import APP_CONFIG_FIELDS
 from breos.result_schema import RESULT_SCHEMA_VERSION
 
 EXAMPLE_CONFIGS = sorted((Path(__file__).resolve().parents[1] / "configs" / "examples").glob("*.toml"))
@@ -1057,3 +1058,10 @@ battery_power_limit_c_rate = [0.5, inf]
     assert [config["battery_power_limit_c_rate"] for config in seen_configs] == [0.5, float("inf")]
     rows = json.loads(capsys.readouterr().out)["rows"]
     assert [row["param_battery_power_limit_c_rate"] for row in rows] == [0.5, "inf"]
+
+
+def test_a_flag_is_its_key_with_hyphens_unless_the_field_spells_its_own():
+    for key, field in APP_CONFIG_FIELDS.items():
+        flag = "--" + key.replace("_", "-")
+        own = {"model_perez": ("--perez-model",), "transposition_model": (flag, "--sky-model")}
+        assert field.cli_flags == (own.get(key, (flag,)) if field.cli_help else ())

@@ -257,6 +257,9 @@ class AppConfigField:
     shown there when the value alone would mislead: a required key, or a
     table that is unset by default.
 
+    ``cli_help`` puts the key on the command line. Its flag is the key with
+    hyphens; set ``cli_flags`` only for another spelling or an alias.
+
     ``summary`` is the key's ``"section.name"`` place in the resolved-config
     summary that ``breos validate-config`` and ``breos run --dry-run`` print.
     Only the runner sections have none.
@@ -343,7 +346,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     # them, and the existing App validators remain the source of required-key
     # errors.
     "location": AppConfigField(
-        cli_flags=("--location",),
         cli_help="Location preset key, for example 'porto'.",
         normalizer=_lower,
         doc=(
@@ -354,7 +356,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         summary="location.key",
     ),
     "n_modules": AppConfigField(
-        cli_flags=("--n-modules",),
         cli_type=int,
         cli_help="Number of PV modules.",
         doc="Number of PV modules",
@@ -363,7 +364,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     ),
     "annual_consumption_kwh": AppConfigField(
         check=number(minimum=0, min_exclusive=True),
-        cli_flags=("--annual-consumption-kwh",),
         cli_type=float,
         cli_help="Annual electricity demand in kWh.",
         doc="Annual electricity demand (kWh)",
@@ -374,7 +374,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         affects_inputs=False,
         check=number(minimum=0),
         default=0.0,
-        cli_flags=("--battery-kwh",),
         cli_type=float,
         cli_help="Battery capacity in kWh.",
         doc=(
@@ -387,7 +386,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         affects_inputs=False,
         check=number(minimum=0, allow_none=True),
         default=None,
-        cli_flags=("--battery-max-charge-power-w",),
         cli_type=float,
         cli_help="Maximum DC power entering the battery charge path in W (default: unlimited).",
         doc=(
@@ -400,7 +398,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         affects_inputs=False,
         check=number(minimum=0, allow_none=True),
         default=None,
-        cli_flags=("--battery-max-discharge-power-w",),
         cli_type=float,
         cli_help="Maximum battery AC power delivered to load in W (default: unlimited).",
         doc=(
@@ -413,7 +410,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         affects_inputs=False,
         check=number(minimum=0, min_exclusive=True, allow_none=True, allow_inf=True),
         default=None,
-        cli_flags=("--battery-power-limit-c-rate",),
         cli_type=float,
         cli_help=(
             "Symmetric charge and discharge limit on the stored energy as a multiple of capacity, "
@@ -433,7 +429,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     "battery_coupling": AppConfigField(
         check=choice(BATTERY_COUPLINGS, case_insensitive=False),
         default="dc",
-        cli_flags=("--battery-coupling",),
         cli_help="Battery topology: 'dc' for a hybrid inverter, 'ac' for a battery inverter of its own.",
         doc=(
             '`"dc"` for a hybrid inverter that PV and the battery share, `"ac"` for a battery with its own '
@@ -446,7 +441,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         exclusive_with="battery_inverter_kw_per_kwh",
         check=number(minimum=0, min_exclusive=True, allow_none=True),
         default=None,
-        cli_flags=("--battery-inverter-ac-rating-kw",),
         cli_type=float,
         cli_help="AC-coupled battery inverter's AC rating in kW.",
         doc=(
@@ -459,7 +453,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         exclusive_with="battery_inverter_ac_rating_kw",
         check=number(minimum=0, min_exclusive=True, allow_none=True),
         default=None,
-        cli_flags=("--battery-inverter-kw-per-kwh",),
         cli_type=float,
         cli_help="AC-coupled battery inverter's AC rating per kWh of nominal battery capacity.",
         doc=(
@@ -471,7 +464,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     "battery_inverter_efficiency": AppConfigField(
         check=_EFFICIENCY_OR_NONE,
         default=None,
-        cli_flags=("--battery-inverter-efficiency",),
         cli_type=float,
         cli_help="AC-coupled battery inverter's nominal efficiency (no default).",
         doc=(
@@ -485,7 +477,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         revalue=True,
         check=optional(_inverter_lifetime),
         default=None,
-        cli_flags=("--battery-inverter-lifetime-years",),
         cli_type=_inverter_lifetime_argument,
         cli_help="Whole years after which an AC-coupled battery's inverter is replaced, or 'never' (default: with the battery).",
         doc=(
@@ -498,7 +489,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         revalue=True,
         check=number(minimum=0, allow_none=True),
         default=None,
-        cli_flags=("--battery-replacement-cost",),
         cli_type=float,
         cli_help="Price of one battery replacement at t = 0 (default: the pack, plus an AC-coupled battery's inverter).",
         doc=(
@@ -513,7 +503,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         revalue=True,
         affects_inputs=False,
         default=None,
-        cli_flags=("--cost-preset",),
         cli_help="Cost preset key, for example 'residential-pt'.",
         normalizer=_underscored,
         doc=(
@@ -526,7 +515,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         revalue=True,
         affects_inputs=False,
         default=None,
-        cli_flags=("--currency",),
         cli_help="ISO 4217 code of the run's money, for example 'USD' (default: the tariff's, else EUR).",
         normalizer=_upper,
         doc=(
@@ -540,7 +528,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     "emissions_country": AppConfigField(
         affects_inputs=False,
         default=None,
-        cli_flags=("--emissions-country",),
         cli_help="Country code for emissions, for example 'pt'.",
         normalizer=_upper,
         doc=(
@@ -552,14 +539,12 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     "pv_module": AppConfigField(
         check=optional(_module_key),
         default=None,
-        cli_flags=("--pv-module",),
         cli_help="PV module catalogue key.",
         doc="Module key from the built-in catalogue. `None` uses the catalogue's first entry, `Suntech_STP550S_STC`",
         summary="pv.module",
     ),
     "load_profile": AppConfigField(
         default="demandlib_h0",
-        cli_flags=("--load-profile",),
         cli_help="Load profile key; see 'breos list load-profiles'.",
         doc=(
             "Load profile key; see [Load profiles](configuration.md#load-profiles) and [Packaged "
@@ -569,7 +554,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     ),
     "rlp_directory": AppConfigField(
         default=None,
-        cli_flags=("--rlp-directory",),
         cli_type=Path,
         cli_help="Directory containing licensed external RLP CSV files.",
         normalizer=_path_string,
@@ -578,7 +562,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     ),
     "load_profile_file": AppConfigField(
         default=None,
-        cli_flags=("--load-profile-file",),
         cli_type=Path,
         cli_help=(
             "Load-profile CSV to read instead of the key's filename pattern; required for 'custom'. "
@@ -593,7 +576,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     ),
     "load_profile_column": AppConfigField(
         default=None,
-        cli_flags=("--load-profile-column",),
         cli_help="For load_profile 'custom': the CSV column holding the load, if the file has several.",
         doc=(
             'For `load_profile = "custom"` only: the CSV column holding the load, if the file has several. Refused '
@@ -603,7 +585,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     ),
     "load_profile_unit": AppConfigField(
         default=None,
-        cli_flags=("--load-profile-unit",),
         cli_choices=PROFILE_UNITS,
         cli_help="For load_profile 'custom': W or kW (mean power per row), or Wh or kWh (energy per row).",
         doc=(
@@ -615,7 +596,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     "tilt": AppConfigField(
         check=_PV_CHECKS["tilt"],
         default=None,
-        cli_flags=("--tilt",),
         cli_type=float,
         cli_help="PV tilt angle in degrees.",
         doc="Tilt angle (degrees). `None` estimates it from the latitude",
@@ -624,7 +604,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     "azimuth": AppConfigField(
         check=_PV_CHECKS["azimuth"],
         default=None,
-        cli_flags=("--azimuth",),
         cli_type=float,
         cli_help="PV surface azimuth in degrees.",
         doc="Surface azimuth (degrees). `None` faces the equator: 180 in the northern hemisphere",
@@ -645,7 +624,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     "albedo": AppConfigField(
         check=_PV_CHECKS["albedo"],
         default=None,
-        cli_flags=("--albedo",),
         cli_type=float,
         cli_help="Ground reflectance 0-1 (default: pvlib 0.25). Excludes --surface-type.",
         doc=(
@@ -657,7 +635,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     "surface_type": AppConfigField(
         check=_PV_CHECKS["surface_type"],
         default=None,
-        cli_flags=("--surface-type",),
         cli_choices=tuple(SURFACE_TYPES),
         cli_help="Named ground cover mapped to an albedo (alternative to --albedo).",
         doc="Named ground cover mapped to an albedo; an alternative to `albedo`",
@@ -674,7 +651,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     ),
     "irradiance_resampling": AppConfigField(
         default="auto",
-        cli_flags=("--irradiance-resampling",),
         cli_choices=IRRADIANCE_RESAMPLING_POLICIES,
         cli_help=(
             "Hourly irradiance to 15 minutes: auto conserves interval means; clear_sky reconstructs instant samples; "
@@ -692,7 +668,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     "irradiance_decomposition": AppConfigField(
         check=optional(choice(DECOMPOSITION_MODELS)),
         default=None,
-        cli_flags=("--irradiance-decomposition",),
         cli_choices=DECOMPOSITION_MODELS,
         cli_help="Estimate DNI/DHI from GHI with this pvlib model when the weather has GHI only.",
         doc=(
@@ -715,7 +690,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     "solar_position": AppConfigField(
         check=choice(SOLAR_POSITION_METHODS),
         default=DEFAULT_SOLAR_POSITION,
-        cli_flags=("--solar-position",),
         cli_help=(
             "Where within each timestep the sun position is evaluated (default: auto, which reads the "
             "weather metadata and falls back to interval-start with a warning when it has no time basis)."
@@ -733,7 +707,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     "iam_model": AppConfigField(
         check=choice(IAM_MODELS),
         default=DEFAULT_IAM_MODEL,
-        cli_flags=("--iam-model",),
         cli_help="Beam incidence-angle modifier (default: ashrae, historical compatibility).",
         doc=(
             'Beam incidence-angle modifier. `"physical"` uses pvlib\'s physical optics model and `"martin_ruiz"` its '
@@ -746,7 +719,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         check=optional(choice(DIFFUSE_IAM_METHODS)),
         default=DEFAULT_DIFFUSE_IAM,
         cli_choices=tuple(DIFFUSE_IAM_METHODS),
-        cli_flags=("--diffuse-iam",),
         cli_help=(
             "Whether IAM is also applied to the diffuse POA components. 'marion' weighs sky- and "
             "ground-diffuse with the view-factor-integrated selected IAM model (default: none, beam-only)."
@@ -761,7 +733,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     "temperature_model": AppConfigField(
         check=_PV_CHECKS["temperature_model"],
         default=DEFAULT_TEMPERATURE_MODEL,
-        cli_flags=("--temperature-model",),
         cli_help=(
             "Cell-temperature model / mounting preset. The pvsyst-* and sapm-* presets use documented "
             "mounting coefficients; noct-sam additionally requires sourced module NOCT and efficiency "
@@ -777,7 +748,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     "bifacial_model": AppConfigField(
         check=_PV_CHECKS["bifacial_model"],
         default=DEFAULT_BIFACIAL_MODEL,
-        cli_flags=("--bifacial-model",),
         cli_choices=tuple(BIFACIAL_MODELS),
         cli_help=(
             "Rear-irradiance model (default: none; infinite_sheds requires bifacial module metadata and row geometry)."
@@ -791,7 +761,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     "pvrow_height": AppConfigField(
         check=_PV_CHECKS["pvrow_height"],
         default=None,
-        cli_flags=("--pvrow-height",),
         cli_type=float,
         cli_help="PV row center height above ground; use the same unit as --pvrow-pitch.",
         doc=(
@@ -803,7 +772,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     "pvrow_pitch": AppConfigField(
         check=_PV_CHECKS["pvrow_pitch"],
         default=None,
-        cli_flags=("--pvrow-pitch",),
         cli_type=float,
         cli_help="Distance between PV rows; use the same unit as --pvrow-height.",
         doc='Distance between adjacent PV rows; required by `"infinite_sheds"`, in the same unit as `pvrow_height`',
@@ -812,7 +780,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     "gcr": AppConfigField(
         check=_PV_CHECKS["gcr"],
         default=0.35,
-        cli_flags=("--gcr",),
         cli_type=float,
         cli_help="PV row ground coverage ratio (default: 0.35).",
         doc="Ground coverage ratio for single-axis tracking and infinite-sheds bifacial geometry",
@@ -821,7 +788,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     "resolution": AppConfigField(
         check=choice(RESOLUTIONS, case_insensitive=False),
         default="h",
-        cli_flags=("--resolution",),
         cli_help="Simulation time resolution.",
         doc="Simulation time resolution",
         summary="load.resolution",
@@ -830,7 +796,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         affects_inputs=False,
         check=_count,
         default=20,
-        cli_flags=("--projection-years",),
         cli_type=int,
         cli_help="Economic projection horizon.",
         doc="Economic projection horizon in years",
@@ -841,7 +806,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         affects_inputs=False,
         check=_RATE,
         default=DEFAULT_INFLATION_RATE,
-        cli_flags=("--inflation-rate",),
         cli_type=float,
         cli_help=(
             "General annual inflation. Import energy, the fixed charge and O&M escalate at it unless "
@@ -860,7 +824,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         affects_inputs=False,
         check=optional(_RATE),
         default=None,
-        cli_flags=("--import-price-escalation",),
         cli_type=float,
         cli_help="Annual escalation of the import price and the fixed charge. Default: inflation_rate.",
         doc="Annual escalation of the import price and the fixed charge; `None` uses `inflation_rate`",
@@ -871,7 +834,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         affects_inputs=False,
         check=optional(_RATE),
         default=None,
-        cli_flags=("--om-escalation",),
         cli_type=float,
         cli_help="Annual escalation of O&M costs. Default: inflation_rate.",
         doc="Annual escalation of O&M costs; `None` uses `inflation_rate`",
@@ -882,7 +844,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         affects_inputs=False,
         check=number(minimum=0, maximum=1, max_exclusive=True),
         default=0.0,
-        cli_flags=("--replacement-cost-learning",),
         cli_type=float,
         cli_help="Annual fall in the battery replacement price, on top of inflation. Default 0.",
         doc=(
@@ -896,7 +857,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         affects_inputs=False,
         check=number(minimum=-1, maximum=1, min_exclusive=True, max_exclusive=True),
         default=0.0,
-        cli_flags=("--sell-price-inflation",),
         cli_type=float,
         cli_help="Annual inflation of the grid export (sell) price. Default 0.",
         doc="Annual escalation of the grid export (sell) price",
@@ -906,7 +866,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         affects_inputs=False,
         check=number(minimum=0, allow_none=True),
         default=None,
-        cli_flags=("--export-emissions-factor-gco2-kwh",),
         cli_type=float,
         cli_help="Exported-generation displacement factor in gCO2/kWh (default: grid avoided factor).",
         doc=(
@@ -920,7 +879,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         affects_inputs=False,
         check=_RATE,
         default=DEFAULT_DISCOUNT_RATE,
-        cli_flags=("--discount-rate",),
         cli_type=float,
         cli_help="Discount rate for NPV calculations.",
         doc="Nominal discount rate for NPV",
@@ -930,7 +888,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         affects_inputs=False,
         check=number(minimum=0, maximum=1, max_exclusive=True),
         default=0.005,
-        cli_flags=("--pv-degradation-rate",),
         cli_type=float,
         cli_help="Annual compound PV degradation rate; year 1 has none.",
         doc=(
@@ -942,7 +899,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     "calendar_model": AppConfigField(
         affects_inputs=False,
         default="naumann_lam_field_calibrated_v2",
-        cli_flags=("--calendar-model",),
         cli_help="Battery calendar aging model.",
         normalizer=_model_key,
         doc=(
@@ -955,7 +911,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     "degradation_engine": AppConfigField(
         affects_inputs=False,
         default="native",
-        cli_flags=("--degradation-engine",),
         cli_choices=DEGRADATION_ENGINES,
         cli_help="Battery degradation engine (default: native Naumann/Lam).",
         doc='`"native"` keeps Naumann/Lam; `"blast"` opts into a vendored BLAST cell model',
@@ -964,7 +919,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     "blast_model": AppConfigField(
         affects_inputs=False,
         default=None,
-        cli_flags=("--blast-model",),
         cli_help="Stable BLAST battery-model key; requires --degradation-engine blast.",
         doc='Stable BLAST model key; required with `degradation_engine = "blast"` and invalid with the native engine',
         summary="battery.blast_model",
@@ -973,7 +927,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         affects_inputs=False,
         check=_EFFICIENCY,
         default=0.96,
-        cli_flags=("--inverter-efficiency",),
         cli_type=float,
         cli_help="Inverter efficiency.",
         doc="Nominal inverter efficiency used by the PVWatts part-load curve",
@@ -983,7 +936,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         exclusive_with="inverter_ac_rating_kw",
         affects_inputs=False,
         default=1.25,
-        cli_flags=("--inverter-loading-ratio",),
         cli_type=float,
         cli_help="DC/AC oversizing ratio.",
         doc=(
@@ -997,7 +949,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         affects_inputs=False,
         check=number(minimum=0, min_exclusive=True, allow_none=True),
         default=None,
-        cli_flags=("--inverter-ac-rating-kw",),
         cli_type=float,
         cli_help="Absolute inverter AC rating in kW, instead of --inverter-loading-ratio.",
         doc=(
@@ -1011,7 +962,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         affects_inputs=False,
         check=_inverter_lifetime,
         default=DEFAULT_INVERTER_LIFETIME_YEARS,
-        cli_flags=("--inverter-lifetime-years",),
         cli_type=_inverter_lifetime_argument,
         cli_help="Whole years after which the PV or hybrid inverter is replaced, or 'never'. Default 15.",
         doc=(
@@ -1069,7 +1019,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     ),
     "start_date": AppConfigField(
         default="2023-01-01",
-        cli_flags=("--start-date",),
         cli_help="First simulated day: 1 January of the study year, YYYY-01-01.",
         doc=(
             "1 January of the study year, `YYYY-01-01`. The App simulates that year, or the `period` window in it. "
@@ -1163,7 +1112,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     "weather_file": AppConfigField(
         exclusive_with="weather_source",
         default=None,
-        cli_flags=("--weather-file",),
         cli_type=Path,
         cli_help=(
             "One-year weather CSV to simulate, instead of the weather/ cache or a PVGIS fetch. "
@@ -1182,7 +1130,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     "weather_source": AppConfigField(
         exclusive_with="weather_file",
         default=None,
-        cli_flags=("--weather-source",),
         cli_help=(
             "Source part of the cached weather/<location>_tmy_*_<source>.csv (or .csv.gz) file to use when several "
             "TMY files exist for the location preset, for example 'pvgis-sarah3'."
@@ -1396,7 +1343,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     "execution_backend": AppConfigField(
         affects_inputs=False,
         default=DEFAULT_EXECUTION_BACKEND,
-        cli_flags=("--execution-backend",),
         cli_choices=EXECUTION_BACKENDS,
         cli_help=(
             "Within-day dispatch implementation. 'auto' runs 'numba' when Numba is installed and "
@@ -1424,6 +1370,11 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         default_doc="*unset*",
     ),
 }
+
+# The flag of a command-line key is the key with hyphens, unless the field spells its own.
+for _key, _field in APP_CONFIG_FIELDS.items():
+    if _field.cli_help is not None and not _field.cli_flags:
+        object.__setattr__(_field, "cli_flags", ("--" + _key.replace("_", "-"),))
 
 DEFAULTS: dict[str, Any] = {name: field.default for name, field in APP_CONFIG_FIELDS.items() if field.has_default}
 
