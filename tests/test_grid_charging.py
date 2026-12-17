@@ -183,12 +183,14 @@ def test_the_target_is_a_fraction_of_the_window_that_moves_with_temperature():
     [
         # The battery's own charge-input limit: DC after conversion.
         ({"max_charge_power_w": 800.0}, math.inf, ("Grid_DC_To_Battery", 800.0)),
+        # The C-rate bounds the stored energy: 0.08 C of 10 kWh.
+        ({"power_limit_c_rate": 0.08}, math.inf, ("Battery_Charge_Stored", 800.0)),
         # The site limit counts the load's own import too.
         ({}, 1000.0, ("Import_From_Grid", 1000.0)),
         # The inverter's AC rating bounds the grid-charge AC input.
         ({"inverter_ac_capacity_w": 600.0}, math.inf, ("Grid_AC_To_Battery", 600.0)),
     ],
-    ids=["charge-power", "site-import", "inverter"],
+    ids=["charge-power", "c-rate", "site-import", "inverter"],
 )
 def test_grid_charge_respects_every_shared_limit(config_kwargs, limit_w, bound):
     pv, load, temperature = _night()
@@ -232,6 +234,27 @@ def test_no_grid_charge_while_pv_is_exported():
 
     assert (results["PV_AC_Export"] > 0.0).all()
     assert (results["Grid_AC_To_Battery"] == 0.0).all()
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_grid_charge_runs_when_the_battery_takes_all_the_surplus(backend):
+    """An ulp of export left by converting the load to DC and back is not export."""
+    n = 200
+    index = pd.date_range("2025-06-01", periods=n, freq="h", tz="UTC")
+    load = np.linspace(100.0, 2000.0, n)
+    config = _pack(nominal_energy_wh=1e6, inverter_ac_capacity_w=4000.0)
+    results = _simulate(
+        pd.Series(load * 1.1 + 100.0, index=index),
+        pd.DataFrame({"Load": load}, index=index),
+        pd.Series(25.0, index=index),
+        config,
+        _charge_everywhere(n, 1.0, limit_w=500.0),
+        backend=backend,
+        initial_energy_wh=_window(config)[0],
+    )
+    assert (results["PV_DC_To_Battery"] > 0.0).all()
+    assert (results["PV_AC_Export"] == 0.0).all()
+    np.testing.assert_allclose(results["Grid_AC_To_Battery"], 500.0, rtol=1e-12)
 
 
 def test_discharge_gate_and_reserve_floor():

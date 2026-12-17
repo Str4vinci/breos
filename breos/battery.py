@@ -215,7 +215,7 @@ class BatteryConfig:
     min_soc: float = DEFAULT_MIN_SOC
     charge_efficiency: float = DEFAULT_CHARGE_EFFICIENCY
     discharge_efficiency: float = DEFAULT_DISCHARGE_EFFICIENCY
-    standby_loss_wh: float = DEFAULT_STANDBY_LOSS_WH
+    standby_loss_wh: float = DEFAULT_STANDBY_LOSS_WH  # Wh per hour, so a constant draw in W
     enable_replacement: bool = True
     # False skips the end-of-life swap at the close of the span's final
     # degradation period only; that period still ages the pack.

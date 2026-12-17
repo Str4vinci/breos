@@ -374,6 +374,17 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   for Porto, total import by at most 0.04 kWh, final health by at most
   0.001 percentage points and NPV by EUR 0.01. BLAST results are unchanged
   (#583).
+- A battery that may empty to 0 % (`battery_min_soc = 0`) no longer stops a
+  multi-year run with "initial_energy_wh must be between 0 and
+  nominal_energy_wh". Rounding could leave it at about -1e-13 Wh at the end
+  of a year, which the next year refused. Runs with a higher minimum are
+  bit-identical.
+- Grid charging no longer skips a step at random when the battery takes the
+  whole PV surplus. Converting the load to DC and back could leave about
+  1e-12 Wh of export, and grid charging waits while PV is exported. Only runs
+  that charge a DC-coupled battery from the grid change, and by little: in 28
+  Porto time-of-use cases, yearly import by at most 0.11 kWh and the 20-year
+  NPV by at most EUR 0.07.
 - `App.revalue` no longer fails with an `AssertionError` on a run with
   storage export periods whose battery is too small to dispatch (1 Wh or
   less). Such a run has no smart-charging instructions; it is now re-priced
