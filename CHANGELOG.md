@@ -164,6 +164,10 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   `discharge_only` run 0.14 s instead of 0.31 s, and a 5-year 15-minute
   community of three sites, two with smart charging, 0.64 s instead of
   0.98 s.
+- `daily_persistence` plans faster on fine grids, with bit-identical
+  results. The planner prices tomorrow only from the battery energies that
+  today can end at. A 2-year 15-minute run takes 6.5 s instead of 17.7 s
+  with 101 states and 21 targets, and 2.1 s instead of 2.4 s at the defaults.
 - BLAST degradation runs check less per day, with bit-identical results
   and BLAST warning records. The experimental-range check skips a field
   whose warning is already recorded, and the daily grid skips the input
