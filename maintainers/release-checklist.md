@@ -109,7 +109,8 @@ entry.
 The `Tests` workflow runs the complete matrix on Python 3.11, 3.12, 3.13, and
 3.14 on every PR and push, together with a `floors` job on the lowest declared
 dependency versions and a `no-numba` job without the optional Numba backend,
-the only PR job that runs the Python-backend cases (`-m python_backend`).
+the only job on an ordinary PR that runs the Python-backend cases
+(`-m python_backend`). The coverage job of a release PR also runs them.
 Draft PRs run nothing until they are marked ready for review. A PR that
 changes only documentation (`docs/`, `design/`, `maintainers/`, the top-level
 Markdown files and `CITATION.cff`) runs the suite on Python 3.12, with lint,

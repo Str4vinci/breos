@@ -104,7 +104,8 @@ jobs:
 
       - name: Run tests
         if: env.RUN_SUITE == 'true'
-        # Slow tests are deselected by default (pyproject addopts: -m "not slow").
+        # The default marker expression (pyproject addopts) leaves out the slow and
+        # python_backend cases.
         # Keep explicitly grouped shared-fixture tests on the same worker;
         # unmarked tests still spread over the runner's cores.
         run: uv run --no-sync pytest tests/ -v -n auto --dist loadgroup --durations=20
@@ -249,8 +250,9 @@ jobs:
   no-numba:
     # Numba is an optional extra, and importing BREOS must not need it. The
     # dev extra installs it, so remove it and run the whole suite on the
-    # Python path: Numba cases skip. This is the only PR job that runs the
-    # python_backend cases; the others compare the two backends instead.
+    # Python path: Numba cases skip. On an ordinary PR this is the only job
+    # that runs the python_backend cases; the others compare the two backends
+    # instead. The coverage job of a release PR also runs them.
     # Documentation-only PRs skip it.
     needs: changes
     if: >-

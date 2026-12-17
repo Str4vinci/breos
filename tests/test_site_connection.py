@@ -68,7 +68,6 @@ def _shared_site(backend, coupling, import_limit_kva=2.0, **overrides):
         vehicle=V2G,
         execution_backend=backend,
         battery_coupling=coupling,
-        projection_years=1,
         export={"prices": {"peak": 0.22}, "site_export_limit_kva": 1.0, "site_import_limit_kva": import_limit_kva},
         **kwargs,
         **overrides,
@@ -93,7 +92,7 @@ def test_site_limits_parity_python_numba_bit_for_bit(coupling, import_limit_kva,
 @pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("coupling", ["dc", "ac"])
 def test_site_limit_is_shared_by_pv_stationary_battery_and_vehicle(backend, coupling):
-    app = simulate_offline(_shared_site(backend, coupling))
+    app = simulate_offline(_shared_site(backend, coupling, projection_years=1))
     frame = app.timeseries()
     exports = frame["PV_AC_Export"] + frame["Battery_AC_Export"] + frame["Vehicle_AC_Export"]
     assert frame["Import_From_Grid"].max() <= 2000.0 + 1e-8
