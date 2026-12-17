@@ -628,21 +628,60 @@ def test_the_level_rows_are_the_target_instructions_of_each_level(build, levels)
         assert evaluator.target_levels[row].tobytes() == expected.grid_target_fraction.astype(np.float64).tobytes()
 
 
-def test_a_day_identical_to_one_already_run_reuses_its_candidates():
+def test_a_day_identical_to_one_already_run_reuses_its_candidates(monkeypatch):
     problem = _problem(2)
     repeated = replace(problem, pv_dc_w=np.tile(problem.pv_dc_w[:24], 2))
-    levels = target_grid(3)
-    energies, level_index = np.array([500.0, 500.0, 2500.0]), np.array([0, 2, 1])
+    levels, grid = target_grid(3), np.linspace(500.0, 4500.0, 5)
+    ran = []
+    run_many = _DayEvaluator.run_many
+
+    def counted(self, day, energies_wh, levels):
+        ran.append((day, energies_wh.tolist()))
+        return run_many(self, day, energies_wh, levels)
+
+    monkeypatch.setattr(_DayEvaluator, "run_many", counted)
     evaluator = _DayEvaluator(repeated, levels, "python")
-    second = evaluator.run_many(1, energies, level_index)
-    first = evaluator.run_many(0, energies, level_index)
-    assert first is second
-    fresh = _DayEvaluator(repeated, levels, "python").run_many(0, energies, level_index)
-    assert [_bits(a) for a in first] == [_bits(a) for a in fresh]
+    evaluator.run_grid(1, grid, np.array([1, 3]))
+    costs, ends = evaluator.run_grid(0, grid, np.array([0, 1, 3]))
+    # Day 0 is day 1 again, so only its new state runs.
+    assert ran == [(1, [1500.0] * 3 + [3500.0] * 3), (0, [500.0] * 3)]
+    fresh_costs, fresh_ends = _DayEvaluator(repeated, levels, "python").run_grid(0, grid, np.array([0, 1, 3]))
+    assert _bits(costs) == _bits(fresh_costs) and _bits(ends) == _bits(fresh_ends)
 
     # One bit of one input apart, the days are run apart.
     pv = np.tile(problem.pv_dc_w[:24], 2)
     pv[24 + 12] = np.nextafter(pv[24 + 12], np.inf)
     evaluator = _DayEvaluator(replace(problem, pv_dc_w=pv), levels, "python")
-    assert evaluator.run_many(1, energies, level_index) is not evaluator.run_many(0, energies, level_index)
-    assert len(evaluator.memo) == 2
+    ran.clear()
+    for day in (1, 0):
+        evaluator.run_grid(day, grid, np.array([1]))
+    assert [day for day, _ in ran] == [1, 0]
+
+
+def test_the_neighbours_are_the_grid_points_an_interpolation_reads():
+    from breos._daily_targets import _neighbours
+
+    grid = np.array([1.0, 2.0, 3.0, 4.0, 5.0])
+    for energies in ([2.5], [0.0], [9.0], [3.0], [1.0, 4.9], [5.0], [2.0, 2.2, 2.9], [-1.0, 5.0]):
+        states = _neighbours(grid, np.array(energies))
+        values = np.array([7.0, 1.0, -3.0, 2.0, 11.0])
+        read = np.full(5, np.nan)
+        read[states] = values[states]
+        assert _bits(np.interp(energies, grid, read)) == _bits(np.interp(energies, grid, values))
+    assert _neighbours(grid, np.array([[2.5, 2.5], [2.1, 4.5]])).tolist() == [1, 2, 3, 4]
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("soc_states", [2, 7, 41])
+@pytest.mark.parametrize("build", [_varied_problem, _hold_problem, _problem], ids=["varied", "held", "repeated-days"])
+def test_the_plan_is_the_one_from_every_battery_state(monkeypatch, backend, soc_states, build):
+    problem = build()
+    settings = dict(target_levels=5, soc_states=soc_states, wear_cost_per_kwh=0.03, execution_backend=backend)
+    starts = (500.0, 1234.5, 4500.0)
+    pruned = [solve_daily_targets(problem, initial_energy_wh=start, **settings) for start in starts]
+    monkeypatch.setattr("breos._daily_targets._neighbours", lambda grid, energies: np.arange(len(grid)))
+    for start, plan in zip(starts, pruned, strict=True):
+        full = solve_daily_targets(problem, initial_energy_wh=start, **settings)
+        assert _bits(plan.targets) == _bits(full.targets)
+        for name in ("objective", "stage_cost", "terminal_cost", "end_energy_wh", "wear_cost"):
+            assert _bits([getattr(plan, name)]) == _bits([getattr(full, name)]), name
