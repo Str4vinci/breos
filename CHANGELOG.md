@@ -51,7 +51,8 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   retiring it over the rest of the horizon, with perfect foresight, and
   takes the best. Each decided crossing reports the NPV of every
   alternative, and the result gains `battery_replacement_decision`. A run
-  that would replace `n` times simulates `2n` more projections. The default
+  that would replace `n` times simulates `2n` more projections, each from the
+  year of the replacement it decides. The default
   `"threshold"` is unchanged, and results are bit-identical (#403, ADR 0003
   E14).
 

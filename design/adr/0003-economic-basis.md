@@ -633,7 +633,12 @@ threshold policies bought no replacement in all 126 cases and gained 0.7 to
   `Projected_Replacement_Decision_Projections`, and its
   `battery_replacement_treatment` names the rule. `App.revalue` simulates an
   economic run again, since prices decide its replacements.
-- **Cost.** `2n` projections more than the threshold rule. Measured on
+- **Cost.** `2n` projections more than the threshold rule, each from the
+  year of the crossing it decides: until then it is the threshold run, whose
+  state at the start of every year is kept (#548, 2026-12-17). That more
+  than halves the added time: a 20-year run at 15 minutes with one swap takes 0.50 s instead
+  of 0.75 s, and a BLAST run with three takes 3.6 s instead of 7.4 s, against
+  0.28 s and 1.05 s with the threshold rule. Before that change, measured on
   2026-11-27, hourly with warm caches: the quickstart App run with a
   terminal credit takes 3.0 s instead of 2.4 s over 20 years (`n = 1`) and
   4.4 s instead of 2.4 s over 25 years (`n = 2`), since its weather and PV
