@@ -143,3 +143,39 @@ def test_native_rainflow_scan_matches_the_per_sample_loop_on_edge_cases(kind, ra
                 counter = make_counter(counter.snapshot())
                 reference = _PerSampleRainflowCounter(reference.snapshot())
             start = float(soc[-1]) if reference._counter.current is not None else start
+
+
+@pytest.mark.parametrize(
+    "make_counter",
+    [_numpy_counter, _interpreted_kernel_counter, _compiled_kernel_counter],
+    ids=["numpy", "kernel-python", "kernel-numba"],
+)
+def test_a_repeated_swing_closes_on_the_same_day_whatever_its_last_digit(make_counter):
+    """A full battery at 0.9 or 0.9000000000000001 ages on the same day (#583)."""
+
+    def closed_by_day(peaks):
+        counter, start, days = make_counter(), 0.5, []
+        for peak in peaks:
+            soc = np.array([0.7, peak, 0.7, 0.5])
+            day = DegradationDay(
+                soc=soc,
+                time_ticks=np.arange(4, dtype=np.int64),
+                ticks_per_second=1.0,
+                temperature_c=np.full(4, 20.0),
+                step_seconds=21600.0,
+                start_soc=start,
+                start_temperature_c=20.0,
+                finalize_cycles=False,
+            )
+            days.append([(round(c["doc"], 12), c["count"]) for c in counter.step(day)])
+            start = 0.5
+        return days
+
+    equal = closed_by_day([0.9] * 5)
+    assert equal == [[]] + [[(0.4, 0.5)] * 2] * 4
+    above = np.nextafter(0.9, 1.0)
+    assert closed_by_day([above, 0.9, 0.9, above, 0.9]) == equal
+    # A swing smaller by more than rounding does not close the one before it:
+    # each closes as one full cycle inside the first day's swing.
+    shrinking = closed_by_day([0.9, 0.9 - 1e-6, 0.9 - 2e-6, 0.9 - 3e-6, 0.9 - 4e-6])
+    assert [[count for _, count in day] for day in shrinking] == [[], [0.5], [1.0], [1.0], [1.0]]

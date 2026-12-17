@@ -10,11 +10,12 @@ day scan in :mod:`breos.degradation._rainflow_kernel` repeats the rules for the
 numba backend, and the tests hold it to this module.
 
 The output reproduces ``rainflow.extract_cycles`` from the `rainflow` package
-(3.2.0) value for value, including its conventions where the standard leaves
-a choice: a plateau's reversal is placed at the plateau's last sample, the
-first and last samples are always reversals, and a series of fewer than three
-samples has no cycles. Reversals are found with array operations, so only the
-turning points, not every sample, go through the Python counting loop.
+(3.2.0) value for value at the default tolerance of zero, including its
+conventions where the standard leaves a choice: a plateau's reversal is placed
+at the plateau's last sample, the first and last samples are always reversals,
+and a series of fewer than three samples has no cycles. Reversals are found
+with array operations, so only the turning points, not every sample, go
+through the Python counting loop.
 """
 
 from __future__ import annotations
@@ -67,7 +68,8 @@ class RainflowCounter:
     :meth:`finish` closes the series and returns the residue as half cycles.
     Sample indices count from 0 across all pieces. The first piece needs at
     least two samples. Ranges are compared on ``value * scale``; a scale of
-    1.0 compares the values themselves.
+    1.0 compares the values themselves. A range smaller than the one before it
+    by at most ``tolerance``, in scaled units, counts as equal to it.
 
     The state is the stack of open turning points (``points``) and the
     scanner's position: ``current``, the newest sample; ``previous``, the last
@@ -76,10 +78,11 @@ class RainflowCounter:
     and ``next_index``. Callers read and set these to carry a count.
     """
 
-    __slots__ = ("scale", "points", "current", "previous", "last_delta", "moved", "next_index")
+    __slots__ = ("scale", "tolerance", "points", "current", "previous", "last_delta", "moved", "next_index")
 
-    def __init__(self, scale: float = 1.0) -> None:
+    def __init__(self, scale: float = 1.0, tolerance: float = 0.0) -> None:
         self.scale = scale
+        self.tolerance = tolerance
         self.points: deque[Point] = deque()
         self.current: Point | None = None
         self.previous: Point | None = None
@@ -151,6 +154,7 @@ class RainflowCounter:
         """Add reversals to the stack and count the cycles they close (ASTM E1049-85, 5.4.4)."""
         points = self.points
         scale = self.scale
+        tolerance = self.tolerance
         cycles: list[RawCycle] = []
         for point in reversals:
             points.append(point)
@@ -158,7 +162,7 @@ class RainflowCounter:
                 x1 = points[-3][0] * scale
                 x2 = points[-2][0] * scale
                 x3 = points[-1][0] * scale
-                if abs(x3 - x2) < abs(x2 - x1):
+                if abs(x3 - x2) < abs(x2 - x1) - tolerance:
                     break
                 if len(points) == 3:
                     # The range holds the starting point: half a cycle, and
@@ -203,18 +207,19 @@ def reversals(series: ArrayLike) -> tuple[np.ndarray, np.ndarray]:
     return indices, values[indices]
 
 
-def extract_cycles(series: ArrayLike) -> Iterator[Cycle]:
+def extract_cycles(series: ArrayLike, tolerance: float = 0.0) -> Iterator[Cycle]:
     """Yield the rainflow cycles of a 1-D series in the order they close.
 
     Each item is ``(range, mean, count, start_index, end_index)``: the cycle's
     range and mean in the series' unit, 1.0 for a full cycle or 0.5 for a
     half cycle, and the indices of the two reversals that bound it. The
-    residue left when the series ends is emitted as half cycles.
+    residue left when the series ends is emitted as half cycles. ``tolerance``
+    is :class:`RainflowCounter`'s, in the series' unit.
     """
     values = _as_series(series)
     if values.size < 3:
         return
-    counter = RainflowCounter()
+    counter = RainflowCounter(tolerance=tolerance)
     for cycles in (counter.extend(values), counter.finish()):
         for (x_start, i_start), (x_end, i_end), count in cycles:
             yield abs(x_start - x_end), 0.5 * (x_start + x_end), count, i_start, i_end
