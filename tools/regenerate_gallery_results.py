@@ -613,6 +613,80 @@ def orientation(ctx: Context) -> Output:
     )
 
 
+# A south roof at 30 degrees in metres, x to the east and y up the slope: a grid of
+# module positions, a chimney standing in for one of them, and a taller building to the
+# west. Each obstacle is a box from its lowest to its highest (east, north, up) corner.
+ROOF_TILT, ROOF_ROWS, ROOF_COLUMNS = 30, 5, 12
+MODULE_WIDTH, MODULE_LENGTH = 1.134, 2.278
+CHIMNEY = (2, 7)
+BOXES = {
+    "chimney": ((8.1, 4.4, 2.0), (8.9, 5.1, 5.0)),
+    "building": ((-9.0, -6.0, -5.0), (-4.0, 12.0, 7.0)),
+}
+
+
+def panel_shading(row: int, column: int) -> dict[str, Any]:
+    """One roof position's shading table: the share of rays from the module to the sun that a box stops."""
+    tilt = math.radians(ROOF_TILT)
+    across, up = np.meshgrid((np.arange(6) + 0.5) / 6, (np.arange(12) + 0.5) / 12)
+    x = (column + across.ravel()) * MODULE_WIDTH
+    y = (row + up.ravel()) * MODULE_LENGTH
+    points = np.column_stack([x, y * math.cos(tilt), y * math.sin(tilt)])
+    azimuth, elevation = np.arange(0, 360, 2), np.arange(0, 92, 2)
+    el, az = np.meshgrid(np.radians(elevation), np.radians(azimuth), indexing="ij")
+    sun = np.stack([np.cos(el) * np.sin(az), np.cos(el) * np.cos(az), np.sin(el)], axis=-1)
+    blocked = np.zeros((*el.shape, len(points)), dtype=bool)
+    for low, high in BOXES.values():
+        with np.errstate(divide="ignore"):
+            near = (np.array(low) - points) / sun[:, :, None, :]
+            far = (np.array(high) - points) / sun[:, :, None, :]
+        enter, leave = np.minimum(near, far).max(axis=-1), np.maximum(near, far).min(axis=-1)
+        blocked |= (leave > 0) & (enter < leave)
+    shaded = blocked.mean(axis=-1)
+    # The sky view factor: the share of the sky's light on the module that no box stops.
+    weight = np.clip(sun @ np.array([0.0, -math.sin(tilt), math.cos(tilt)]), 0.0, None) * np.cos(el)
+    return {
+        "azimuth_deg": azimuth.tolist(),
+        "elevation_deg": elevation.tolist(),
+        "beam_shaded_fraction": shaded.round(4).tolist(),
+        "sky_view_factor": round(float(1.0 - (shaded * weight).sum() / weight.sum()), 4),
+    }
+
+
+@case("panel_positions", "Ranking the module positions of one roof", cheap=True)
+def panel_positions(ctx: Context) -> Output:
+    from pvlib.location import Location
+
+    import breos
+
+    positions = [(row, column) for row in range(ROOF_ROWS) for column in range(ROOF_COLUMNS)]
+    positions.remove(CHIMNEY)
+    tables = [panel_shading(row, column) for row, column in positions]
+    weather = breos.load_weather("porto", "tmy", weather_dir=str(ctx.stage_tmy("porto").parent))
+
+    site = breos.prepare_site(weather, Location(41.1579, -8.6291), resolution="h")
+    roof = site.orientation(tilt=ROOF_TILT, azimuth=180, module="Suntech_STP550S_STC")
+    power_w = roof.evaluate(shading=tables)
+
+    clear = {"azimuth_deg": [0], "elevation_deg": [0], "beam_shaded_fraction": [[0.0]]}
+    clear_kwh = roof.evaluate(shading=[clear]).sum() / 1000
+    month = weather.index.month
+    frame = pd.DataFrame(positions, columns=["row", "column"])
+    frame["sky_view_factor"] = [table["sky_view_factor"] for table in tables]
+    frame["year_kwh"] = (power_w.sum(axis=1) / 1000).round(2)
+    frame["winter_kwh"] = (power_w[:, np.isin(month, (11, 12, 1, 2))].sum(axis=1) / 1000).round(2)
+    return Output(
+        {"positions.csv": frame},
+        {
+            "timezone": "Europe/Lisbon",
+            "rows": ROOF_ROWS,
+            "columns": ROOF_COLUMNS,
+            "chimney": CHIMNEY,
+            "clear_kwh": round(float(clear_kwh), 2),
+        },
+    )
+
+
 @case("clipping", "DC/AC ratio and clipping at 15 minutes", cheap=False)
 def clipping(ctx: Context) -> Output:
     base = with_overrides(ctx.config(QUICKSTART), {"resolution": "15min"})

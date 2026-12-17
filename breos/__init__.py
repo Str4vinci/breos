@@ -84,6 +84,7 @@ from breos.optimization import (
     evaluate_projected_design,
     optimize_system_multi_objective,
 )
+from breos.prepared_site import prepare_site
 from breos.pv.decomposition import decompose_ghi
 from breos.pv_modules import (
     get_module,
@@ -136,6 +137,7 @@ __all__ = [
     "calculate_pv_production_dc_tracking",
     "calculate_multi_array_production",
     "calculate_pv_production_ac",
+    "prepare_site",
     "dc_to_ac",
     "estimate_optimal_tilt",
     "default_azimuth",

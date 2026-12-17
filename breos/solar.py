@@ -815,6 +815,15 @@ def _apply_pvwatts_loss_series(
     )
 
 
+def _losses_beside_table(loss_overrides: Optional[Dict[str, float]]) -> Dict[str, float]:
+    """The loss overrides of an array with a near-shading table: no flat ``shading`` loss unless stated.
+
+    The table models the near shading. A stated flat loss stays, on top of
+    it, for whatever it leaves out.
+    """
+    return {"shading": 0.0, **(loss_overrides or {})}
+
+
 def _scale_reference_dc(
     base_dc: pd.Series,
     numerator: np.ndarray,
@@ -998,10 +1007,8 @@ def _array_breakdown(
         current_year=current_year,
         start_year=start_year,
     )
-    if array.shading is not None and "shading" not in (loss_overrides or {}):
-        # The table models the near shading. A stated flat loss stays, on top
-        # of it, for whatever it leaves out.
-        loss_overrides = {**(loss_overrides or {}), "shading": 0.0}
+    if array.shading is not None:
+        loss_overrides = _losses_beside_table(loss_overrides)
     dc_after_static, dc_after_losses, component_losses, loss_info = _apply_pvwatts_loss_series(
         module_dc,
         loss_overrides,
