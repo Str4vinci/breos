@@ -155,6 +155,20 @@ def test_each_of_several_inverters_pays_its_share_on_its_own_schedule():
     assert projection.attrs["total_inverter_replacement_cost"] == pytest.approx(625.0)
 
 
+@pytest.mark.parametrize("shares", [[], [(1, 2), (1, 2)], [(1.5, 2), (-0.5, 2)], [(float("nan"), 2)]])
+def test_shares_that_are_not_one_inverter_cost_are_refused(shares):
+    with pytest.raises(ValueError, match="must be non-negative and sum to 1"):
+        _project(shares)
+
+
+def test_a_numpy_lifetime_is_a_plain_one():
+    config = {**BASE, "inverter_lifetime_years": np.int64(1)}
+    plain = simulate_offline({**BASE, "inverter_lifetime_years": 1}).result()
+    result = simulate_offline(config).result()
+    assert result["npv_savings"] == plain["npv_savings"]
+    assert type(result["provenance"]["economics"]["inverter_lifetime_years"]) is int
+
+
 def test_an_inverter_without_a_life_of_its_own_takes_the_default():
     scenario = SCENARIOS["string_shading_two_inverters_h"]
     first, second = scenario["inverters"]

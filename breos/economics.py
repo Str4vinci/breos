@@ -589,6 +589,7 @@ def projection_rates_record(cfg: Dict[str, Any]) -> Dict[str, Any]:
     rates = resolve_escalation_rates(
         cfg["inflation_rate"], cfg.get("import_price_escalation"), cfg.get("om_escalation")
     )
+    lifetime = cfg.get("inverter_lifetime_years", DEFAULT_INVERTER_LIFETIME_YEARS)
     return {
         "basis": "nominal",
         "inflation_rate": float(cfg["inflation_rate"]),
@@ -598,7 +599,8 @@ def projection_rates_record(cfg: Dict[str, Any]) -> Dict[str, Any]:
         "replacement_cost_learning": float(cfg.get("replacement_cost_learning", 0.0)),
         "discount_rate": float(cfg["discount_rate"]),
         "real_discount_rate": (1 + cfg["discount_rate"]) / (1 + cfg["inflation_rate"]) - 1,
-        "inverter_lifetime_years": cfg.get("inverter_lifetime_years", DEFAULT_INVERTER_LIFETIME_YEARS),
+        # A plain int for the JSON of the result: the config keeps 12.0 or a NumPy integer as given.
+        "inverter_lifetime_years": lifetime if isinstance(lifetime, str) else int(lifetime),
     }
 
 
@@ -623,7 +625,12 @@ def _inverter_outlays_t0(
     battery_inverter_lifetime: Union[int, str, None],
 ) -> Tuple[np.ndarray, int]:
     """Each year's inverter replacements at t = 0 prices, and how many there are (ADR 0003 E15)."""
-    shares = [(1.0, lifetimes)] if isinstance(lifetimes, (int, float, str)) else list(lifetimes)
+    shares: list[Tuple[float, Any]] = (
+        list(lifetimes) if isinstance(lifetimes, Sequence) and not isinstance(lifetimes, str) else [(1.0, lifetimes)]
+    )
+    parts = np.array([share for share, _ in shares], dtype=float)
+    if not (np.all(parts >= 0.0) and np.isclose(parts.sum(), 1.0)):
+        raise ValueError(f"the inverters' shares of the cost must be non-negative and sum to 1, got {parts.tolist()}")
     inverter_cost = costs.get("inverter_cost", 0.0)
     bought = [(share * inverter_cost, inverter_replacement_years(life, len(year_rows))) for share, life in shares]
     if battery_inverter_lifetime is not None:
