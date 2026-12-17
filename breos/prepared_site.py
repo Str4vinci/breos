@@ -43,6 +43,7 @@ from breos.solar import (
     _SolarGrid,
     resolve_pvwatts_losses,
 )
+from breos.weather import WEATHER_METADATA_KEY
 
 
 def prepare_site(
@@ -62,7 +63,10 @@ def prepare_site(
     """
     if not isinstance(location, Location):
         raise TypeError(f"location must be a pvlib Location, got {type(location).__name__}")
-    return PreparedSite(_prepare_solarpos_and_weather(weather_data.copy(), location, resolution, solar_position))
+    weather = weather_data.copy()
+    # Only BREOS's own metadata is read; a caller's attribute might not pickle.
+    weather.attrs = {key: value for key, value in weather.attrs.items() if key == WEATHER_METADATA_KEY}
+    return PreparedSite(_prepare_solarpos_and_weather(weather, location, resolution, solar_position))
 
 
 @dataclass(frozen=True, eq=False)

@@ -645,6 +645,7 @@ def panel_shading(row: int, column: int) -> dict[str, Any]:
     shaded = blocked.mean(axis=-1)
     # The sky view factor: the share of the sky's light on the module that no box stops.
     weight = np.clip(sun @ np.array([0.0, -math.sin(tilt), math.cos(tilt)]), 0.0, None) * np.cos(el)
+    weight[0] /= 2  # the trapezoidal rule's end weight at the horizon; at the zenith the weight is 0
     return {
         "azimuth_deg": azimuth.tolist(),
         "elevation_deg": elevation.tolist(),

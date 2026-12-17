@@ -102,10 +102,11 @@ def test_the_result_does_not_depend_on_order_threads_or_pickling(synthetic_weath
 
 def test_a_prepared_object_does_not_change(synthetic_weather):
     weather, module = synthetic_weather.copy(), copy.copy(get_module(MODULE))
+    weather.attrs["note"] = lambda: "does not pickle"
     expected = _alone(synthetic_weather, PANELS[0]).tobytes()
     site = breos.prepare_site(weather, PORTO)
     weather.iloc[:, :] = 0.0
-    roof = site.orientation(tilt=30, azimuth=170, module=module)
+    roof = pickle.loads(pickle.dumps(site)).orientation(tilt=30, azimuth=170, module=module)
     module.T_Pmax_pct *= 2
     power = roof.evaluate(PANELS[:1])
     assert power.tobytes() == expected
