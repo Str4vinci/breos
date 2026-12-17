@@ -7,6 +7,7 @@ using pvlib, with support for both hourly and 15-minute time resolutions.
 
 import warnings
 from dataclasses import dataclass
+from functools import cached_property
 from typing import Any, Dict, List, Mapping, NamedTuple, Optional, Tuple
 
 import numpy as np
@@ -18,7 +19,7 @@ from pvlib.location import Location
 from breos.cec_fit import fit_cec_params
 from breos.inverter import _calculate_dc_ac_power_arrays
 from breos.pv import _solver
-from breos.pv.iam import calculate_front_effective_irradiance
+from breos.pv.iam import FrontIAM, front_iam
 from breos.pv.model_options import (
     BIFACIAL_MODELS as BIFACIAL_MODELS,
 )
@@ -383,16 +384,98 @@ def _require_weather_grid(index: pd.DatetimeIndex, freq: str) -> pd.DatetimeInde
     return times
 
 
-def _compute_irradiance_and_cell_temp_detail(
+@dataclass(frozen=True, eq=False)
+class _OrientedIrradiance:
+    """The irradiance on one orientation before near shading: what every panel that faces that way shares.
+
+    Holds the transposed irradiance ``poa``, the incidence-angle multipliers
+    ``iam`` and the rear side, with the weather values and the sun they came from.
+    :func:`_irradiance_at_panel` adds one panel's shading and its cell
+    temperature. ``rear_effective_irradiance`` is None without a rear-side model.
+    """
+
+    solarpos: pd.DataFrame
+    surface_tilt: Any
+    surface_azimuth: Any
+    pv_params: PVModuleParams
+    model_options: PVModelOptions
+    dni: Any
+    ghi: Any
+    dhi: Any
+    temp_air: Any
+    wind_speed: Any
+    dni_extra: Any
+    airmass: Any
+    poa: pd.DataFrame
+    iam: FrontIAM
+    rear_effective_irradiance: Optional[np.ndarray]
+
+    @cached_property
+    def poa_global(self) -> np.ndarray:
+        return self._part("poa_global")
+
+    @cached_property
+    def front_effective_irradiance(self) -> np.ndarray:
+        return self.iam.effective_irradiance(
+            self._part("poa_direct"),
+            self._part("poa_sky_diffuse"),
+            self._part("poa_ground_diffuse"),
+            diffuse=self._part("poa_diffuse"),
+        )
+
+    @cached_property
+    def shading_parts(self) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        """The direct, circumsolar, other sky diffuse and ground-reflected irradiance, which shading scales apart."""
+        sky = self._part("poa_sky_diffuse")
+        circumsolar = self._circumsolar()
+        if circumsolar is None:
+            circumsolar = np.zeros_like(sky)
+        return self._part("poa_direct"), circumsolar, sky - circumsolar, self._part("poa_ground_diffuse")
+
+    def _part(self, name: str) -> np.ndarray:
+        # Finite weather can still yield NaN POA, e.g. Reindl with a small negative
+        # GHI reading accepted by the measurement tolerances. Keep POA cleanup for
+        # those model-domain cases, after refusing missing weather at extraction.
+        return np.nan_to_num(self.poa[name].to_numpy(dtype=float), nan=0.0)
+
+    def _circumsolar(self) -> Optional[np.ndarray]:
+        """The sky diffuse from around the sun, or None for a model that does not separate it."""
+        model = self.model_options.transposition_model
+        if model not in CIRCUMSOLAR_MODELS:
+            return None
+        # The same call get_total_irradiance makes, with its parts.
+        common = {
+            "surface_tilt": self.surface_tilt,
+            "surface_azimuth": self.surface_azimuth,
+            "dhi": self.dhi,
+            "dni": self.dni,
+            "dni_extra": self.dni_extra,
+            "solar_zenith": self.solarpos.apparent_zenith,
+            "solar_azimuth": self.solarpos.azimuth,
+        }
+        if model == "haydavies":
+            parts = pvlib.irradiance.haydavies(**common, return_components=True)
+        elif model == "perez":
+            with np.errstate(divide="ignore"):
+                parts = pvlib.irradiance.perez(
+                    **common, airmass=self.airmass, model=self.model_options.model_perez, return_components=True
+                )
+        else:
+            parts = pvlib.irradiance.perez_driesse(**common, airmass=self.airmass, return_components=True)
+        # Not capped at the sky total: Perez's isotropic and horizon terms
+        # can be negative, so its circumsolar part can exceed their sum.
+        return np.clip(np.nan_to_num(np.asarray(parts["poa_circumsolar"], dtype=float), nan=0.0), 0.0, None)
+
+
+def _oriented_irradiance(
     weather_aligned: pd.DataFrame,
     solarpos: pd.DataFrame,
     surface_tilt,
     surface_azimuth,
     pv_params: PVModuleParams,
     model_options: PVModelOptions,
-    shading: Optional[ArrayShading] = None,
-) -> _IrradianceModelResult:
-    """Compute GHI, POA, effective irradiance, and cell temperature.
+) -> _OrientedIrradiance:
+    """Transpose the weather to one orientation and find its incidence-angle and rear-side terms.
 
     surface_tilt / surface_azimuth may be scalars (fixed) or per-timestep arrays/Series
     (tracking). Uses pvlib.irradiance.get_total_irradiance which is array-aware.
@@ -404,18 +487,6 @@ def _compute_irradiance_and_cell_temp_detail(
     faiman cell temperature, no rear-side model and pvlib's own 0.25 albedo;
     ``transposition_model="isotropic"`` with ``diffuse_iam="none"`` reproduces
     earlier releases. See ``breos.pv.model_options`` for what each choice means.
-
-    The cell-temperature model is driven by front-side ``poa_global`` plus the
-    bifaciality-weighted rear irradiance, so rear gain contributes heat as well
-    as power; with ``bifacial_model="none"`` the rear term is zero and the
-    result is unchanged.
-
-    ``shading`` reduces the front plane-of-array irradiance before the
-    incidence-angle modifier: the beam by the table's shaded fraction at the
-    sun's position, the sky diffuse by the sky view factor, and, with a
-    transposition model that separates it, the circumsolar diffuse by the
-    beam's shaded fraction. The ground-reflected and rear irradiance are not
-    shaded.
     """
     dni, ghi, dhi = _extract_irradiance(weather_aligned)
     temp_air, wind_speed = _extract_met_data(weather_aligned)
@@ -466,43 +537,9 @@ def _compute_irradiance_and_cell_temp_detail(
             **ground_kwargs,
         )
 
-    # Finite weather can still yield NaN POA, e.g. Reindl with a small negative
-    # GHI reading accepted by the measurement tolerances. Keep POA cleanup for
-    # those model-domain cases, after refusing missing weather at extraction.
-    poa_unshaded = poa
-    poa_global_unshaded = None
-    front_unshaded = None
-    components = None
-    if shading is not None:
-        poa_global_unshaded = np.nan_to_num(poa["poa_global"].values, nan=0.0)
-        front_unshaded = calculate_front_effective_irradiance(
-            poa,
-            aoi,
-            surface_tilt,
-            model_options.diffuse_iam,
-            model_options.iam_model,
-        )
-        poa, components = _shaded_poa(
-            poa,
-            shading,
-            solarpos,
-            surface_tilt,
-            surface_azimuth,
-            dni=dni,
-            dhi=dhi,
-            dni_extra=dni_extra,
-            airmass=airmass,
-            model_options=model_options,
-        )
-    poa_global = np.nan_to_num(poa["poa_global"].values, nan=0.0)
-    front_effective_irradiance = calculate_front_effective_irradiance(
-        poa,
-        aoi,
-        surface_tilt,
-        model_options.diffuse_iam,
-        model_options.iam_model,
-    )
+    iam = front_iam(aoi, surface_tilt, model_options.diffuse_iam, model_options.iam_model)
 
+    rear_effective_irradiance = None
     if model_options.bifacial_model == "infinite_sheds":
         tilt = np.asarray(surface_tilt, dtype=float)
         azimuth = np.asarray(surface_azimuth, dtype=float)
@@ -539,10 +576,64 @@ def _compute_irradiance_and_cell_temp_detail(
         )
         rear_poa = np.clip(np.nan_to_num(np.asarray(rear["poa_global"], dtype=float), nan=0.0), 0.0, None)
         rear_effective_irradiance = float(model_options.bifaciality) * rear_poa  # type: ignore[arg-type]
-        effective_irradiance = front_effective_irradiance + rear_effective_irradiance
-    else:
-        rear_effective_irradiance = np.zeros_like(front_effective_irradiance)
-        effective_irradiance = front_effective_irradiance
+
+    return _OrientedIrradiance(
+        solarpos=solarpos,
+        surface_tilt=surface_tilt,
+        surface_azimuth=surface_azimuth,
+        pv_params=pv_params,
+        model_options=model_options,
+        dni=dni,
+        ghi=ghi,
+        dhi=dhi,
+        temp_air=temp_air,
+        wind_speed=wind_speed,
+        dni_extra=dni_extra,
+        airmass=airmass,
+        poa=poa,
+        iam=iam,
+        rear_effective_irradiance=rear_effective_irradiance,
+    )
+
+
+def _irradiance_at_panel(
+    oriented: _OrientedIrradiance, shading: Optional[ArrayShading] = None
+) -> _IrradianceModelResult:
+    """One panel's plane-of-array and effective irradiance and cell temperature, after its near shading.
+
+    The cell-temperature model is driven by front-side ``poa_global`` plus the
+    bifaciality-weighted rear irradiance, so rear gain contributes heat as well
+    as power; with ``bifacial_model="none"`` the rear term is zero and the
+    result is unchanged.
+
+    ``shading`` reduces the front plane-of-array irradiance before the
+    incidence-angle modifier: the beam by the table's shaded fraction at the
+    sun's position, the sky diffuse by the sky view factor, and, with a
+    transposition model that separates it, the circumsolar diffuse by the
+    beam's shaded fraction. The ground-reflected and rear irradiance are not
+    shaded.
+    """
+    pv_params, solarpos = oriented.pv_params, oriented.solarpos
+    poa_global = oriented.poa_global
+    front_effective_irradiance = oriented.front_effective_irradiance
+    rear = oriented.rear_effective_irradiance
+    rear_effective_irradiance = np.zeros_like(front_effective_irradiance) if rear is None else rear
+    poa_global_unshaded = None
+    effective_irradiance_unshaded = None
+    sun_azimuth = np.asarray(solarpos.azimuth, dtype=float)
+    sun_elevation = 90.0 - np.asarray(solarpos.apparent_zenith, dtype=float)
+    if shading is not None:
+        poa_global_unshaded = poa_global
+        effective_irradiance_unshaded = front_effective_irradiance + rear_effective_irradiance
+        direct, circumsolar, sky_rest, ground = oriented.shading_parts
+        beam_kept = 1.0 - shading.beam_fraction(sun_azimuth, sun_elevation)
+        shaded_direct = direct * beam_kept
+        shaded_sky = np.clip(sky_rest * shading.sky_view_factor + circumsolar * beam_kept, 0.0, None)
+        poa_global = np.nan_to_num(shaded_direct + shaded_sky + ground, nan=0.0)
+        front_effective_irradiance = oriented.iam.effective_irradiance(shaded_direct, shaded_sky, ground)
+    effective_irradiance = front_effective_irradiance
+    if rear is not None:
+        effective_irradiance = front_effective_irradiance + rear
 
     # Rear irradiance heats the module as well as powering it, so it belongs in
     # the thermal balance too. This matches pvlib's bifacial convention, where
@@ -552,125 +643,50 @@ def _compute_irradiance_and_cell_temp_detail(
     # power but no heat and overstates net bifacial gain. On the non-bifacial
     # path rear_effective_irradiance is all zeros, so bifacial_model="none"
     # stays bit-for-bit identical.
-    thermal_irradiance = poa_global + rear_effective_irradiance
-    temp_cell = calculate_cell_temperature(
-        thermal_irradiance,
-        temp_air,
-        wind_speed,
-        model_options.temperature_model,
-        module_efficiency=pv_params.Module_Efficiency,
-        noct=pv_params.NOCT,
+    temp_cell = np.asarray(
+        calculate_cell_temperature(
+            poa_global + rear_effective_irradiance,
+            oriented.temp_air,
+            oriented.wind_speed,
+            oriented.model_options.temperature_model,
+            module_efficiency=pv_params.Module_Efficiency,
+            noct=pv_params.NOCT,
+        ),
+        dtype=float,
     )
     parts = None
     if isinstance(shading, ModuleMeanShading):
-        assert components is not None
-        direct, circumsolar, sky_rest, ground = components
-
-        def effective(direct_part, sky_part, ground_part) -> np.ndarray:
-            frame = pd.DataFrame(
-                {
-                    "poa_direct": direct_part,
-                    "poa_diffuse": sky_part + ground_part,
-                    "poa_sky_diffuse": sky_part,
-                    "poa_ground_diffuse": ground_part,
-                }
-            )
-            return calculate_front_effective_irradiance(
-                frame, aoi, surface_tilt, model_options.diffuse_iam, model_options.iam_model
-            )
-
+        effective = oriented.iam.effective_irradiance
         zeros = np.zeros_like(direct)
         parts = IrradianceParts(
             beam=effective(direct, zeros, zeros),
             circumsolar=effective(zeros, circumsolar, zeros),
             sky=effective(zeros, sky_rest, zeros),
             other=effective(zeros, zeros, ground) + rear_effective_irradiance,
-            temp_cell=np.asarray(temp_cell, dtype=float),
-            sun_azimuth=np.asarray(solarpos.azimuth, dtype=float),
-            sun_elevation=90.0 - np.asarray(solarpos.apparent_zenith, dtype=float),
+            temp_cell=temp_cell,
+            sun_azimuth=sun_azimuth,
+            sun_elevation=sun_elevation,
             pv_params=pv_params,
         )
+    poa = oriented.poa
     return _IrradianceModelResult(
-        ghi=np.nan_to_num(np.asarray(ghi, dtype=float), nan=0.0),
+        ghi=np.nan_to_num(np.asarray(oriented.ghi, dtype=float), nan=0.0),
         poa_global=poa_global,
         front_effective_irradiance=front_effective_irradiance,
         rear_effective_irradiance=rear_effective_irradiance,
         effective_irradiance=effective_irradiance,
-        temp_cell=np.asarray(temp_cell, dtype=float),
+        temp_cell=temp_cell,
         poa_global_unshaded=poa_global_unshaded,
-        effective_irradiance_unshaded=(None if front_unshaded is None else front_unshaded + rear_effective_irradiance),
+        effective_irradiance_unshaded=effective_irradiance_unshaded,
         parts=parts,
-        dni=np.asarray(dni, dtype=float),
-        dhi=np.asarray(dhi, dtype=float),
-        temp_air=np.asarray(temp_air, dtype=float),
-        wind_speed=np.asarray(wind_speed, dtype=float),
-        poa_beam=np.asarray(poa_unshaded["poa_direct"], dtype=float),
-        poa_sky_diffuse=np.asarray(poa_unshaded["poa_sky_diffuse"], dtype=float),
-        poa_ground_diffuse=np.asarray(poa_unshaded["poa_ground_diffuse"], dtype=float),
+        dni=np.asarray(oriented.dni, dtype=float),
+        dhi=np.asarray(oriented.dhi, dtype=float),
+        temp_air=np.asarray(oriented.temp_air, dtype=float),
+        wind_speed=np.asarray(oriented.wind_speed, dtype=float),
+        poa_beam=np.asarray(poa["poa_direct"], dtype=float),
+        poa_sky_diffuse=np.asarray(poa["poa_sky_diffuse"], dtype=float),
+        poa_ground_diffuse=np.asarray(poa["poa_ground_diffuse"], dtype=float),
     )
-
-
-def _shaded_poa(
-    poa: pd.DataFrame,
-    shading: ArrayShading,
-    solarpos: pd.DataFrame,
-    surface_tilt,
-    surface_azimuth,
-    *,
-    dni,
-    dhi,
-    dni_extra,
-    airmass,
-    model_options: PVModelOptions,
-) -> tuple[pd.DataFrame, tuple[np.ndarray, ...]]:
-    """The plane-of-array components after near shading from ``shading``, and the unshaded parts.
-
-    The parts are the direct, circumsolar, other sky diffuse and
-    ground-reflected irradiance before shading.
-    """
-    elevation = 90.0 - np.asarray(solarpos.apparent_zenith, dtype=float)
-    beam_shaded = shading.beam_fraction(np.asarray(solarpos.azimuth, dtype=float), elevation)
-    direct = np.nan_to_num(poa["poa_direct"].to_numpy(dtype=float), nan=0.0)
-    sky = np.nan_to_num(poa["poa_sky_diffuse"].to_numpy(dtype=float), nan=0.0)
-    ground = np.nan_to_num(poa["poa_ground_diffuse"].to_numpy(dtype=float), nan=0.0)
-    circumsolar = np.zeros_like(sky)
-    model = model_options.transposition_model
-    if model in CIRCUMSOLAR_MODELS:
-        # The same call get_total_irradiance makes, with its parts.
-        common = {
-            "surface_tilt": surface_tilt,
-            "surface_azimuth": surface_azimuth,
-            "dhi": dhi,
-            "dni": dni,
-            "dni_extra": dni_extra,
-            "solar_zenith": solarpos.apparent_zenith,
-            "solar_azimuth": solarpos.azimuth,
-        }
-        if model == "haydavies":
-            parts = pvlib.irradiance.haydavies(**common, return_components=True)
-        elif model == "perez":
-            with np.errstate(divide="ignore"):
-                parts = pvlib.irradiance.perez(
-                    **common, airmass=airmass, model=model_options.model_perez, return_components=True
-                )
-        else:
-            parts = pvlib.irradiance.perez_driesse(**common, airmass=airmass, return_components=True)
-        # Not capped at the sky total: Perez's isotropic and horizon terms
-        # can be negative, so its circumsolar part can exceed their sum.
-        circumsolar = np.clip(np.nan_to_num(np.asarray(parts["poa_circumsolar"], dtype=float), nan=0.0), 0.0, None)
-    shaded_direct = direct * (1.0 - beam_shaded)
-    shaded_sky = np.clip((sky - circumsolar) * shading.sky_view_factor + circumsolar * (1.0 - beam_shaded), 0.0, None)
-    frame = pd.DataFrame(
-        {
-            "poa_global": shaded_direct + shaded_sky + ground,
-            "poa_direct": shaded_direct,
-            "poa_diffuse": shaded_sky + ground,
-            "poa_sky_diffuse": shaded_sky,
-            "poa_ground_diffuse": ground,
-        },
-        index=poa.index,
-    )
-    return frame, (direct, circumsolar, sky - circumsolar, ground)
 
 
 def _get_cec_params(pv_params: PVModuleParams):
@@ -923,15 +939,10 @@ def _array_breakdown(
     pv_params = array.pv_params
     surface_tilt, surface_azimuth = array.orientation(solarpos)
     model_options = resolve_pv_model_options(bifaciality=pv_params.bifaciality, **array.model_kwargs)
-    detail = _compute_irradiance_and_cell_temp_detail(
-        weather_aligned,
-        solarpos,
-        surface_tilt=surface_tilt,
-        surface_azimuth=surface_azimuth,
-        pv_params=pv_params,
-        model_options=model_options,
-        shading=as_shading_table(array.shading),
+    oriented = _oriented_irradiance(
+        weather_aligned, solarpos, surface_tilt, surface_azimuth, pv_params=pv_params, model_options=model_options
     )
+    detail = _irradiance_at_panel(oriented, as_shading_table(array.shading))
     n_modules = array.n_modules
     module_dc, module_operating = _module_dc_before_losses(
         detail.effective_irradiance,

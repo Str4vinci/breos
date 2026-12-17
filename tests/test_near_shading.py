@@ -13,7 +13,8 @@ from breos.pv.model_options import resolve_pv_model_options
 from breos.pv.shading import ShadingTable, as_shading_table
 from breos.pv_modules import get_module
 from breos.solar import (
-    _compute_irradiance_and_cell_temp_detail,
+    _irradiance_at_panel,
+    _oriented_irradiance,
     _prepare_solarpos_and_weather,
     calculate_array_breakdowns,
     calculate_multi_array_production,
@@ -80,10 +81,8 @@ def test_a_full_circle_needs_matching_end_columns():
 def _detail(weather, shading=None, transposition_model="isotropic"):
     _, solarpos, aligned = _prepare_solarpos_and_weather(weather, PORTO, "h")
     options = resolve_pv_model_options(transposition_model=transposition_model)
-    detail = _compute_irradiance_and_cell_temp_detail(
-        aligned, solarpos, 30.0, 180.0, get_module("Generic_400W"), options, shading=as_shading_table(shading)
-    )
-    return detail, solarpos, aligned
+    oriented = _oriented_irradiance(aligned, solarpos, 30.0, 180.0, get_module("Generic_400W"), options)
+    return _irradiance_at_panel(oriented, as_shading_table(shading)), solarpos, aligned
 
 
 def _breakdown(weather, shading=None, freq="h", **options):
@@ -190,12 +189,27 @@ def test_the_rear_side_is_not_shaded(synthetic_weather):
         bifacial_model="infinite_sheds", bifaciality=0.7, gcr=0.4, pvrow_height=1.0, pvrow_pitch=5.0
     )
     module = get_module("Generic_600W_Bifacial")
-    plain = _compute_irradiance_and_cell_temp_detail(aligned, solarpos, 30.0, 180.0, module, options)
-    shaded = _compute_irradiance_and_cell_temp_detail(
-        aligned, solarpos, 30.0, 180.0, module, options, shading=as_shading_table(EAST_WALL)
-    )
+    oriented = _oriented_irradiance(aligned, solarpos, 30.0, 180.0, module, options)
+    plain, shaded = _irradiance_at_panel(oriented), _irradiance_at_panel(oriented, as_shading_table(EAST_WALL))
     np.testing.assert_array_equal(shaded.rear_effective_irradiance, plain.rear_effective_irradiance)
     assert shaded.front_effective_irradiance.sum() < plain.front_effective_irradiance.sum()
+
+
+@pytest.mark.parametrize("model", ["perez", "isotropic"])
+def test_panels_sharing_an_orientation_are_each_the_panel_alone(synthetic_weather, model):
+    _, solarpos, aligned = _prepare_solarpos_and_weather(synthetic_weather, PORTO, "h")
+    options = resolve_pv_model_options(transposition_model=model)
+
+    def orient():
+        return _oriented_irradiance(aligned, solarpos, 30.0, 180.0, get_module("Generic_400W"), options)
+
+    shared = orient()
+    half = {**EAST_WALL, "sky_view_factor": 0.5}
+    for shading in (EAST_WALL, None, half, UNSHADED, EAST_WALL):
+        table = as_shading_table(shading)
+        mine, alone = _irradiance_at_panel(shared, table), _irradiance_at_panel(orient(), table)
+        for name in ("poa_global", "effective_irradiance", "effective_irradiance_unshaded", "temp_cell"):
+            np.testing.assert_array_equal(getattr(mine, name), getattr(alone, name))
 
 
 def test_a_tracker_and_a_15_minute_run_take_the_table(synthetic_weather, synthetic_weather_15min):
