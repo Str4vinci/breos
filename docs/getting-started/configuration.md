@@ -1846,6 +1846,9 @@ overlap_policy = "reject"           # default; "hold_target" permits overlap
 - `target_usable_fraction` is a fraction of the usable window between
   `battery_min_soc` and `battery_max_soc`, not of nominal capacity. The window
   shrinks with temperature and state of health, and the target moves with it.
+- The default native degradation model may overstate the ageing from a medium
+  target. Check a choice of target with a BLAST model too; see
+  [comparing charging targets and SOC windows](../api/degradation-models.md#comparing-charging-targets-and-soc-windows).
 - The period names must exist in the tariff's schedule, and the two lists
   must not share a period under the default `overlap_policy = "reject"`.
   With `overlap_policy = "hold_target"` (`fixed_target` and

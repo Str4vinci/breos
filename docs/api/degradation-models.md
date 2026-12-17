@@ -49,7 +49,7 @@ present value by thousands of euros. Run the study again with one of these
 models and report both results:
 
 ```toml
-calendar_model = "naumann"                 # native, Naumann laboratory calendar model
+calendar_model = "naumann"                 # native, based on Naumann's laboratory calendar fit
 ```
 
 ```toml
@@ -63,6 +63,25 @@ models needed none. The
 [degradation policy](https://github.com/Str4vinci/breos/blob/main/design/architecture/battery-degradation-policy.md)
 gives the full comparison. No model in BREOS has a late-life knee or failures
 other than capacity fade.
+
+### Comparing charging targets and SOC windows
+
+Do not choose a charging target, a reserve or an SOC window with a native
+model alone. The default calendar model, `naumann` and `naumann_lam` assume
+that ageing grows with SOC^0.75. Laboratory tests of one LFP cell type at
+40 °C (Naumann et al. 2018) found it almost flat at medium SOC, so these
+models may overstate the ageing from holding more charge there. The v1 fit
+hardly responds to SOC.
+
+In the bundled Portuguese smart-charging example with replacement off, an
+overnight target of 50 % instead of no grid charging lowers the state of
+health after 20 years from 64.4 % to 56.7 % with the default model. With the
+LFP BLAST models it rises slightly, from 83.0 % to 83.8 % and from 83.3 % to
+85.1 %. The models differ in more than their response to SOC, so this shows
+that they disagree, not which one is right. Run such a comparison with
+`degradation_engine = "blast"` and `blast_model = "lfp_gr_sonymurata_3ah"` or
+`"lfp_gr_250ah_prismatic"` as well, and rely on the result only if the models
+agree.
 
 ## Configuration precedence
 

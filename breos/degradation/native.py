@@ -62,7 +62,8 @@ _FIELD_CALIBRATED_V1 = (
 # b, SOC exponent n). Every model shares Naumann's cycle aging. The keys are
 # the configurable names (breos.app_config.CALENDAR_MODELS).
 CALENDAR_PARAMETERS: Mapping[str, Tuple[float, float, float, float]] = {
-    # Naumann 2020 calendar + cycle (NMC/LFP lab).
+    # Naumann's laboratory calendar fit, with an assumed SOC power law for the
+    # published cubic, and Naumann's cycle aging.
     "naumann": (NAUMANN_K0_PERCENT / 100.0, NAUMANN_EA_J_MOL, NAUMANN_EXPONENT_B, NAUMANN_SOC_EXPONENT_N),
     # Naumann cycle + Lam 2025 lab-derived calendar.
     "naumann_lam": (LAM_K0_FRAC, LAM_EA_J_MOL, LAM_EXPONENT_B, LAM_SOC_EXPONENT_N),
@@ -81,7 +82,7 @@ CALENDAR_PARAMETERS: Mapping[str, Tuple[float, float, float, float]] = {
 # Naumann's cycle coefficients (A, B, C_DOC, D_DOC, Z) for capacity and for resistance.
 _CAPACITY_CYCLE_COEFFICIENTS = (A_Q, B_Q, C_DOC_Q, D_DOC_Q, Z_Q)
 _RESISTANCE_CYCLE_COEFFICIENTS = (A_R, B_R, C_DOC_R, D_DOC_R, Z_R)
-# Naumann's resistance calendar parameters (Table 6), in CALENDAR_PARAMETERS' order.
+# The resistance calendar parameters, in CALENDAR_PARAMETERS' order.
 _RESISTANCE_CALENDAR_PARAMETERS = (
     NAUMANN_K0_R_PERCENT / 100.0,
     NAUMANN_EA_R_J_MOL,
@@ -243,7 +244,7 @@ def update_battery_resistance_calendar(
     Calculate calendar-induced resistance growth using Naumann's model.
 
     Same Arrhenius + power-law structure as calendar capacity fade,
-    but with resistance-specific parameters from Naumann Table 6.
+    but with resistance-specific parameters (see ``breos.constants``).
 
     Args:
         resistance_growth: Current cumulative resistance growth (fraction)
