@@ -62,6 +62,7 @@ def fetch_tmy(args):
         return
 
     print("Fetching TMY from PVGIS...")
+    os.environ["BREOS_CACHE_DIR"] = "off"  # a weather file to keep is always a new download
     tmy_data, metadata = fetch_tmy_weather_data(
         latitude=loc["latitude"],
         longitude=loc["longitude"],

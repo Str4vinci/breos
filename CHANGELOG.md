@@ -6,6 +6,14 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 
 ### Added
 
+- PVGIS weather is kept between runs, so a second run at the same place
+  needs no network and skips the download (#577). Downloads stay for 90 days
+  in the user's cache folder, `~/.cache/breos` on Linux. `breos cache path`
+  and `breos cache clear` find and delete them, and the environment variable
+  `BREOS_CACHE_DIR` moves the folder or, set to `off`, keeps nothing. The
+  results record the source and the download date in
+  `provenance.weather.retrieval`. A `weather_file` or a file in `weather/`
+  still comes first.
 - Independent site import and export limits in kVA under `[export]`. Optional
   `site_power_factor` converts the ratings to W. PV, the stationary battery
   and the vehicle share the export rating. Results report curtailed PV and

@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 from pathlib import Path
 
 import numpy as np
@@ -17,6 +18,10 @@ from breos.load_profiles import load_profile
 from breos.pv_modules import get_module
 from breos.solar import PVProductionBreakdown, calculate_pv_production_dc
 from breos.weather import WEATHER_METADATA_KEY, apply_indoor_temperature_model, extract_ambient_temperature
+
+# No test reads or fills the developer's own download cache; the tests of the
+# cache give it a folder of their own.
+os.environ["BREOS_CACHE_DIR"] = "off"
 
 
 @pytest.fixture(autouse=True)

@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Sequence
 
 from breos._run_summary import format_run_summary
+from breos._weather_cache import CACHE_DIR_VARIABLE, cache_directory, clear_cache
 from breos.app import App, _revalued_config
 from breos.app_config import (
     ALLOWED_CONFIG_KEYS,
@@ -943,6 +944,17 @@ def _add_run_config_arguments(parser: argparse.ArgumentParser) -> None:
         groups[title].add_argument(*field.cli_flags, **kwargs)
 
 
+def _cache_command(args: argparse.Namespace) -> int:
+    folder = cache_directory()
+    if folder is None:
+        print(f"The cache is off ({CACHE_DIR_VARIABLE}=off).")
+    elif args.action == "path":
+        print(folder)
+    else:
+        print(f"Deleted {clear_cache()} stored PVGIS download(s) from {folder}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="breos", description="Run BREOS simulations from the command line.")
     parser.add_argument("--version", action="version", version=f"breos {package_version()}")
@@ -983,6 +995,10 @@ def build_parser() -> argparse.ArgumentParser:
     validate.add_argument("config", type=Path, help="TOML or JSON config file.")
     validate.add_argument("--json", action="store_true", help="Write machine-readable JSON.")
     validate.set_defaults(func=_validate_config)
+
+    cache = subparsers.add_parser("cache", help="Find or clear the PVGIS weather kept between runs.")
+    cache.add_argument("action", choices=("path", "clear"), help="Print the cache folder, or delete what it holds.")
+    cache.set_defaults(func=_cache_command)
 
     sweep = subparsers.add_parser("sweep", help="Run a parameter-grid sweep from a config [sweep] section.")
     sweep.add_argument("--config", type=Path, required=True, help="TOML or JSON config file with a [sweep] section.")
