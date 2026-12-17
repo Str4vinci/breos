@@ -100,6 +100,15 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 
 ### Changed
 
+- Replacing an AC-coupled battery now pays for its inverter too, at its
+  year-0 price with inflation. Before, only the pack was paid for, so such a
+  system looked cheaper than it is after the first replacement: in
+  `configs/examples/ac-coupled-battery.toml`, the 20-year NPV falls by
+  322 EUR. Set `battery_replacement_cost` (the optimizer's
+  `[battery] replacement_cost`) to give the whole price yourself; nothing is
+  added to it. `replacement_cost_learning` lowers the pack's price only, and
+  the terminal health credit still values the pack alone. DC-coupled
+  batteries are unchanged. `costs` gains `replacement_inverter_cost_each`.
 - `fixed_target` and `discharge_only` runs are up to 3.6 times faster, with
   bit-identical results. App and community runs pass the resolved
   instructions to the dispatch core once instead of handing each civil day

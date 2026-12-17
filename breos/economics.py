@@ -9,7 +9,7 @@ This module handles:
 """
 
 from dataclasses import dataclass
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple, Union
 
 import numpy as np
 import pandas as pd
@@ -178,21 +178,26 @@ def cost_params_from_config(
     return CostParams(**params)
 
 
+def _is_calculated_price(configured: Any) -> bool:
+    return configured is None or (isinstance(configured, str) and configured.strip().lower() in {"auto", "calculate"})
+
+
 def replacement_event_cost(battery_kwh: float, cost_per_kwh: float, configured: Any = None) -> float:
-    """The t = 0 price of one battery replacement.
+    """The t = 0 price of one battery pack replacement.
 
     The physics reports when a pack is swapped and its nominal capacity; the
     economics prices each swap here, so App, Monte Carlo and the optimizer
     price replacements the same way. ``configured`` is an explicit price per
     replacement, as the optimizer's ``battery.replacement_cost`` gives it;
     ``None``, ``"auto"`` or ``"calculate"`` prices the pack at
-    ``cost_per_kwh``.
+    ``cost_per_kwh``, to which :func:`calculate_costs` adds an AC-coupled
+    battery's inverter.
 
     Raises:
         ValueError: If ``configured`` is not a finite non-negative number or
             one of the words above.
     """
-    if configured is None or (isinstance(configured, str) and configured.strip().lower() in {"auto", "calculate"}):
+    if _is_calculated_price(configured):
         return float(battery_kwh) * float(cost_per_kwh)
     if isinstance(configured, bool):
         raise ValueError("battery.replacement_cost must be a non-negative number or 'calculate'")
@@ -210,7 +215,7 @@ def calculate_costs(
     module_power_w: float,
     battery_capacity_wh: float = 0.0,
     cost_params: Optional[CostParams] = None,
-    replacement_cost_each: Optional[float] = None,
+    replacement_cost_each: Optional[Union[float, str]] = None,
     inverter_ac_capacity_w: Optional[float] = None,
     battery_coupling: str = "dc",
     battery_inverter_ac_capacity_w: Optional[float] = None,
@@ -223,9 +228,11 @@ def calculate_costs(
         module_power_w: Power per module in Watts (STC)
         battery_capacity_wh: Battery capacity in Wh (0 for no battery)
         cost_params: Cost parameters
-        replacement_cost_each: The t = 0 price of one battery replacement,
-            from :func:`replacement_event_cost`. ``None`` prices the pack at
-            ``cost_params.battery_cost_per_kwh``.
+        replacement_cost_each: The whole t = 0 price of one battery
+            replacement, as :func:`replacement_event_cost` takes it.
+            ``None`` prices the pack at ``cost_params.battery_cost_per_kwh``
+            plus, for an AC-coupled battery, its inverter, which is replaced
+            with it.
         inverter_ac_capacity_w: The inverter AC rating to price, in W, the one
             the dispatch clips at. ``None`` sizes it as the DC peak over
             ``cost_params.dc_ac_ratio``.
@@ -242,6 +249,8 @@ def calculate_costs(
     Returns:
         Dictionary with cost breakdown and totals. ``replacement_cost_each``
         is what the projection prices each simulated replacement at, and
+        ``replacement_inverter_cost_each`` the battery inverter's part of it,
+        which ``replacement_cost_learning`` leaves alone.
         ``battery_inverter_cost``, part of ``total_initial_cost``, is 0 unless
         an AC-coupled battery is priced. ``pv_cost``, ``inverter_cost``,
         ``battery_cost``, ``battery_inverter_cost``, ``installation_cost``,
@@ -318,6 +327,13 @@ def calculate_costs(
     if ac_battery:
         total_initial_cost += battery_inverter_cost
 
+    replacement_price = replacement_event_cost(
+        battery_capacity_wh / 1000, cost_params.battery_cost_per_kwh, replacement_cost_each
+    )
+    # A configured price is the whole price, whatever it includes.
+    replacement_inverter = battery_inverter_cost if _is_calculated_price(replacement_cost_each) else 0.0
+    replacement_price += replacement_inverter
+
     return {
         "electricity_cost": cost_params.electricity_cost,
         "electricity_sold_cost": cost_params.electricity_sold_cost,
@@ -331,11 +347,8 @@ def calculate_costs(
         "installation_cost": installation_cost,
         "other_costs": other_costs,
         "land_cost": float(cost_params.land_cost),
-        "replacement_cost_each": (
-            replacement_event_cost(battery_capacity_wh / 1000, cost_params.battery_cost_per_kwh)
-            if replacement_cost_each is None
-            else float(replacement_cost_each)
-        ),
+        "replacement_cost_each": replacement_price,
+        "replacement_inverter_cost_each": replacement_inverter,
     }
 
 
@@ -761,11 +774,14 @@ def value_year_rows(
     ``year_rows`` are rows 1 through N, in order, carrying the year-1-price
     money of :func:`price_year_rows`. Energy, fixed-charge and O&M flows are
     escalated from year-1 prices; each replacement is priced at t = 0 and
-    inflated to its swap instant, ``Replacement_Time_Years``. The no-system cost, ``Baseline_Import_Cost`` plus
-    ``Baseline_Fixed_Charge``, escalates at ``baseline_import_price_escalation``,
-    a reference tariff's; None uses the import escalation. Nothing is
-    discounted here. ``attrs["total_replacement_cost"]`` is the replacements
-    at t = 0 prices.
+    inflated to its swap instant, ``Replacement_Time_Years``.
+    ``replacement_cost_learning`` lowers the pack's price but not that of an
+    AC-coupled battery's inverter, ``costs["replacement_inverter_cost_each"]``.
+    A ``Replacement_Cost`` other than the calculated one is a whole price.
+    The no-system cost, ``Baseline_Import_Cost`` plus ``Baseline_Fixed_Charge``,
+    escalates at ``baseline_import_price_escalation``, a reference tariff's;
+    None uses the import escalation. Nothing is discounted here.
+    ``attrs["total_replacement_cost"]`` is the replacements at t = 0 prices.
 
     Rows with an annual network credit (ADR 0002 A15) carry each credit and
     its cap basis, the eligible network charges, at year-1 prices:
@@ -815,6 +831,11 @@ def value_year_rows(
     # inflated to it here and discounted from it later. The annual flows
     # keep the year-end convention.
     replacement_base = pd.to_numeric(year_rows["Replacement_Cost"], errors="coerce").fillna(0.0).to_numpy()
+    replacements = (
+        pd.to_numeric(year_rows["Replacements"], errors="coerce").fillna(0.0).to_numpy()
+        if "Replacements" in year_rows.columns
+        else np.zeros(len(year_rows))
+    )
     replacement_time = replacement_booking_time(
         years.to_numpy(dtype=float),
         (
@@ -823,20 +844,18 @@ def value_year_rows(
             else None
         ),
         # A year with a swap, priced or free: a free swap still has an instant.
-        (replacement_base > 0.0)
-        | (
-            pd.to_numeric(year_rows["Replacements"], errors="coerce").fillna(0.0).to_numpy() > 0.0
-            if "Replacements" in year_rows.columns
-            else False
-        ),
+        (replacement_base > 0.0) | (replacements > 0.0),
     )
     flows["Replacement_Time_Years"] = replacement_time
+    replacement_exponents = _booking_exponents(replacement_time, years.to_numpy(dtype=float))
+    # Learning is the battery's: an inverter swapped with it keeps its price.
+    # A Replacement_Cost the caller supplied is one whole price, as a configured
+    # one is, so only the calculated price has an inverter part to set aside.
+    calculated = np.isclose(replacement_base, replacements * costs.get("replacement_cost_each", 0.0), rtol=1e-9)
+    inverter_base = np.where(calculated, replacements * costs.get("replacement_inverter_cost_each", 0.0), 0.0)
     flows["Cost_Replacement"] = _replacement_outlay(
-        replacement_base,
-        _booking_exponents(replacement_time, years.to_numpy(dtype=float)),
-        inflation_rate,
-        replacement_cost_learning,
-    )
+        replacement_base - inverter_base, replacement_exponents, inflation_rate, replacement_cost_learning
+    ) + _replacement_outlay(inverter_base, replacement_exponents, inflation_rate, 0.0)
     flows["Cost_System_Annual"] = (
         flows["Cost_Import"]
         - flows["Revenue_Export"]

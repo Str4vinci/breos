@@ -551,7 +551,9 @@ gains `pv_to_battery_kwh` (`breos/runners/app.py:314-335`).
   inverter together is replaced at the unit's price by setting the key to
   it, without a separate inverter lifetime. The key is accepted in both
   topologies, as the optimizer's is. Booking time, inflation, learning and
-  discounting are unchanged (E3, E4, E11).
+  discounting are unchanged (E3, E4, E11). *(Amended 2026-12-17 for 0.9.0 by
+  ADR 0003 E4: omitted, the price of an AC-coupled battery's replacement is
+  the pack plus its inverter.)*
 - **Terminal credit.** ADR 0003 E10 credits only the pack; both inverters are
   excluded, as the inverter is now. The credit's `C0` stays the pack price
   that `replacement_event_cost` computes from `battery_cost_per_kwh`; it is
@@ -977,7 +979,8 @@ are answered here, and the body sections above follow the answers.
 6. **Bundled units: an explicitly priced bundled replacement**, through a new
    App and Monte Carlo replacement price, `battery_replacement_cost`, as the
    optimizer's `[battery] replacement_cost` (C9). Omitted, the replacement
-   keeps today's pack-only price. The ADR 0003 E10 terminal credit stays
+   keeps today's pack-only price (amended for 0.9.0: pack plus battery
+   inverter, ADR 0003 E4). The ADR 0003 E10 terminal credit stays
    pack-only, which amends E10 (C9).
 7. **Inverter replacement and standby consumption: out of scope** for this
    work, for both topologies, and documented as omissions (C9).

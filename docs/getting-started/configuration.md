@@ -198,14 +198,15 @@ battery_inverter_cost_per_kw = 150  # no default; 0 if the battery price include
   [Several inverters](#several-inverters).
 - The prices follow the topology; see
   [Cost and emissions presets](#cost-and-emissions-presets).
-  `battery_replacement_cost` prices a replacement as one unit, such as a pack
-  sold with its inverter, in either topology.
+  The battery's inverter is replaced with the battery, so each replacement
+  pays for both. `battery_replacement_cost` sets the whole price of a
+  replacement instead, in either topology.
 - The results report the PV inverter in the loss waterfall's `inverter`
   block, and the battery inverter in a `battery_inverter` block with its
   rating, efficiency and conversion losses; `energy_balance.ac_delivery`
   gains `pv_to_battery_kwh`. Year rows have `PV_AC_To_Battery_kWh` and
   `PV_Charge_Conversion_Loss_kWh`.
-- Not modelled: inverter replacement on its own schedule, for the PV, hybrid
+- Not modelled: replacing an inverter on its own schedule, for the PV, hybrid
   and battery inverters alike, and the battery inverter's standby
   consumption while the battery idles. A PV or hybrid inverter's stated
   `night_consumption_w` is modelled. The omissions matter most for low
@@ -1205,9 +1206,12 @@ Each price is per kW of the inverter's AC rating. `battery_inverter_cost_per_kw`
 has no default: an AC-coupled battery without it is refused before
 simulation. Set it to 0 when another price, such as `storage_cost_per_kwh`,
 already includes the inverter. A replacement prices the pack at
-`storage_cost_per_kwh` unless `battery_replacement_cost` gives the price of
-one replacement, such as a unit sold as pack and inverter. The terminal
-health credit always values the pack alone.
+`storage_cost_per_kwh` and, for an AC-coupled battery, its inverter at the
+year-0 price, since the two are replaced together. Set
+`battery_replacement_cost` to give the whole price of one replacement
+yourself, for example the pack alone when you expect to keep the inverter.
+`replacement_cost_learning` lowers the pack's price, not the inverter's. The
+terminal health credit always values the pack alone.
 
 For full control, build a {py:class}`~breos.economics.CostParams` and
 {py:class}`~breos.emissions.EmissionsParams` yourself and call the lower-level

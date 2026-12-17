@@ -32,7 +32,6 @@ from breos.economics import (
     find_payback_year_interpolated,
     price_year_rows,
     projection_rates_record,
-    replacement_event_cost,
 )
 from breos.emissions import EmissionsParams
 from breos.execution import (
@@ -492,9 +491,7 @@ def _evaluate_projected_design_metrics(
         battery_capacity_wh=battery_kwh * 1000.0,
         cost_params=cost_params,
         # The App's price, unless battery.replacement_cost sets one (ADR 0003 E4).
-        replacement_cost_each=replacement_event_cost(
-            battery_kwh, cost_params.battery_cost_per_kwh, batt_spec.get("replacement_cost")
-        ),
+        replacement_cost_each=batt_spec.get("replacement_cost"),
         battery_coupling=batt_spec.get("coupling", "dc"),
         battery_inverter_ac_capacity_w=battery_inverter_w,
     )

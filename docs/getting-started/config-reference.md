@@ -37,7 +37,7 @@ is a `breos run` option that overrides the config file.
 | `battery_max_soc` | `0.9` | — | Battery SOC ceiling, on the same basis as `battery_min_soc` |
 | `battery_min_soc` | `0.1` | — | Battery SOC floor, as a fraction of nominal SOH-derated capacity |
 | `battery_power_limit_c_rate` | `None` | `--battery-power-limit-c-rate` | Charge and discharge limit on the stored energy, as a multiple of capacity (1.0 = 1 C). It scales with `battery_kwh`. Unset, a DC-coupled battery is limited to 0.5 C, the continuous rating of most home batteries, unless `battery_max_charge_power_w` or `battery_max_discharge_power_w` replaces it; an AC-coupled battery is limited by its inverter. `inf` removes the limit. A finite rate cannot be combined with the two absolute limits |
-| `battery_replacement_cost` | `None` | `--battery-replacement-cost` | The price of one battery replacement at t = 0, such as a unit sold as pack and inverter. `None` prices the pack at `storage_cost_per_kwh`. The terminal credit stays the pack's |
+| `battery_replacement_cost` | `None` | `--battery-replacement-cost` | The whole price of one battery replacement at t = 0. `None` prices the pack at `storage_cost_per_kwh` and, with `battery_coupling = "ac"`, adds the battery inverter at `battery_inverter_cost_per_kw`. The terminal credit stays the pack's |
 | `battery_replacement_decision` | `"threshold"` | — | How an end-of-life replacement is decided. `"threshold"` replaces the battery whenever its health crosses `battery_eol_percentage`, unless a guard skips it. `"economic"` also compares, at each crossing, replacing it with keeping or retiring it, over the rest of the horizon with perfect foresight, and takes the alternative with the highest NPV. It runs the projection about twice per threshold replacement more. See [Deciding replacement on economics](configuration.md#deciding-replacement-on-economics). One of `"threshold"`, `"economic"` |
 | `battery_replacement_min_remaining_years` | `0.0` | — | Fewest project years a replacement battery must have left to serve. A battery that reaches end of life with less than this left before the end of the horizon is not replaced; it keeps ageing below its end-of-life threshold. `0` replaces at every end of life. See [Battery replacement at the end of the horizon](configuration.md#battery-replacement-at-the-end-of-the-horizon) |
 | `battery_rte` | `None` | — | Battery round-trip efficiency, split evenly across charge and discharge; `None` is 0.95 |
@@ -92,7 +92,7 @@ is a `breos run` option that overrides the config file.
 | `pvrow_height` | `None` | `--pvrow-height` | Height of the PV row center above ground; required by `"infinite_sheds"`, in the same unit as `pvrow_pitch` |
 | `pvrow_pitch` | `None` | `--pvrow-pitch` | Distance between adjacent PV rows; required by `"infinite_sheds"`, in the same unit as `pvrow_height` |
 | `reference_tariff` | *unset* | — | What the household would pay without the system: an import price, by period or flat, and a fixed charge, independent of the system's `[tariff]`. Unset, the no-system baseline is priced at the system's own prices; see [`[reference_tariff]`](#reference_tariff) and [No-system reference tariff](configuration.md#no-system-reference-tariff) |
-| `replacement_cost_learning` | `0.0` | `--replacement-cost-learning` | Annual fall in the battery replacement price on top of inflation: a swap at `t` years costs `C0 × (1 + inflation_rate)^t × (1 − learning)^t` |
+| `replacement_cost_learning` | `0.0` | `--replacement-cost-learning` | Annual fall in the battery replacement price on top of inflation: a swap at `t` years costs `C0 × (1 + inflation_rate)^t × (1 − learning)^t`. It does not lower the price of an AC-coupled battery's inverter |
 | `resolution` | `"h"` | `--resolution` | Simulation time resolution. One of `"h"`, `"15min"` |
 | `rlp_directory` | `None` | `--rlp-directory` | Directory containing licensed external RLP CSVs for non-bundled load profiles |
 | `sell_price_inflation` | `0.0` | `--sell-price-inflation` | Annual escalation of the grid export (sell) price |
@@ -117,7 +117,7 @@ Cost overrides, as `[costs]` in TOML. A key you omit comes from `cost_preset`, a
 
 | Key | Default | Description |
 |---|---|---|
-| `battery_inverter_cost_per_kw` | `None` | An AC-coupled battery inverter's price per kW of its AC rating, required with `battery_coupling = "ac"` and a battery. It has no default; 0 states that another price, such as `storage_cost_per_kwh`, already includes it |
+| `battery_inverter_cost_per_kw` | `None` | An AC-coupled battery inverter's price per kW of its AC rating, required with `battery_coupling = "ac"` and a battery; paid again at each battery replacement. It has no default; 0 states that another price, such as `storage_cost_per_kwh`, already includes it |
 | `daily_power_cost` | `0.3` | Fixed grid-connection charge per day, at year-1 prices |
 | `electricity_cost` | `0.27` | Flat import price, per kWh at year-1 prices |
 | `electricity_sold_cost` | `0.06` | Flat export price, per kWh at year-1 prices |

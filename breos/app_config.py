@@ -63,7 +63,6 @@ from breos.economics import (
     CostParams,
     calculate_costs,
     default_amount_cost_keys,
-    replacement_event_cost,
 )
 from breos.electrical import (
     DEFAULT_CONDUCTOR_TEMP_C,
@@ -469,10 +468,11 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         default=None,
         cli_flags=("--battery-replacement-cost",),
         cli_type=float,
-        cli_help="Price of one battery replacement at t = 0 (default: the pack at storage_cost_per_kwh).",
+        cli_help="Price of one battery replacement at t = 0 (default: the pack, plus an AC-coupled battery's inverter).",
         doc=(
-            "The price of one battery replacement at t = 0, such as a unit sold as pack and inverter. `None` prices "
-            "the pack at `storage_cost_per_kwh`. The terminal credit stays the pack's"
+            "The whole price of one battery replacement at t = 0. `None` prices the pack at `storage_cost_per_kwh` "
+            'and, with `battery_coupling = "ac"`, adds the battery inverter at `battery_inverter_cost_per_kw`. The '
+            "terminal credit stays the pack's"
         ),
         # A price, so App.revalue may change it.
         summary="economics.battery_replacement_cost",
@@ -845,7 +845,7 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         cli_help="Annual fall in the battery replacement price, on top of inflation. Default 0.",
         doc=(
             "Annual fall in the battery replacement price on top of inflation: a swap at `t` years costs `C0 × (1 + "
-            "inflation_rate)^t × (1 − learning)^t`"
+            "inflation_rate)^t × (1 − learning)^t`. It does not lower the price of an AC-coupled battery's inverter"
         ),
         summary="economics.replacement_cost_learning",
     ),
@@ -1398,8 +1398,8 @@ COSTS_TABLE = TableSpec(
         ),
         "battery_inverter_cost_per_kw": (
             'An AC-coupled battery inverter\'s price per kW of its AC rating, required with `battery_coupling = "ac"` '
-            "and a battery. It has no default; 0 states that another price, such as `storage_cost_per_kwh`, "
-            "already includes it"
+            "and a battery; paid again at each battery replacement. It has no default; 0 states that another price, "
+            "such as `storage_cost_per_kwh`, already includes it"
         ),
         "installation_cost_per_module": "Installation cost per PV module",
         "installation_cost_battery": "Fixed battery installation cost, for a system with a battery",
@@ -3592,8 +3592,9 @@ def build_costs_dict(cfg: dict[str, Any], resolved: ResolvedAppConfig) -> dict[s
     """Build the cost-analysis input dictionary for the resolved system.
 
     A replacement is priced at the storage cost per kWh of the configured
-    capacity (ADR 0003 E4), the price the optimizer uses too, unless
-    ``battery_replacement_cost`` states the price of one (ADR 0004 C9).
+    capacity, plus an AC-coupled battery's inverter (ADR 0003 E4), the price
+    the optimizer uses too, unless ``battery_replacement_cost`` states the
+    price of one (ADR 0004 C9).
     """
     if resolved.vehicle is not None:
         from breos.vehicle.economics import require_vehicle_prices
@@ -3606,9 +3607,7 @@ def build_costs_dict(cfg: dict[str, Any], resolved: ResolvedAppConfig) -> dict[s
         cost_params=resolved.cost_params,
         # The rating that clips production is the one CAPEX prices (#181).
         inverter_ac_capacity_w=resolved.inverter_ac_capacity_w,
-        replacement_cost_each=replacement_event_cost(
-            cfg["battery_kwh"], resolved.cost_params.battery_cost_per_kwh, cfg.get("battery_replacement_cost")
-        ),
+        replacement_cost_each=cfg.get("battery_replacement_cost"),
         battery_coupling=cfg.get("battery_coupling", "dc"),
         battery_inverter_ac_capacity_w=resolved.battery_inverter_ac_capacity_w,
     )

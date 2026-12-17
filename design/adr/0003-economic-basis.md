@@ -127,6 +127,16 @@ economics prices them. `BatteryConfig.replacement_cost` leaves the physics
 path. Learning rates and price revaluation then need no re-simulation, and
 App and optimization price replacements the same way.
 
+*(Amended 2026-12-17 for 0.9.0: the inverter of an AC-coupled battery is
+replaced with the battery, so each replacement costs the pack plus
+`battery_inverter_cost`, at their t = 0 prices. A configured
+`battery_replacement_cost`, or the optimizer's `[battery] replacement_cost`,
+is the whole price and nothing is added. Learning (E2) applies to the pack,
+or to a configured whole price, and never to the inverter that BREOS adds.
+The terminal credit (E10) still values the pack alone. The economic decision
+(E14) compares alternatives at the new price, so it can keep or retire a
+pack that it replaced before.)*
+
 ### E5. Fixed charge by simulated duration — Accepted 2026-09-27
 
 The daily charge is `fixed_charge_per_day × simulated hours / 24`. A whole
