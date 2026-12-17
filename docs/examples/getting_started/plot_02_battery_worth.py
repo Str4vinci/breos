@@ -57,7 +57,7 @@ rows = pd.DataFrame(
         "Grid independence (%)": [d["grid_independence_pct"] for d in designs],
         "Self-consumption (%)": [d["self_consumption_pct"] for d in designs],
         "Payback year": [d["payback_year"] for d in designs],
-        "Replacements": [d.get("battery_replacements", 0) for d in designs],
+        "Battery replacements": [d.get("battery_replacements", 0) for d in designs],
         "NPV savings": [d["npv_savings"] for d in designs],
     }
 )

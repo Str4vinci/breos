@@ -558,12 +558,6 @@ def east_west(ctx: Context) -> Output:
 
 # The optical and solar-position choices of configs/examples/recommended-pv.toml,
 # applied to the PV-only example so that only the sky and optics model changes.
-PEREZ_MARION = {
-    "transposition_model": "perez",
-    "diffuse_iam": "marion",
-    "iam_model": "physical",
-    "solar_position": "weather",
-}
 
 
 # What the orientation page reads from each of its ~1900 runs.
@@ -573,7 +567,7 @@ ORIENTATION_FIELDS = ("usable_ac_system_production_kwh", "self_consumption_pct",
 @case("orientation", "Array tilt and azimuth", cheap=False)
 def orientation(ctx: Context) -> Output:
     base = ctx.config("configs/examples/pv-only.toml")
-    models = {"default": {}, "perez_marion": PEREZ_MARION}
+    models = {"isotropic": {"transposition_model": "isotropic", "diffuse_iam": "none"}, "default": {}}
     tilts = list(range(0, 65, 5))
     azimuths = list(range(90, 275, 5))
     fine_tilts = list(range(30, 45))
