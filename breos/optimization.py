@@ -641,10 +641,14 @@ def _evaluate_projected_design_metrics(
                 Projected_Site_Load_Unserved_Year1_kWh=float(year_one["Site_Load_Unserved_kWh"]),
                 Projected_Site_PV_DC_Curtailed_Year1_kWh=float(year_one["Site_PV_DC_Curtailed_kWh"]),
             )
-    if economic:
-        decision = projection.replacement_decision
-        assert decision is not None
+    if batt_spec.get("replacement_decision", "threshold") == "economic":
         # What the threshold rule would have scored, and the projections the decision ran besides it.
+        # A design without a battery has nothing to decide, but reports both: a search scores it
+        # beside designs with one, and pymoo needs every metric from every candidate.
+        decision = projection.replacement_decision or {
+            "threshold_npv": metrics["Projected_NPV"],
+            "extra_projections": 0,
+        }
         metrics["Projected_Threshold_Rule_NPV"] = float(decision["threshold_npv"])
         metrics["Projected_Replacement_Decision_Projections"] = int(decision["extra_projections"]) + 1
     if "CO2_Avoided_Total_Cumulative_kg" in cost_projection:

@@ -821,6 +821,17 @@ def test_a_pickled_study_carries_no_pv_memo(sunny_inputs):
     assert len(pickle.loads(pickle.dumps(study)).dc_cache.entries) == 0
 
 
+def test_an_economic_search_scores_designs_with_and_without_a_battery_together(sunny_inputs):
+    tmy_data, houseload = sunny_inputs
+    config = _config(battery={"temperature": 20.0, "replacement_decision": "economic"})
+    problem = SolarDesignProblem(tmy_data, houseload, config)
+    out = problem.evaluate(np.array([[4, 0, 30.0], [4, 2, 30.0]]), return_as_dictionary=True)
+    # Without a battery there is nothing to decide: the threshold rule scores the same, in one projection.
+    assert out["Projected_Threshold_Rule_NPV"][0] == out["Projected_NPV"][0]
+    assert out["Projected_Replacement_Decision_Projections"][0] == 1
+    assert len(out["Projected_Threshold_Rule_NPV"]) == 2
+
+
 def test_the_pv_memo_drops_the_least_recently_used_array_past_its_bound():
     from breos.optimization import _ArrayDcCache
 
