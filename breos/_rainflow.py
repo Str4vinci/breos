@@ -10,11 +10,12 @@ day scan in :mod:`breos.degradation._rainflow_kernel` repeats the rules for the
 numba backend, and the tests hold it to this module.
 
 The output reproduces ``rainflow.extract_cycles`` from the `rainflow` package
-(3.2.0) value for value at the default tolerance of zero, including its conventions where the standard leaves
-a choice: a plateau's reversal is placed at the plateau's last sample, the
-first and last samples are always reversals, and a series of fewer than three
-samples has no cycles. Reversals are found with array operations, so only the
-turning points, not every sample, go through the Python counting loop.
+(3.2.0) value for value at the default tolerance of zero, including its
+conventions where the standard leaves a choice: a plateau's reversal is placed
+at the plateau's last sample, the first and last samples are always reversals,
+and a series of fewer than three samples has no cycles. Reversals are found
+with array operations, so only the turning points, not every sample, go
+through the Python counting loop.
 """
 
 from __future__ import annotations
