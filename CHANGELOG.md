@@ -11,19 +11,21 @@ life, and changes five defaults, so most results change.
 **Upgrading from 0.8.1.** Results of a config that worked in 0.8.1 change
 because of these defaults. Each has a key that keeps the old behaviour:
 
-| Default | 0.8.1 | 0.9.0 | To keep 0.8.1 |
-|---|---|---|---|
-| Sky transposition | `isotropic` | `perez` | `transposition_model = "isotropic"` |
-| Diffuse incidence-angle loss | `none` | `marion` | `diffuse_iam = "none"` |
-| Battery calendar ageing | `naumann_lam_field_calibrated_v1` | `naumann_lam_field_calibrated_v2` | `calendar_model = "naumann_lam_field_calibrated_v1"` |
-| Power limit of a DC-coupled battery | none | 0.5 C | `battery_power_limit_c_rate = inf` |
-| PV or hybrid inverter replacement | never | every 15 years | `inverter_lifetime_years = "never"` |
+| Default | 0.8.1 | 0.9.0 | To keep 0.8.1 in App and Monte Carlo | In the optimizer |
+|---|---|---|---|---|
+| Sky transposition | `isotropic` | `perez` | `transposition_model = "isotropic"` | the same key |
+| Diffuse incidence-angle loss | `none` | `marion` | `diffuse_iam = "none"` | the same key |
+| Battery calendar ageing | v1 field fit | v2 field fit | `calendar_model = "naumann_lam_field_calibrated_v1"` | the same key under `[battery]` |
+| Power limit of a DC-coupled battery | none | 0.5 C | `battery_power_limit_c_rate = inf` | `power_limit_c_rate = inf` under `[battery]` |
+| PV or hybrid inverter replacement | never | every 15 years | `inverter_lifetime_years = "never"` | the same key under `[financials]` |
 
-Replacing an AC-coupled battery now also pays for its inverter; set
-`battery_replacement_cost` to give the whole price yourself. A vehicle, the
-optimizer and community participants have their own `calendar_model` key. The
-fixes below also change some results, most of them slightly. The result
-format stays `"1"`.
+A vehicle has its own `calendar_model` under `[vehicle]`. In an energy
+community, set the keys on each participant and asset. Replacing an
+AC-coupled battery now also pays for its inverter; set
+`battery_inverter_lifetime_years = "never"` (`inverter_lifetime_years` under
+the optimizer's `[battery]`) to leave that out, as 0.8.1 did. These keys
+restore the defaults only: the fixes below can still change a result, most of
+them slightly. The result format stays `"1"`.
 
 ### Added
 
@@ -302,7 +304,7 @@ format stays `"1"`.
   - `breos.battery.lfp_capacity_factor`. Import it from `breos._dispatch`.
   - `breos.battery.apply_indoor_temperature_model`. Import it from
     `breos.weather` or `breos`.
-  - `breos.utils.format_years_months`.
+  - `breos.utils.format_years_months`, which nothing in BREOS used.
   - `breos.solar.calculate_pv_production_breakdown`. Call
     `calculate_array_breakdowns` with one array.
   - `OptimizationResult.optimal_value` and `objective_value`. Read the front
@@ -328,14 +330,15 @@ format stays `"1"`.
 - Grid charging no longer skips a step at random when the battery takes the
   whole PV surplus. Converting the load to DC and back could leave about
   1e-12 Wh of export, and grid charging waits while PV is exported. Only runs
-  that charge a DC-coupled battery from the grid change, and by little: in 28
-  Porto time-of-use cases, yearly import by at most 0.11 kWh and the 20-year
-  NPV by at most EUR 0.07.
+  that charge a DC-coupled battery from the grid change, and by little: in 27
+  Porto time-of-use cases, first-year import by at most 0.11 kWh and the NPV
+  by at most EUR 0.07.
 - A battery that may empty to 0 % (`battery_min_soc = 0`) no longer stops a
   multi-year run with "initial_energy_wh must be between 0 and
   nominal_energy_wh". Rounding could leave it at about -1e-13 Wh at the end
   of a year, which the next year refused. Runs with a higher minimum are
-  bit-identical.
+  bit-identical. A battery with `max_soc = 1` that ends a run a rounding step
+  above its nominal capacity can start the next one too.
 - Rounding no longer decides when a repeated charge swing ages the battery
   under the native model. A battery that fills every day repeats the same
   swing, and its last digit decided whether two such swings were equal and so
