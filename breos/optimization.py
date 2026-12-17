@@ -1624,6 +1624,26 @@ try:
                 if out[name] is not None:
                     out[name] = np.array(out[name])
 
+        def exceeds_limits(self, x) -> bool:
+            """Whether a design breaks the budget or the area limit, known without simulating it.
+
+            The first two constraints of ``_evaluate``: CAPEX and area depend
+            only on the module count and the battery size.
+            """
+            limits, battery = self.config["constraints"], self.config["battery"]
+            n_modules, battery_kwh = int(round(x[0])), float(int(round(x[1])))
+            if n_modules * self.module_area_m2 > limits["max_area_m2"]:
+                return True
+            costs = calculate_costs(
+                n_modules=n_modules,
+                module_power_w=self.study.pv_params.Mpp,
+                battery_capacity_wh=battery_kwh * 1000.0,
+                cost_params=cost_params_from_config(self.config["costs"], self.config["financials"]),
+                battery_coupling=battery.get("coupling", "dc"),
+                battery_inverter_ac_capacity_w=_battery_inverter_ac_capacity_w(battery, battery_kwh),
+            )
+            return float(costs["total_initial_cost"]) > limits["budget"]
+
         def design_layout(self, x) -> str:
             """The layout a design vector encodes."""
             if self.layout_gene is None:
@@ -1867,6 +1887,66 @@ def _no_feasible_message(evaluated: pd.DataFrame) -> str:
     )
 
 
+def _grid_neighbours(problem: Any, x: Sequence[float], genes: Sequence[int]) -> list[np.ndarray]:
+    """The designs one grid step from ``x`` in one of ``genes``, inside the bounds."""
+    neighbours = []
+    for gene in genes:
+        step = problem.gene_steps[gene]
+        lowest = np.ceil(problem.xl[gene] / step) * step
+        highest = np.floor(problem.xu[gene] / step) * step
+        for delta in (-step, step):
+            value = x[gene] + delta
+            if lowest - 1e-9 <= value <= highest + 1e-9:
+                neighbour = np.array(x, dtype=float)
+                neighbour[gene] = value
+                neighbours.append(neighbour)
+    return neighbours
+
+
+def _polish_front(problem: Any, genes: Sequence[int]) -> dict[str, int]:
+    """Score the unscored grid neighbours of the front until it stops changing.
+
+    Each round scores every design one grid step, in one of ``genes``, from a
+    design on the front of everything scored so far. A neighbour over the
+    budget or the area limit is infeasible whatever it yields, so it is
+    skipped without a simulation. Polish ends when a round leaves the front
+    unchanged or has nothing left to score.
+    """
+    from pymoo.core.evaluator import Evaluator
+    from pymoo.core.population import Population
+
+    screened: set[Tuple[float, ...]] = set()
+    record = {"rounds": 0, "simulations": 0, "screened": 0}
+    front = _scored_front(problem)
+    while front:
+        candidates = [y for x in front for y in _grid_neighbours(problem, x, genes)]
+        if not candidates:
+            break
+        # The repair puts each neighbour on the grid the search scores, and
+        # sets the unread orientation genes of an East-West design, so such
+        # a neighbour is the design itself and is dropped as already scored.
+        candidates = DiscreteGridRepair()._do(problem, np.array(candidates))
+        to_score: dict[Tuple[float, ...], None] = {}
+        for y in candidates:
+            key = tuple(float(value) for value in y)
+            if key in problem.scored or key in screened or key in to_score:
+                continue
+            if problem.exceeds_limits(y):
+                screened.add(key)
+            else:
+                to_score[key] = None
+        record["screened"] = len(screened)
+        if not to_score:
+            break
+        Evaluator().eval(problem, Population.new("X", np.array(list(to_score), dtype=float)))
+        record["rounds"] += 1
+        record["simulations"] += len(to_score)
+        previous, front = front, _scored_front(problem)
+        if set(front) == set(previous):
+            break
+    return record
+
+
 def optimize_system_multi_objective(
     tmy_data: pd.DataFrame,
     houseload: pd.DataFrame,
@@ -1928,7 +2008,9 @@ def optimize_system_multi_objective(
         East-West row has the configured tilt and a NaN azimuth. It is the
         feasible non-dominated part of NSGA-II's last population, or with
         ``[optimization] pareto_front = "all_evaluated"`` of every design
-        scored; ``details["pareto_front"]`` names which.
+        scored; ``details["pareto_front"]`` names which. With
+        ``[optimization] polish``, ``details["polish"]`` records the
+        grid-neighbour polish run after NSGA-II, else it is ``None``.
         ``details["evaluated"]`` holds every design the search scored, with
         the same columns plus the constraint values, ``Feasible`` and
         ``Evaluations``. ``details["evaluation_counts"]`` gives the
@@ -1987,6 +2069,8 @@ def optimize_system_multi_objective(
         execution_backend=execution_backend,
     )
     termination, early_stop_metadata = _build_multi_objective_termination(n_gen, config["optimization"]["early_stop"])
+    pareto_front, polish = config["optimization"]["pareto_front"], config["optimization"]["polish"]
+    polish_record = None
     pool = None
     if n_procs > 1:
         from multiprocessing import Pool
@@ -2001,6 +2085,10 @@ def optimize_system_multi_objective(
             seed=seed,
             verbose=verbose,
         )
+        # Polish while the worker pool still exists: its simulations run there.
+        if polish != "off" and result.X is not None:
+            genes = (1,) if polish == "battery" else tuple(range(problem.n_var))
+            polish_record = {"genes": polish, **_polish_front(problem, genes)}
     finally:
         if pool is not None:
             pool.close()
@@ -2011,7 +2099,6 @@ def optimize_system_multi_objective(
         evaluated.attrs["currency"] = problem.study.pricing.currency
         raise NoFeasibleDesignError(_no_feasible_message(evaluated), evaluated)
 
-    pareto_front = config["optimization"]["pareto_front"]
     if pareto_front == "all_evaluated":
         front = _scored_front(problem)
         pareto = _design_table(problem, np.array(front, dtype=float), [problem.scored[x] for x in front])
@@ -2035,6 +2122,7 @@ def optimize_system_multi_objective(
         mode={**config["mode"], "layouts": list(config["mode"]["layouts"])},
         run_settings=settings,
         pareto_front=pareto_front,
+        polish=None if polish_record is None else dict(polish_record),
         execution=execution,
     )
     pareto.attrs["currency"] = provenance["currency"]
@@ -2051,6 +2139,7 @@ def optimize_system_multi_objective(
             "objective_names": ["Projected_Grid_Independence_%", "Projected_NPV"],
             "early_stop": early_stop_metadata,
             "pareto_front": pareto_front,
+            "polish": polish_record,
             "n_procs": n_procs,
             "battery_replacement_treatment": problem.battery_replacement_treatment,
             "provenance": provenance,

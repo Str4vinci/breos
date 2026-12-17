@@ -178,6 +178,9 @@ period = 10                    # by at most 0.1 % in 10 generations
 
 This search runs about twice as many simulations as the shipped one; see
 [When the search stops](../api/optimization.md#when-the-search-stops).
+`[optimization] polish = "battery"` then also scores the battery sizes next to
+the front until it stops improving; see
+[Polishing the front](../api/optimization.md#polishing-the-front).
 
 ### Search East–West layouts too
 

@@ -864,7 +864,7 @@ def test_threads_scoring_one_array_share_one_stored_series():
     assert all(result is results[0] for result in results[1:])
 
 
-def _rugged_search(monkeypatch, pareto_front, *, max_area_m2=100.0, n_gen=8):
+def _rugged_search(monkeypatch, pareto_front, *, polish="off", max_area_m2=100.0, n_gen=8):
     """A short search on a rugged stub, with every simulated design recorded.
 
     ``scored`` keeps each design once, in the order it was simulated.
@@ -896,7 +896,7 @@ def _rugged_search(monkeypatch, pareto_front, *, max_area_m2=100.0, n_gen=8):
             "max_tilt_deg": 30.0,
         },
         battery={"temperature": 20.0},
-        optimization={"pareto_front": pareto_front},
+        optimization={"pareto_front": pareto_front, "polish": polish},
     )
     result = optimize_system_multi_objective(
         declare_instant_at_labels(pd.DataFrame({"temp_air": 15.0, "ghi": 0.0}, index=idx)),
@@ -1064,3 +1064,99 @@ def test_front_hypervolume_early_stop_ends_a_search_whose_front_is_flat(monkeypa
         "period": 3,
         "min_gen": 1,
     }
+
+
+def _polished(scored, record):
+    """The search's designs and the polish's, in the order simulated."""
+    designs = list(scored)
+    n = record["simulations"]
+    return designs[: len(designs) - n], designs[len(designs) - n :]
+
+
+def test_battery_polish_scores_battery_neighbours_of_the_front(monkeypatch):
+    plain, _ = _rugged_search(monkeypatch, "all_evaluated")
+    result, scored = _rugged_search(monkeypatch, "all_evaluated", polish="battery")
+
+    record = result.details["polish"]
+    assert record["genes"] == "battery"
+    assert record["rounds"] >= 1 and record["simulations"] > 0
+    assert result.details["provenance"]["polish"] == record
+    # Same search, then the polish's simulations on top.
+    counts, plain_counts = result.details["evaluation_counts"], plain.details["evaluation_counts"]
+    assert counts["simulations"] == plain_counts["simulations"] + record["simulations"]
+    assert counts["evaluations"] == plain_counts["evaluations"] + record["simulations"]
+    assert len(result.details["evaluated"]) == counts["simulations"]
+    assert result.iterations == plain.iterations
+
+    search, polished = _polished(scored, record)
+    for i, (modules, battery, tilt) in enumerate(polished):
+        earlier = set(search) | set(polished[:i])
+        assert (modules, battery - 1, tilt) in earlier or (modules, battery + 1, tilt) in earlier
+    # The table is still the front of every design scored, and it is at
+    # least as good as the unpolished one.
+    polished_points = _objective_points(result.details["pareto"])
+    assert polished_points == _non_dominated_points(list(scored.values()))
+    assert all(
+        any(q[0] >= p[0] and q[1] >= p[1] for q in polished_points) for p in _objective_points(plain.details["pareto"])
+    )
+
+
+def test_full_polish_steps_one_grid_step_in_any_gene(monkeypatch):
+    result, scored = _rugged_search(monkeypatch, "all_evaluated", polish="all")
+
+    record = result.details["polish"]
+    assert record["genes"] == "all" and record["simulations"] > 0
+    search, polished = _polished(scored, record)
+    steps = [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 5), (0, 0, -5)]
+    for i, (modules, battery, tilt) in enumerate(polished):
+        earlier = set(search) | set(polished[:i])
+        assert any((modules + dm, battery + db, tilt + dt) in earlier for dm, db, dt in steps)
+    assert _objective_points(result.details["pareto"]) == _non_dominated_points(list(scored.values()))
+
+
+def test_polish_skips_neighbours_over_the_area_limit(monkeypatch):
+    probe, _ = _rugged_search(monkeypatch, "all_evaluated")
+    module_area = probe.details["problem"].module_area_m2
+    # Seven modules fit, eight do not. Independence rises with the module
+    # count, so the front ends at seven and its eight-module neighbour is
+    # skipped.
+    result, scored = _rugged_search(monkeypatch, "all_evaluated", polish="all", max_area_m2=7.5 * module_area)
+
+    record = result.details["polish"]
+    assert record["screened"] > 0
+    _, polished = _polished(scored, record)
+    assert polished and all(modules <= 7 for modules, _, _ in polished)
+
+
+def test_polish_is_off_by_default(monkeypatch):
+    result, _ = _rugged_search(monkeypatch, "all_evaluated")
+    assert result.details["polish"] is None
+    assert result.details["provenance"]["polish"] is None
+
+
+@pytest.mark.parametrize("coupling", ["dc", "ac"])
+def test_the_limits_polish_screens_with_are_the_ones_the_search_scores(monkeypatch, coupling):
+    index = pd.date_range("2025-01-01", periods=48, freq="h", tz="UTC")
+    monkeypatch.setattr("breos.optimization.calculate_pv_production_dc", lambda **kwargs: pd.Series(500.0, index=index))
+    ac = {"coupling": "ac", "inverter_kw_per_kwh": 0.5, "inverter_efficiency": 0.95}
+    # Limits inside the search space, so that both kinds of design occur.
+    config = _config(
+        simulation={"resolution": "h", "years_projection": 1},
+        constraints={"budget": 5000.0, "max_area_m2": 13.0, "max_modules": 8, "max_battery_kwh": 8.0},
+        battery={"temperature": 20.0, **(ac if coupling == "ac" else {})},
+        costs={"battery_inverter_cost_per_kw": 400.0} if coupling == "ac" else {},
+    )
+    result = optimize_system_multi_objective(
+        declare_instant_at_labels(pd.DataFrame({"temp_air": 15.0, "ghi": 0.0}, index=index)),
+        pd.DataFrame({"Load": 500.0}, index=index),
+        config,
+        pop_size=20,
+        n_gen=3,
+        seed=1,
+    )
+    evaluated = result.details["evaluated"]
+    for limit in ("Constraint_Budget", "Constraint_Area"):
+        assert 0 < (evaluated[limit] > 0).sum() < len(evaluated)
+    broken = (evaluated["Constraint_Budget"] > 0) | (evaluated["Constraint_Area"] > 0)
+    screened = [result.details["problem"].exceeds_limits(x) for x in result.details["problem"].scored]
+    assert screened == broken.tolist()

@@ -41,6 +41,10 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   optimizer once the front of every design scored has stopped growing: when
   its hypervolume grew by at most `ftol` (0.001) over the last `period`
   generations. The default, `"objective_space"`, stops as before.
+- `[optimization] polish = "battery"` or `"all"` scores the designs next to the
+  front after NSGA-II, one battery step or one step in any gene away, until
+  the front stops changing. It needs `pareto_front = "all_evaluated"`.
+  The default is `"off"`.
 
 - Energy communities support site connection limits for participants and
   PV-only assets. Load-only households can set an import limit. Sharing
