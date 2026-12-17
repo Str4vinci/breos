@@ -93,6 +93,10 @@ DEFAULT_RUN_SETTINGS: Mapping[str, Any] = {"pop_size": 40, "n_gen": 100, "n_offs
 PARETO_FRONT_SOURCES = ("final_population", "all_evaluated")
 DEFAULT_PARETO_FRONT = "final_population"
 
+# What early stopping watches: pymoo's objective-space tolerance on the
+# population, or the hypervolume of the front of every design scored.
+EARLY_STOP_METRICS = ("objective_space", "front_hypervolume")
+
 # A removed key raises with its replacement rather than as unknown.
 _REMOVED_KEYS = {
     ("constraints", "budget_eur"): (
@@ -344,18 +348,23 @@ MODE_TABLE = TableSpec(
     },
 )
 # The early stop's settings when [optimization.early_stop] leaves them out;
-# min_gen defaults to the smaller of 20 and the generation cap.
+# min_gen defaults to the smaller of 20 and the generation cap, and ftol to
+# EARLY_STOP_FTOL of the metric.
 EARLY_STOP_DEFAULTS: Mapping[str, Any] = {
     "enabled": True,
-    "ftol": 0.0025,
+    "metric": "objective_space",
     "period": 10,
     "n_skip": 0,
     "only_feasible": True,
 }
+# pymoo's tolerance on the population, or the front's growth over ``period``
+# generations as a share of its hypervolume.
+EARLY_STOP_FTOL: Mapping[str, float] = {"objective_space": 0.0025, "front_hypervolume": 0.001}
 EARLY_STOP_TABLE = TableSpec(
     "optimization.early_stop",
     keys={
         "enabled": boolean,
+        "metric": choice(EARLY_STOP_METRICS),
         "ftol": number(minimum=0, min_exclusive=True),
         "period": _integer(1),
         "n_skip": _integer(0),
@@ -710,6 +719,11 @@ def resolve_optimization_config(config: Mapping[str, Any], *, battery_kwh: float
     optimization = resolved.setdefault("optimization", {}) or {}
     resolved["optimization"] = optimization
     optimization.setdefault("early_stop", None)
+    early_stop = optimization["early_stop"]
+    if isinstance(early_stop, Mapping) and early_stop.get("metric") == "front_hypervolume":
+        for key in ("n_skip", "only_feasible"):
+            if key in early_stop:
+                raise ValueError(f"optimization.early_stop.{key} applies to metric = 'objective_space' only")
     optimization.setdefault("pareto_front", DEFAULT_PARETO_FRONT)
     for key in ("emissions", "tariff", "reference_tariff", "smart_charging", "export"):
         resolved.setdefault(key, None)

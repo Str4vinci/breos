@@ -48,6 +48,7 @@ from breos.inverter import inverter_ac_capacity_w as inverter_ac_capacity_w_for
 from breos.optimization_config import (
     DEFAULT_OBJECTIVE_BASIS,
     EARLY_STOP_DEFAULTS,
+    EARLY_STOP_FTOL,
     LAYOUTS,
     ORIENTATION_STEP_DEG,
     adjusted_max_tilt_deg,
@@ -1409,6 +1410,42 @@ try:
     from pymoo.core.repair import Repair
     from pymoo.core.termination import Termination
 
+    class _FrontHypervolumeTermination(Termination):
+        """Stop once the front of every design scored stops growing.
+
+        Each generation the front is the feasible non-dominated set of every
+        design the problem has scored so far. The search stops when its
+        hypervolume grew by at most ``tol`` (relative) over the last
+        ``period`` generations. Both fronts are measured in the current
+        front's own normalization, its ideal and nadir mapped to 0 and 1 and
+        the reference point at 1.1, so the rule needs no knowledge of the
+        true front. Defined at module level so an optimizer result that
+        stores it pickles.
+        """
+
+        def __init__(self, tol: float, period: int) -> None:
+            super().__init__()
+            self.tol = float(tol)
+            self.period = int(period)
+            self.front = np.empty((0, 2))
+            self.n_seen = 0
+            self.history: list[np.ndarray] = []
+
+        def _update(self, algorithm):
+            # problem.scored holds each design once, in the order first
+            # scored, so the designs past n_seen are the ones new since the
+            # last generation.
+            records = list(algorithm.problem.scored.values())[self.n_seen :]
+            self.n_seen += len(records)
+            if records:
+                objectives, feasible = _objectives_and_feasibility(records)
+                candidates = np.vstack([self.front, objectives[feasible]])
+                self.front = candidates[_non_dominated(candidates)]
+            self.history = [*self.history, self.front][-(self.period + 1) :]
+            if len(self.history) <= self.period or len(self.front) == 0:
+                return 0.0
+            return 1.0 if _relative_front_growth(self.history[0], self.front) <= self.tol else 0.0
+
     class _MinGenerationTermination(Termination):
         """Hold another termination's progress at zero until ``minimum`` generations.
 
@@ -1670,8 +1707,34 @@ def _scored_front(problem: Any) -> list[Tuple[float, ...]]:
     return [keys[index] for index in candidates[_non_dominated(objectives[candidates])]]
 
 
+def _hypervolume_2d(front: np.ndarray, reference: np.ndarray) -> float:
+    """The area a two-objective minimization front dominates, up to ``reference``."""
+    points = front[np.all(front < reference, axis=1)]
+    points = points[np.lexsort((points[:, 1], points[:, 0]))]
+    area, best = 0.0, float(reference[1])
+    for x, y in points:
+        if y < best:
+            area += (reference[0] - x) * (best - y)
+            best = y
+    return float(area)
+
+
+def _relative_front_growth(previous: np.ndarray, current: np.ndarray) -> float:
+    """How much ``current`` adds to the hypervolume of ``previous``, relative to its own.
+
+    Both are scaled by the ideal and nadir of ``current``, with the reference
+    point at 1.1 in every objective.
+    """
+    low, high = current.min(axis=0), current.max(axis=0)
+    scale = np.where(high > low, high - low, 1.0)
+    reference = np.full(current.shape[1], 1.1)
+    now = _hypervolume_2d((current - low) / scale, reference)
+    before = _hypervolume_2d((previous - low) / scale, reference) if len(previous) else 0.0
+    return (now - before) / now if now > 0.0 else float("inf")
+
+
 def _build_multi_objective_termination(n_gen: int, early_stop: Any):
-    """Build the configured pymoo generation cap and objective-space stop from a resolved early_stop."""
+    """Build the configured pymoo generation cap and early stop from a resolved early_stop."""
     if early_stop in (None, False):
         return ("n_gen", n_gen), None
     settings = {**EARLY_STOP_DEFAULTS, "min_gen": min(20, n_gen), **({} if early_stop is True else early_stop)}
@@ -1683,21 +1746,20 @@ def _build_multi_objective_termination(n_gen: int, early_stop: Any):
     from pymoo.termination.max_gen import MaximumGenerationTermination
     from pymoo.termination.robust import RobustTermination
 
-    ftol = float(settings["ftol"])
-    period, n_skip, min_gen = settings["period"], settings["n_skip"], settings["min_gen"]
-    only_feasible = settings["only_feasible"]
-    objective_stop = RobustTermination(
-        MultiObjectiveSpaceTermination(tol=ftol, only_feas=only_feasible, n_skip=n_skip),
-        period=period,
-    )
-    metadata = {
-        "n_gen_cap": int(n_gen),
-        "ftol": ftol,
-        "period": period,
-        "n_skip": n_skip,
-        "min_gen": min_gen,
-        "only_feasible": only_feasible,
-    }
+    metric = settings["metric"]
+    ftol = float(settings.get("ftol", EARLY_STOP_FTOL[metric]))
+    period, min_gen = settings["period"], settings["min_gen"]
+    metadata: dict[str, Any] = {"n_gen_cap": int(n_gen), "metric": metric, "ftol": ftol, "period": period}
+    if metric == "front_hypervolume":
+        objective_stop = _FrontHypervolumeTermination(tol=ftol, period=period)
+    else:
+        n_skip, only_feasible = settings["n_skip"], settings["only_feasible"]
+        objective_stop = RobustTermination(
+            MultiObjectiveSpaceTermination(tol=ftol, only_feas=only_feasible, n_skip=n_skip),
+            period=period,
+        )
+        metadata.update(n_skip=n_skip, only_feasible=only_feasible)
+    metadata["min_gen"] = min_gen
     return (
         TerminationCollection(
             MaximumGenerationTermination(n_gen),

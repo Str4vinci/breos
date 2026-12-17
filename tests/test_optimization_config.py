@@ -184,6 +184,17 @@ def test_an_inline_module_states_its_rating():
         ("constraints", {"enforce_zeb": "yes"}, "must be true or false"),
         ("optimization", {"early_stop": {"ftol": 0}}, "optimization.early_stop.ftol"),
         ("optimization", {"pareto_front": "archive"}, "must be one of: final_population, all_evaluated"),
+        ("optimization", {"early_stop": {"metric": "hv"}}, "must be one of: objective_space, front_hypervolume"),
+        (
+            "optimization",
+            {"early_stop": {"metric": "front_hypervolume", "n_skip": 1}},
+            "early_stop.n_skip applies to metric = 'objective_space' only",
+        ),
+        (
+            "optimization",
+            {"early_stop": {"metric": "front_hypervolume", "only_feasible": False}},
+            "early_stop.only_feasible applies to metric = 'objective_space' only",
+        ),
         ("simulation", {"resolution": "30min"}, "must be one of: h, 15min"),
         ("simulation", {"irradiance_resampling": "invalid"}, "must be one of: auto, clear_sky"),
         ("battery", {"indoor_model": {"setpoint": 22}}, "battery.indoor_model.setpoint"),

@@ -157,6 +157,28 @@ The search and its cost are unchanged. The front is at least as good and often
 has more designs; see
 [Which designs the front holds](../api/optimization.md#which-designs-the-front-holds).
 
+The shipped settings, a population of 40 for 40 generations, find a front
+close to the exact one for a typical household. Some fronts are denser or
+patchier: a wide range of battery sizes, a larger load against a tight budget,
+or a `hold_target` grid-charging policy. For those, search with a population of
+100 and let the search stop once the front of every evaluated design stops
+growing. Set `n_gen` high, as a cap:
+
+```toml
+[optimization]
+pareto_front = "all_evaluated"
+pop_size = 100
+n_offsprings = 50
+n_gen = 200
+
+[optimization.early_stop]
+metric = "front_hypervolume"   # stop when the front's hypervolume grew
+period = 10                    # by at most 0.1 % in 10 generations
+```
+
+This search runs about twice as many simulations as the shipped one; see
+[When the search stops](../api/optimization.md#when-the-search-stops).
+
 ### Search East–West layouts too
 
 By default every candidate is one array whose tilt and azimuth are searched.
