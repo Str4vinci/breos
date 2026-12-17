@@ -16,8 +16,6 @@ import os
 import sys
 import tempfile
 import warnings
-import zipfile
-import zlib
 from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -83,8 +81,10 @@ def cached_tmy(request: Mapping[str, Any], download: Callable[[], Response]) -> 
     import requests
 
     folder = _tmy_folder()
-    key = json.dumps({"format": _FORMAT, **request}, sort_keys=True)
-    path = None if folder is None else folder / f"{hashlib.sha256(key.encode()).hexdigest()[:32]}.npz"
+    key, path = "", None
+    if folder is not None:
+        key = json.dumps({"format": _FORMAT, **request}, sort_keys=True)
+        path = folder / f"{hashlib.sha256(key.encode()).hexdigest()[:32]}.npz"
     stored = None if path is None else _read(path, key)
     if stored is not None and abs(datetime.now(timezone.utc) - stored[2]) <= MAX_AGE:
         logger.info("Using the PVGIS weather downloaded on %s from %s", stored[2].date(), path)
@@ -153,9 +153,12 @@ def _read(path: Path, key: str) -> tuple[pd.DataFrame, dict[str, Any], datetime]
             frame = pd.DataFrame({i: file[f"column_{i}"] for i in range(len(columns))}, index=index)
             frame.columns = pd.Index(columns)
             frame.index.name = record["name"]
-            return frame, header["metadata"], datetime.fromisoformat(header["retrieved_utc"])
+            retrieved = datetime.fromisoformat(header["retrieved_utc"])
+            if retrieved.tzinfo is None:
+                raise ValueError("the download time has no time zone")
+            return frame, header["metadata"], retrieved
     except FileNotFoundError:
         return None
-    except (OSError, EOFError, KeyError, TypeError, ValueError, zipfile.BadZipFile, zlib.error) as exc:
+    except Exception as exc:  # zipfile and NumPy raise many types for a damaged file, and each is a miss
         logger.info("Ignoring the stored PVGIS weather %s: %s", path, exc)
         return None

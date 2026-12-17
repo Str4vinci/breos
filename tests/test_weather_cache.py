@@ -152,6 +152,15 @@ def test_a_whole_number_coordinate_is_the_same_place(pvgis):
     assert pvgis.calls == 1
 
 
+@pytest.mark.parametrize("cache, calls", [(None, 1), ("off", 2)])
+def test_numpy_values_are_the_same_request(pvgis, monkeypatch, cache, calls):
+    if cache:
+        monkeypatch.setenv("BREOS_CACHE_DIR", cache)
+    _fetch()
+    _fetch(sample_year=np.int64(2025), use_horizon=np.True_)
+    assert pvgis.calls == calls
+
+
 def _age(monkeypatch, days):
     class Later(datetime):
         @classmethod
@@ -195,7 +204,9 @@ def test_without_a_copy_the_network_error_is_raised(pvgis):
     assert not _stored(pvgis)
 
 
-@pytest.mark.parametrize("damage", [b"", b"not a zip file", "half", "other request"])
+@pytest.mark.parametrize(
+    "damage", [b"", b"not a zip file", "half", "other request", "compression method", "encrypted flag"]
+)
 def test_a_damaged_copy_is_downloaded_again(pvgis, damage):
     _fetch()
     (path,) = _stored(pvgis)
@@ -207,6 +218,12 @@ def test_a_damaged_copy_is_downloaded_again(pvgis, damage):
         damage = other.read_bytes()
         other.unlink()
         pvgis.calls -= 1
+    elif isinstance(damage, str):
+        offset, value = {"compression method": (10, 99), "encrypted flag": (8, 1)}[damage]
+        stored = bytearray(path.read_bytes())
+        # In the first entry of the zip directory, which np.load reads first.
+        stored[stored.index(b"PK\x01\x02") + offset] = value
+        damage = bytes(stored)
     path.write_bytes(damage)
     _fetch()
     assert pvgis.calls == 2

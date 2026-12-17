@@ -742,11 +742,12 @@ def fetch_tmy_weather_data(
     # relabel the UTC-ordered rows with local-time labels.
     request: Dict[str, Any] = {
         "outputformat": "json",
-        "usehorizon": use_horizon,
+        # Plain types, since the cache writes the request as JSON.
+        "usehorizon": bool(use_horizon),
         "map_variables": True,
         "url": "https://re.jrc.ec.europa.eu/api/v5_3/",
         "roll_utc_offset": roll_utc_offset,
-        "coerce_year": coerce_year,
+        "coerce_year": None if coerce_year is None else int(coerce_year),
     }
     tmy_data, metadata, retrieval = cached_tmy(
         # pvlib parses the response, so another version of it downloads again.
