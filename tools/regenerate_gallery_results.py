@@ -1197,7 +1197,9 @@ def ageing(ctx: Context) -> Output:
 
 @case("replacement_timing", "Battery replacement timing", cheap=False)
 def replacement_timing(ctx: Context) -> Output:
-    base = with_overrides(ctx.config(QUICKSTART), {"terminal_value": {"basis": "battery_health_fraction"}})
+    # Without the inverter purchase after 15 years, only the battery's timing moves the NPV.
+    overrides = {"terminal_value": {"basis": "battery_health_fraction"}, "inverter_lifetime_years": "never"}
+    base = with_overrides(ctx.config(QUICKSTART), overrides)
 
     def row(result: Mapping[str, Any], **extra: Any) -> dict[str, Any]:
         swaps = replacement_times(result)
@@ -1242,7 +1244,7 @@ def replacement_timing(ctx: Context) -> Output:
     return Output(
         {"horizons.csv": pd.DataFrame(horizon_rows), "modules.csv": pd.DataFrame(module_rows)},
         {
-            "overrides": {"terminal_value": {"basis": "battery_health_fraction"}},
+            "overrides": overrides,
             "projection_years": horizons,
             "n_modules": module_counts,
             "module_sweep_projection_years": module_horizon,

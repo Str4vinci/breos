@@ -13,13 +13,16 @@ This page shows that drop twice, by moving the horizon and by adding
 modules, and shows how an estimated battery residual value at the horizon
 smooths it. The runs are the quickstart home
 (:doc:`/gallery/getting_started/plot_01_first_home`) with the estimate
-switched on:
+switched on and without the inverter replacement after 15 years, so that only
+the battery's timing moves the NPV:
 
 .. literalinclude:: /../configs/examples/quickstart.toml
    :language: toml
    :caption: configs/examples/quickstart.toml
 
 .. code-block:: toml
+
+    inverter_lifetime_years = "never"
 
     [terminal_value]
     basis = "battery_health_fraction"

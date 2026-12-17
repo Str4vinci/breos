@@ -89,7 +89,7 @@ say(
 # Cumulative cost with and without the system
 # -------------------------------------------
 # Each curve starts at the investment in year 0 and falls below the no-system
-# line at payback. A battery replacement shows as a step up.
+# line at payback. A battery or inverter replacement shows as a step up.
 
 fig = plot_breakeven_comparison(designs, [f"{d['battery_kwh']:g} kWh" for d in designs])
 
