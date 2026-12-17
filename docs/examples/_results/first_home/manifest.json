@@ -2,9 +2,9 @@
  "case": "first_home",
  "title": "PV and battery system in Porto",
  "breos_version": "0.8.1",
- "git_describe": "v0.8.1-296-g1a69483b",
- "generated_utc": "2026-12-17T00:50:08+00:00",
- "runtime_s": 2.0,
+ "git_describe": "v0.8.1-298-gb03bdd93-dirty",
+ "generated_utc": "2026-12-17T01:31:53+00:00",
+ "runtime_s": 2.1,
  "cheap": true,
  "configs": {
   "configs/examples/quickstart.toml": "f6c4bca0d4c3b28c126e5eb3bd8e41f12fb0f144297447dfe7b530202c759156"
@@ -31,7 +31,7 @@
   "summer": 27
  },
  "files": {
-  "result.json": "975caeec99bf274dd2fabd0c507e7edbc191b9dbac407a77c29be6b1d662253f",
+  "result.json": "4069e24f0b0d1baace075a5aea3a5bf408b22707c5b7e075f0d8a9f4ec42b181",
   "week_winter.csv": "6f068955b433b9c805c706897cc8a08bfbf799f28929080301376c4c093b5bfd",
   "week_summer.csv": "4c5bd351e3362b7e3e77252197fa4457fd62e0cc65e0c1e5aa3dd68420b7e786"
  }

@@ -32,7 +32,7 @@ any design is scored; the [API reference](../api/optimization.md#configuration-k
 lists the keys and their defaults. The `financials` section takes the App's rate keys:
 `inflation_rate`, `sell_price_inflation`, `discount_rate` and the separate
 escalators `import_price_escalation`, `om_escalation` and
-`replacement_cost_learning`
+`replacement_cost_learning`. It also takes `inverter_lifetime_years`
 ([Economic conventions](interpreting-results.md#economic-conventions)).
 
 A ready-to-edit nested config ships as

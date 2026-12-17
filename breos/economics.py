@@ -28,6 +28,10 @@ BATTERY_REPLACEMENT_COST_PER_KWH: float = 500.0
 # rather than buried here.
 DEFAULT_REPLACEMENT_YEAR_FRACTION: float = 0.5
 
+# A PV or hybrid inverter's service life in whole years, or NEVER_REPLACED (ADR 0003 E15).
+DEFAULT_INVERTER_LIFETIME_YEARS: int = 15
+NEVER_REPLACED = "never"
+
 # Canonical translation from the public cost-catalogue/config vocabulary to
 # CostParams attributes. App presets, App ``[costs]`` overrides, and the
 # lower-level ``cost_params_from_config`` helper all share this mapping.
@@ -569,10 +573,10 @@ def resolve_escalation_rates(
     }
 
 
-def projection_rates_record(cfg: Dict[str, Any]) -> Dict[str, float]:
-    """The rates a projection used, for provenance (ADR 0003 E1, E2).
+def projection_rates_record(cfg: Dict[str, Any]) -> Dict[str, Any]:
+    """The rates and the inverter life a projection used, for provenance (ADR 0003 E1, E2, E15).
 
-    All are nominal annual rates. ``real_discount_rate`` is the discount rate
+    All rates are nominal annual rates. ``real_discount_rate`` is the discount rate
     net of general inflation, ``(1 + d) / (1 + inflation) - 1``; BREOS records
     the rates it used, not whether the user meant a nominal or real study.
     """
@@ -588,7 +592,22 @@ def projection_rates_record(cfg: Dict[str, Any]) -> Dict[str, float]:
         "replacement_cost_learning": float(cfg.get("replacement_cost_learning", 0.0)),
         "discount_rate": float(cfg["discount_rate"]),
         "real_discount_rate": (1 + cfg["discount_rate"]) / (1 + cfg["inflation_rate"]) - 1,
+        "inverter_lifetime_years": cfg.get("inverter_lifetime_years", DEFAULT_INVERTER_LIFETIME_YEARS),
     }
+
+
+def inverter_replacement_years(lifetime_years: Union[int, str], horizon_years: int) -> list[int]:
+    """The project years at whose end an inverter is replaced (ADR 0003 E15).
+
+    One swap every ``lifetime_years``, whole years, while at least one project
+    year is left for the new inverter: 15 and 20 years give ``[15]``, 15 and
+    15 years give ``[]``. ``"never"`` gives ``[]``.
+    """
+    if lifetime_years == NEVER_REPLACED:
+        return []
+    if isinstance(lifetime_years, (bool, str)) or lifetime_years != int(lifetime_years) or lifetime_years < 1:
+        raise ValueError(f"an inverter lifetime must be whole years, at least 1, or 'never', got {lifetime_years!r}")
+    return list(range(int(lifetime_years), int(horizon_years), int(lifetime_years)))
 
 
 def _replacement_outlay(base: np.ndarray, exponents: np.ndarray, inflation_rate: float, learning: float) -> np.ndarray:
@@ -725,6 +744,7 @@ COST_PROJECTION_COLUMNS = (
     "Cost_Network_Credit",
     "Replacement_Time_Years",
     "Cost_Replacement",
+    "Cost_Inverter_Replacement",
     "Cost_System_Annual",
     "Cost_System_Cumulative",
     "Cost_No_Sys_Annual_NPV",
@@ -768,6 +788,7 @@ def value_year_rows(
     om_escalation: Optional[float] = None,
     replacement_cost_learning: float = 0.0,
     baseline_import_price_escalation: Optional[float] = None,
+    inverter_lifetime_years: Union[int, str] = DEFAULT_INVERTER_LIFETIME_YEARS,
 ) -> pd.DataFrame:
     """Turn priced year rows into each year's component cashflows (the valuation stage).
 
@@ -782,6 +803,12 @@ def value_year_rows(
     escalates at ``baseline_import_price_escalation``, a reference tariff's;
     None uses the import escalation. Nothing is discounted here.
     ``attrs["total_replacement_cost"]`` is the replacements at t = 0 prices.
+
+    ``costs["inverter_cost"]``, the PV or hybrid inverter, is paid again at
+    the end of each year of :func:`inverter_replacement_years`, inflated to
+    it, in ``Cost_Inverter_Replacement``; ``attrs["inverter_replacements"]``
+    counts the swaps and ``attrs["total_inverter_replacement_cost"]`` is
+    their cost at t = 0 prices.
 
     Rows with an annual network credit (ADR 0002 A15) carry each credit and
     its cap basis, the eligible network charges, at year-1 prices:
@@ -856,16 +883,26 @@ def value_year_rows(
     flows["Cost_Replacement"] = _replacement_outlay(
         replacement_base - inverter_base, replacement_exponents, inflation_rate, replacement_cost_learning
     ) + _replacement_outlay(inverter_base, replacement_exponents, inflation_rate, 0.0)
+    # At a year end, so it is discounted with the year's other flows.
+    inverter_years = inverter_replacement_years(inverter_lifetime_years, len(years))
+    inverter_cost = costs.get("inverter_cost", 0.0)
+    flows["Cost_Inverter_Replacement"] = np.where(
+        years.isin(inverter_years), inverter_cost * (1 + inflation_rate) ** years, 0.0
+    )
     flows["Cost_System_Annual"] = (
         flows["Cost_Import"]
         - flows["Revenue_Export"]
         + flows["Cost_Operation"]
         + flows["Cost_Daily"]
         + flows["Cost_Replacement"]
+        + flows["Cost_Inverter_Replacement"]
     )
     if "Cost_Network_Credit" in flows.columns:
         flows["Cost_System_Annual"] = flows["Cost_System_Annual"] - flows["Cost_Network_Credit"]
     flows.attrs["total_replacement_cost"] = replacement_total_t0(replacement_base)
+    swaps = len(inverter_years) if inverter_cost > 0.0 else 0
+    flows.attrs["inverter_replacements"] = swaps
+    flows.attrs["total_inverter_replacement_cost"] = swaps * inverter_cost
     return flows
 
 
@@ -882,7 +919,7 @@ def discount_cashflows(
     discounted at year end, a replacement from its swap instant. Adds the
     cumulative, NPV and savings columns and sets ``attrs``: ``currency``,
     ``total_investment``, ``payback_year``, ``final_npv_savings``,
-    ``replacement_cost_npv``, ``total_replacement_cost`` and
+    ``replacement_cost_npv``, the totals of :func:`value_year_rows` and
     ``lcoe_per_kwh``, the one LCOE every runner reports.
     """
     proj = flows.copy()
@@ -918,7 +955,8 @@ def discount_cashflows(
     proj.attrs["replacement_cost_npv"] = _replacement_npv(
         proj["Cost_Replacement"], replacement_exponents, discount_rate
     )
-    proj.attrs["total_replacement_cost"] = flows.attrs["total_replacement_cost"]
+    for name in ("total_replacement_cost", "inverter_replacements", "total_inverter_replacement_cost"):
+        proj.attrs[name] = flows.attrs[name]
     proj.attrs["lcoe_per_kwh"] = calculate_lcoe_from_projection(
         proj, total_investment=total_investment, discount_rate=discount_rate
     )
@@ -1046,6 +1084,7 @@ def cost_analysis_projection(
     om_escalation: Optional[float] = None,
     replacement_cost_learning: float = 0.0,
     baseline_import_price_escalation: Optional[float] = None,
+    inverter_lifetime_years: Union[int, str] = DEFAULT_INVERTER_LIFETIME_YEARS,
 ) -> pd.DataFrame:
     """
     Perform multi-year cost projection analysis from simulated year rows.
@@ -1080,6 +1119,9 @@ def cost_analysis_projection(
         baseline_import_price_escalation: Annual escalation of the
             no-system cost, a reference tariff's; None uses the import
             escalation.
+        inverter_lifetime_years: Whole years after which the PV or hybrid
+            inverter, ``costs["inverter_cost"]``, is bought again, or
+            ``"never"``; see :func:`inverter_replacement_years`.
 
     Returns:
         DataFrame with yearly cost projections
@@ -1108,6 +1150,7 @@ def cost_analysis_projection(
         om_escalation=om_escalation,
         replacement_cost_learning=replacement_cost_learning,
         baseline_import_price_escalation=baseline_import_price_escalation,
+        inverter_lifetime_years=inverter_lifetime_years,
     )
     proj = discount_cashflows(
         flows, total_investment=costs["total_initial_cost"], discount_rate=discount_rate, currency=currency
@@ -1325,6 +1368,9 @@ def calculate_lcoe_from_projection(
         if "Cost_Operation" in cost_projection.columns
         else pd.Series(0.0, index=cost_projection.index)
     )
+    if "Cost_Inverter_Replacement" in cost_projection.columns:
+        # Paid at a year end, as O&M is.
+        operation = operation + pd.to_numeric(cost_projection["Cost_Inverter_Replacement"], errors="coerce").fillna(0.0)
     replacement = (
         pd.to_numeric(cost_projection["Cost_Replacement"], errors="coerce").fillna(0.0)
         if "Cost_Replacement" in cost_projection.columns

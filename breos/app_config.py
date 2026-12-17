@@ -60,6 +60,8 @@ from breos.economics import (
     COST_CONFIG_KEY_TO_PARAM,
     DEFAULT_DISCOUNT_RATE,
     DEFAULT_INFLATION_RATE,
+    DEFAULT_INVERTER_LIFETIME_YEARS,
+    NEVER_REPLACED,
     CostParams,
     calculate_costs,
     default_amount_cost_keys,
@@ -164,6 +166,23 @@ from breos.weather import IRRADIANCE_RESAMPLING_POLICIES, validate_irradiance_re
 _NO_DEFAULT = object()
 # Checks several keys share: a growth or discount rate, and an efficiency.
 _RATE = number(minimum=-1, min_exclusive=True)
+
+
+def _inverter_lifetime(value: Any, where: str) -> int | str:
+    """Whole years, at least 1, or ``"never"`` (ADR 0003 E15)."""
+    if value == NEVER_REPLACED:
+        return NEVER_REPLACED
+    try:
+        return integer(minimum=1, whole_floats=True)(value, where)
+    except (TypeError, ValueError) as exc:
+        raise type(exc)(f"'{where}' must be a whole number of years, at least 1, or \"never\"{got(value)}") from None
+
+
+def _inverter_lifetime_argument(value: str) -> int | str:
+    """The command line's text as a whole number, where it is one."""
+    return int(value) if value.strip().lstrip("-").isdigit() else value
+
+
 _EFFICIENCY = number(minimum=0, maximum=1, min_exclusive=True)
 _EFFICIENCY_OR_NONE = number(minimum=0, maximum=1, min_exclusive=True, allow_none=True)
 _TRACKING_MODES = ("fixed", "single_axis", "dual_axis")
@@ -963,6 +982,21 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
             "CAPEX prices it. Not with `inverter_loading_ratio`"
         ),
         summary="inverter.ac_rating_kw",
+    ),
+    "inverter_lifetime_years": AppConfigField(
+        revalue=True,
+        affects_inputs=False,
+        check=_inverter_lifetime,
+        default=DEFAULT_INVERTER_LIFETIME_YEARS,
+        cli_flags=("--inverter-lifetime-years",),
+        cli_type=_inverter_lifetime_argument,
+        cli_help="Whole years after which the PV or hybrid inverter is replaced, or 'never'. Default 15.",
+        doc=(
+            "Whole years after which the PV or hybrid inverter is replaced at its year-0 price with inflation, while "
+            'at least one project year is left; `"never"` leaves replacements out. An AC-coupled battery\'s inverter is '
+            "replaced with the battery instead"
+        ),
+        summary="inverter.lifetime_years",
     ),
     "inverters": AppConfigField(
         default=None,

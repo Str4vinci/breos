@@ -1,11 +1,12 @@
 # 0003 — Economic basis, escalators, and currency-neutral results
 
 - **Status:** Accepted (E1–E10); implemented in 0.7.0. E11–E13
-  Proposed, implemented for 0.7.1. E14 Proposed
+  Proposed, implemented for 0.7.1. E14 Proposed. E15 Accepted, for 0.9.0
 - **Date:** 2026-09-26; E1, E6 and E8 accepted 2026-09-26; E2–E5, E7, E9 and
   the E6 inflation default accepted 2026-09-27; E10 accepted 2026-10-01; E9
   amended 2026-10-01; E11 and E12 proposed 2026-10-03; E13 proposed
-  2026-10-03; E14 proposed 2026-11-27
+  2026-10-03; E14 proposed 2026-11-27; E4 amended and E15 accepted
+  2026-12-17
 
 ## Context
 
@@ -663,6 +664,35 @@ threshold policies bought no replacement in all 126 cases and gained 0.7 to
 The default `"threshold"` adds nothing to the run, and results are
 bit-identical. The result format stays `"1"`: the new result field and the
 event `decision` appear only with `"economic"`.
+
+### E15. Replace inverters at the end of their life — Accepted 2026-12-17
+
+BREOS bought the inverter once, in year 0, so every study longer than an
+inverter's life understated its cost. Now the PV or hybrid inverter is bought
+again every `inverter_lifetime_years`, 15 by default.
+
+- **Price.** `inverter_cost` at t = 0 prices, inflated at `inflation_rate` to
+  the swap. `replacement_cost_learning` (E2) is the battery's and does not
+  apply.
+- **Timing.** A lifetime is in whole years, so a swap falls on a year end and
+  is discounted with that year's other flows (E3). It needs no booking time
+  of its own, and swaps of different equipment in one year share an instant.
+- **Near the end.** A swap happens only if at least one project year is left,
+  the rule of E11's study. A 15-year study has none; a 16-year study pays in
+  full for one year of service. BREOS gives no credit for unused life, so the
+  horizon matters more than this rule.
+- **Off.** `"never"`. 0 is refused, since it reads as both "never" and
+  "always".
+- **Scope.** App, Monte Carlo, sweeps, the optimizer (`[financials]
+  inverter_lifetime_years`) and energy communities share one valuation step.
+  In a community each site has its own lifetime, and an asset's swaps pass to
+  its owners with its other yearly costs. The key only prices, so
+  `App.revalue` changes it without a simulation.
+- **Not included.** An AC-coupled battery's inverter is replaced with the
+  battery (E4). Vehicle chargers are not replaced. A swap causes no downtime.
+
+With a 20-year horizon the Porto quickstart pays 451 EUR × (1.02 / 1.03)^15 =
+390 EUR, and its NPV falls from 5035 to 4646 EUR.
 
 ## Consequences
 

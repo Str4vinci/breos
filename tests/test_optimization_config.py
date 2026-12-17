@@ -54,7 +54,12 @@ def test_every_default_is_filled_in_by_name():
     assert resolved["inverter_efficiency"] == DEFAULTS["inverter_efficiency"]
     assert resolved["battery"]["temperature"] == DEFAULTS["battery_temperature"]
     assert resolved["location"] == {**MINIMAL["location"], "timezone": "UTC", "altitude": None, "name": ""}
-    assert resolved["financials"] == {"inflation_rate": 0.02, "sell_price_inflation": 0.0, "discount_rate": 0.03}
+    assert resolved["financials"] == {
+        "inflation_rate": 0.02,
+        "sell_price_inflation": 0.0,
+        "discount_rate": 0.03,
+        "inverter_lifetime_years": 15,
+    }
 
 
 @pytest.mark.parametrize("spelling", ["Naumann-Lam", " naumann_lam "])

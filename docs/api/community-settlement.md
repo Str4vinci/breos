@@ -172,7 +172,7 @@ asset costs remain outside the participants' community NPV.
 Community `yearly` includes `Cost_System_Annual`, `Cost_Alone_Annual`,
 `Cost_No_Sys_Annual`, shared payments/receipts/network fees, surplus revenue,
 `External_Owner_Receipts`, `Supplier_Net_Cost`, `Equipment_Operation_Cost`,
-`Replacement_Cost`, `Network_Credit_Change`, `Boundary_Cost`, residuals,
+`Replacement_Cost`, `Inverter_Replacement_Cost`, `Network_Credit_Change`, `Boundary_Cost`, residuals,
 `Energy_For_Sharing_Wh`, `Shared_Used_Total_Wh`, `Community_Surplus_Wh`,
 `Shared_Coverage_Of_Metered_Import` and `Shared_Coverage_Of_Load`.
 

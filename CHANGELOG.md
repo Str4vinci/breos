@@ -100,6 +100,18 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 
 ### Changed
 
+- A study longer than 15 years now pays for a new PV or hybrid inverter.
+  `inverter_lifetime_years`, 15 by default, buys the inverter again at its
+  year-0 price with inflation while at least one project year is left. NPV
+  goes down, the levelised cost goes up and energy results stay the same: in
+  `configs/examples/quickstart.toml`, the 20-year NPV falls from 5035 to
+  4646 EUR. Set `"never"` to leave inverter replacements out, as before. App,
+  Monte Carlo, sweeps, energy communities and the optimizer
+  (`[financials] inverter_lifetime_years`) all apply it, and so do direct
+  calls to `cost_analysis_projection` and `value_year_rows` whose `costs` has
+  an `inverter_cost`. Results gain `inverter_replacements`,
+  `inverter_replacement_cost_t0_prices` and a `cost_inverter_replacement` in
+  each `financial` row.
 - Replacing an AC-coupled battery now pays for its inverter too, at its
   year-0 price with inflation. Before, only the pack was paid for, so such a
   system looked cheaper than it is after the first replacement: in

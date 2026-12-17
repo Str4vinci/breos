@@ -716,6 +716,7 @@ def test_parallel_search_scores_and_reports_the_designs_of_a_serial_search(synth
         "Projected_Grid_Independence_Year1_%",
         "Projected_Initial_Cost",
         "Projected_Inverter_Loss_Year1_kWh",
+        "Projected_Inverter_Replacement_Cost_T0_Prices",
         "Projected_LCOE_per_kWh",
         "Projected_NPV",
         "Projected_PV_DC_Curtailed_Year1_kWh",

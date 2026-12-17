@@ -276,6 +276,7 @@ def test_participant_alone_equals_app_exactly(equipment, billing, offline_deps):
             battery_inverter_ac_rating_kw=2.5,
             battery_inverter_efficiency=0.95,
             costs={"battery_inverter_cost_per_kw": 120},
+            inverter_lifetime_years=1,
         )
     if billing != "flat":
         participant["tariff"] = deepcopy(TOU)
@@ -321,6 +322,7 @@ def test_participant_alone_equals_app_exactly(equipment, billing, offline_deps):
         "Savings_Cumulative_NPV",
         "Cost_Replacement",
         "Replacement_Time_Years",
+        "Cost_Inverter_Replacement",
     ):
         np.testing.assert_array_equal(
             account.cashflows[column].to_numpy().view(np.uint64), expected[column].to_numpy(dtype=float).view(np.uint64)

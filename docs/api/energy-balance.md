@@ -119,8 +119,8 @@ its PV share is
 Single-inverter runs are unchanged. An AC-coupled battery is costed with its own
 inverter price, `battery_inverter_cost_per_kw`; see
 [Cost and emissions presets](../getting-started/configuration.md#cost-and-emissions-presets). That inverter is
-replaced with the battery. Replacing an inverter on its own schedule is not
-modelled, for the PV, hybrid and battery inverters alike. The battery inverter's standby consumption is not modelled either; a
+replaced with the battery; a PV or hybrid inverter is replaced every
+`inverter_lifetime_years`. The battery inverter's standby consumption is not modelled either; a
 PV or hybrid inverter's stated `night_consumption_w` is.
 
 ## Dispatch instructions and grid charging

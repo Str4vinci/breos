@@ -19,11 +19,11 @@
  "performance_ratio_pct": 75.22,
  "total_investment": 7788.85,
  "payback_year": 10,
- "npv_savings": 5035.44,
+ "npv_savings": 4645.53,
  "terminal_health_credit": null,
  "terminal_health_credit_npv": null,
  "npv_savings_terminal_adjusted": null,
- "lcoe_per_kwh": 0.0975,
+ "lcoe_per_kwh": 0.1007,
  "yearly": [
   {
    "year": 1,
@@ -519,7 +519,8 @@
    "cost_operation": 100.0,
    "cost_fixed_charge": 109.5,
    "cost_replacement": 0.0,
-   "replacement_time_years": null
+   "replacement_time_years": null,
+   "cost_inverter_replacement": 0.0
   },
   {
    "year": 2,
@@ -534,7 +535,8 @@
    "cost_operation": 102.0,
    "cost_fixed_charge": 111.69,
    "cost_replacement": 0.0,
-   "replacement_time_years": null
+   "replacement_time_years": null,
+   "cost_inverter_replacement": 0.0
   },
   {
    "year": 3,
@@ -549,7 +551,8 @@
    "cost_operation": 104.04,
    "cost_fixed_charge": 113.92,
    "cost_replacement": 0.0,
-   "replacement_time_years": null
+   "replacement_time_years": null,
+   "cost_inverter_replacement": 0.0
   },
   {
    "year": 4,
@@ -564,7 +567,8 @@
    "cost_operation": 106.12,
    "cost_fixed_charge": 116.2,
    "cost_replacement": 0.0,
-   "replacement_time_years": null
+   "replacement_time_years": null,
+   "cost_inverter_replacement": 0.0
   },
   {
    "year": 5,
@@ -579,7 +583,8 @@
    "cost_operation": 108.24,
    "cost_fixed_charge": 118.53,
    "cost_replacement": 0.0,
-   "replacement_time_years": null
+   "replacement_time_years": null,
+   "cost_inverter_replacement": 0.0
   },
   {
    "year": 6,
@@ -594,7 +599,8 @@
    "cost_operation": 110.41,
    "cost_fixed_charge": 120.9,
    "cost_replacement": 0.0,
-   "replacement_time_years": null
+   "replacement_time_years": null,
+   "cost_inverter_replacement": 0.0
   },
   {
    "year": 7,
@@ -609,7 +615,8 @@
    "cost_operation": 112.62,
    "cost_fixed_charge": 123.31,
    "cost_replacement": 0.0,
-   "replacement_time_years": null
+   "replacement_time_years": null,
+   "cost_inverter_replacement": 0.0
   },
   {
    "year": 8,
@@ -624,7 +631,8 @@
    "cost_operation": 114.87,
    "cost_fixed_charge": 125.78,
    "cost_replacement": 0.0,
-   "replacement_time_years": null
+   "replacement_time_years": null,
+   "cost_inverter_replacement": 0.0
   },
   {
    "year": 9,
@@ -639,7 +647,8 @@
    "cost_operation": 117.17,
    "cost_fixed_charge": 128.3,
    "cost_replacement": 0.0,
-   "replacement_time_years": null
+   "replacement_time_years": null,
+   "cost_inverter_replacement": 0.0
   },
   {
    "year": 10,
@@ -654,7 +663,8 @@
    "cost_operation": 119.51,
    "cost_fixed_charge": 130.86,
    "cost_replacement": 0.0,
-   "replacement_time_years": null
+   "replacement_time_years": null,
+   "cost_inverter_replacement": 0.0
   },
   {
    "year": 11,
@@ -669,7 +679,8 @@
    "cost_operation": 121.9,
    "cost_fixed_charge": 133.48,
    "cost_replacement": 0.0,
-   "replacement_time_years": null
+   "replacement_time_years": null,
+   "cost_inverter_replacement": 0.0
   },
   {
    "year": 12,
@@ -684,7 +695,8 @@
    "cost_operation": 124.34,
    "cost_fixed_charge": 136.15,
    "cost_replacement": 0.0,
-   "replacement_time_years": null
+   "replacement_time_years": null,
+   "cost_inverter_replacement": 0.0
   },
   {
    "year": 13,
@@ -699,7 +711,8 @@
    "cost_operation": 126.82,
    "cost_fixed_charge": 138.87,
    "cost_replacement": 0.0,
-   "replacement_time_years": null
+   "replacement_time_years": null,
+   "cost_inverter_replacement": 0.0
   },
   {
    "year": 14,
@@ -714,13 +727,14 @@
    "cost_operation": 129.36,
    "cost_fixed_charge": 141.65,
    "cost_replacement": 0.0,
-   "replacement_time_years": null
+   "replacement_time_years": null,
+   "cost_inverter_replacement": 0.0
   },
   {
    "year": 15,
-   "balance": 3811.7,
+   "balance": 3421.8,
    "reference": 0.0,
-   "cost_with_system": 11739.38,
+   "cost_with_system": 12129.28,
    "cost_without_system": 15551.08,
    "no_system_cost_import": 1362.76,
    "no_system_cost_fixed_charge": 144.48,
@@ -729,13 +743,14 @@
    "cost_operation": 131.95,
    "cost_fixed_charge": 144.48,
    "cost_replacement": 0.0,
-   "replacement_time_years": null
+   "replacement_time_years": null,
+   "cost_inverter_replacement": 607.46
   },
   {
    "year": 16,
-   "balance": 2349.94,
+   "balance": 1960.03,
    "reference": 0.0,
-   "cost_with_system": 14159.19,
+   "cost_with_system": 14549.1,
    "cost_without_system": 16509.13,
    "no_system_cost_import": 1390.01,
    "no_system_cost_fixed_charge": 147.37,
@@ -744,13 +759,14 @@
    "cost_operation": 134.59,
    "cost_fixed_charge": 147.37,
    "cost_replacement": 3390.32,
-   "replacement_time_years": 15.3836
+   "replacement_time_years": 15.3836,
+   "cost_inverter_replacement": 0.0
   },
   {
    "year": 17,
-   "balance": 3044.29,
+   "balance": 2654.38,
    "reference": 0.0,
-   "cost_with_system": 14413.59,
+   "cost_with_system": 14803.49,
    "cost_without_system": 17457.88,
    "no_system_cost_import": 1417.81,
    "no_system_cost_fixed_charge": 150.32,
@@ -759,13 +775,14 @@
    "cost_operation": 137.28,
    "cost_fixed_charge": 150.32,
    "cost_replacement": 0.0,
-   "replacement_time_years": null
+   "replacement_time_years": null,
+   "cost_inverter_replacement": 0.0
   },
   {
    "year": 18,
-   "balance": 3722.56,
+   "balance": 3332.65,
    "reference": 0.0,
-   "cost_with_system": 14674.85,
+   "cost_with_system": 15064.76,
    "cost_without_system": 18397.41,
    "no_system_cost_import": 1446.17,
    "no_system_cost_fixed_charge": 153.33,
@@ -774,13 +791,14 @@
    "cost_operation": 140.02,
    "cost_fixed_charge": 153.33,
    "cost_replacement": 0.0,
-   "replacement_time_years": null
+   "replacement_time_years": null,
+   "cost_inverter_replacement": 0.0
   },
   {
    "year": 19,
-   "balance": 4385.98,
+   "balance": 3996.08,
    "reference": 0.0,
-   "cost_with_system": 14941.84,
+   "cost_with_system": 15331.75,
    "cost_without_system": 19327.82,
    "no_system_cost_import": 1475.09,
    "no_system_cost_fixed_charge": 156.39,
@@ -789,13 +807,14 @@
    "cost_operation": 142.82,
    "cost_fixed_charge": 156.39,
    "cost_replacement": 0.0,
-   "replacement_time_years": null
+   "replacement_time_years": null,
+   "cost_inverter_replacement": 0.0
   },
   {
    "year": 20,
-   "balance": 5035.44,
+   "balance": 4645.53,
    "reference": 0.0,
-   "cost_with_system": 15213.77,
+   "cost_with_system": 15603.67,
    "cost_without_system": 20249.2,
    "no_system_cost_import": 1504.59,
    "no_system_cost_fixed_charge": 159.52,
@@ -804,9 +823,12 @@
    "cost_operation": 145.68,
    "cost_fixed_charge": 159.52,
    "cost_replacement": 0.0,
-   "replacement_time_years": null
+   "replacement_time_years": null,
+   "cost_inverter_replacement": 0.0
   }
  ],
+ "inverter_replacements": 1,
+ "inverter_replacement_cost_t0_prices": 451.35,
  "pv_loss_waterfall": {
   "basis": "year_1",
   "unit": "kWh",
@@ -1009,6 +1031,7 @@
    "inverter_efficiency": 0.96,
    "inverter_loading_ratio": 1.25,
    "inverter_ac_rating_kw": null,
+   "inverter_lifetime_years": 15,
    "inverters": null,
    "pv_strings": null,
    "electrical_environment": null,
@@ -1151,7 +1174,8 @@
    "om_escalation": 0.02,
    "replacement_cost_learning": 0.0,
    "discount_rate": 0.03,
-   "real_discount_rate": 0.009803921568627416
+   "real_discount_rate": 0.009803921568627416,
+   "inverter_lifetime_years": 15
   },
   "vehicle": null
  },

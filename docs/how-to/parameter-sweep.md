@@ -64,8 +64,8 @@ once, for the run that prepares those inputs.
 
 Runs that differ only in `discount_rate`, `inflation_rate`,
 `import_price_escalation`, `om_escalation`, `sell_price_inflation`,
-`[costs]`, `battery_replacement_cost`, `replacement_cost_learning` or
-`terminal_value` usually share one simulation. The first of them simulates,
+`[costs]`, `battery_replacement_cost`, `replacement_cost_learning`,
+`inverter_lifetime_years` or `terminal_value` usually share one simulation. The first of them simulates,
 and {py:meth}`breos.App.revalue` prices the others; it simulates again when
 the new prices can change the dispatch. The CSV is the same as when each run
 simulates. A run simulates on its own when `revalue` cannot reach its
