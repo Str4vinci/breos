@@ -329,6 +329,11 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   instead of 16.1 s, and a 32-run sweep of the escalators, terminal value and
   replacement cost 1.4 s instead of 5.8 s, including process start-up.
 
+- The ledger schema is now "3.2" (`ledger_schema_version`). It adds columns
+  and renames or removes none: the vehicle's export to the grid with its
+  origins, the vehicle's away origin, the stationary battery's export with
+  its two origin shares, and `Netted_At_Meter` (#465, ADR 0010).
+
 ### Removed
 
 - `fetch_weather_data` no longer takes `tilt` and `azimuth`. They only set
