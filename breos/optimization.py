@@ -59,6 +59,7 @@ from breos.projection import (
     CarryState,
     ProjectionRun,
     ProjectionYear,
+    YearBoundary,
     decide_replacements,
     first_end_of_life_metrics,
     project_years,
@@ -544,6 +545,9 @@ def _evaluate_projected_design_metrics(
             pv_degradation_factor=degradation_factor, aligned=aligned.scaled(pv_factor=degradation_factor)
         )
 
+    economic = has_battery and batt_spec.get("replacement_decision", "threshold") == "economic"
+    boundaries: Optional[list[YearBoundary]] = [] if economic else None
+
     def run(replacement_limit: tuple[int, str] | None) -> ProjectionRun:
         return project_years(
             years_projection,
@@ -561,6 +565,7 @@ def _evaluate_projected_design_metrics(
             # A one-design evaluation reports its compile cost, as an App run does.
             observe_jit_per_year=return_tables,
             replacement_limit=replacement_limit,
+            boundaries=boundaries,
             storage_export=storage_export,
             battery_export=battery_export,
             site_limited=site_limited,
@@ -580,7 +585,6 @@ def _evaluate_projected_design_metrics(
             baseline_import_price_escalation=reference_import_price_escalation,
         )
 
-    economic = has_battery and batt_spec.get("replacement_decision", "threshold") == "economic"
     if economic:
         # Each swap is decided on the Projected_NPV the search optimises (ADR 0003 E14).
         projection = decide_replacements(run, lambda branch: float(value(branch)[1]["Savings_Cumulative_NPV"].iloc[-1]))

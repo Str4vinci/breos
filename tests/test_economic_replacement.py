@@ -11,18 +11,21 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import pickle
 import tomllib
 import weakref
 
+import numpy as np
 import pandas as pd
 import pytest
 
-from breos import App
+from breos import App, optimization
+from breos import projection as projection_module
 from breos.battery import BatteryConfig
 from breos.montecarlo import MonteCarloSettings, run_montecarlo
 from breos.optimization import evaluate_projected_design
 from breos.projection import CarryState, ProjectionRun, decide_replacements
-from tests.offline_app import revalue_offline, serve_app_inputs
+from tests.offline_app import TOU, revalue_offline, serve_app_inputs
 from tests.test_app_replacement_control import (
     DESIGN_EOL,
     LOCATION,
@@ -512,3 +515,112 @@ def test_replace_then_retire_across_a_year_boundary_matches_its_schedule(monkeyp
     assert [e["reason"] for e in _events(decided)] == ["end_of_life", "economic"]
     assert decided["battery_soh_end_pct"] == scheduled["battery_soh_end_pct"]
     assert decided["npv_savings"] == scheduled["npv_savings"]
+
+
+# Each branch starts at the year of its crossing, from the threshold run's
+# state there; it must be the run that simulates every year.
+
+
+def _every_branch_and_year(monkeypatch, run, *, from_the_start):
+    """Each branch of ``run()`` by its limit, and how many years each simulated."""
+    branches, years_run = {}, {}
+    project_years = projection_module.project_years
+
+    def spy(years, year_inputs, **kwargs):
+        limit = kwargs["replacement_limit"]
+        years_run[limit] = 0
+
+        def counted(year_idx):
+            years_run[limit] += 1
+            return year_inputs(year_idx)
+
+        if from_the_start:
+            kwargs["boundaries"] = None
+        branches[limit] = project_years(years, counted, **kwargs)
+        return branches[limit]
+
+    with monkeypatch.context() as patch:
+        patch.setattr(projection_module, "project_years", spy)
+        patch.setattr(optimization, "project_years", spy)
+        outcome = run()
+    return outcome, branches, years_run
+
+
+def _assert_same_run(branch, whole):
+    pd.testing.assert_frame_equal(branch.yearly_df, whole.yearly_df, check_exact=True)
+    assert branch.end_of_life_events == whole.end_of_life_events
+    assert branch.total_replacements == whole.total_replacements
+    assert len(branch.jit_cache_states) == len(whole.jit_cache_states)
+    # Pickled, as the degradation state holds arrays and lists.
+    assert pickle.dumps(branch.carry) == pickle.dumps(whole.carry)
+    assert (branch.year_instructions is None) == (whole.year_instructions is None)
+    for mine, full in zip(branch.year_instructions or (), whole.year_instructions or (), strict=True):
+        np.testing.assert_equal(vars(mine), vars(full))
+    for name in ("period_energy", "first_year_results_df"):
+        mine, full = getattr(branch, name), getattr(whole, name)
+        assert (mine is None) == (full is None)
+        if full is not None:
+            pd.testing.assert_frame_equal(mine, full, check_exact=True)
+    for mine, full in zip(branch.priced_flows or (), whole.priced_flows or (), strict=True):
+        assert mine.keys() == full.keys()
+        for column in full:
+            np.testing.assert_array_equal(mine[column], full[column])
+
+
+DAILY_CONTROLLER = {
+    "tariff": TOU,
+    "smart_charging": {
+        "mode": "daily_persistence",
+        "charge_periods": ["off_peak"],
+        "discharge_periods": ["peak"],
+        "grid_charge_efficiency": 0.95,
+        "target_levels": 5,
+        "soc_states": 7,
+    },
+}
+BLAST = {"degradation_engine": "blast", "blast_model": "lfp_gr_250ah_prismatic"}
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        CROSSES_TWICE,
+        {**CROSSES_TWICE, "enable_resistance_fade": True, "terminal_value": {"basis": "battery_health_fraction"}},
+        {**BLAST, "battery_eol_percentage": 0.985, "projection_years": 3},
+        {**DAILY_CONTROLLER, "battery_eol_percentage": 0.95, "projection_years": 3},
+    ],
+    ids=["native", "resistance-and-credit", "blast", "daily-controller"],
+)
+def test_a_branch_restarted_at_its_crossing_is_the_full_run(monkeypatch, overrides):
+    def run():
+        return _app(**overrides, **DEAR, battery_replacement_decision="economic")
+
+    whole, whole_branches, whole_years = _every_branch_and_year(monkeypatch, run, from_the_start=True)
+    short, branches, years_run = _every_branch_and_year(monkeypatch, run, from_the_start=False)
+
+    assert list(branches) == list(whole_branches) and len(branches) >= 3
+    for limit, branch in branches.items():
+        _assert_same_run(branch, whole_branches[limit])
+    horizon = whole_years[None]
+    assert set(whole_years.values()) == {horizon}
+    # Each branch simulates its crossing's year and the years after it.
+    crossings = [event["year"] for event in branches[None].end_of_life_events if event["action"] == "replaced"]
+    assert years_run == {
+        limit: horizon if limit is None else horizon - crossings[limit[0]] + 1 for limit in whole_branches
+    }
+    assert min(years_run.values()) < horizon
+    assert {k: v for k, v in short.result().items() if k != "provenance"} == {
+        k: v for k, v in whole.result().items() if k != "provenance"
+    }
+
+
+def test_the_optimizers_branches_restart_too(monkeypatch):
+    def run():
+        return _design("economic")
+
+    whole, whole_branches, _ = _every_branch_and_year(monkeypatch, run, from_the_start=True)
+    short, branches, years_run = _every_branch_and_year(monkeypatch, run, from_the_start=False)
+    for limit, branch in branches.items():
+        _assert_same_run(branch, whole_branches[limit])
+    assert min(years_run.values()) < years_run[None]
+    assert short.metrics == whole.metrics

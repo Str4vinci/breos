@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import calendar
 import math
+from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Mapping, Sequence, TypeAlias, cast
 
@@ -1230,6 +1231,18 @@ def _step_flows(
     return flows
 
 
+@dataclass(frozen=True)
+class YearBoundary:
+    """A projection as one of its years starts: the carried state, and what the years before it produced."""
+
+    year_idx: int
+    carry: CarryState
+    total_replacements: int
+    first_year_results_df: pd.DataFrame | None
+    # The run's per-year records so far, in project_years' order.
+    records: tuple[list[Any], ...]
+
+
 def project_years(
     years: int,
     year_inputs: Callable[[int], ProjectionYear],
@@ -1256,6 +1269,7 @@ def project_years(
     storage_export: ExportSpec | None = None,
     battery_export: bool = False,
     site_limited: bool = False,
+    boundaries: list[YearBoundary] | None = None,
 ) -> ProjectionRun:
     """Simulate ``years`` project years, carrying both stores from one to the next.
 
@@ -1277,6 +1291,11 @@ def project_years(
     next crossing keeps or retires the pack with the reason ``"economic"``.
     :func:`run_projection` runs one projection per limit to decide
     replacement on economics (ADR 0003 E14); None caps nothing.
+
+    ``boundaries``, one list for all of a decision's runs, saves the years
+    those runs share. The run without a limit fills it, and a run with one
+    starts at the year of the crossing it decides, since until then it is the
+    run without a limit. Both runs need the same other arguments.
 
     The battery's ``allow_terminal_replacement`` is the project's policy for
     the final degradation period of its last year. Every earlier year runs a
@@ -1370,8 +1389,33 @@ def project_years(
     priced_flows: list[dict[str, np.ndarray]] = []
     end_of_life_events: list[dict[str, Any]] = []
     vehicle_events: list[dict[str, Any]] = []
+    records: tuple[list[Any], ...] = (
+        rows,
+        period_rows,
+        jit_cache_states,
+        executed,
+        dispatched,
+        priced_flows,
+        end_of_life_events,
+        vehicle_events,
+    )
+    first_year = 0
+    if boundaries and replacement_limit is not None:
+        # The last year that starts with no more swaps than the limit is the
+        # one whose crossing the limit decides.
+        start = [boundary for boundary in boundaries if boundary.total_replacements <= replacement_limit[0]][-1]
+        first_year, carry = start.year_idx, deepcopy(start.carry)
+        total_replacements, first_year_results_df = start.total_replacements, start.first_year_results_df
+        for record, saved in zip(records, start.records, strict=True):
+            record.extend(saved)
 
-    for year_idx in range(years):
+    for year_idx in range(first_year, years):
+        if boundaries is not None and replacement_limit is None:
+            # Copied, in case a year changes the state it starts from.
+            saved_records = tuple(list(record) for record in records)
+            boundaries.append(
+                YearBoundary(year_idx, deepcopy(carry), total_replacements, first_year_results_df, saved_records)
+            )
         year = year_inputs(year_idx)
         started_retired = carry.battery_retired
         batt_cfg = battery_config(carry.soh_pct)
@@ -1615,6 +1659,7 @@ def run_projection(
     # Every economic branch runs the years the threshold run drew: Monte
     # Carlo samples a year each time it is asked for one.
     inputs = _drawn_once(year_inputs) if economic else year_inputs
+    boundaries: list[YearBoundary] | None = [] if economic else None
 
     def run(replacement_limit: tuple[int, str] | None) -> ProjectionRun:
         return project_years(
@@ -1637,6 +1682,7 @@ def run_projection(
             vehicle_config=vehicle_config,
             grid_import_limit_w=grid_import_limit_w,
             replacement_limit=replacement_limit,
+            boundaries=boundaries,
             storage_export=resolved.export,
             site_limited=resolved.export is not None and resolved.export.has_site_limit,
             battery_export=bool(
@@ -1686,7 +1732,7 @@ def decide_replacements(
     (backward induction) reaches. A tie keeps the threshold run, then the
     policy with more swaps, then keep before retire.
 
-    Every branch runs the full horizon with the same inputs, dispatch,
+    Every branch covers the full horizon with the same inputs, dispatch,
     tariff and degradation model, and is priced by the same valuation,
     terminal value included; the decision therefore looks ahead with
     perfect information over the simulated years. Crossings that a guard
@@ -1759,7 +1805,7 @@ def decide_replacements(
             }
             for limit, value in zip(limits, values, strict=True)
         ],
-        # Projections run beside the threshold run, each over the full horizon.
+        # Projections run beside the threshold run, each from the year of its crossing.
         "extra_projections": len(limits) - 1,
     }
     return replace(

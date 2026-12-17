@@ -605,12 +605,11 @@ threshold policies bought no replacement in all 126 cases and gained 0.7 to
   retire.
 - **Where it is decided.** Outside the dispatch loop and the Numba kernel,
   at the projection (`breos.projection.decide_replacements`). Each branch
-  is a full projection from year 1 with a replacement limit, so it uses the
-  same inputs, dispatch, tariff, degradation model and carried state as the
-  main run, and the crossing is exact to the step. Restarting branches from
-  the crossing year's carried state would save the years before it; it was
-  left out because a branch must still reproduce the main run's first-year
-  frame, and the cost is acceptable. Monte Carlo asks for each sampled year
+  is the main run with a replacement limit: the same inputs, dispatch,
+  tariff and degradation model, and the crossing is exact to the step. The
+  years before its crossing are the main run's, so it starts in the year of
+  the crossing from the state the main run carried there, and gives the
+  result of a projection from year 1. Monte Carlo asks for each sampled year
   once, so every branch of a trajectory runs the years the threshold run
   drew and the random stream is unchanged.
 - **Objective and terminal value.** Each branch is priced by the run's own
@@ -644,7 +643,12 @@ threshold policies bought no replacement in all 126 cases and gained 0.7 to
   `Projected_Replacement_Decision_Projections`, and its
   `battery_replacement_treatment` names the rule. `App.revalue` simulates an
   economic run again, since prices decide its replacements.
-- **Cost.** `2n` projections more than the threshold rule. Measured on
+- **Cost.** `2n` projections more than the threshold rule, each from the
+  year of the crossing it decides: until then it is the threshold run, whose
+  state at the start of every year is kept (#548, 2026-12-17). That more
+  than halves the added time: a 20-year run at 15 minutes with one swap takes 0.50 s instead
+  of 0.75 s, and a BLAST run with three takes 3.6 s instead of 7.4 s, against
+  0.28 s and 1.05 s with the threshold rule. Before that change, measured on
   2026-11-27, hourly with warm caches: the quickstart App run with a
   terminal credit takes 3.0 s instead of 2.4 s over 20 years (`n = 1`) and
   4.4 s instead of 2.4 s over 25 years (`n = 2`), since its weather and PV

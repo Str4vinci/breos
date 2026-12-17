@@ -452,19 +452,15 @@ battery_replacement_decision = "economic"  # "threshold" is the default
   including the estimated residual value when `[terminal_value]` is enabled.
   The projected optimizer decides on `Projected_NPV`, the NPV it ranks
   designs by, and ignores `[terminal_value]` there as it does everywhere.
-- Each alternative is a full simulation of the project with the same
-  weather, load, dispatch, tariff and degradation model, priced by the same
-  economics. Keeping or retiring ends the pack's crossings, so a run whose
-  threshold rule replaces `n` times needs `2n` simulations more: one
-  replacement takes 3 simulations, two take 5. The weather and PV are
-  prepared once, so on the quickstart home (hourly, warm caches) an App run
-  takes 3.0 s instead of 2.4 s over 20 years (one replacement), and 4.4 s
-  instead of 2.4 s over 25 years (two). At the defaults, the economic decision
-  added under a second with the native model and about 14 s with BLAST in
-  our tests. The added time reached minutes only in runs with dozens of
-  replacements, such as those with a long horizon and a high end-of-life
-  threshold. The optimizer's projected scoring is almost all simulation:
-  across 126 test designs it took a median 4.7 times as long per candidate.
+- Each alternative is simulated with the same weather, load, dispatch, tariff
+  and degradation model, and priced by the same economics. Keeping or retiring
+  ends the pack's crossings, so a run whose threshold rule replaces `n` times
+  needs `2n` simulations more. Each starts in the year of the replacement it
+  decides, because the years before it are the same. A 20-year run at
+  15-minute resolution with one replacement takes 0.50 s instead of 0.28 s,
+  and a BLAST run with three takes 3.6 s instead of 1.1 s. The added time
+  matters only with dozens of replacements, such as a long horizon with a
+  high end-of-life threshold.
 - The decision looks ahead with **perfect information**: it knows the
   future weather, load, prices and ageing of the simulated project. It is
   the best the replacement can be timed by these three choices, an upper
