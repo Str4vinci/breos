@@ -127,6 +127,34 @@ def test_learning_lowers_the_pack_price_and_not_the_inverter():
     assert proj.attrs["replacement_cost_npv"] == pytest.approx(outlay / 1.03**1.5)
 
 
+@pytest.mark.parametrize("supplied", [0.0, 100.0, 5000.0])
+def test_learning_lowers_a_supplied_replacement_cost_as_one_price(supplied):
+    rows = pd.DataFrame(
+        {
+            "Year": [1, 2],
+            "Load_kWh": 4000.0,
+            "Import_kWh": 1500.0,
+            "Export_kWh": 900.0,
+            "PV_Production_kWh": 3400.0,
+            "PV_Degradation_Factor": 1.0,
+            "Replacements": [1, 0],
+            "Replacement_Year_Fraction": [1.0, float("nan")],
+            "Replacement_Cost": [supplied, 0.0],
+        }
+    )
+    costs = calculate_costs(
+        battery_capacity_wh=10000.0,
+        cost_params=PRICES,
+        battery_coupling="ac",
+        battery_inverter_ac_capacity_w=5000.0,
+        **SYSTEM,
+    )
+    proj = cost_analysis_projection(
+        rows, costs, num_years=2, inflation_rate=0.02, discount_rate=0.03, replacement_cost_learning=0.1
+    )
+    assert proj["Cost_Replacement"].tolist() == pytest.approx([supplied * 1.02 * 0.9, 0.0])
+
+
 def test_a_missing_battery_inverter_price_is_refused_never_zero():
     with pytest.raises(ValueError, match="needs battery_inverter_cost_per_kw"):
         calculate_costs(
