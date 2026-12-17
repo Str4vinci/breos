@@ -2,9 +2,9 @@
  "case": "panel_positions",
  "title": "Ranking the module positions of one roof",
  "breos_version": "0.8.1",
- "git_describe": "v0.8.1-309-g6fa01602-dirty",
- "generated_utc": "2026-12-17T11:54:07+00:00",
- "runtime_s": 5.3,
+ "git_describe": "v0.8.1-310-g3d9c4218",
+ "generated_utc": "2026-12-17T11:54:53+00:00",
+ "runtime_s": 5.5,
  "cheap": true,
  "configs": {},
  "weather": {
