@@ -386,6 +386,9 @@ class TestPVProduction:
         _, solarpos, weather_aligned = solar._prepare_solarpos_and_weather(weather, location, "h")
         return weather_aligned, solarpos
 
+    def _detail(self, weather_aligned, solarpos, **orientation):
+        return solar._irradiance_at_panel(solar._oriented_irradiance(weather_aligned, solarpos, **orientation))
+
     def test_cell_temperature_excludes_rear_when_bifacial_disabled(
         self, synthetic_weather, porto_location, monkeypatch
     ):
@@ -394,7 +397,7 @@ class TestPVProduction:
         thermal_inputs = _spy_on_faiman(monkeypatch)
         weather_aligned, solarpos = self._detail_inputs(synthetic_weather.iloc[: 24 * 7], porto_location)
 
-        detail = solar._compute_irradiance_and_cell_temp_detail(
+        detail = self._detail(
             weather_aligned,
             solarpos,
             surface_tilt=35,
@@ -414,13 +417,13 @@ class TestPVProduction:
         weather_aligned, solarpos = self._detail_inputs(synthetic_weather.iloc[: 24 * 7], porto_location)
         geometry = dict(surface_tilt=35, surface_azimuth=180, pv_params=_module_params())
 
-        front_only = solar._compute_irradiance_and_cell_temp_detail(
+        front_only = self._detail(
             weather_aligned,
             solarpos,
             model_options=resolve_pv_model_options(albedo=0.25),
             **geometry,
         )
-        bifacial = solar._compute_irradiance_and_cell_temp_detail(
+        bifacial = self._detail(
             weather_aligned,
             solarpos,
             model_options=resolve_pv_model_options(

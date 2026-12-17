@@ -9,7 +9,7 @@ import pvlib
 import pytest
 
 from breos import solar
-from breos.pv.iam import calculate_front_effective_irradiance
+from breos.pv.iam import front_iam
 from breos.pv.model_options import (
     PER_ARRAY_MODEL_OPTION_KEYS,
     PV_MODEL_CONFIG_KEYS,
@@ -56,6 +56,12 @@ def test_model_options_are_normalised_validated_and_immutable():
         options.temperature_model = "faiman"
 
 
+def _front(poa, aoi, *iam):
+    parts = {name: np.nan_to_num(poa[f"poa_{name}"].to_numpy(), nan=0.0) for name in ("direct", "diffuse")}
+    sky, ground = poa["poa_sky_diffuse"].to_numpy(), poa["poa_ground_diffuse"].to_numpy()
+    return front_iam(aoi, 30.0, *iam).effective_irradiance(parts["direct"], sky, ground, diffuse=parts["diffuse"])
+
+
 def test_front_irradiance_kernel_preserves_beam_only_ashrae_path():
     poa = pd.DataFrame(
         {
@@ -71,7 +77,7 @@ def test_front_irradiance_kernel_preserves_beam_only_ashrae_path():
         + poa["poa_diffuse"].to_numpy()
     )
 
-    actual = calculate_front_effective_irradiance(poa, aoi, 30.0, "none")
+    actual = _front(poa, aoi, "none")
 
     np.testing.assert_allclose(actual, expected)
 
@@ -94,7 +100,7 @@ def test_front_irradiance_kernel_dispatches_selected_beam_and_marion_models(iam_
         + poa["poa_ground_diffuse"].to_numpy() * marion["ground"]
     )
 
-    actual = calculate_front_effective_irradiance(poa, aoi, 30.0, "marion", iam_model)
+    actual = _front(poa, aoi, "marion", iam_model)
 
     np.testing.assert_allclose(actual, expected)
 

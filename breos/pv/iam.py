@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import functools
 import math
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
@@ -99,35 +100,45 @@ def _marion_diffuse(surface_tilt, iam_model: str) -> dict[str, Any]:
     return {region: np.interp(interp_tilt, grid, region_values) for region, region_values in values.items()}
 
 
-def calculate_front_effective_irradiance(
-    poa, aoi, surface_tilt, diffuse_iam: str, iam_model: str = "ashrae"
-) -> np.ndarray:
-    """Apply the selected beam IAM and, optionally, matching Marion diffuse IAM.
+@dataclass(frozen=True)
+class FrontIAM:
+    """The incidence-angle multipliers of one orientation, the same for every panel that faces that way.
 
-    ``poa`` is the frame returned by ``pvlib.irradiance.get_total_irradiance``
-    and ``diffuse_iam`` must already be one of ``DIFFUSE_IAM_METHODS``. Returns
-    front-side effective irradiance in W/m2, with NaNs zeroed so downstream
-    single-diode and thermal calls never see them.
+    ``sky`` and ``ground`` are None when the modifier reaches the beam only.
+    """
 
-    ``iam_model`` must already be one of ``IAM_MODELS``; an unrecognised name
-    raises ``KeyError`` here rather than being validated, because
+    beam: np.ndarray
+    sky: np.ndarray | None = None
+    ground: np.ndarray | None = None
+
+    def effective_irradiance(self, direct, sky, ground, diffuse=None) -> np.ndarray:
+        """Front effective irradiance in W/m2 from plane-of-array parts without NaN.
+
+        ``diffuse`` is the diffuse total, read only when the modifier reaches
+        the beam alone; None is ``sky + ground``.
+        """
+        if self.sky is None or self.ground is None:
+            return direct * self.beam + (sky + ground if diffuse is None else diffuse)
+        return direct * self.beam + sky * self.sky + ground * self.ground
+
+
+def front_iam(aoi, surface_tilt, diffuse_iam: str, iam_model: str = "ashrae") -> FrontIAM:
+    """The beam IAM at ``aoi`` and, with ``diffuse_iam="marion"``, the matching diffuse multipliers.
+
+    Both names must already be resolved; an unrecognised ``iam_model`` raises
+    ``KeyError`` here rather than being validated, because
     :func:`breos.pv.model_options.resolve_pv_model_options` owns that check.
     """
-    iam = _IAM_MODELS[iam_model](aoi)
-    poa_direct = np.nan_to_num(poa["poa_direct"].values, nan=0.0)
-    poa_diffuse = np.nan_to_num(poa["poa_diffuse"].values, nan=0.0)
-    iam_clean = np.nan_to_num(np.asarray(iam, dtype=float), nan=0.0)
-
-    if diffuse_iam == "marion":
-        # Marion (2017) view-factor-integrated IAM on the diffuse components,
-        # using the same beam model as above. Transposition
-        # folds any horizon-brightening term into poa_sky_diffuse, so the sky
-        # multiplier covers it too.
-        poa_sky = np.nan_to_num(poa["poa_sky_diffuse"].values, nan=0.0)
-        poa_ground = np.nan_to_num(poa["poa_ground_diffuse"].values, nan=0.0)
-        multipliers = _marion_diffuse(surface_tilt, iam_model)
-        sky_mult = np.nan_to_num(np.asarray(multipliers["sky"], dtype=float), nan=0.0)
-        ground_mult = np.nan_to_num(np.asarray(multipliers["ground"], dtype=float), nan=0.0)
-        return poa_direct * iam_clean + poa_sky * sky_mult + poa_ground * ground_mult
-
-    return poa_direct * iam_clean + poa_diffuse
+    beam = np.nan_to_num(np.asarray(_IAM_MODELS[iam_model](aoi), dtype=float), nan=0.0)
+    if diffuse_iam != "marion":
+        return FrontIAM(beam)
+    # Marion (2017) view-factor-integrated IAM on the diffuse components,
+    # using the same beam model as above. Transposition
+    # folds any horizon-brightening term into poa_sky_diffuse, so the sky
+    # multiplier covers it too.
+    multipliers = _marion_diffuse(surface_tilt, iam_model)
+    return FrontIAM(
+        beam,
+        sky=np.nan_to_num(np.asarray(multipliers["sky"], dtype=float), nan=0.0),
+        ground=np.nan_to_num(np.asarray(multipliers["ground"], dtype=float), nan=0.0),
+    )
