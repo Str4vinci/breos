@@ -118,9 +118,9 @@ its PV share is
 `min(Inverter_Night_Consumption, max(0, PV_DC_To_Inverter - PV_Direct_Inverter_Loss - PV_AC_To_Load))`.
 Single-inverter runs are unchanged. An AC-coupled battery is costed with its own
 inverter price, `battery_inverter_cost_per_kw`; see
-[Cost and emissions presets](../getting-started/configuration.md#cost-and-emissions-presets). Inverter replacement on
-its own schedule is not modelled, for the PV, hybrid and battery inverters
-alike. The battery inverter's standby consumption is not modelled either; a
+[Cost and emissions presets](../getting-started/configuration.md#cost-and-emissions-presets). That inverter is
+replaced with the battery. Replacing an inverter on its own schedule is not
+modelled, for the PV, hybrid and battery inverters alike. The battery inverter's standby consumption is not modelled either; a
 PV or hybrid inverter's stated `night_consumption_w` is.
 
 ## Dispatch instructions and grid charging

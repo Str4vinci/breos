@@ -3,9 +3,10 @@
 import dataclasses
 import math
 
+import pandas as pd
 import pytest
 
-from breos.economics import CostParams, calculate_costs
+from breos.economics import CostParams, calculate_costs, cost_analysis_projection
 
 SYSTEM = dict(n_modules=10, module_power_w=400.0, inverter_ac_capacity_w=3200.0)
 PRICES = CostParams(battery_inverter_cost_per_kw=120.0)
@@ -75,7 +76,55 @@ def test_ac_coupling_prices_a_simple_pv_inverter_and_the_battery_inverter():
     assert ac["total_initial_cost"] == pytest.approx(
         dc["total_initial_cost"] - dc["inverter_cost"] + ac["inverter_cost"] + 600.0, rel=1e-15
     )
-    assert ac["replacement_cost_each"] == dc["replacement_cost_each"]
+    # The battery's inverter is replaced with it (ADR 0003 E4).
+    assert ac["replacement_inverter_cost_each"] == 600.0
+    assert ac["replacement_cost_each"] == dc["replacement_cost_each"] + 600.0
+    assert dc["replacement_inverter_cost_each"] == 0.0
+
+
+@pytest.mark.parametrize("configured, added", [(None, 600.0), ("calculate", 600.0), (4321.0, 0.0), (0.0, 0.0)])
+def test_a_configured_replacement_price_is_the_whole_price(configured, added):
+    costs = calculate_costs(
+        battery_capacity_wh=10000.0,
+        cost_params=PRICES,
+        replacement_cost_each=configured,
+        battery_coupling="ac",
+        battery_inverter_ac_capacity_w=5000.0,
+        **SYSTEM,
+    )
+    pack = 10.0 * PRICES.battery_cost_per_kwh
+    assert costs["replacement_inverter_cost_each"] == added
+    assert costs["replacement_cost_each"] == (pack + added if added else configured)
+
+
+def test_learning_lowers_the_pack_price_and_not_the_inverter():
+    rows = pd.DataFrame(
+        {
+            "Year": [1, 2, 3],
+            "Load_kWh": 4000.0,
+            "Import_kWh": 1500.0,
+            "Export_kWh": 900.0,
+            "PV_Production_kWh": 3400.0,
+            "PV_Degradation_Factor": 1.0,
+            "Replacements": [0, 1, 0],
+            "Replacement_Year_Fraction": [float("nan"), 0.5, float("nan")],
+        }
+    )
+    costs = calculate_costs(
+        battery_capacity_wh=10000.0,
+        cost_params=PRICES,
+        battery_coupling="ac",
+        battery_inverter_ac_capacity_w=5000.0,
+        **SYSTEM,
+    )
+    pack = 10.0 * PRICES.battery_cost_per_kwh
+    proj = cost_analysis_projection(
+        rows, costs, num_years=3, inflation_rate=0.02, discount_rate=0.03, replacement_cost_learning=0.05
+    )
+    outlay = (pack * 0.95**1.5 + 600.0) * 1.02**1.5
+    assert proj["Cost_Replacement"].tolist() == pytest.approx([0.0, outlay, 0.0])
+    assert proj.attrs["total_replacement_cost"] == pack + 600.0
+    assert proj.attrs["replacement_cost_npv"] == pytest.approx(outlay / 1.03**1.5)
 
 
 def test_a_missing_battery_inverter_price_is_refused_never_zero():
