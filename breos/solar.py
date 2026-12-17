@@ -280,6 +280,18 @@ class PVProductionBreakdown:
     inverter_dc: Optional[Tuple[pd.Series, ...]] = None
     inverter_dc_voltage: Optional[Tuple[pd.Series, ...]] = None
     solver_diagnostics: Optional[dict[str, Any]] = None
+    # The weather the PV model read on these steps: columns DNI, DHI (W/m2),
+    # Air_Temperature (C) and Wind_Speed (m/s). None when not recorded.
+    weather_in: Optional[pd.DataFrame] = None
+    # Per-step plane-of-array irradiance (W/m2) and cell temperature (C), each
+    # times the array's STC power in kW and summed over arrays, like
+    # ``poa_global_stc_dc``. Divided by ``stc_power_kw`` they are means
+    # weighted by array power. Columns POA_Beam, POA_Sky_Diffuse,
+    # POA_Ground_Diffuse and POA_Global (unshaded), POA_Global_Shaded,
+    # POA_Effective (after shading, IAM and the rear side) and
+    # Cell_Temperature. None when not recorded.
+    stc_weighted: Optional[pd.DataFrame] = None
+    stc_power_kw: Optional[float] = None
 
 
 @dataclass(frozen=True)
@@ -298,6 +310,16 @@ class _IrradianceModelResult:
     effective_irradiance_unshaded: Optional[np.ndarray] = None
     # The irradiance by how shading reaches it, for module-level shading.
     parts: Optional[IrradianceParts] = None
+    # The weather the model read (DNI, DHI in W/m2, air temperature in C, wind
+    # speed in m/s) and the unshaded transposition's beam, sky-diffuse and
+    # ground-diffuse parts (W/m2), for the per-step PV stages.
+    dni: Optional[np.ndarray] = None
+    dhi: Optional[np.ndarray] = None
+    temp_air: Optional[np.ndarray] = None
+    wind_speed: Optional[np.ndarray] = None
+    poa_beam: Optional[np.ndarray] = None
+    poa_sky_diffuse: Optional[np.ndarray] = None
+    poa_ground_diffuse: Optional[np.ndarray] = None
 
 
 class _SolarGrid(NamedTuple):
@@ -447,6 +469,7 @@ def _compute_irradiance_and_cell_temp_detail(
     # Finite weather can still yield NaN POA, e.g. Reindl with a small negative
     # GHI reading accepted by the measurement tolerances. Keep POA cleanup for
     # those model-domain cases, after refusing missing weather at extraction.
+    poa_unshaded = poa
     poa_global_unshaded = None
     front_unshaded = None
     components = None
@@ -577,6 +600,13 @@ def _compute_irradiance_and_cell_temp_detail(
         poa_global_unshaded=poa_global_unshaded,
         effective_irradiance_unshaded=(None if front_unshaded is None else front_unshaded + rear_effective_irradiance),
         parts=parts,
+        dni=np.asarray(dni, dtype=float),
+        dhi=np.asarray(dhi, dtype=float),
+        temp_air=np.asarray(temp_air, dtype=float),
+        wind_speed=np.asarray(wind_speed, dtype=float),
+        poa_beam=np.asarray(poa_unshaded["poa_direct"], dtype=float),
+        poa_sky_diffuse=np.asarray(poa_unshaded["poa_sky_diffuse"], dtype=float),
+        poa_ground_diffuse=np.asarray(poa_unshaded["poa_ground_diffuse"], dtype=float),
     )
 
 
@@ -848,6 +878,31 @@ class _PVArray:
         return surface_tilt, surface_azimuth
 
 
+def _recorded_inputs(detail: _IrradianceModelResult, times: pd.DatetimeIndex, stc_power_kw: float) -> Dict[str, Any]:
+    """One array's ``weather_in``, ``stc_weighted`` and ``stc_power_kw`` of :class:`PVProductionBreakdown`."""
+    weather = {
+        "DNI": detail.dni,
+        "DHI": detail.dhi,
+        "Air_Temperature": detail.temp_air,
+        "Wind_Speed": detail.wind_speed,
+    }
+    array = {
+        "POA_Beam": detail.poa_beam,
+        "POA_Sky_Diffuse": detail.poa_sky_diffuse,
+        "POA_Ground_Diffuse": detail.poa_ground_diffuse,
+        "POA_Global": detail.poa_global if detail.poa_global_unshaded is None else detail.poa_global_unshaded,
+        "POA_Global_Shaded": detail.poa_global,
+        "POA_Effective": detail.effective_irradiance,
+        "Cell_Temperature": detail.temp_cell,
+    }
+    return {
+        "weather_in": pd.DataFrame(weather, index=times),
+        # The transposition's parts can be NaN, as its total, which is cleaned before use.
+        "stc_weighted": pd.DataFrame(array, index=times).fillna(0.0) * stc_power_kw,
+        "stc_power_kw": stc_power_kw,
+    }
+
+
 def _array_breakdown(
     grid: _SolarGrid,
     array: _PVArray,
@@ -856,11 +911,13 @@ def _array_breakdown(
     current_year: Optional[int] = None,
     start_year: Optional[int] = None,
     loss_overrides: Optional[Dict[str, float]] = None,
+    record_inputs: bool = False,
 ) -> PVProductionBreakdown:
     """The PV model: one array's production on ``grid``, with every loss stage.
 
     Every public PV production function, the App and the optimizer compute
     through this. Module age is counted at the start of ``current_year``.
+    ``record_inputs`` keeps the per-step weather, irradiance and cell temperature too.
     """
     times, solarpos, weather_aligned = grid
     pv_params = array.pv_params
@@ -964,6 +1021,7 @@ def _array_breakdown(
             index=times,
             name="poa_global_stc_dc_W",
         ),
+        **(_recorded_inputs(detail, times, n_modules * pv_params.Mpp / 1000.0) if record_inputs else {}),
     )
 
 
@@ -1430,6 +1488,12 @@ def _sum_pv_breakdowns(breakdowns: list[PVProductionBreakdown]) -> PVProductionB
         total.name = series[0].name
         return total
 
+    def _sum_frames(frames: list[pd.DataFrame]) -> pd.DataFrame:
+        total = frames[0].copy()
+        for other in frames[1:]:
+            total = total.add(other, fill_value=0.0)
+        return total
+
     def _sum_attr(name: str) -> pd.Series:
         return _sum([getattr(breakdown, name) for breakdown in breakdowns])
 
@@ -1457,6 +1521,12 @@ def _sum_pv_breakdowns(breakdowns: list[PVProductionBreakdown]) -> PVProductionB
         poa_global_stc_dc=(
             _sum_attr("poa_global_stc_dc") if all(b.poa_global_stc_dc is not None for b in breakdowns) else None
         ),
+        # The arrays of one system share their weather, and all or none recorded it.
+        weather_in=breakdowns[0].weather_in,
+        stc_weighted=None
+        if breakdowns[0].weather_in is None
+        else _sum_frames([b.stc_weighted for b in breakdowns if b.stc_weighted is not None]),
+        stc_power_kw=None if breakdowns[0].weather_in is None else sum(b.stc_power_kw or 0.0 for b in breakdowns),
     )
 
 
