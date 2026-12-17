@@ -777,6 +777,7 @@ def value_year_rows(
     inflated to its swap instant, ``Replacement_Time_Years``.
     ``replacement_cost_learning`` lowers the pack's price but not that of an
     AC-coupled battery's inverter, ``costs["replacement_inverter_cost_each"]``.
+    A ``Replacement_Cost`` other than the calculated one is a whole price.
     The no-system cost, ``Baseline_Import_Cost`` plus ``Baseline_Fixed_Charge``,
     escalates at ``baseline_import_price_escalation``, a reference tariff's;
     None uses the import escalation. Nothing is discounted here.
@@ -848,7 +849,10 @@ def value_year_rows(
     flows["Replacement_Time_Years"] = replacement_time
     replacement_exponents = _booking_exponents(replacement_time, years.to_numpy(dtype=float))
     # Learning is the battery's: an inverter swapped with it keeps its price.
-    inverter_base = replacements * costs.get("replacement_inverter_cost_each", 0.0)
+    # A Replacement_Cost the caller supplied is one whole price, as a configured
+    # one is, so only the calculated price has an inverter part to set aside.
+    calculated = np.isclose(replacement_base, replacements * costs.get("replacement_cost_each", 0.0), rtol=1e-9)
+    inverter_base = np.where(calculated, replacements * costs.get("replacement_inverter_cost_each", 0.0), 0.0)
     flows["Cost_Replacement"] = _replacement_outlay(
         replacement_base - inverter_base, replacement_exponents, inflation_rate, replacement_cost_learning
     ) + _replacement_outlay(inverter_base, replacement_exponents, inflation_rate, 0.0)
