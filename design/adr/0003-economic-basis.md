@@ -594,12 +594,11 @@ threshold policies bought no replacement in all 126 cases and gained 0.7 to
   retire.
 - **Where it is decided.** Outside the dispatch loop and the Numba kernel,
   at the projection (`breos.projection.decide_replacements`). Each branch
-  is a full projection from year 1 with a replacement limit, so it uses the
-  same inputs, dispatch, tariff, degradation model and carried state as the
-  main run, and the crossing is exact to the step. Restarting branches from
-  the crossing year's carried state would save the years before it; it was
-  left out because a branch must still reproduce the main run's first-year
-  frame, and the cost is acceptable. Monte Carlo asks for each sampled year
+  is the main run with a replacement limit: the same inputs, dispatch,
+  tariff and degradation model, and the crossing is exact to the step. The
+  years before its crossing are the main run's, so it starts in the year of
+  the crossing from the state the main run carried there, and gives the
+  result of a projection from year 1. Monte Carlo asks for each sampled year
   once, so every branch of a trajectory runs the years the threshold run
   drew and the random stream is unchanged.
 - **Objective and terminal value.** Each branch is priced by the run's own

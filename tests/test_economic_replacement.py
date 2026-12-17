@@ -554,6 +554,8 @@ def _assert_same_run(branch, whole):
     # Pickled, as the degradation state holds arrays and lists.
     assert pickle.dumps(branch.carry) == pickle.dumps(whole.carry)
     assert (branch.year_instructions is None) == (whole.year_instructions is None)
+    for mine, full in zip(branch.year_instructions or (), whole.year_instructions or (), strict=True):
+        np.testing.assert_equal(vars(mine), vars(full))
     for name in ("period_energy", "first_year_results_df"):
         mine, full = getattr(branch, name), getattr(whole, name)
         assert (mine is None) == (full is None)
