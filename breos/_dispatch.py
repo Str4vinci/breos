@@ -1069,6 +1069,10 @@ def _dispatch_dc_step(
             inv_cap_ac_wh,
         )
         pv_ac_export = max(0.0, direct_ac - load)
+        if remaining_dc <= 0.0 and not math.isnan(grid_target_energy):
+            # The battery took the whole surplus. Converting the load to DC and
+            # back can leave an ulp of export, which must not block grid charging.
+            pv_ac_export = 0.0
         dc_export = max(0.0, dc_to_load + remaining_dc - direct_clipping_dc - dc_to_load)
         pv_dc_to_inverter = dc_to_load + dc_export
         pv_dc_curtailed = direct_clipping_dc
@@ -1188,7 +1192,8 @@ def _dispatch_dc_step(
                         discharge_floor if draw == available else max(discharge_floor, battery_energy - draw)
                     )
                 else:
-                    battery_energy -= draw
+                    # With min_soc = 0 the same rounding can end an ulp below empty.
+                    battery_energy = max(0.0, battery_energy - draw)
                 total_inverter_dc = pv_dc + battery_dc
                 battery_inverter_loss = (
                     total_inverter_loss * battery_dc / total_inverter_dc if total_inverter_dc > 0.0 else 0.0
@@ -1442,7 +1447,7 @@ def _dispatch_ac_step(
             draw = min(draw, available)
             battery_energy = discharge_floor if draw == available else max(discharge_floor, battery_energy - draw)
         else:
-            battery_energy -= draw
+            battery_energy = max(0.0, battery_energy - draw)
         battery_discharge_dc = draw
         battery_discharge_loss = draw - battery_dc
         battery_inverter_loss = battery_dc - battery_ac_to_load
