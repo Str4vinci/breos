@@ -243,7 +243,7 @@ def update_battery_resistance_calendar(
     Calculate calendar-induced resistance growth using Naumann's model.
 
     Same Arrhenius + power-law structure as calendar capacity fade,
-    but with resistance-specific parameters from Naumann Table 6.
+    but with resistance-specific parameters (see ``breos.constants``).
 
     Args:
         resistance_growth: Current cumulative resistance growth (fraction)
