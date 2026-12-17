@@ -85,7 +85,7 @@ call takes them as DataFrames.
 | `financials` | `inflation_rate` (0.02), `sell_price_inflation` (0), `import_price_escalation`, `om_escalation`, `replacement_cost_learning`, `discount_rate` (0.03), `project_lifespan`, `pv_degradation_rate`, and the flat-price fallbacks `electricity_cost` and `electricity_sold_cost` |
 | `constraints` | see below |
 | `mode` | `fixed_azimuth` (none: azimuth is searched, 90–270° in the northern hemisphere, −90–90° in the southern); `layouts` (`["single"]`; add `"east_west"` to search East–West roofs too); `east_west_tilt_deg` (10), the fixed tilt of an East–West design |
-| `optimization` | `early_stop` (off; `true` or a table turns it on, and a table takes `enabled` (`true`), `ftol` 0.0025, `period` 10, `n_skip` 0, `min_gen` min(20, `n_gen`), `only_feasible` `true`); `pop_size` (40), `n_gen` (100), `n_offsprings` (pymoo's), `seed` (1) |
+| `optimization` | `early_stop` (off; `true` or a table turns it on, and a table takes `enabled` (`true`), `ftol` 0.0025, `period` 10, `n_skip` 0, `min_gen` min(20, `n_gen`), `only_feasible` `true`); `pareto_front` (`"final_population"`, or `"all_evaluated"`; see [Which designs the front holds](#which-designs-the-front-holds)); `pop_size` (40), `n_gen` (100), `n_offsprings` (pymoo's), `seed` (1) |
 | `simulation` | `resolution` (`"h"`, or `"15min"`); `irradiance_resampling` (`"auto"`); `years_projection` (20, or `financials.project_lifespan`) |
 | `inverter` | `efficiency`, used when the top-level `inverter_efficiency` (0.96) is not set |
 | `emissions` | the `EmissionsParams` fields; the search then reports `Projected_CO2_*` for every Pareto row |
@@ -160,6 +160,28 @@ the scores of its first simulation instead. A projection depends on the
 design alone, so the search, its front and every value are the same as
 without the cache. The record of scored designs stays in the parent process,
 and worker processes simulate only designs not yet scored.
+
+### Which designs the front holds
+
+`optimization.pareto_front` picks the designs the Pareto table is taken from.
+
+- `"final_population"`, the default, is the feasible non-dominated part of
+  NSGA-II's last population.
+- `"all_evaluated"` is the feasible non-dominated set of every design in
+  `details["evaluated"]`, in the order first scored.
+
+NSGA-II drops non-dominated designs from its population when the front has
+more designs than the population, and `"all_evaluated"` keeps them. Its front
+is never worse than the default one and can have more rows than `pop_size`.
+The search, its simulations and its generation count are the same, so it costs
+nothing. `details["pareto_front"]`, also in the provenance, records the choice.
+
+A study compared both fronts with the exact one, found by scoring every design
+of the example config's design space: 91 575 designs, 7 tariff and dispatch
+scenarios and 100 seeds each, shortly before BREOS 0.8.1. Hypervolume is the area that a
+front dominates. The shipped search, a population of 40 for 40 generations,
+reached a median of 0.991 to 0.997 of the exact front's hypervolume with
+`"final_population"` and 0.994 to 0.999 with `"all_evaluated"`.
 
 Results expose `Projected_*` diagnostics. The ordinary `Grid_Independence_%`
 and `NPV` columns equal `Projected_Grid_Independence_%` and

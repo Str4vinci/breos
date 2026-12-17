@@ -59,6 +59,8 @@ n_gen = 40
 seed = 1                         # fix this; NSGA-II is stochastic
 # optimize_system_multi_objective reads the four settings above unless you pass
 # them as arguments; an argument that disagrees with its key raises.
+# pareto_front = "all_evaluated"  # front of every design scored, not only the
+                                  # last population; default "final_population"
 
 [optimization.early_stop]
 ftol = 0.0025

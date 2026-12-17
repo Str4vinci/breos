@@ -861,3 +861,120 @@ def test_threads_scoring_one_array_share_one_stored_series():
         thread.join()
     assert cache.values == 2
     assert all(result is results[0] for result in results[1:])
+
+
+def _rugged_search(monkeypatch, pareto_front, *, max_area_m2=100.0, n_gen=8):
+    """A short search on a rugged stub, with every simulated design recorded.
+
+    ``scored`` keeps each design once, in the order it was simulated.
+    """
+    idx = pd.date_range("2025-01-01 00:00", periods=4, freq="h", tz="UTC")
+    # The stub DC series carries the tilt, so the scorer can see it.
+    monkeypatch.setattr(
+        "breos.optimization.calculate_pv_production_dc",
+        lambda **kwargs: pd.Series(float(kwargs["tilt"]), index=idx),
+    )
+    scored: dict[tuple[int, float, float], tuple[float, float]] = {}
+
+    def rugged(**kwargs):
+        modules, battery = kwargs["n_modules"], kwargs["battery_kwh"]
+        tilt = float(kwargs["base_dc_power"].iloc[0])
+        independence = 10.0 * modules + 3.0 * battery + tilt / 10.0
+        npv = 1000.0 - 40.0 * modules - 25.0 * battery + 30.0 * ((7 * modules + 3 * battery) % 5) - tilt
+        scored[(modules, battery, tilt)] = (independence, npv)
+        return {**_PROJECTED_STUB, "Projected_Grid_Independence_%": independence, "Projected_NPV": npv}
+
+    monkeypatch.setattr("breos.optimization._evaluate_projected_design_metrics", rugged)
+    config = _config(
+        simulation={"resolution": "h"},
+        constraints={
+            "budget": 1e5,
+            "max_area_m2": max_area_m2,
+            "max_modules": 8,
+            "max_battery_kwh": 6.0,
+            "max_tilt_deg": 30.0,
+        },
+        battery={"temperature": 20.0},
+        optimization={"pareto_front": pareto_front},
+    )
+    result = optimize_system_multi_objective(
+        declare_instant_at_labels(pd.DataFrame({"temp_air": 15.0, "ghi": 0.0}, index=idx)),
+        pd.DataFrame({"Load": 500.0}, index=idx),
+        config,
+        pop_size=6,
+        n_offsprings=4,
+        n_gen=n_gen,
+        seed=3,
+    )
+    return result, scored
+
+
+def _objective_points(pareto):
+    return set(zip(pareto["Grid_Independence_%"], pareto["NPV"]))
+
+
+def _non_dominated_points(points):
+    return {p for p in points if not any(q[0] >= p[0] and q[1] >= p[1] and q != p for q in points)}
+
+
+def test_the_all_evaluated_front_is_the_front_of_every_scored_design(monkeypatch):
+    result, scored = _rugged_search(monkeypatch, "all_evaluated")
+    expected = _non_dominated_points(list(scored.values()))
+
+    pareto = result.details["pareto"]
+    assert _objective_points(pareto) == expected
+    # One row per design, however often NSGA-II asked for it.
+    assert not pareto.duplicated(["Modules", "Battery_kWh", "Tilt"]).any()
+    assert len(pareto) == len([design for design, point in scored.items() if point in expected])
+    assert result.details["pareto_front"] == "all_evaluated"
+    assert result.details["provenance"]["pareto_front"] == "all_evaluated"
+    counts = result.details["evaluation_counts"]
+    # NSGA-II asked for some designs twice, so the front had repeats to drop.
+    assert counts["evaluations"] > counts["simulations"] == len(scored)
+
+
+def test_the_final_population_front_is_the_last_populations_front(monkeypatch):
+    result, _ = _rugged_search(monkeypatch, "final_population")
+    np.testing.assert_array_equal(
+        result.details["pareto"]["Projected_NPV"].to_numpy(),
+        result.details["pymoo_result"].opt.get("Projected_NPV"),
+    )
+    assert result.details["pareto_front"] == "final_population"
+
+
+def test_the_all_evaluated_front_weakly_dominates_the_final_population(monkeypatch):
+    final, _ = _rugged_search(monkeypatch, "final_population")
+    archived, _ = _rugged_search(monkeypatch, "all_evaluated")
+
+    # Same seed, same search: only the designs the table is read from differ.
+    assert final.details["evaluation_counts"] == archived.details["evaluation_counts"]
+    pd.testing.assert_frame_equal(final.details["evaluated"], archived.details["evaluated"])
+    final_points = _objective_points(final.details["pareto"])
+    archived_points = _objective_points(archived.details["pareto"])
+    assert all(any(q[0] >= p[0] and q[1] >= p[1] for q in archived_points) for p in final_points)
+    # This search drops front designs from its population, which the record keeps.
+    assert len(archived_points) > len(final_points)
+
+
+def test_a_one_generation_search_has_an_all_evaluated_front(monkeypatch):
+    result, scored = _rugged_search(monkeypatch, "all_evaluated", n_gen=1)
+    assert _objective_points(result.details["pareto"]) == _non_dominated_points(list(scored.values()))
+
+
+def test_an_all_evaluated_result_pickles(monkeypatch):
+    import pickle
+
+    result, _ = _rugged_search(monkeypatch, "all_evaluated")
+    restored = pickle.loads(pickle.dumps(result.details["pymoo_result"]))
+    assert restored.X.shape == result.details["pymoo_result"].X.shape
+
+
+def test_the_front_keeps_equal_designs_and_drops_dominated_ones():
+    from breos.optimization import _non_dominated
+
+    rng = np.random.default_rng(7)
+    # Small integers, so that ties in one objective and equal rows are common.
+    for _ in range(200):
+        points = rng.integers(0, 6, size=(rng.integers(0, 30), 2)).astype(float)
+        better = [[(q <= p).all() and (q < p).any() for q in points] for p in points]
+        assert _non_dominated(points).tolist() == [not any(row) for row in better]

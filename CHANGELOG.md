@@ -32,6 +32,12 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   first-year export metrics, and with a site limit, first-year unserved load
   and site PV curtailment.
 
+- `[optimization] pareto_front = "all_evaluated"` takes the optimizer's
+  Pareto table from every design the search scored, not only from NSGA-II's
+  last population. The front is never worse, can have more rows than
+  `pop_size`, and costs no extra simulation. The default,
+  `"final_population"`, gives the same results as before.
+
 - Energy communities support site connection limits for participants and
   PV-only assets. Load-only households can set an import limit. Sharing
   settles on metered energy. Annual results report unserved load and
