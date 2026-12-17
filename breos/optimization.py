@@ -1635,6 +1635,41 @@ except ImportError as exc:
     _PYMOO_IMPORT_ERROR = exc
 
 
+def _objectives_and_feasibility(records: Sequence[Mapping[str, Any]]) -> Tuple[np.ndarray, np.ndarray]:
+    """The objective rows of scored ``out`` records, and whether each meets every constraint."""
+    objectives = np.array([record["F"] for record in records], dtype=float).reshape(len(records), -1)
+    constraints = np.array([record["G"] for record in records], dtype=float).reshape(len(records), -1)
+    return objectives, np.all(constraints <= 0.0, axis=1)
+
+
+def _non_dominated(objectives: np.ndarray) -> np.ndarray:
+    """Which rows of a two-objective minimization matrix no other row dominates.
+
+    Equal rows do not dominate each other, so both are kept, as in pymoo's
+    non-dominated sorting.
+    """
+    keep = np.zeros(len(objectives), dtype=bool)
+    best, last = np.inf, None
+    # By the first objective, then the second: only an earlier row can dominate.
+    for row in np.lexsort((objectives[:, 1], objectives[:, 0])):
+        point = tuple(objectives[row])
+        if point[1] < best or point == last:
+            keep[row], best, last = True, point[1], point
+    return keep
+
+
+def _scored_front(problem: Any) -> list[Tuple[float, ...]]:
+    """The feasible non-dominated designs among every design scored, in the order first scored.
+
+    A design is scored once per search, so it appears once however often
+    NSGA-II returned to it.
+    """
+    keys = list(problem.scored)
+    objectives, feasible = _objectives_and_feasibility([problem.scored[key] for key in keys])
+    candidates = np.flatnonzero(feasible)
+    return [keys[index] for index in candidates[_non_dominated(objectives[candidates])]]
+
+
 def _build_multi_objective_termination(n_gen: int, early_stop: Any):
     """Build the configured pymoo generation cap and objective-space stop from a resolved early_stop."""
     if early_stop in (None, False):
@@ -1833,7 +1868,10 @@ def optimize_system_multi_objective(
         :class:`OptimizationResult` whose ``details["pareto"]`` is a DataFrame
         with ``Modules``, ``Battery_kWh``, ``Tilt``, ``Azimuth``, ``Layout``,
         objective values, ZEB diagnostics, and the ``Projected_*`` fields. An
-        East-West row has the configured tilt and a NaN azimuth.
+        East-West row has the configured tilt and a NaN azimuth. It is the
+        feasible non-dominated part of NSGA-II's last population, or with
+        ``[optimization] pareto_front = "all_evaluated"`` of every design
+        scored; ``details["pareto_front"]`` names which.
         ``details["evaluated"]`` holds every design the search scored, with
         the same columns plus the constraint values, ``Feasible`` and
         ``Evaluations``. ``details["evaluation_counts"]`` gives the
@@ -1916,10 +1954,15 @@ def optimize_system_multi_objective(
         evaluated.attrs["currency"] = problem.study.pricing.currency
         raise NoFeasibleDesignError(_no_feasible_message(evaluated), evaluated)
 
-    # pymoo stores every ``out`` value on the evaluated individual, so the
-    # Pareto diagnostics are already available even when workers performed
-    # the scoring.
-    pareto = _design_table(problem, np.atleast_2d(result.X), [individual.data for individual in result.opt])
+    pareto_front = config["optimization"]["pareto_front"]
+    if pareto_front == "all_evaluated":
+        front = _scored_front(problem)
+        pareto = _design_table(problem, np.array(front, dtype=float), [problem.scored[x] for x in front])
+    else:
+        # pymoo stores every ``out`` value on the evaluated individual, so the
+        # Pareto diagnostics are already available even when workers performed
+        # the scoring.
+        pareto = _design_table(problem, np.atleast_2d(result.X), [individual.data for individual in result.opt])
     evaluation_counts = {
         "evaluations": int(sum(problem.score_requests.values())),
         "simulations": len(problem.scored),
@@ -1934,6 +1977,7 @@ def optimize_system_multi_objective(
         constraints=dict(config["constraints"]),
         mode={**config["mode"], "layouts": list(config["mode"]["layouts"])},
         run_settings=settings,
+        pareto_front=pareto_front,
         execution=execution,
     )
     pareto.attrs["currency"] = provenance["currency"]
@@ -1949,6 +1993,7 @@ def optimize_system_multi_objective(
             "objective_basis": problem.objective_basis,
             "objective_names": ["Projected_Grid_Independence_%", "Projected_NPV"],
             "early_stop": early_stop_metadata,
+            "pareto_front": pareto_front,
             "n_procs": n_procs,
             "battery_replacement_treatment": problem.battery_replacement_treatment,
             "provenance": provenance,

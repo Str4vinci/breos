@@ -88,6 +88,11 @@ DEFAULT_EAST_WEST_TILT_DEG = 10.0
 # the [optimization] key, else this.
 DEFAULT_RUN_SETTINGS: Mapping[str, Any] = {"pop_size": 40, "n_gen": 100, "n_offsprings": None, "seed": 1}
 
+# Which designs the Pareto table is taken from: the non-dominated part of
+# NSGA-II's last population, or of every design the search scored.
+PARETO_FRONT_SOURCES = ("final_population", "all_evaluated")
+DEFAULT_PARETO_FRONT = "final_population"
+
 # A removed key raises with its replacement rather than as unknown.
 _REMOVED_KEYS = {
     ("constraints", "budget_eur"): (
@@ -362,6 +367,7 @@ OPTIMIZATION_TABLE = TableSpec(
     "optimization",
     keys={
         "early_stop": _early_stop,
+        "pareto_front": choice(PARETO_FRONT_SOURCES),
         "pop_size": _integer(1),
         "n_gen": _integer(1),
         "n_offsprings": _optional(_integer(1)),
@@ -704,6 +710,7 @@ def resolve_optimization_config(config: Mapping[str, Any], *, battery_kwh: float
     optimization = resolved.setdefault("optimization", {}) or {}
     resolved["optimization"] = optimization
     optimization.setdefault("early_stop", None)
+    optimization.setdefault("pareto_front", DEFAULT_PARETO_FRONT)
     for key in ("emissions", "tariff", "reference_tariff", "smart_charging", "export"):
         resolved.setdefault(key, None)
     return resolved

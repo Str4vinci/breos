@@ -142,6 +142,21 @@ same search and the same front. `details["evaluation_counts"]` gives
 simulations it ran, and `distinct_designs`. Within one search every
 distinct design is simulated once, so the last two are equal.
 
+### A front from every evaluated design
+
+By default the front is the non-dominated part of NSGA-II's last population,
+so it has at most `pop_size` rows. To take it from every design in
+`details["evaluated"]` instead, set:
+
+```toml
+[optimization]
+pareto_front = "all_evaluated"
+```
+
+The search and its cost are unchanged. The front is at least as good and often
+has more designs; see
+[Which designs the front holds](../api/optimization.md#which-designs-the-front-holds).
+
 ### Search East–West layouts too
 
 By default every candidate is one array whose tilt and azimuth are searched.
