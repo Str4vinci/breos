@@ -1,0 +1,161 @@
+"""PVGIS downloads kept between runs, in the user's cache folder.
+
+One file per request, named by a digest of every request parameter and holding
+the parsed hourly frame, PVGIS's metadata and the download date. A file that
+cannot be read is a miss, and a folder that cannot be written keeps nothing:
+the cache never stops a run that could download.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import json
+import logging
+import os
+import sys
+import tempfile
+import warnings
+import zipfile
+import zlib
+from collections.abc import Callable, Mapping
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+logger = logging.getLogger(__name__)
+
+CACHE_DIR_VARIABLE = "BREOS_CACHE_DIR"
+# PVGIS changes its typical years rarely, but it does.
+MAX_AGE = timedelta(days=90)
+_FORMAT = 1
+
+Response = tuple[pd.DataFrame, dict[str, Any]]
+
+
+def cache_directory() -> Path | None:
+    """The folder BREOS keeps downloads in, or None when ``BREOS_CACHE_DIR`` is ``off``."""
+    configured = os.environ.get(CACHE_DIR_VARIABLE, "").strip()
+    if configured.lower() == "off":
+        return None
+    if configured:
+        return Path(configured).expanduser()
+    if sys.platform == "win32":
+        base = os.environ.get("LOCALAPPDATA")
+        return (Path(base) if base else Path.home() / "AppData" / "Local") / "breos" / "Cache"
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Caches" / "breos"
+    base = os.environ.get("XDG_CACHE_HOME", "")
+    return (Path(base) if os.path.isabs(base) else Path.home() / ".cache") / "breos"
+
+
+def _tmy_folder() -> Path | None:
+    try:
+        root = cache_directory()
+    except RuntimeError:  # no home folder
+        return None
+    return None if root is None else root / "pvgis-tmy"
+
+
+def clear_cache() -> int:
+    """Delete the stored downloads and nothing else; return how many there were."""
+    folder = _tmy_folder()
+    if folder is None or not folder.is_dir():
+        return 0
+    stored = list(folder.glob("*.npz"))
+    for path in [*stored, *folder.glob("*.tmp")]:
+        path.unlink(missing_ok=True)
+    with contextlib.suppress(OSError):
+        folder.rmdir()
+    return len(stored)
+
+
+def cached_tmy(request: Mapping[str, Any], download: Callable[[], Response]) -> tuple[pd.DataFrame, dict, dict]:
+    """The hourly frame and metadata of ``request``, stored or downloaded, and where they came from.
+
+    ``request`` holds every parameter that decides the response. A stored copy
+    older than :data:`MAX_AGE` is downloaded again, and used with a warning
+    when that download fails.
+    """
+    import requests
+
+    folder = _tmy_folder()
+    key = json.dumps({"format": _FORMAT, **request}, sort_keys=True)
+    path = None if folder is None else folder / f"{hashlib.sha256(key.encode()).hexdigest()[:32]}.npz"
+    stored = None if path is None else _read(path, key)
+    if stored is not None and abs(datetime.now(timezone.utc) - stored[2]) <= MAX_AGE:
+        logger.info("Using the PVGIS weather downloaded on %s from %s", stored[2].date(), path)
+        return stored[0], stored[1], _record("cache", stored[2])
+    try:
+        frame, metadata = download()
+    except requests.RequestException as exc:
+        if stored is None:
+            raise
+        warnings.warn(
+            f"The PVGIS download failed ({type(exc).__name__}), so this run uses the weather downloaded on "
+            f"{stored[2].date()}, which is older than {MAX_AGE.days} days",
+            UserWarning,
+            stacklevel=3,
+        )
+        return stored[0], stored[1], _record("cache", stored[2])
+    retrieved = datetime.now(timezone.utc).replace(microsecond=0)
+    if path is not None:
+        try:
+            _write(path, key, frame, metadata, retrieved)
+        except (OSError, TypeError, ValueError) as exc:
+            logger.info("The PVGIS weather was not kept in %s: %s", path.parent, exc)
+    return frame, metadata, _record("download", retrieved)
+
+
+def _record(origin: str, retrieved: datetime) -> dict[str, str]:
+    return {"from": origin, "retrieved_utc": retrieved.isoformat()}
+
+
+def _write(path: Path, key: str, frame: pd.DataFrame, metadata: dict[str, Any], retrieved: datetime) -> None:
+    """Write to a temporary file and rename it, so a concurrent run never reads half a file."""
+    index = pd.DatetimeIndex(frame.index)
+    header = {
+        "request": key,
+        "retrieved_utc": retrieved.isoformat(),
+        "columns": [str(name) for name in frame.columns],
+        "index": {"timezone": None if index.tz is None else str(index.tz), "name": index.name},
+        "metadata": metadata,
+    }
+    arrays = {"index": index.to_numpy(dtype=f"datetime64[{index.unit}]")}
+    arrays |= {f"column_{i}": frame.iloc[:, i].to_numpy() for i in range(frame.shape[1])}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle, temporary = tempfile.mkstemp(suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(handle, "wb") as file:
+            np.savez_compressed(file, header=np.array(json.dumps(header)), **arrays)  # type: ignore[arg-type]
+        os.replace(temporary, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(temporary)
+        raise
+
+
+def _read(path: Path, key: str) -> tuple[pd.DataFrame, dict[str, Any], datetime] | None:
+    """The stored frame, metadata and download time, or None without a readable copy of this request."""
+    try:
+        with np.load(path, allow_pickle=False) as file:
+            header = json.loads(str(file["header"]))
+            if header["request"] != key:
+                return None
+            record = header["index"]
+            index = pd.DatetimeIndex(file["index"])
+            if record["timezone"] is not None:
+                index = index.tz_localize("UTC").tz_convert(record["timezone"])
+            columns = header["columns"]
+            frame = pd.DataFrame({i: file[f"column_{i}"] for i in range(len(columns))}, index=index)
+            frame.columns = pd.Index(columns)
+            frame.index.name = record["name"]
+            return frame, header["metadata"], datetime.fromisoformat(header["retrieved_utc"])
+    except FileNotFoundError:
+        return None
+    except (OSError, EOFError, KeyError, TypeError, ValueError, zipfile.BadZipFile, zlib.error) as exc:
+        logger.info("Ignoring the stored PVGIS weather %s: %s", path, exc)
+        return None

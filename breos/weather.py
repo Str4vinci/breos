@@ -28,6 +28,7 @@ from pvlib.location import Location
 from scipy.interpolate import Akima1DInterpolator, interp1d
 
 from breos._sun_cache import sun_frame
+from breos._weather_cache import cached_tmy
 from breos.constants import (
     DEFAULT_INDOOR_CEILING_C,
     DEFAULT_INDOOR_COUPLING_ALPHA,
@@ -675,7 +676,10 @@ def fetch_tmy_weather_data(
     Fetch Typical Meteorological Year (TMY) weather data from PVGIS.
 
     The data are hourly. For 15-minute steps, pass them to
-    :func:`resample_to_15min`.
+    :func:`resample_to_15min`. A download is kept for 90 days in the user's
+    cache folder, and the same request then needs no network; see
+    ``breos cache``. The metadata's ``retrieval`` records whether the data
+    came from ``"cache"`` or ``"download"``, and when PVGIS sent them.
 
     Args:
         latitude: Latitude of the location
@@ -736,16 +740,18 @@ def fetch_tmy_weather_data(
     # roll the data so the series starts at local midnight of sample_year
     # while keeping each row's timestamp the correct UTC instant — never
     # relabel the UTC-ordered rows with local-time labels.
-    tmy_data, metadata = pvlib.iotools.get_pvgis_tmy(
-        latitude,
-        longitude,
-        outputformat="json",
-        usehorizon=use_horizon,
-        map_variables=True,
-        url="https://re.jrc.ec.europa.eu/api/v5_3/",
-        timeout=120,
-        roll_utc_offset=roll_utc_offset,
-        coerce_year=coerce_year,
+    request: Dict[str, Any] = {
+        "outputformat": "json",
+        "usehorizon": use_horizon,
+        "map_variables": True,
+        "url": "https://re.jrc.ec.europa.eu/api/v5_3/",
+        "roll_utc_offset": roll_utc_offset,
+        "coerce_year": coerce_year,
+    }
+    tmy_data, metadata, retrieval = cached_tmy(
+        # pvlib parses the response, so another version of it downloads again.
+        {**request, "latitude": float(latitude), "longitude": float(longitude), "pvlib": pvlib.__version__},
+        lambda: pvlib.iotools.get_pvgis_tmy(latitude, longitude, timeout=120, **request),
     )
 
     irradiance_offset = float(metadata.get("inputs", {}).get("location", {}).get("irradiance_time_offset", 0.0))
@@ -763,6 +769,7 @@ def fetch_tmy_weather_data(
             "provider": "pvgis",
             "profile": "provider_default" if use_horizon else None,
         },
+        "retrieval": retrieval,
     }
 
     if sample_year is not None and coerce_year is not None and coerce_year != sample_year:

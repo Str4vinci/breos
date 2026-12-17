@@ -131,7 +131,8 @@ print(f"CO2 avoided: {result['co2_avoided_total_lifetime_kg'] / 1000:.1f} t")
 What just happened, end-to-end:
 
 1. **Weather** — BREOS loaded a Typical Meteorological Year (TMY) for Porto
-   from a local cache if present, otherwise fetched it from PVGIS.
+   from PVGIS and kept it, so the next run here needs no network; see
+   [Run offline with cached weather](../how-to/offline-weather.md).
 2. **PV** — Ten panels at the configured tilt and azimuth produced a
    year-long DC power series. BREOS uses pvlib under the hood for solar
    position, irradiance transposition, cell temperature, and PV performance

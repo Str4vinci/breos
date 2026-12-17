@@ -1,5 +1,41 @@
 # Run offline with cached weather
 
+## Run the same place again
+
+BREOS keeps each PVGIS download, so a second run of the same place needs no
+network and skips the download. There is nothing to set up. The copy is
+used for the same request only: other coordinates, another calendar year or
+UTC offset, or a different terrain-horizon setting downloads again, and so
+does a new pvlib version.
+
+```bash
+breos cache path    # where the downloads are
+breos cache clear   # delete them
+```
+
+| Platform | Folder |
+|---|---|
+| Linux | `$XDG_CACHE_HOME/breos`, or `~/.cache/breos` |
+| macOS | `~/Library/Caches/breos` |
+| Windows | `%LOCALAPPDATA%\breos\Cache` |
+
+Set the environment variable `BREOS_CACHE_DIR` to use another folder, or to
+`off` to keep nothing.
+
+A copy is used for 90 days, because PVGIS updates its typical years from time
+to time. After that BREOS downloads again, and if that fails it uses the old
+copy and warns. `provenance.weather.retrieval` in the results records whether
+the weather came from `"cache"` or `"download"`, and when PVGIS sent it.
+
+For a study, do not rely on this cache: results would change when PVGIS updates
+its data. Keep the weather file with the study, as the next sections show. A
+`weather_file` or a matching file in `weather/` always comes first.
+
+Open-Meteo responses have their own cache, `.cache.sqlite` in the working
+directory, for 30 days.
+
+## Keep a weather file with the project
+
 When the config uses a location *preset key*, BREOS scans a `weather/`
 directory in the current working directory before fetching from PVGIS, and
 silently reuses a file named `<location>_tmy_<year0>_<year1>_<source>.csv`, or
@@ -27,7 +63,7 @@ to a location preset.
 
 Subsequent runs from the same working directory work without network access
 (the log line `Found local weather file` confirms the cache hit). Custom
-coordinate-dict locations always fetch; delete or rename the file to force a
+coordinate-dict locations do not read this folder; delete or rename the file to force a
 fresh fetch. The filename's year part only needs to match the pattern; it is
 metadata, not a lookup key.
 
