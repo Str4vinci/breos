@@ -14,7 +14,7 @@ T_REF_K = 25.0 + 273.15
 NAUMANN_K0_PERCENT = 0.0012571  # % per sqrt(second) at 25°C, SOC=1.0
 NAUMANN_EA_J_MOL = 17126.0  # Activation Energy in J/mol
 NAUMANN_EXPONENT_B = 0.5  # Time exponent (Square-root time)
-NAUMANN_SOC_EXPONENT_N = 0.75  # SOC exponent
+NAUMANN_SOC_EXPONENT_N = 0.75  # SOC exponent; assumed, Naumann 2018 (Table 7) fits a cubic
 
 # Cycle aging parameters (Naumann Eq. 5-10)
 A_Q = 0.0630
@@ -44,7 +44,7 @@ RESISTANCE_FADE_MIN_EFFICIENCY = 0.01
 LAM_K0_FRAC = 6.17e-8  # Fraction loss per second^0.75 at 25°C, SOC=1.0
 LAM_EA_J_MOL = 38500.0  # Activation Energy (0.4 eV converted to J/mol)
 LAM_EXPONENT_B = 0.75  # Time exponent (Based on Lam Fig 5A LFP cluster)
-LAM_SOC_EXPONENT_N = 0.75  # Assume same SOC exponent as Naumann/general LFP
+LAM_SOC_EXPONENT_N = 0.75  # Assumed, the same as NAUMANN_SOC_EXPONENT_N
 
 # === Naumann + Lam field-calibrated parameters v1 (15-min) ===
 # Selected by "naumann_lam_field_calibrated_v1" and the unversioned

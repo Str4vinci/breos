@@ -64,6 +64,23 @@ models needed none. The
 gives the full comparison. No model in BREOS has a late-life knee or failures
 other than capacity fade.
 
+### Comparing charging targets and SOC windows
+
+Do not choose a charging target, a reserve or an SOC window with a native
+model alone. The default calendar model, `naumann` and `naumann_lam` assume
+that ageing grows with SOC^0.75. Laboratory tests of an LFP cell (Naumann et
+al. 2018) found it almost flat at medium SOC, so these models overstate the
+ageing from holding more charge there. The v1 fit has almost no response to
+SOC at all.
+
+In the bundled Portuguese smart-charging example with replacement off, an
+overnight target of 50 % instead of no grid charging lowers the state of
+health after 20 years from 64.4 % to 56.7 % with the default model. With the
+LFP BLAST models it rises slightly, from 83.0 % to 83.8 % and from 83.3 % to
+85.1 %. Run such a comparison with `blast_model = "lfp_gr_sonymurata_3ah"` or
+`"lfp_gr_250ah_prismatic"` as well, and rely on the result only if the models
+agree.
+
 ## Configuration precedence
 
 Resolved settings use this order:
