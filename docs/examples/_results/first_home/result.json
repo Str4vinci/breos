@@ -977,7 +977,7 @@
   }
  },
  "provenance": {
-  "breos_version": "0.8.1",
+  "breos_version": "0.9.0",
   "ledger_schema_version": "3.2",
   "currency": "EUR",
   "resolved_config": {
