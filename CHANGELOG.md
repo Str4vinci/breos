@@ -286,6 +286,15 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 
 ### Fixed
 
+- Native battery ageing no longer depends on the last digit of the state of
+  charge. A battery that fills every day repeats the same charge swing, and
+  rounding decided whether two such swings were equal and so on which day
+  they aged the battery. Swings within 1e-9 of SOC now count as equal.
+  Scaling PV by (1 + 1e-14) moved a year's import by up to 0.0077 kWh and
+  now moves it by 5e-12 kWh. Results change once, slightly: in 20-year runs
+  for Porto, total import by at most 0.04 kWh, final health by at most
+  0.001 percentage points and NPV by EUR 0.01. BLAST results are unchanged
+  (#583).
 - `App.revalue` no longer fails with an `AssertionError` on a run with
   storage export periods whose battery is too small to dispatch (1 Wh or
   less). Such a run has no smart-charging instructions; it is now re-priced

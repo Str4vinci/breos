@@ -286,12 +286,13 @@ def test_overlap_controller_carries_exact_instructions_across_the_year_seam(freq
 # Re-pinned once when calendar resistance growth started running from each
 # period's start (#436); the scenario enables resistance fade. Re-pinned
 # again when the default thermal resistance began to scale with the pack (#492),
-# and when resistance fade began to grow the losses, not divide the efficiency (#524).
+# when resistance fade began to grow the losses, not divide the efficiency (#524),
+# and when the rainflow count began to take swings within 1e-9 of SOC as equal (#583).
 @pytest.mark.parametrize(
     ("name", "freq", "digest"),
     [
-        ("fixed_target", "h", "92a6f43e02eb51a9865b70ce668177308d7acb7e78fc43617398c790ca336540"),
-        ("fixed_target", "15min", "bbed687364fd41fff902445f11be1b0f74cdb6ae628e8df4d4823385272beca2"),
+        ("fixed_target", "h", "50de0227dace36b36048cc36da8e93474b85fdbf442de31936dea926d22836d5"),
+        ("fixed_target", "15min", "9526c257c4399dd332f780d83a6a03b54af0154ac536a325f66d74a98fe0f024"),
     ],
 )
 def test_default_reject_preserves_the_existing_ledger_bits(name, freq, digest):

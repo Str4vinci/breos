@@ -31,14 +31,14 @@ class _NativeRainflowCounter:
 
     A run's first day starts from an anchor at the starting SOC, sample 0;
     sample k is k steps later. Ranges are compared on percent SOC, as
-    ``_detect_cycles_rainflow_arrays`` counts them, and cycles shallower than
-    1 % are dropped. The final half cycles remain pending until the caller
+    ``_detect_cycles_rainflow_arrays`` counts them, with swings that differ only
+    by rounding taken as equal, and cycles shallower than 1 % are dropped. The final half cycles remain pending until the caller
     closes the whole simulation, and the open count round-trips through
     :meth:`snapshot`, so daily stepping does not rescan the run history.
     """
 
     def __init__(self, state: Mapping[str, Any] | None = None) -> None:
-        self._counter = RainflowCounter(scale=100.0)
+        self._counter = RainflowCounter(scale=100.0, tolerance=_rk.SWING_TOLERANCE_PERCENT)
         self._step_seconds: float | None = None
         if state:
             self._restore(state)

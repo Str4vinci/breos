@@ -50,6 +50,7 @@ from breos.constants import (
     Z_Q,
     Z_R,
 )
+from breos.degradation._rainflow_kernel import SWING_TOLERANCE_PERCENT
 
 _FIELD_CALIBRATED_V1 = (
     NAUMANN_LAM_FIELD_CALIBRATED_K0_FRAC,
@@ -178,7 +179,7 @@ def _detect_cycles_rainflow_arrays(
     soc_pct = soc_values * 100.0
 
     cycles = []
-    for rng, mean, count, i_start, i_end in _extract_rainflow_cycles(soc_pct):
+    for rng, mean, count, i_start, i_end in _extract_rainflow_cycles(soc_pct, tolerance=SWING_TOLERANCE_PERCENT):
         doc = rng / 100.0  # convert back to fraction
         if doc < min_doc_fraction:
             continue
