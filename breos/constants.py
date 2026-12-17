@@ -9,7 +9,7 @@ R_GAS = 8.31446261815324  # J/(mol*K)
 # Reference temperature for calendar aging (25°C)
 T_REF_K = 25.0 + 273.15
 
-# === Naumann 2020 parameters (Table 6) ===
+# === Naumann parameters: calendar 2018 (Table 7), cycle 2020 (Table 6) ===
 # Capacity fade
 NAUMANN_K0_PERCENT = 0.0012571  # % per sqrt(second) at 25°C, SOC=1.0
 NAUMANN_EA_J_MOL = 17126.0  # Activation Energy in J/mol
@@ -29,7 +29,9 @@ C_DOC_R = 6.8477
 D_DOC_R = 0.91882
 Z_R = 1.0
 
-# Calendar resistance fade parameters (Naumann 2020 Table 6)
+# Calendar resistance fade parameters. Their source is not recorded: they are
+# not the fit of Naumann 2018 (Table 7), which is linear in time with an
+# activation energy of 71.8 kJ/mol.
 NAUMANN_K0_R_PERCENT = 0.0010483  # % per sqrt(second) at 25°C, SOC=1.0
 NAUMANN_EA_R_J_MOL = 14406.0  # Activation Energy for resistance (J/mol)
 NAUMANN_EXPONENT_B_R = 0.5  # Time exponent (same sqrt-time as capacity)

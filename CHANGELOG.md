@@ -162,8 +162,9 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   state of charge the battery is held at. V2 fixes them at the values of the
   `naumann_lam` model (Lam's laboratory activation energy, 38.5 kJ/mol, and
   an assumed SOC exponent of 0.75) and fits the same field data almost as
-  well. The exponent overstates the ageing from holding a medium rather than
-  a low state of charge, so do not choose a charging target with v2 alone.
+  well. The exponent may overstate the ageing from holding a medium rather
+  than a low state of charge, so do not choose a charging target with v2
+  alone.
   Results of a run that does not set `calendar_model` change. In the residential cases checked, the
   battery lasts longer under v2, by less in a hot place or at a high state of
   charge: for one Porto household with a 10 kWh battery, first end of life

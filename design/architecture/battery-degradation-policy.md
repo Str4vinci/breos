@@ -49,11 +49,11 @@ The change does not meet the evidence bar below, and was made on these grounds:
 The SOC exponent is an assumption, not a published value. Naumann et al.
 (2018, Table 7) fit a cubic, `2.8575 (s - 0.5)^3 + 0.60225`, which is almost
 flat at medium SOC: from 37.5 % to 62.5 % it raises calendar ageing by 2 %,
-where the power law raises it by 47 %. V2 therefore corrects v1's missing SOC
-response but overstates it at medium SOC, and the two calendar models named
-after Naumann share the power law. The bundled Portuguese smart-charging
-example (5 kWh, 20 years, no replacement) shows the effect on the state of
-health in year 20:
+where the power law raises it by 47 %. That fit is for one cell type at 40 °C.
+V2 therefore corrects v1's weak SOC response but may overstate it at medium
+SOC, and the two calendar models named after Naumann share the power law. The
+state of health in year 20 of the bundled Portuguese smart-charging example
+(5 kWh, no replacement) shows why the choice of model matters:
 
 | Model | No grid charging | Overnight target 50 % | Overnight target 100 % |
 | --- | ---: | ---: | ---: |
@@ -64,8 +64,9 @@ health in year 20:
 | BLAST `lfp_gr_250ah_prismatic` | 83.3 % | 85.1 % | 83.9 % |
 
 All three native models age the battery more at the 50 % target; both BLAST
-LFP models age it slightly less. Do not choose an SOC window or a charging target
-with a native model alone.
+LFP models age it slightly less. The models differ in more than their SOC
+response, so the table does not isolate it. Do not choose an SOC window or a
+charging target with a native model alone.
 
 The case below compares the models on one residential system: Porto, hourly
 PVGIS TMY weather, 14 Suntech 550 W modules (7.7 kWp), a 10 kWh battery,
