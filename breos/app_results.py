@@ -215,6 +215,7 @@ def financial_to_dicts(cost_proj: pd.DataFrame, total_initial_cost: float) -> li
                 "replacement_time_years": (
                     round(float(row["Replacement_Time_Years"]), 4) if pd.notna(row["Replacement_Time_Years"]) else None
                 ),
+                "cost_inverter_replacement": round(float(row["Cost_Inverter_Replacement"]), 2),
                 # A household with an annual network credit: its eligible
                 # network charges (the cap basis) and the credit, escalated
                 # and not discounted (ADR 0002 A15).
@@ -651,6 +652,13 @@ def build_result(
             system_kwp=resolved.system_kwp,
         ),
         "financial": financial_to_dicts(cost_projection, total_initial) if cost_projection is not None else None,
+        # The PV or hybrid inverter's; an AC-coupled battery's inverter is in the battery replacement cost.
+        "inverter_replacements": cost_projection.attrs["inverter_replacements"]
+        if cost_projection is not None
+        else None,
+        "inverter_replacement_cost_t0_prices": (
+            _round2(cost_projection.attrs["total_inverter_replacement_cost"]) if cost_projection is not None else None
+        ),
         # Copied, so editing a result cannot reach the stored run that
         # App.revalue prices again.
         "pv_loss_waterfall": deepcopy(artifacts.pv_loss_waterfall),
@@ -774,6 +782,8 @@ PERIOD_SKIPPED_FIELDS = (
     "financial",
     "battery_replacement_cost_t0_prices",
     "battery_replacement_cost_npv",
+    "inverter_replacements",
+    "inverter_replacement_cost_t0_prices",
     "co2_avoided_self_consumption_lifetime_kg",
     "co2_avoided_export_lifetime_kg",
     "co2_avoided_total_lifetime_kg",

@@ -110,6 +110,7 @@ def test_projected_evaluator_carries_physical_and_degradation_state(monkeypatch)
         projection.attrs["payback_year"] = 2
         projection.attrs["lcoe_per_kwh"] = 0.123
         projection.attrs["total_replacement_cost"] = 1000.0
+        projection.attrs["total_inverter_replacement_cost"] = 0.0
         return projection
 
     monkeypatch.setattr("breos.projection.simulate_energy_balance_summary", fake_summary)

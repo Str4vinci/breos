@@ -983,7 +983,9 @@ are answered here, and the body sections above follow the answers.
    inverter, ADR 0003 E4). The ADR 0003 E10 terminal credit stays
    pack-only, which amends E10 (C9).
 7. **Inverter replacement and standby consumption: out of scope** for this
-   work, for both topologies, and documented as omissions (C9).
+   work, for both topologies, and documented as omissions (C9). *(Amended
+   for 0.9.0: ADR 0003 E4 and E15 price inverter replacements. The battery
+   inverter's standby consumption is still an omission.)*
 8. **Target release: 0.8.0**, after the gates in C10 and the reference cases
    pass.
 

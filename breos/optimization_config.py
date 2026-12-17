@@ -286,6 +286,7 @@ FINANCIALS_TABLE = TableSpec(
         },
         "replacement_cost_learning": _optional(_app_check("replacement_cost_learning")),
         "discount_rate": _app_check("discount_rate"),
+        "inverter_lifetime_years": _app_check("inverter_lifetime_years"),
         "project_lifespan": _integer(1),
         "pv_degradation_rate": number(minimum=0, maximum=1, max_exclusive=True),
         # Flat prices, used when [costs] does not set them.
@@ -594,6 +595,7 @@ def resolve_optimization_config(config: Mapping[str, Any], *, battery_kwh: float
     financials.setdefault("inflation_rate", DEFAULT_INFLATION_RATE)
     financials.setdefault("sell_price_inflation", 0.0)
     financials.setdefault("discount_rate", DEFAULT_DISCOUNT_RATE)
+    financials.setdefault("inverter_lifetime_years", DEFAULTS["inverter_lifetime_years"])
     simulation = resolved.setdefault("simulation", {}) or {}
     resolved["simulation"] = simulation
     inverter = resolved.pop("inverter", None) or {}

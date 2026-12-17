@@ -26,6 +26,7 @@ from breos.constants import (
 )
 from breos.dispatch_instructions import DispatchInstructions
 from breos.economics import (
+    DEFAULT_INVERTER_LIFETIME_YEARS,
     calculate_costs,
     cost_analysis_projection,
     cost_params_from_config,
@@ -399,7 +400,7 @@ def _summarize_projected_lifetime_metrics(yearly_summary_df: pd.DataFrame) -> Di
 
 
 def _projection_rates(fin_cfg: Dict[str, Any]) -> Dict[str, Any]:
-    """The ``financials`` rates as ``cost_analysis_projection`` arguments (ADR 0003 E2).
+    """The ``financials`` rates and inverter life as ``cost_analysis_projection`` arguments (ADR 0003 E2, E15).
 
     ``fin_cfg`` is the ``financials`` table of :func:`resolve_optimization_config`,
     which checks the rates against the App's bounds and fills
@@ -419,6 +420,7 @@ def _projection_rates(fin_cfg: Dict[str, Any]) -> Dict[str, Any]:
         "om_escalation": optional("om_escalation"),
         "replacement_cost_learning": optional("replacement_cost_learning") or 0.0,
         "discount_rate": float(fin_cfg["discount_rate"]),
+        "inverter_lifetime_years": fin_cfg.get("inverter_lifetime_years", DEFAULT_INVERTER_LIFETIME_YEARS),
     }
 
 
@@ -601,6 +603,9 @@ def _evaluate_projected_design_metrics(
             else {}
         ),
         "Projected_Replacement_Cost_T0_Prices": float(cost_projection.attrs["total_replacement_cost"]),
+        "Projected_Inverter_Replacement_Cost_T0_Prices": float(
+            cost_projection.attrs["total_inverter_replacement_cost"]
+        ),
         "Projected_Total_Replacements": int(total_replacements),
         "Projected_Final_SOH_%": float(current_soh),
         # The first end-of-life crossing (ADR 0003 E11); NaN and None without one.

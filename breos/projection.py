@@ -44,6 +44,7 @@ from breos.battery import (
 )
 from breos.dispatch_instructions import DispatchInstructions
 from breos.economics import (
+    DEFAULT_INVERTER_LIFETIME_YEARS,
     TerminalHealthCredit,
     cost_analysis_projection,
     price_year_rows,
@@ -1862,6 +1863,7 @@ def value_projection(cfg: dict[str, Any], resolved: ResolvedAppConfig, run: Proj
         import_price_escalation=cfg.get("import_price_escalation"),
         om_escalation=cfg.get("om_escalation"),
         replacement_cost_learning=cfg.get("replacement_cost_learning", 0.0),
+        inverter_lifetime_years=cfg.get("inverter_lifetime_years", DEFAULT_INVERTER_LIFETIME_YEARS),
         discount_rate=cfg["discount_rate"],
         emissions_params=resolved.emissions_params,
         currency=resolved.currency,

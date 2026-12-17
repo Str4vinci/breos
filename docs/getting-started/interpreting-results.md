@@ -22,6 +22,8 @@ the result; the tables below define them.
 | Net present value | `npv_savings` | Discounted savings against the same household without the system, over the horizon |
 | Discounted payback | `payback_year` | First year from which the cumulative discounted savings stay at zero or above |
 | LCOE | `lcoe_per_kwh` | Lifetime cost of the system per kWh it produces |
+| `inverter_replacements` | Times the PV or hybrid inverter is replaced over the projection; see [Inverter replacement](configuration.md#inverter-replacement) |
+| `inverter_replacement_cost_t0_prices` | Total cost of those replacements at t = 0 prices, neither inflated nor discounted |
 
 Money is in the currency named in the economics line (`provenance.currency`).
 
@@ -732,7 +734,8 @@ the quickstart run:
  "cost_without_system": 1109.03, "no_system_cost_import": 1032.8,
  "no_system_cost_fixed_charge": 109.5, "cost_import": 216.91,
  "revenue_export": 199.84, "cost_operation": 100.0, "cost_fixed_charge": 109.5,
- "cost_replacement": 0.0, "replacement_time_years": None}
+ "cost_replacement": 0.0, "replacement_time_years": None,
+ "cost_inverter_replacement": 0.0}
 # ...
 ```
 
@@ -744,8 +747,9 @@ years, of a battery replacement in that year, or `None`. From year 1,
 `no_system_cost_import` and
 `no_system_cost_fixed_charge` give that year's no-system cost by component,
 escalated and not discounted, beside the system's `cost_import`,
-`revenue_export`, `cost_operation`, `cost_fixed_charge` and
-`cost_replacement`. With a
+`revenue_export`, `cost_operation`, `cost_fixed_charge`,
+`cost_replacement` (the battery) and `cost_inverter_replacement`, paid at the
+end of that year. With a
 [no-system reference tariff](configuration.md#no-system-reference-tariff),
 they are at the reference's prices and escalation. With an
 [annual network credit](configuration.md#annual-network-credit), the rows of
@@ -782,7 +786,8 @@ full-year keys, with these differences:
 - The lifetime economics are `None`: `npv_savings`, `payback_year`,
   the three residual-value fields,
   `lcoe_per_kwh`, `financial`, `battery_replacement_cost_t0_prices`,
-  `battery_replacement_cost_npv` and the lifetime CO2 keys. A window has no
+  `battery_replacement_cost_npv`, `inverter_replacements`,
+  `inverter_replacement_cost_t0_prices` and the lifetime CO2 keys. A window has no
   project lifetime to escalate, discount or pay back over. `total_investment`
   is still reported.
 - `battery_soh_end_pct` is the state of health at the end of the window,

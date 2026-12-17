@@ -206,11 +206,10 @@ battery_inverter_cost_per_kw = 150  # no default; 0 if the battery price include
   rating, efficiency and conversion losses; `energy_balance.ac_delivery`
   gains `pv_to_battery_kwh`. Year rows have `PV_AC_To_Battery_kWh` and
   `PV_Charge_Conversion_Loss_kWh`.
-- Not modelled: replacing an inverter on its own schedule, for the PV, hybrid
-  and battery inverters alike, and the battery inverter's standby
-  consumption while the battery idles. A PV or hybrid inverter's stated
-  `night_consumption_w` is modelled. The omissions matter most for low
-  loads, long idle periods and studies of inverter lifetime cost.
+- Not modelled: replacing the battery's inverter on its own schedule, and its
+  standby consumption while the battery idles. A PV or hybrid inverter's stated
+  `night_consumption_w` is modelled. The standby omission matters most
+  for low loads and long idle periods.
 
 The optimizer takes the same settings in its `[battery]` table: `coupling`,
 `inverter_ac_rating_kw` or `inverter_kw_per_kwh`, and `inverter_efficiency`,
@@ -1212,6 +1211,34 @@ year-0 price, since the two are replaced together. Set
 yourself, for example the pack alone when you expect to keep the inverter.
 `replacement_cost_learning` lowers the pack's price, not the inverter's. The
 terminal health credit always values the pack alone.
+
+### Inverter replacement
+
+The PV or hybrid inverter is bought again every `inverter_lifetime_years`,
+15 by default, at its year-0 price with inflation:
+
+```toml
+inverter_lifetime_years = 12        # whole years
+# inverter_lifetime_years = "never"  # leave inverter replacements out
+```
+
+- A swap happens at the end of the year and is discounted from then.
+- There is no swap when less than one project year would be left: with the
+  default life, a 15-year study pays for none and a 16- to 30-year study pays
+  for one.
+- BREOS gives no credit for the life an inverter has left at the end. A
+  20-year study pays in full for an inverter that serves 5 of its 15 years.
+- The price is the inverter price above times the AC rating. With several
+  `[[inverters]]`, all of them are replaced together.
+- An AC-coupled battery's inverter is replaced with the battery instead.
+  Vehicle chargers are not replaced.
+- `replacement_cost_learning` is for batteries and does not lower it.
+
+The result reports `inverter_replacements` and
+`inverter_replacement_cost_t0_prices`, and each `financial` row has its
+`cost_inverter_replacement`. `App.revalue`
+can change the lifetime without a new simulation. The optimizer takes the same
+key in its `[financials]` table.
 
 For full control, build a {py:class}`~breos.economics.CostParams` and
 {py:class}`~breos.emissions.EmissionsParams` yourself and call the lower-level

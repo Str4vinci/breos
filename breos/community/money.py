@@ -19,6 +19,7 @@ from breos.app_config import ResolvedAppConfig, build_costs_dict
 from breos.community.config import CommunityConfig
 from breos.community.runner import CommunityRun, SiteRun, iter_settlements, settlement_totals_of
 from breos.economics import (
+    DEFAULT_INVERTER_LIFETIME_YEARS,
     TerminalHealthCredit,
     discount_cashflows,
     price_year_rows,
@@ -365,7 +366,7 @@ def _bill_row(
 
 
 def _value(
-    rows: pd.DataFrame, costs: dict[str, float], cfg: Mapping[str, Any], *, load_only: bool = False
+    rows: pd.DataFrame, costs: dict[str, float], cfg: Mapping[str, Any], site: SiteRun, *, load_only: bool = False
 ) -> pd.DataFrame:
     flows = value_year_rows(
         rows,
@@ -375,6 +376,8 @@ def _value(
         import_price_escalation=cfg.get("import_price_escalation"),
         om_escalation=cfg.get("om_escalation"),
         replacement_cost_learning=cfg.get("replacement_cost_learning", 0.0),
+        # Equipment, so each site has its own, unlike the shared rates in cfg.
+        inverter_lifetime_years=site.config.cfg.get("inverter_lifetime_years", DEFAULT_INVERTER_LIFETIME_YEARS),
     )
     if load_only:
         # App's no-system bill sums import and fixed charges BEFORE escalating.
@@ -425,7 +428,7 @@ def _alone(site: SiteRun, costs: dict[str, float]) -> tuple[pd.DataFrame, pd.Dat
         ],
         ignore_index=True,
     )
-    return billed, _discount(_value(billed, costs, site.config.cfg, load_only=True), 0.0, site.config.cfg), None
+    return billed, _discount(_value(billed, costs, site.config.cfg, site, load_only=True), 0.0, site.config.cfg), None
 
 
 def _column(frame: pd.DataFrame, name: str) -> np.ndarray:
@@ -539,7 +542,7 @@ def price_community(run: CommunityRun, *, retain_year_frames: bool = False) -> C
     rows = {key: pd.concat(billed[key], ignore_index=True) for key in ids}
     assets = {}
     for key in sorted(asset_ids):
-        flows = _value(rows[key], costs[key], cfg)
+        flows = _value(rows[key], costs[key], cfg, run.sites[key])
         _add_transfers(flows, rows[key], cfg)
         cashflows = _discount(flows, costs[key]["total_initial_cost"], cfg)
         # Assets have no reference/no-system account. Keep only cost fields.
@@ -567,7 +570,7 @@ def price_community(run: CommunityRun, *, retain_year_frames: bool = False) -> C
     sell_factors = (1 + shared.sell_price_inflation) ** np.arange(years)
     ownership = {asset.id: asset.ownership for asset in config.assets}
     for key in sorted(references):
-        flows = _value(rows[key], costs[key], cfg, load_only=run.sites[key].projection is None)
+        flows = _value(rows[key], costs[key], cfg, run.sites[key], load_only=run.sites[key].projection is None)
         _add_transfers(flows, rows[key], cfg)
         owned_investment, owned_npc = 0.0, 0.0
         owned_annual = np.zeros(years)
@@ -581,6 +584,7 @@ def price_community(run: CommunityRun, *, retain_year_frames: bool = False) -> C
                 "Cost_Import",
                 "Cost_Daily",
                 "Cost_Operation",
+                "Cost_Inverter_Replacement",
                 "Cost_Network_Credit",
                 "Revenue_Shared_Energy",
                 "Revenue_Surplus",
@@ -659,7 +663,8 @@ def price_community(run: CommunityRun, *, retain_year_frames: bool = False) -> C
     )
     operation = total("Cost_Operation", pids) + owned_asset_total("Cost_Operation")
     replacements = total("Cost_Replacement", pids)
-    boundary = supplier + operation + replacements + network - surplus + external_receipts
+    inverters = total("Cost_Inverter_Replacement", pids) + owned_asset_total("Cost_Inverter_Replacement")
+    boundary = supplier + operation + replacements + inverters + network - surplus + external_receipts
     annual = pd.DataFrame(
         {
             "Year": np.arange(1, years + 1),
@@ -675,6 +680,7 @@ def price_community(run: CommunityRun, *, retain_year_frames: bool = False) -> C
             "Supplier_Net_Cost": supplier,
             "Equipment_Operation_Cost": operation,
             "Replacement_Cost": replacements,
+            "Inverter_Replacement_Cost": inverters,
             "Network_Credit_Change": total("Network_Credit_Change", pids),
             "Boundary_Cost": boundary,
             "Boundary_Residual": total("Cost_System_Annual", pids) - boundary,

@@ -257,6 +257,7 @@ def test_revaluation_keys_are_the_prices():
         "export",
         "import_price_escalation",
         "inflation_rate",
+        "inverter_lifetime_years",
         "om_escalation",
         "reference_tariff",
         "terminal_value",
