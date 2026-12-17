@@ -9,7 +9,7 @@ This module handles:
 """
 
 from dataclasses import dataclass
-from typing import Any, Dict, Optional, Tuple, Union
+from typing import Any, Dict, Optional, Sequence, Tuple, Union
 
 import numpy as np
 import pandas as pd
@@ -31,6 +31,8 @@ DEFAULT_REPLACEMENT_YEAR_FRACTION: float = 0.5
 # A PV or hybrid inverter's service life in whole years, or NEVER_REPLACED (ADR 0003 E15).
 DEFAULT_INVERTER_LIFETIME_YEARS: int = 15
 NEVER_REPLACED = "never"
+# One life for the whole inverter cost, or each inverter's (share of the cost, life).
+InverterLifetimes = Union[int, str, Sequence[Tuple[float, Union[int, str]]]]
 
 # Canonical translation from the public cost-catalogue/config vocabulary to
 # CostParams attributes. App presets, App ``[costs]`` overrides, and the
@@ -223,6 +225,7 @@ def calculate_costs(
     inverter_ac_capacity_w: Optional[float] = None,
     battery_coupling: str = "dc",
     battery_inverter_ac_capacity_w: Optional[float] = None,
+    battery_inverter_own_life: bool = False,
 ) -> Dict[str, float]:
     """
     Calculate system costs (CAPEX) and return cost dictionary.
@@ -249,6 +252,8 @@ def calculate_costs(
             ``cost_params.battery_inverter_cost_per_kw``. Required with
             ``"ac"`` and a battery, priced at nothing without one, and
             refused with ``"dc"``.
+        battery_inverter_own_life: Whether that inverter is replaced on its
+            own schedule, so that a battery replacement prices the pack alone.
 
     Returns:
         Dictionary with cost breakdown and totals. ``replacement_cost_each``
@@ -335,7 +340,8 @@ def calculate_costs(
         battery_capacity_wh / 1000, cost_params.battery_cost_per_kwh, replacement_cost_each
     )
     # A configured price is the whole price, whatever it includes.
-    replacement_inverter = battery_inverter_cost if _is_calculated_price(replacement_cost_each) else 0.0
+    with_battery = _is_calculated_price(replacement_cost_each) and not battery_inverter_own_life
+    replacement_inverter = battery_inverter_cost if with_battery else 0.0
     replacement_price += replacement_inverter
 
     return {
@@ -583,6 +589,7 @@ def projection_rates_record(cfg: Dict[str, Any]) -> Dict[str, Any]:
     rates = resolve_escalation_rates(
         cfg["inflation_rate"], cfg.get("import_price_escalation"), cfg.get("om_escalation")
     )
+    lifetime = cfg.get("inverter_lifetime_years", DEFAULT_INVERTER_LIFETIME_YEARS)
     return {
         "basis": "nominal",
         "inflation_rate": float(cfg["inflation_rate"]),
@@ -592,7 +599,8 @@ def projection_rates_record(cfg: Dict[str, Any]) -> Dict[str, Any]:
         "replacement_cost_learning": float(cfg.get("replacement_cost_learning", 0.0)),
         "discount_rate": float(cfg["discount_rate"]),
         "real_discount_rate": (1 + cfg["discount_rate"]) / (1 + cfg["inflation_rate"]) - 1,
-        "inverter_lifetime_years": cfg.get("inverter_lifetime_years", DEFAULT_INVERTER_LIFETIME_YEARS),
+        # A plain int for the JSON of the result: the config keeps 12.0 or a NumPy integer as given.
+        "inverter_lifetime_years": lifetime if isinstance(lifetime, str) else int(lifetime),
     }
 
 
@@ -608,6 +616,37 @@ def inverter_replacement_years(lifetime_years: Union[int, str], horizon_years: i
     if isinstance(lifetime_years, (bool, str)) or lifetime_years != int(lifetime_years) or lifetime_years < 1:
         raise ValueError(f"an inverter lifetime must be whole years, at least 1, or 'never', got {lifetime_years!r}")
     return list(range(int(lifetime_years), int(horizon_years), int(lifetime_years)))
+
+
+def _inverter_outlays_t0(
+    year_rows: pd.DataFrame,
+    costs: Dict[str, float],
+    lifetimes: InverterLifetimes,
+    battery_inverter_lifetime: Union[int, str, None],
+) -> Tuple[np.ndarray, int]:
+    """Each year's inverter replacements at t = 0 prices, and how many there are (ADR 0003 E15)."""
+    shares: list[Tuple[float, Any]] = (
+        list(lifetimes) if isinstance(lifetimes, Sequence) and not isinstance(lifetimes, str) else [(1.0, lifetimes)]
+    )
+    parts = np.array([share for share, _ in shares], dtype=float)
+    if not (np.all(parts >= 0.0) and np.isclose(parts.sum(), 1.0)):
+        raise ValueError(f"the inverters' shares of the cost must be non-negative and sum to 1, got {parts.tolist()}")
+    inverter_cost = costs.get("inverter_cost", 0.0)
+    bought = [(share * inverter_cost, inverter_replacement_years(life, len(year_rows))) for share, life in shares]
+    if battery_inverter_lifetime is not None:
+        years = inverter_replacement_years(battery_inverter_lifetime, len(year_rows))
+        if "Battery_In_Service_Hours" in year_rows.columns:
+            # No new inverter for a battery that a retirement has switched off.
+            hours = pd.to_numeric(year_rows["Battery_In_Service_Hours"], errors="coerce").fillna(0.0).to_numpy()
+            years = [year for year in years if hours[year] > 0.0]
+        bought.append((costs.get("battery_inverter_cost", 0.0), years))
+    outlays, swaps = np.zeros(len(year_rows)), 0
+    for cost, years in bought:
+        if cost > 0.0:
+            swaps += len(years)
+            for year in years:
+                outlays[year - 1] += cost
+    return outlays, swaps
 
 
 def _replacement_outlay(base: np.ndarray, exponents: np.ndarray, inflation_rate: float, learning: float) -> np.ndarray:
@@ -788,7 +827,8 @@ def value_year_rows(
     om_escalation: Optional[float] = None,
     replacement_cost_learning: float = 0.0,
     baseline_import_price_escalation: Optional[float] = None,
-    inverter_lifetime_years: Union[int, str] = DEFAULT_INVERTER_LIFETIME_YEARS,
+    inverter_lifetime_years: InverterLifetimes = DEFAULT_INVERTER_LIFETIME_YEARS,
+    battery_inverter_lifetime_years: Union[int, str, None] = None,
 ) -> pd.DataFrame:
     """Turn priced year rows into each year's component cashflows (the valuation stage).
 
@@ -808,7 +848,11 @@ def value_year_rows(
     the end of each year of :func:`inverter_replacement_years`, inflated to
     it, in ``Cost_Inverter_Replacement``; ``attrs["inverter_replacements"]``
     counts the swaps and ``attrs["total_inverter_replacement_cost"]`` is
-    their cost at t = 0 prices.
+    their cost at t = 0 prices. ``inverter_lifetime_years`` can give each of
+    several inverters its ``(share of the cost, lifetime)``.
+    ``battery_inverter_lifetime_years`` adds ``costs["battery_inverter_cost"]``
+    on its own schedule, while the battery is in service; None leaves that
+    inverter to the battery replacements.
 
     Rows with an annual network credit (ADR 0002 A15) carry each credit and
     its cap basis, the eligible network charges, at year-1 prices:
@@ -884,11 +928,10 @@ def value_year_rows(
         replacement_base - inverter_base, replacement_exponents, inflation_rate, replacement_cost_learning
     ) + _replacement_outlay(inverter_base, replacement_exponents, inflation_rate, 0.0)
     # At a year end, so it is discounted with the year's other flows.
-    inverter_years = inverter_replacement_years(inverter_lifetime_years, len(years))
-    inverter_cost = costs.get("inverter_cost", 0.0)
-    flows["Cost_Inverter_Replacement"] = np.where(
-        years.isin(inverter_years), inverter_cost * (1 + inflation_rate) ** years, 0.0
+    inverter_outlays, swaps = _inverter_outlays_t0(
+        year_rows, costs, inverter_lifetime_years, battery_inverter_lifetime_years
     )
+    flows["Cost_Inverter_Replacement"] = inverter_outlays * (1 + inflation_rate) ** years
     flows["Cost_System_Annual"] = (
         flows["Cost_Import"]
         - flows["Revenue_Export"]
@@ -900,9 +943,8 @@ def value_year_rows(
     if "Cost_Network_Credit" in flows.columns:
         flows["Cost_System_Annual"] = flows["Cost_System_Annual"] - flows["Cost_Network_Credit"]
     flows.attrs["total_replacement_cost"] = replacement_total_t0(replacement_base)
-    swaps = len(inverter_years) if inverter_cost > 0.0 else 0
     flows.attrs["inverter_replacements"] = swaps
-    flows.attrs["total_inverter_replacement_cost"] = swaps * inverter_cost
+    flows.attrs["total_inverter_replacement_cost"] = float(inverter_outlays.sum())
     return flows
 
 
@@ -1084,7 +1126,8 @@ def cost_analysis_projection(
     om_escalation: Optional[float] = None,
     replacement_cost_learning: float = 0.0,
     baseline_import_price_escalation: Optional[float] = None,
-    inverter_lifetime_years: Union[int, str] = DEFAULT_INVERTER_LIFETIME_YEARS,
+    inverter_lifetime_years: InverterLifetimes = DEFAULT_INVERTER_LIFETIME_YEARS,
+    battery_inverter_lifetime_years: Union[int, str, None] = None,
 ) -> pd.DataFrame:
     """
     Perform multi-year cost projection analysis from simulated year rows.
@@ -1121,7 +1164,12 @@ def cost_analysis_projection(
             escalation.
         inverter_lifetime_years: Whole years after which the PV or hybrid
             inverter, ``costs["inverter_cost"]``, is bought again, or
-            ``"never"``; see :func:`inverter_replacement_years`.
+            ``"never"``; see :func:`inverter_replacement_years`. With several
+            inverters, a ``(share of the cost, lifetime)`` for each.
+        battery_inverter_lifetime_years: The same for an AC-coupled battery's
+            inverter, ``costs["battery_inverter_cost"]``. Build ``costs`` with
+            ``battery_inverter_own_life=True`` then. None replaces it with
+            the battery.
 
     Returns:
         DataFrame with yearly cost projections
@@ -1151,6 +1199,7 @@ def cost_analysis_projection(
         replacement_cost_learning=replacement_cost_learning,
         baseline_import_price_escalation=baseline_import_price_escalation,
         inverter_lifetime_years=inverter_lifetime_years,
+        battery_inverter_lifetime_years=battery_inverter_lifetime_years,
     )
     proj = discount_cashflows(
         flows, total_investment=costs["total_initial_cost"], discount_rate=discount_rate, currency=currency

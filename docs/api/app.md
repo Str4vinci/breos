@@ -24,7 +24,8 @@ the columns of the [ledger schema](energy-balance.md#ledger-schema).
 prices, without changing the App or its `result()`. `changes` may set only
 the economics keys: `costs`, `cost_preset`, `currency`, `tariff`, `reference_tariff`,
 `terminal_value`, `discount_rate`, `inflation_rate`,
-`battery_replacement_cost`, `inverter_lifetime_years` and the escalators
+`battery_replacement_cost`, `inverter_lifetime_years`,
+`battery_inverter_lifetime_years` and the escalators
 (`import_price_escalation`, `om_escalation`, `sell_price_inflation`,
 `replacement_cost_learning`). Any other key, such as `battery_kwh` or
 `projection_years`, raises `ValueError`; build a new `App` for it.

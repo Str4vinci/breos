@@ -177,7 +177,9 @@ class InverterSpec:
     unset, it is not modelled and not reported missing. ``ac_cable`` is
     the inverter's own AC cable, given as a mapping of the fields of
     :class:`~breos.inverter.AcCable` and held as their sorted
-    ``(field, value)`` pairs. No prices, product identities, certifications or sizing
+    ``(field, value)`` pairs. ``lifetime_years`` is the whole years after
+    which App replaces it, or ``"never"``; unset, App's
+    ``inverter_lifetime_years`` applies. No prices, product identities, certifications or sizing
     presets live here.
     """
 
@@ -198,6 +200,7 @@ class InverterSpec:
     temperature_derating: TemperatureDerating | None = None
     night_consumption_w: float | None = None
     ac_cable: tuple[tuple[str, Any], ...] | None = None
+    lifetime_years: int | str | None = None
 
     def __post_init__(self) -> None:
         _positive("nominal_power_w", self.nominal_power_w)

@@ -111,7 +111,9 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   calls to `cost_analysis_projection` and `value_year_rows` whose `costs` has
   an `inverter_cost`. Results gain `inverter_replacements`,
   `inverter_replacement_cost_t0_prices` and a `cost_inverter_replacement` in
-  each `financial` row.
+  each `financial` row. Each of several `[[inverters]]` can set its own
+  `lifetime_years`, and `battery_inverter_lifetime_years` replaces an
+  AC-coupled battery's inverter on its own schedule.
 - Replacing an AC-coupled battery now pays for its inverter too, at its
   year-0 price with inflation. Before, only the pack was paid for, so such a
   system looked cheaper than it is after the first replacement: in

@@ -747,6 +747,7 @@ def test_an_ac_search_exports_each_candidates_battery_inverter_and_its_settings(
         "inverter_kw_per_kwh": 0.5,
         "rating_basis": "per kWh of each candidate's nominal capacity",
         "inverter_efficiency": 0.95,
+        "inverter_lifetime_years": None,
         "cost_per_kw": 120.0,
         "rating_column": "Battery_Inverter_AC_Rating_kW",
     }

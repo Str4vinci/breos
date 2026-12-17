@@ -22,8 +22,7 @@ the result; the tables below define them.
 | Net present value | `npv_savings` | Discounted savings against the same household without the system, over the horizon |
 | Discounted payback | `payback_year` | First year from which the cumulative discounted savings stay at zero or above |
 | LCOE | `lcoe_per_kwh` | Lifetime cost of the system per kWh it produces |
-| `inverter_replacements` | Times the PV or hybrid inverter is replaced over the projection, 0 when its price is 0; see [Inverter replacement](configuration.md#inverter-replacement) |
-| `inverter_replacement_cost_t0_prices` | Total cost of those replacements at t = 0 prices, neither inflated nor discounted |
+| `inverter_replacements` | Inverters replaced over the projection, without those replaced with their battery or priced at 0; see [Inverter replacement](configuration.md#inverter-replacement) |
 
 Money is in the currency named in the economics line (`provenance.currency`).
 

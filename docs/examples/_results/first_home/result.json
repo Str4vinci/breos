@@ -989,6 +989,7 @@
    "battery_inverter_ac_rating_kw": null,
    "battery_inverter_kw_per_kwh": null,
    "battery_inverter_efficiency": null,
+   "battery_inverter_lifetime_years": null,
    "battery_replacement_cost": null,
    "cost_preset": "residential_pt",
    "currency": null,

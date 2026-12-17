@@ -199,21 +199,22 @@ battery_inverter_cost_per_kw = 150  # no default; 0 if the battery price include
 - The prices follow the topology; see
   [Cost and emissions presets](#cost-and-emissions-presets).
   The battery's inverter is replaced with the battery, so each replacement
-  pays for both. `battery_replacement_cost` sets the whole price of a
+  pays for both, unless it has its own life (see
+  [Inverter replacement](#inverter-replacement)). `battery_replacement_cost` sets the whole price of a
   replacement instead, in either topology.
 - The results report the PV inverter in the loss waterfall's `inverter`
   block, and the battery inverter in a `battery_inverter` block with its
   rating, efficiency and conversion losses; `energy_balance.ac_delivery`
   gains `pv_to_battery_kwh`. Year rows have `PV_AC_To_Battery_kWh` and
   `PV_Charge_Conversion_Loss_kWh`.
-- Not modelled: replacing the battery's inverter on its own schedule, and its
-  standby consumption while the battery idles. A PV or hybrid inverter's stated
-  `night_consumption_w` is modelled. The standby omission matters most
-  for low loads and long idle periods.
+- Not modelled: the battery inverter's standby consumption while the battery
+  idles. A PV or hybrid inverter's stated
+  `night_consumption_w` is modelled. The omission matters most for low loads
+  and long idle periods.
 
 The optimizer takes the same settings in its `[battery]` table: `coupling`,
-`inverter_ac_rating_kw` or `inverter_kw_per_kwh`, and `inverter_efficiency`,
-with `[costs] battery_inverter_cost_per_kw`. The coupling is fixed for a
+`inverter_ac_rating_kw` or `inverter_kw_per_kwh`, `inverter_efficiency` and
+`inverter_lifetime_years`, with `[costs] battery_inverter_cost_per_kw`. The coupling is fixed for a
 study; with `inverter_kw_per_kwh` each candidate's rating follows its
 capacity, and its CAPEX includes the battery inverter.
 
@@ -913,7 +914,8 @@ its own `max_usable_dc_power_w` cap and its own start-up, and converts its
 DC with its own nameplate, `inverter_efficiency` (the App's
 `inverter_efficiency` when unset), `efficiency_curve` read at its own inputs'
 voltage, and `temperature_derating`. Each draws its `night_consumption_w` on
-the steps it receives no DC. Their AC outputs then add up into one energy
+the steps it receives no DC. Each can set its own `lifetime_years` (see
+[Inverter replacement](#inverter-replacement)). Their AC outputs then add up into one energy
 balance with the household's load, the grid and the tariff.
 
 ```toml
@@ -1228,19 +1230,24 @@ inverter_lifetime_years = 12        # whole years
   for one.
 - BREOS gives no credit for the life an inverter has left at the end. A
   20-year study pays in full for an inverter that serves 5 of its 15 years.
-- The price is the inverter price above times the AC rating. With several
-  `[[inverters]]`, all of them are replaced together.
-- An AC-coupled battery's inverter is replaced with the battery instead.
-  Vehicle chargers are not replaced.
+- The price is the inverter price above times the AC rating. Each of
+  several `[[inverters]]` pays its share by AC rating, and can set its own
+  `lifetime_years`.
+- An AC-coupled battery's inverter is replaced with the battery. Set
+  `battery_inverter_lifetime_years`, whole years or `"never"`, to replace it
+  on its own instead: a battery replacement then pays for the pack alone, and
+  a battery that has been retired gets no new inverter.
+- Vehicle chargers are not replaced.
 - `replacement_cost_learning` is for batteries and does not lower it.
 
-The result reports `inverter_replacements` and
+The result reports `inverter_replacements`, counting each inverter, and
 `inverter_replacement_cost_t0_prices`, and each `financial` row has its
 `cost_inverter_replacement`. An inverter with a price of 0 costs nothing to
-replace and is not counted. `App.revalue` can change the lifetime without a new
-simulation, except in a run with `battery_replacement_decision = "economic"`,
-where new prices can change the decisions. The optimizer takes the same key in
-its `[financials]` table.
+replace and is not counted. `App.revalue` can change the two top-level lifetimes
+without a new simulation, except in a run with
+`battery_replacement_decision = "economic"`, where new prices can change the
+decisions. The optimizer takes `[financials] inverter_lifetime_years` and
+`[battery] inverter_lifetime_years`.
 
 For full control, build a {py:class}`~breos.economics.CostParams` and
 {py:class}`~breos.emissions.EmissionsParams` yourself and call the lower-level

@@ -688,8 +688,13 @@ again every `inverter_lifetime_years`, 15 by default.
   In a community each site has its own lifetime, and an asset's swaps pass to
   its owners with its other yearly costs. The key only prices, so
   `App.revalue` changes it without a simulation.
-- **Not included.** An AC-coupled battery's inverter is replaced with the
-  battery (E4). Vehicle chargers are not replaced. A swap causes no downtime.
+- **Several inverters.** Each of `[[inverters]]` pays its share of
+  `inverter_cost` by AC rating and can set its own `lifetime_years`.
+- **AC-coupled battery.** Its inverter is replaced with the battery (E4).
+  With `battery_inverter_lifetime_years` it follows its own schedule instead,
+  a battery replacement prices the pack alone, and the swaps stop when the
+  battery is retired (E12), since a new inverter would serve nothing.
+- **Not included.** Vehicle chargers are not replaced. A swap causes no downtime.
 
 With a 20-year horizon the Porto quickstart pays 451 EUR × (1.02 / 1.03)^15 =
 390 EUR, and its NPV falls from 5035 to 4646 EUR.

@@ -652,7 +652,7 @@ def build_result(
             system_kwp=resolved.system_kwp,
         ),
         "financial": financial_to_dicts(cost_projection, total_initial) if cost_projection is not None else None,
-        # The PV or hybrid inverter's; an AC-coupled battery's inverter is in the battery replacement cost.
+        # Without an AC-coupled battery's inverter that is replaced with the battery; that one is in the battery's cost.
         "inverter_replacements": cost_projection.attrs["inverter_replacements"]
         if cost_projection is not None
         else None,

@@ -350,6 +350,7 @@ def _battery_replacement_treatment(
             "inverter_kw_per_kwh": per_kwh,
             "rating_basis": "per kWh of each candidate's nominal capacity" if per_kwh is not None else "fixed",
             "inverter_efficiency": battery.get("inverter_efficiency"),
+            "inverter_lifetime_years": battery.get("inverter_lifetime_years"),
             "cost_per_kw": (costs or {}).get("battery_inverter_cost_per_kw"),
             "rating_column": "Battery_Inverter_AC_Rating_kW",
         }
@@ -496,6 +497,7 @@ def _evaluate_projected_design_metrics(
         replacement_cost_each=batt_spec.get("replacement_cost"),
         battery_coupling=batt_spec.get("coupling", "dc"),
         battery_inverter_ac_capacity_w=battery_inverter_w,
+        battery_inverter_own_life=batt_spec.get("inverter_lifetime_years") is not None,
     )
     has_battery = battery_kwh > 0.0
     battery_export = has_battery and instructions is not None and instructions.export_soc_floor is not None
@@ -571,6 +573,7 @@ def _evaluate_projected_design_metrics(
             costs=costs,
             num_years=years_projection,
             **_projection_rates(fin_cfg),
+            battery_inverter_lifetime_years=batt_spec.get("inverter_lifetime_years"),
             emissions_params=emissions_params,
             currency=currency,
             baseline_import_price_escalation=reference_import_price_escalation,

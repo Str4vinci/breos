@@ -574,6 +574,7 @@ def _sweep_row(
 # can change the currency.
 _SWEEP_PRICE_KEYS = frozenset(
     {
+        "battery_inverter_lifetime_years",
         "battery_replacement_cost",
         "costs",
         "discount_rate",
