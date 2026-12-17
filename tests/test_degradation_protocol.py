@@ -175,5 +175,7 @@ def test_a_repeated_swing_closes_on_the_same_day_whatever_its_last_digit(make_co
     assert equal == [[]] + [[(0.4, 0.5)] * 2] * 4
     above = np.nextafter(0.9, 1.0)
     assert closed_by_day([above, 0.9, 0.9, above, 0.9]) == equal
-    # A swing smaller by more than rounding still waits for a larger one.
-    assert closed_by_day([0.9, 0.9 - 1e-6, 0.9 - 2e-6, 0.9 - 3e-6, 0.9 - 4e-6])[1:] != equal[1:]
+    # A swing smaller by more than rounding does not close the one before it:
+    # each closes as one full cycle inside the first day's swing.
+    shrinking = closed_by_day([0.9, 0.9 - 1e-6, 0.9 - 2e-6, 0.9 - 3e-6, 0.9 - 4e-6])
+    assert [[count for _, count in day] for day in shrinking] == [[], [0.5], [1.0], [1.0], [1.0]]
