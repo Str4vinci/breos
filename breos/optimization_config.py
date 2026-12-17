@@ -272,10 +272,16 @@ BATTERY_TABLE = TableSpec(
         "inverter_ac_rating_kw": _optional(number(minimum=0, min_exclusive=True)),
         "inverter_kw_per_kwh": _optional(number(minimum=0, min_exclusive=True)),
         "inverter_efficiency": _optional(number(minimum=0, maximum=1, min_exclusive=True)),
+        "inverter_lifetime_years": _app_check("battery_inverter_lifetime_years"),
     },
 )
 # The [battery] keys that describe an AC-coupled battery's own inverter.
-BATTERY_INVERTER_KEYS = ("inverter_ac_rating_kw", "inverter_kw_per_kwh", "inverter_efficiency")
+BATTERY_INVERTER_KEYS = (
+    "inverter_ac_rating_kw",
+    "inverter_kw_per_kwh",
+    "inverter_efficiency",
+    "inverter_lifetime_years",
+)
 FINANCIALS_TABLE = TableSpec(
     "financials",
     keys={

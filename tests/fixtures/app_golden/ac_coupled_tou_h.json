@@ -363,6 +363,7 @@
   "provenance.resolved_config.battery_inverter_ac_rating_kw": 2.5,
   "provenance.resolved_config.battery_inverter_efficiency": 0.95,
   "provenance.resolved_config.battery_inverter_kw_per_kwh": null,
+  "provenance.resolved_config.battery_inverter_lifetime_years": null,
   "provenance.resolved_config.battery_kwh": 5,
   "provenance.resolved_config.battery_max_charge_power_w": null,
   "provenance.resolved_config.battery_max_discharge_power_w": null,

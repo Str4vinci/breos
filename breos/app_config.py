@@ -481,6 +481,19 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         ),
         summary="battery.inverter_efficiency",
     ),
+    "battery_inverter_lifetime_years": AppConfigField(
+        revalue=True,
+        check=optional(_inverter_lifetime),
+        default=None,
+        cli_flags=("--battery-inverter-lifetime-years",),
+        cli_type=_inverter_lifetime_argument,
+        cli_help="Whole years after which an AC-coupled battery's inverter is replaced, or 'never' (default: with the battery).",
+        doc=(
+            'Whole years after which the AC-coupled battery\'s inverter is replaced on its own, or `"never"`; a battery '
+            "replacement then prices the pack alone. `None` replaces the inverter with the battery"
+        ),
+        summary="battery.inverter_lifetime_years",
+    ),
     "battery_replacement_cost": AppConfigField(
         revalue=True,
         check=number(minimum=0, allow_none=True),
@@ -1829,7 +1842,10 @@ PV_ARRAY_TABLE = TableSpec(
 
 INVERTER_TABLE = TableSpec(
     "inverters[i]",
-    keys=dict.fromkeys((f.name for f in fields(InverterSpec)), anything),
+    keys={
+        **dict.fromkeys((f.name for f in fields(InverterSpec)), anything),
+        "lifetime_years": optional(_inverter_lifetime),
+    },
     required=frozenset({"nominal_power_w"}),
     docs={
         "nominal_power_w": "AC nameplate (W)",
@@ -1874,6 +1890,10 @@ INVERTER_TABLE = TableSpec(
             "The inverter's own AC cable, with the keys of [`[ac_cable]`](#ac_cable); with several inverters it "
             "needs string-level energy, and `[ac_cable]` is then the run they share. See "
             "[Several inverters](configuration.md#several-inverters)"
+        ),
+        "lifetime_years": (
+            'Whole years after which this inverter is replaced, or `"never"`, instead of '
+            "`inverter_lifetime_years`. It pays its share of the inverter cost by AC nameplate"
         ),
     },
 )
@@ -3296,6 +3316,7 @@ BATTERY_INVERTER_KEYS: tuple[str, ...] = (
     "battery_inverter_ac_rating_kw",
     "battery_inverter_kw_per_kwh",
     "battery_inverter_efficiency",
+    "battery_inverter_lifetime_years",
 )
 
 
@@ -3622,6 +3643,25 @@ def resolve_emissions(cfg: dict[str, Any]) -> EmissionsParams | None:
     return EmissionsParams(**params)
 
 
+def inverter_lifetime_arguments(cfg: Mapping[str, Any], electrical: ElectricalSetup | None) -> dict[str, Any]:
+    """The inverter lives as :func:`~breos.economics.value_year_rows` takes them (ADR 0003 E15).
+
+    Each of ``[[inverters]]`` pays its share of the inverter cost by AC rating
+    and has its own ``lifetime_years``, else ``inverter_lifetime_years``.
+    """
+    lifetime: Any = cfg.get("inverter_lifetime_years", DEFAULT_INVERTER_LIFETIME_YEARS)
+    if electrical is not None:
+        total = sum(inverter.nominal_power_w for inverter in electrical.inverters)
+        lifetime = [
+            (i.nominal_power_w / total, lifetime if i.lifetime_years is None else i.lifetime_years)
+            for i in electrical.inverters
+        ]
+    return {
+        "inverter_lifetime_years": lifetime,
+        "battery_inverter_lifetime_years": cfg.get("battery_inverter_lifetime_years"),
+    }
+
+
 def build_costs_dict(cfg: dict[str, Any], resolved: ResolvedAppConfig) -> dict[str, float]:
     """Build the cost-analysis input dictionary for the resolved system.
 
@@ -3644,6 +3684,7 @@ def build_costs_dict(cfg: dict[str, Any], resolved: ResolvedAppConfig) -> dict[s
         replacement_cost_each=cfg.get("battery_replacement_cost"),
         battery_coupling=cfg.get("battery_coupling", "dc"),
         battery_inverter_ac_capacity_w=resolved.battery_inverter_ac_capacity_w,
+        battery_inverter_own_life=cfg.get("battery_inverter_lifetime_years") is not None,
     )
 
     if resolved.vehicle is not None:

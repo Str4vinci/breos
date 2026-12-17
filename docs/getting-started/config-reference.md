@@ -31,6 +31,7 @@ is a `breos run` option that overrides the config file.
 | `battery_inverter_ac_rating_kw` | `None` | `--battery-inverter-ac-rating-kw` | The AC-coupled battery inverter's AC rating in kW: its AC output discharging and AC input charging. With `battery_coupling = "ac"` and a battery, set this or `battery_inverter_kw_per_kwh` |
 | `battery_inverter_efficiency` | `None` | `--battery-inverter-efficiency` | The AC-coupled battery inverter's nominal efficiency, from a source for the product. It has no default and is required with `battery_coupling = "ac"` and a battery. Both directions use the PVWatts part-load curve; the charging direction is an assumption |
 | `battery_inverter_kw_per_kwh` | `None` | `--battery-inverter-kw-per-kwh` | The AC-coupled battery inverter's AC rating per kWh of nominal capacity, so a capacity sweep keeps one ratio. Instead of `battery_inverter_ac_rating_kw` |
+| `battery_inverter_lifetime_years` | `None` | `--battery-inverter-lifetime-years` | Whole years after which the AC-coupled battery's inverter is replaced on its own, or `"never"`; a battery replacement then prices the pack alone. `None` replaces the inverter with the battery |
 | `battery_kwh` | `0.0` | `--battery-kwh` | Nominal battery capacity in kWh (`0` = no battery). The SOC window sets the usable share; see [Battery capacity and the SOC window](configuration.md#battery-capacity-and-the-soc-window) |
 | `battery_max_charge_power_w` | `None` | `--battery-max-charge-power-w` | Maximum DC power entering the battery charge path. `None` leaves it unlimited; with both absolute limits unset a DC-coupled battery runs at the default `battery_power_limit_c_rate` |
 | `battery_max_discharge_power_w` | `None` | `--battery-max-discharge-power-w` | Maximum battery AC power delivered to load. `None` leaves it unlimited; with both absolute limits unset a DC-coupled battery runs at the default `battery_power_limit_c_rate` |
@@ -190,6 +191,7 @@ One entry per specified inverter, as `[[inverters]]` in TOML. `None` or an omitt
 | `inverter_efficiency` |  | Efficiency fraction. When every inverter sets it, their nameplate-weighted mean replaces `inverter_efficiency` |
 | `is_hybrid` |  | Whether the inverter also connects a battery; metadata |
 | `isc_comparison_factor` |  | Multiplier the manufacturer applies to the array's STC Isc before comparing it with an input's short-circuit rating, at least 1; 1 where Isc is compared as it is. Unset is reported as missing |
+| `lifetime_years` |  | Whole years after which this inverter is replaced, or `"never"`, instead of `inverter_lifetime_years`. It pays its share of the inverter cost by AC nameplate |
 | `max_dc_power_w` |  | Maximum PV generator power the manufacturer permits (W), or `inf` for none |
 | `max_dc_voltage_v` |  | Maximum DC input voltage (V), or `inf` for none |
 | `max_mppt_voltage_v` |  | Upper end of the MPPT voltage range (V), or `inf` for none |

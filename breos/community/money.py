@@ -15,11 +15,10 @@ from typing import Any, cast
 import numpy as np
 import pandas as pd
 
-from breos.app_config import ResolvedAppConfig, build_costs_dict
+from breos.app_config import ResolvedAppConfig, build_costs_dict, inverter_lifetime_arguments
 from breos.community.config import CommunityConfig
 from breos.community.runner import CommunityRun, SiteRun, iter_settlements, settlement_totals_of
 from breos.economics import (
-    DEFAULT_INVERTER_LIFETIME_YEARS,
     TerminalHealthCredit,
     discount_cashflows,
     price_year_rows,
@@ -377,7 +376,7 @@ def _value(
         om_escalation=cfg.get("om_escalation"),
         replacement_cost_learning=cfg.get("replacement_cost_learning", 0.0),
         # Equipment, so each site has its own, unlike the shared rates in cfg.
-        inverter_lifetime_years=site.config.cfg.get("inverter_lifetime_years", DEFAULT_INVERTER_LIFETIME_YEARS),
+        **inverter_lifetime_arguments(site.config.cfg, getattr(site.config, "electrical", None)),
     )
     if load_only:
         # App's no-system bill sums import and fixed charges BEFORE escalating.
