@@ -646,6 +646,9 @@ def solve_daily_targets(
             wear += day_wear
         return _plan(np.full(n_days, levels[0]), stage, float(terminal_cost(energy)), start, energy, soc_grid, wear)
 
+    if n_days == 0:
+        return _plan(np.empty(0), 0.0, float(terminal_cost(start)), start, start, soc_grid)
+
     # The costs to go are read only at the grid energies on either side of an
     # energy that a day can end at, so each day runs from those alone: first
     # day 0 from the exact energy, then each later day from what it needs.

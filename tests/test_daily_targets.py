@@ -126,6 +126,11 @@ def test_the_plan_matches_the_legacy_dynamic_program(
     assert plan.objective == plan.stage_cost + plan.terminal_cost
 
 
+def test_a_horizon_without_days_plans_nothing():
+    plan = solve_daily_targets(_problem(n_steps=0), terminal_energy_wh=0.0, free_terminal=True)
+    assert (len(plan.targets), plan.objective, plan.end_energy_wh) == (0, 0.0, plan.start_energy_wh)
+
+
 def _limited_pack():
     return _pack(inverter_ac_capacity_w=2500.0, max_charge_power_w=1500.0, max_discharge_power_w=2000.0)
 
