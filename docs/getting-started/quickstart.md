@@ -23,20 +23,20 @@ line with the BREOS version, the location and the weather source, it reads:
 System: 5.5 kWp PV (10 modules), 4.4 kW inverter, 5 kWh battery (DC)
 
 Year 1 energy
-  PV delivered (AC)             8143 kWh
+  PV delivered (AC)             7968 kWh
   House load                    4000 kWh
-  Self-consumed PV              3157 kWh       38.8 % of delivered PV
-  Grid import                    839 kWh       79.0 % grid independence
-  Grid export                   4986 kWh
+  Self-consumed PV              3094 kWh       38.8 % of delivered PV
+  Grid import                    903 kWh       77.4 % grid independence
+  Grid export                   4875 kWh
 
 Battery over 20 years
-  Health at the end             86.2 %         replaced in year 16
+  Health at the end             88.1 %         replaced in year 17
 
 Economics, 20 years, EUR, 3 % discount rate
   Investment                    7789 EUR
-  Net present value             4888 EUR
+  Net present value             4155 EUR
   Discounted payback              10 years
-  LCOE                         0.101 EUR/kWh
+  LCOE                         0.106 EUR/kWh
 ```
 
 Your last digits can differ: PVGIS updates its typical year from time to
