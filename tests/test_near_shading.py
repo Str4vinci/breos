@@ -195,6 +195,20 @@ def test_the_rear_side_is_not_shaded(synthetic_weather):
     assert shaded.front_effective_irradiance.sum() < plain.front_effective_irradiance.sum()
 
 
+def test_an_extended_precision_tilt_keeps_its_precision_until_the_shading(synthetic_weather):
+    _, solarpos, aligned = _prepare_solarpos_and_weather(synthetic_weather, PORTO, "h")
+    module, options = get_module("Generic_400W"), resolve_pv_model_options()
+    oriented = _oriented_irradiance(aligned, solarpos, np.longdouble(30), 180.0, module, options)
+    plain, shaded = _irradiance_at_panel(oriented), _irradiance_at_panel(oriented, as_shading_table(EAST_WALL))
+    assert plain.poa_global.dtype == plain.effective_irradiance.dtype == np.longdouble
+    assert shaded.poa_global.dtype == shaded.effective_irradiance.dtype == np.float64
+
+
+def test_a_malformed_table_is_reported_before_missing_weather(synthetic_weather):
+    with pytest.raises(ValueError, match="a shading table needs"):
+        _breakdown(synthetic_weather.drop(columns="ghi"), {})
+
+
 @pytest.mark.parametrize("model", ["perez", "isotropic"])
 def test_panels_sharing_an_orientation_are_each_the_panel_alone(synthetic_weather, model):
     _, solarpos, aligned = _prepare_solarpos_and_weather(synthetic_weather, PORTO, "h")

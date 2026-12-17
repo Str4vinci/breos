@@ -426,17 +426,20 @@ class _OrientedIrradiance:
     @cached_property
     def shading_parts(self) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         """The direct, circumsolar, other sky diffuse and ground-reflected irradiance, which shading scales apart."""
-        sky = self._part("poa_sky_diffuse")
+        direct, sky, ground = (
+            self._part(name).astype(float) for name in ("poa_direct", "poa_sky_diffuse", "poa_ground_diffuse")
+        )
         circumsolar = self._circumsolar()
         if circumsolar is None:
             circumsolar = np.zeros_like(sky)
-        return self._part("poa_direct"), circumsolar, sky - circumsolar, self._part("poa_ground_diffuse")
+        return direct, circumsolar, sky - circumsolar, ground
 
     def _part(self, name: str) -> np.ndarray:
         # Finite weather can still yield NaN POA, e.g. Reindl with a small negative
         # GHI reading accepted by the measurement tolerances. Keep POA cleanup for
         # those model-domain cases, after refusing missing weather at extraction.
-        return np.nan_to_num(self.poa[name].to_numpy(dtype=float), nan=0.0)
+        # The precision is the transposition's own: an extended-precision tilt keeps it.
+        return np.nan_to_num(self.poa[name].to_numpy(), nan=0.0)
 
     def _circumsolar(self) -> Optional[np.ndarray]:
         """The sky diffuse from around the sun, or None for a model that does not separate it."""
@@ -617,7 +620,7 @@ def _irradiance_at_panel(
     poa_global = oriented.poa_global
     front_effective_irradiance = oriented.front_effective_irradiance
     rear = oriented.rear_effective_irradiance
-    rear_effective_irradiance = np.zeros_like(front_effective_irradiance) if rear is None else rear
+    rear_effective_irradiance = np.zeros_like(front_effective_irradiance, dtype=float) if rear is None else rear
     poa_global_unshaded = None
     effective_irradiance_unshaded = None
     sun_azimuth = np.asarray(solarpos.azimuth, dtype=float)
@@ -939,10 +942,11 @@ def _array_breakdown(
     pv_params = array.pv_params
     surface_tilt, surface_azimuth = array.orientation(solarpos)
     model_options = resolve_pv_model_options(bifaciality=pv_params.bifaciality, **array.model_kwargs)
+    shading = as_shading_table(array.shading)  # a malformed table is reported before any problem with the weather
     oriented = _oriented_irradiance(
         weather_aligned, solarpos, surface_tilt, surface_azimuth, pv_params=pv_params, model_options=model_options
     )
-    detail = _irradiance_at_panel(oriented, as_shading_table(array.shading))
+    detail = _irradiance_at_panel(oriented, shading)
     n_modules = array.n_modules
     module_dc, module_operating = _module_dc_before_losses(
         detail.effective_irradiance,
