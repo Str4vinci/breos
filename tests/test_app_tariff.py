@@ -17,6 +17,7 @@ from breos.projection import ProjectionYear, run_projection
 from breos.runners.app import run_app_simulation
 from breos.smart_charging import SmartChargingSpec, resolve_instructions
 from breos.tariffs import ScheduleDefinition
+from tests.backend_parity import BACKENDS
 from tests.controller_cases import run_app_through_controller
 from tests.offline_app import result_fields, revalue_offline, simulate_offline
 
@@ -269,15 +270,13 @@ SMART = {
 
 @pytest.mark.usefixtures("_patch_weather")
 @pytest.mark.parametrize("resolution", ["h", "15min"])
-@pytest.mark.parametrize("backend", ["python", "numba"])
+@pytest.mark.parametrize("backend", BACKENDS)
 def test_app_fixed_target_runs_static_as_the_daily_controller_would(resolution, backend, monkeypatch):
     # App runs its configured fixed target on the static path. Run through
     # the civil-day controller seam (ADR 0002 A11) instead, it must give the
     # same ledger, year rows and carried state bit for bit.
     from breos._controller import concatenate_instructions
 
-    if backend == "numba":
-        pytest.importorskip("numba", reason="the compiled backend needs the breos[fast] extra")
     app = App({**BASE, "resolution": resolution, "execution_backend": backend, "tariff": TOU, "smart_charging": SMART})
     deps = app._runtime_dependencies()
     static = run_app_simulation(app._resolved, deps)

@@ -5,8 +5,7 @@ import pandas as pd
 import pytest
 
 from breos.battery import BatteryConfig, simulate_energy_balance
-
-BACKENDS = ["python", "numba"]
+from tests.backend_parity import BACKENDS
 
 
 def _two_days():
@@ -19,8 +18,6 @@ def _two_days():
 
 @pytest.mark.parametrize("backend", BACKENDS)
 def test_one_c_stores_and_releases_the_same_power(backend):
-    if backend == "numba":
-        pytest.importorskip("numba")
     pv, load = _two_days()
     config = BatteryConfig(
         nominal_energy_wh=5_000.0,

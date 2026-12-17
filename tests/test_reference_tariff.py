@@ -19,6 +19,7 @@ from breos.app_config import resolve_app_config
 from breos.montecarlo import MonteCarloSettings, run_montecarlo
 from breos.optimization_config import resolve_optimization_config
 from breos.runners.app import run_app_simulation
+from tests.backend_parity import BACKENDS
 from tests.offline_app import (
     BASE,
     CREDIT,
@@ -663,10 +664,8 @@ def test_sweep_accepts_a_reference_season_and_period():
     assert MONTH_REFERENCE["import_prices"]["q1"]["peak"] == 0.35
 
 
-@pytest.mark.parametrize("backend", ["python", "numba"])
+@pytest.mark.parametrize("backend", BACKENDS)
 def test_month_reference_never_drives_discharge_only_dispatch(backend):
-    if backend == "numba":
-        pytest.importorskip("numba")
     config = {
         **BASE,
         "execution_backend": backend,

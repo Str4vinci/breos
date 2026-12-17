@@ -32,15 +32,14 @@ from breos.economics import cost_analysis_projection, price_year_rows, replaceme
 from breos.optimization import _evaluate_projected_design_metrics, evaluate_projected_design
 from breos.projection import ProjectionYear, project_years, value_projection
 from breos.pv_modules import get_module
+from tests.backend_parity import BACKENDS
 from tests.conftest import declare_instant_at_labels
 from tests.controller_cases import (
-    BACKENDS,
     FREQS,
     FixedTargetDayController,
     _battery,
     _core,
     _Recording,
-    _require,
     _scenario,
     _steps_per_day,
 )
@@ -769,7 +768,6 @@ def test_app_daily_persistence_honours_the_guard_with_unchanged_decisions():
 @pytest.mark.parametrize("freq", FREQS)
 @pytest.mark.parametrize("backend", BACKENDS)
 def test_a_replacement_inside_a_civil_day_matches_the_static_ledger(freq, backend):
-    _require(backend)
     # Berlin summer on a UTC index: a civil day begins two hours before the
     # first positional window closes, and that close replaces the pack, so
     # the swap lands inside the day's dispatch, between two of its segments.

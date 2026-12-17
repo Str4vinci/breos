@@ -104,7 +104,8 @@ jobs:
 
       - name: Run tests
         if: env.RUN_SUITE == 'true'
-        # Slow tests are deselected by default (pyproject addopts: -m "not slow").
+        # The default marker expression (pyproject addopts) leaves out the slow and
+        # python_backend cases.
         # Keep explicitly grouped shared-fixture tests on the same worker;
         # unmarked tests still spread over the runner's cores.
         run: uv run --no-sync pytest tests/ -v -n auto --dist loadgroup --durations=20
@@ -248,8 +249,10 @@ jobs:
 
   no-numba:
     # Numba is an optional extra, and importing BREOS must not need it. The
-    # dev extra installs it, so remove it and run the whole suite: backend
-    # tests skip, and everything else runs on the Python path.
+    # dev extra installs it, so remove it and run the whole suite on the
+    # Python path: Numba cases skip. On an ordinary PR this is the only job
+    # that runs the python_backend cases; the others compare the two backends
+    # instead. The coverage job of a release PR also runs them.
     # Documentation-only PRs skip it.
     needs: changes
     if: >-
@@ -276,7 +279,8 @@ jobs:
           uv run --no-sync python -c "import importlib.util, sys; sys.exit(importlib.util.find_spec('numba') is not None)"
 
       - name: Run tests
-        run: uv run --no-sync pytest tests/ -q -n auto --dist loadgroup --durations=20
+        # Overrides the default `-m`, which leaves the Python-backend cases out.
+        run: uv run --no-sync pytest tests/ -m "not slow" -q -n auto --dist loadgroup --durations=20
 
   core-only:
     # The core dependencies alone, no extras: every module imports except
@@ -368,8 +372,9 @@ jobs:
 
       - name: Run tests with core coverage
         # Vendored BLAST-Lite is excluded by the coverage configuration.
-        # pytest-cov combines the xdist workers' data into one report.
-        run: uv run --no-sync pytest tests/ -v -n auto --dist loadgroup --durations=20 --cov=breos --cov-report=term-missing --cov-report=xml
+        # pytest-cov combines the xdist workers' data into one report. Coverage
+        # cannot see compiled code, so the Python-backend cases run here too.
+        run: uv run --no-sync pytest tests/ -m "not slow" -v -n auto --dist loadgroup --durations=20 --cov=breos --cov-report=term-missing --cov-report=xml
 
       - name: Upload core coverage report
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

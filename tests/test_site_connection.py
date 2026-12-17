@@ -13,7 +13,7 @@ from breos.battery import (
     _ResultBuffers,
     simulate_energy_balance_summary,
 )
-from tests.backend_parity import BACKENDS
+from tests.backend_parity import BACKENDS, assert_frames_bit_equal, needs_numba
 from tests.energy_conservation import assert_energy_conservation, assert_vehicle_conservation
 from tests.offline_app import BASE, simulate_offline
 from tests.test_battery_export_config import TARGET, config
@@ -53,9 +53,7 @@ def test_pv_only_site_respects_zero_export_and_counts_unserved_load(freq):
         app.revalue({"export": {"site_import_limit_kva": 0.2}})
 
 
-@pytest.mark.parametrize("backend", BACKENDS)
-@pytest.mark.parametrize("coupling", ["dc", "ac"])
-def test_site_limit_is_shared_by_pv_stationary_battery_and_vehicle(backend, coupling):
+def _shared_site(backend, coupling, import_limit_kva=2.0, **overrides):
     controls = {**TARGET, "charge_periods": ["mid_peak"]}
     kwargs = {}
     if coupling == "ac":
@@ -65,16 +63,36 @@ def test_site_limit_is_shared_by_pv_stationary_battery_and_vehicle(backend, coup
             "battery_inverter_efficiency": 0.94,
             "costs": {"battery_inverter_cost_per_kw": 120.0},
         }
-    cfg = config(
+    return config(
         controls,
         vehicle=V2G,
         execution_backend=backend,
         battery_coupling=coupling,
-        projection_years=1,
-        export={"prices": {"peak": 0.22}, "site_export_limit_kva": 1.0, "site_import_limit_kva": 2.0},
+        export={"prices": {"peak": 0.22}, "site_export_limit_kva": 1.0, "site_import_limit_kva": import_limit_kva},
         **kwargs,
+        **overrides,
     )
-    app = simulate_offline(cfg)
+
+
+@needs_numba
+@pytest.mark.parametrize("coupling", ["dc", "ac"])
+@pytest.mark.parametrize(("import_limit_kva", "active"), [(0.5, "Site_Load_Unserved"), (2.0, "Vehicle_AC_Export")])
+def test_site_limits_parity_python_numba_bit_for_bit(coupling, import_limit_kva, active):
+    window = {"start": "2023-03-20", "end": "2023-04-03"}
+    python, numba = (
+        simulate_offline(_shared_site(backend, coupling, import_limit_kva=import_limit_kva, period=window)).timeseries()
+        for backend in ("python", "numba")
+    )
+    # A tight import limit leaves load unserved; only a wide one leaves the vehicle energy to export.
+    for column in (active, "Site_PV_DC_Curtailed", "Battery_AC_Export"):
+        assert python[column].sum() > 0.0, column
+    assert_frames_bit_equal(python, numba, "site limits: ")
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("coupling", ["dc", "ac"])
+def test_site_limit_is_shared_by_pv_stationary_battery_and_vehicle(backend, coupling):
+    app = simulate_offline(_shared_site(backend, coupling, projection_years=1))
     frame = app.timeseries()
     exports = frame["PV_AC_Export"] + frame["Battery_AC_Export"] + frame["Vehicle_AC_Export"]
     assert frame["Import_From_Grid"].max() <= 2000.0 + 1e-8

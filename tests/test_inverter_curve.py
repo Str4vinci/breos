@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "parity")
 
 from harness import build  # noqa: E402
 
-from tests.backend_parity import assert_frames_bit_equal  # noqa: E402
+from tests.backend_parity import BACKENDS, assert_frames_bit_equal  # noqa: E402
 from tests.energy_conservation import assert_energy_conservation  # noqa: E402
 
 # A synthetic curve with the CEC shape, for the tests only: three voltages,
@@ -67,11 +67,9 @@ def test_the_curve_passes_through_its_points_and_inverts_exactly(row):
 
 
 @pytest.mark.filterwarnings("error::RuntimeWarning")
-@pytest.mark.parametrize("backend", ["python", "numba"])
+@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("capacity_wh", [0.0, 1000.0], ids=["pv-only", "dc-battery"])
 def test_dispatch_through_curve_points_that_round_to_the_same_power(backend, capacity_wh):
-    if backend == "numba":
-        pytest.importorskip("numba", reason="the compiled backend needs the breos[fast] extra")
     curve = EfficiencyCurve((0.49, 0.49000000000000005), ((0.96, 0.90),))
     config = BatteryConfig(
         nominal_energy_wh=capacity_wh,
@@ -95,12 +93,10 @@ def test_dispatch_through_curve_points_that_round_to_the_same_power(backend, cap
 
 
 @pytest.mark.filterwarnings("error::RuntimeWarning")
-@pytest.mark.parametrize("backend", ["python", "numba"])
+@pytest.mark.parametrize("backend", BACKENDS)
 def test_dispatch_through_nearly_coincident_dc_inputs(backend):
     from fractions import Fraction
 
-    if backend == "numba":
-        pytest.importorskip("numba")
     curve = EfficiencyCurve((0.25, 1.0), ((0.2, 0.7999999999999998),))
     dc = 3750.0000000000005
     # Independent exact solution of AC = DC * efficiency(AC) for these binary inputs.
@@ -134,7 +130,7 @@ def test_self_consumption_below_the_first_point_and_clipping_above_the_nameplate
 
 
 @pytest.mark.filterwarnings("error::RuntimeWarning")
-@pytest.mark.parametrize("backend", ["python", "numba"])
+@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("freq", ["h", "15min"])
 @pytest.mark.parametrize(
     ("capacity", "pv", "load", "export", "battery_ac", "imported", "curtailed"),
@@ -149,8 +145,6 @@ def test_self_consumption_below_the_first_point_and_clipping_above_the_nameplate
 def test_unrated_inverter_delivers_ac_through_the_cable(
     backend, freq, capacity, pv, load, export, battery_ac, imported, curtailed
 ):
-    if backend == "numba":
-        pytest.importorskip("numba")
     config = BatteryConfig(
         nominal_energy_wh=capacity,
         min_soc=0.0,
@@ -594,11 +588,9 @@ def test_monte_carlo_years_carry_their_own_curve_rows(curved_inverter_config, sy
     assert _build_pv_years(plain.cfg, plain, {2023: synthetic_weather})[2][2023].curve_row is None
 
 
-@pytest.mark.parametrize("backend", ["python", "numba"])
+@pytest.mark.parametrize("backend", BACKENDS)
 def test_zero_derate_blocks_pv_output_and_dc_coupled_grid_charging(backend):
     """A zero AC cap blocks grid charging even with an active target and battery headroom (#528)."""
-    if backend == "numba":
-        pytest.importorskip("numba", reason="the compiled backend needs the breos[fast] extra")
     pv, load, temp, cfg, _ = build("one_day", "h")
     derating = pd.Series(0.0, index=pv.index)
     instructions = DispatchInstructions(
