@@ -1236,9 +1236,11 @@ inverter_lifetime_years = 12        # whole years
 
 The result reports `inverter_replacements` and
 `inverter_replacement_cost_t0_prices`, and each `financial` row has its
-`cost_inverter_replacement`. `App.revalue`
-can change the lifetime without a new simulation. The optimizer takes the same
-key in its `[financials]` table.
+`cost_inverter_replacement`. An inverter with a price of 0 costs nothing to
+replace and is not counted. `App.revalue` can change the lifetime without a new
+simulation, except in a run with `battery_replacement_decision = "economic"`,
+where new prices can change the decisions. The optimizer takes the same key in
+its `[financials]` table.
 
 For full control, build a {py:class}`~breos.economics.CostParams` and
 {py:class}`~breos.emissions.EmissionsParams` yourself and call the lower-level
