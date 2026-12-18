@@ -141,6 +141,11 @@ def pvwatts_loss_column(component: str) -> str:
     )
 
 
+def _has_initial_age_loss(pv_breakdown: PVProductionBreakdown) -> bool:
+    """Whether an array with ``age_years`` removes any energy in year 1."""
+    return float(pv_breakdown.age_degradation_loss.sum()) > 0
+
+
 def first_year_pv_stages(pv_breakdown: PVProductionBreakdown, results_df: pd.DataFrame) -> pd.DataFrame:
     """The weather, plane-of-array irradiance and DC loss stages on the steps of ``results_df``, in its row order.
 
@@ -148,8 +153,9 @@ def first_year_pv_stages(pv_breakdown: PVProductionBreakdown, results_df: pd.Dat
     power; temperatures are in C and wind speed in m/s. The ``PV_DC_Stage_*``
     columns are the DC power (mean W over the step) after each step of the
     loss chain and the ``PV_DC_Loss_*`` columns what a step removes, so that
-    ``PV_DC_Stage_Static_Losses`` minus the four electrical losses is
-    ``PV_DC``. A loss the run does not model is zero.
+    ``PV_DC_Stage_Static_Losses`` minus the initial age loss, when an array
+    sets ``age_years``, and the four electrical losses is ``PV_DC``. Another
+    loss the run does not model is zero.
     """
     if pv_breakdown.weather_in is None or pv_breakdown.stc_weighted is None or not pv_breakdown.stc_power_kw:
         raise ValueError("timeseries_pv_stages needs a PV model that records its weather and irradiance")
@@ -170,6 +176,8 @@ def first_year_pv_stages(pv_breakdown: PVProductionBreakdown, results_df: pd.Dat
         **{pvwatts_loss_column(name): loss for name, loss in pv_breakdown.pvwatts_component_losses.items()},
         "PV_DC_Stage_Static_Losses": pv_breakdown.dc_after_static_losses,
     }
+    if _has_initial_age_loss(pv_breakdown):
+        columns["PV_DC_Loss_Initial_Age"] = pv_breakdown.age_degradation_loss
     for column, attribute in _ELECTRICAL_LOSS_COLUMNS:
         loss = getattr(pv_breakdown, attribute)
         columns[column] = loss if loss is not None else zero
@@ -540,8 +548,8 @@ def _build_pv_loss_waterfall(
     effective_dc = _series_energy_kwh(pv_breakdown.effective_irradiance_dc, freq)
     module_dc = _series_energy_kwh(pv_breakdown.module_dc, freq)
     dc_after_static = _series_energy_kwh(pv_breakdown.dc_after_static_losses, freq)
-    # Module age is counted at the start of each year, so year 1 has no PV
-    # degradation and its dispatched PV DC equals the static-loss stage.
+    # Module age is counted at the start of each year, so year 1 is degraded
+    # only by the initial age of the arrays that set age_years.
     pv_dc_generation = _series_energy_kwh(first_year_results_df["PV_DC"], freq)
 
     inverter_ac_capacity_w = resolved.inverter_ac_capacity_w or 0.0
@@ -623,11 +631,16 @@ def _build_pv_loss_waterfall(
         _waterfall_stage("temperature", "Cell temperature", module_dc, effective_dc),
         _waterfall_stage("pvwatts_static", "Static PVWatts losses", dc_after_static, module_dc),
     ]
-    after_mismatch = dc_after_static
+    after_age = dc_after_static
+    if _has_initial_age_loss(pv_breakdown):
+        # Arrays already in service when the simulation starts.
+        after_age = dc_after_static - _series_energy_kwh(pv_breakdown.age_degradation_loss, freq)
+        stages.append(_waterfall_stage("initial_age", "Initial module age", after_age, dc_after_static))
+    after_mismatch = after_age
     if pv_breakdown.shading_mismatch_loss is not None:
         # The electrical effect of uneven shading on the strings' modules.
-        after_mismatch = dc_after_static - _series_energy_kwh(pv_breakdown.shading_mismatch_loss, freq)
-        stages.append(_waterfall_stage("shading_mismatch", "Shading mismatch", after_mismatch, dc_after_static))
+        after_mismatch = after_age - _series_energy_kwh(pv_breakdown.shading_mismatch_loss, freq)
+        stages.append(_waterfall_stage("shading_mismatch", "Shading mismatch", after_mismatch, after_age))
     after_wiring = after_mismatch
     if pv_breakdown.dc_wiring_loss is not None:
         # The strings' cables, when the topology gives them.

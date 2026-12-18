@@ -648,7 +648,10 @@ def build_pv_production_breakdown(
 def _build_pv_production_breakdown(
     cfg: dict[str, Any], resolved: ResolvedAppConfig, weather: pd.DataFrame
 ) -> PVProductionBreakdown:
-    """Build undegraded system-level PV production and loss-stage details."""
+    """Build year-1 system-level PV production and loss-stage details.
+
+    Only an array that sets ``age_years`` starts degraded; later years scale this production.
+    """
     location = Location(resolved.lat, resolved.lon, tz=resolved.timezone)
     options = configured_pv_model_kwargs(cfg)
     grid = _prepare_solarpos_and_weather(weather, location, cfg["resolution"], options.pop("solar_position"))
@@ -676,13 +679,16 @@ def _build_pv_production_breakdown(
                 dual_axis_max_tilt=cfg["dual_axis_max_tilt"],
             )
         ]
+    ages = [arr.get("age_years", 0.0) for arr in resolved.pv_arrays or [{}]]
     arrays = []
-    for index, model in enumerate(models):
+    for index, (model, age) in enumerate(zip(models, ages, strict=True)):
         with _solver.solver_scope(array=index):
             arrays.append(
                 _array_breakdown(
                     grid,
                     model,
+                    degradation_rate=cfg["pv_degradation_rate"],
+                    age_years=age,
                     loss_overrides=cfg["pv_loss_overrides"],
                     record_inputs=cfg.get("timeseries_pv_stages", False),
                 )

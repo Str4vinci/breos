@@ -286,6 +286,7 @@ _FLOW_STAGE_LABELS = {
     "transposition": "Tilt and orientation (transposition)",
     "iam": "Incidence angle (front side)",
     "pvwatts_static": "Static losses",
+    "initial_age": "Initial module age",
 }
 _FLOW_STATIC_LABELS = {"lid": "Light-induced degradation"}
 # Tiny static components share the residual row; their energy is never discarded.

@@ -112,7 +112,7 @@ def test_app_year_k_pv_matches_solar_at_age_k_minus_1(_patch_weather, monkeypatc
     for k, row in enumerate(yearly, start=1):
         args, kwargs = calls[0]
         dc = solar._array_breakdown(
-            *args, **kwargs, degradation_rate=RATE, current_year=START + k - 1, start_year=START
+            *args, **{**kwargs, "degradation_rate": RATE, "current_year": START + k - 1, "start_year": START}
         ).dc_after_losses
         solar_kwh = dc.sum() / 1000.0
         assert row["year"] == k

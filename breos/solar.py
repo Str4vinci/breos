@@ -727,23 +727,25 @@ def _age_degradation_percent(
     degradation_rate: float = 0.0,
     current_year: Optional[int] = None,
     start_year: Optional[int] = None,
+    age_years: float = 0.0,
 ) -> float:
     """Return the age-based PVWatts degradation percentage for ``current_year``.
 
     Age is counted at the start of the simulated year: the modules are
-    ``current_year - start_year`` full years old, so the installation year has
-    no age loss and year ``n`` of operation is degraded by ``n - 1`` years.
-    Degradation compounds, so the DC output after static losses is scaled by
-    ``(1 - degradation_rate) ** (current_year - start_year)``. App, Monte Carlo,
+    ``current_year - start_year + age_years`` years old, so without
+    ``age_years`` the installation year has no age loss and year ``n`` of
+    operation is degraded by ``n - 1`` years. Degradation compounds, so the DC
+    output after static losses is scaled by ``(1 - degradation_rate) ** age``. App, Monte Carlo,
     the optimizer and the economics projection use the same convention.
-    Without both years there is no age loss.
+    Without both years there is no age loss. ``age_years`` is the modules'
+    age at ``start_year`` and adds to it.
     """
-    if current_year is None or start_year is None:
-        return 0.0
-    years_operating = current_year - start_year
+    years_operating = 0 if current_year is None or start_year is None else current_year - start_year
     if years_operating < 0:
         raise ValueError(f"current_year ({current_year}) must not be earlier than start_year ({start_year})")
-    return float(100 * (1 - (1 - degradation_rate) ** years_operating))
+    if years_operating + age_years == 0:
+        return 0.0
+    return float(100 * (1 - (1 - degradation_rate) ** (years_operating + age_years)))
 
 
 def _module_dc_before_losses(
@@ -938,13 +940,15 @@ def _array_breakdown(
     degradation_rate: float = 0.0,
     current_year: Optional[int] = None,
     start_year: Optional[int] = None,
+    age_years: float = 0.0,
     loss_overrides: Optional[Dict[str, float]] = None,
     record_inputs: bool = False,
 ) -> PVProductionBreakdown:
     """The PV model: one array's production on ``grid``, with every loss stage.
 
     Every public PV production function, the App and the optimizer compute
-    through this. Module age is counted at the start of ``current_year``.
+    through this. Module age is counted at the start of ``current_year``,
+    plus ``age_years``, the modules' age at ``start_year``.
     ``record_inputs`` keeps the per-step weather, irradiance and cell temperature too.
     """
     times, solarpos, weather_aligned = grid
@@ -1010,6 +1014,7 @@ def _array_breakdown(
         degradation_rate=degradation_rate,
         current_year=current_year,
         start_year=start_year,
+        age_years=age_years,
     )
     if array.shading is not None:
         loss_overrides = _losses_beside_table(loss_overrides)
@@ -1498,6 +1503,21 @@ def default_azimuth(latitude: float) -> float:
     return 180.0 if latitude >= 0 else 0.0
 
 
+def _combined_age_pct(breakdowns: List[PVProductionBreakdown]) -> float:
+    """The arrays' age loss as a share of their DC after static losses, in %, and 0 without production.
+
+    Arrays of one age keep their percentage exactly.
+    """
+    static = sum(float(b.dc_after_static_losses.sum()) for b in breakdowns)
+    if static <= 0:
+        return 0.0
+    pcts = {b.age_degradation_pct for b in breakdowns}
+    if len(pcts) == 1:
+        return pcts.pop()
+    lost = sum(float(b.age_degradation_loss.sum()) for b in breakdowns)
+    return 100.0 * lost / static
+
+
 def _sum_pv_breakdowns(breakdowns: list[PVProductionBreakdown]) -> PVProductionBreakdown:
     """Sum per-array PVProductionBreakdown objects into one system total."""
     if not breakdowns:
@@ -1536,7 +1556,7 @@ def _sum_pv_breakdowns(breakdowns: list[PVProductionBreakdown]) -> PVProductionB
         pvwatts_component_losses=component_losses,
         pvwatts_components_pct=breakdowns[0].pvwatts_components_pct,
         pvwatts_combined_pct=breakdowns[0].pvwatts_combined_pct,
-        age_degradation_pct=breakdowns[0].age_degradation_pct,
+        age_degradation_pct=_combined_age_pct(breakdowns),
         age_degradation_loss=_sum_attr("age_degradation_loss"),
         poa_shaded_dc=(_sum_attr("poa_shaded_dc") if all(b.poa_shaded_dc is not None for b in breakdowns) else None),
         ghi=breakdowns[0].ghi,

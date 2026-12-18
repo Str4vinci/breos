@@ -572,7 +572,10 @@ built.
 `pv_loss_waterfall` reports the year 1 PV production chain in kWh. Its
 ordered `stages` cover only the linear PV-model chain: horizontal reference,
 transposition, front-side incidence-angle modifier, optional bifacial rear
-gain, cell temperature, and static PVWatts losses, then `dc_wiring` with
+gain, cell temperature, and static PVWatts losses, then `initial_age` when an
+array with [`age_years`](../api/pv.md#an-array-already-in-service) loses
+energy to it, then
+`dc_wiring` with
 [DC cables](configuration.md#dc-cables), and `parallel_mismatch` and
 `mppt_limits` with [string-level energy](configuration.md#string-level-energy).
 `parallel_mismatch` appears only when an input holds more than one string
@@ -580,9 +583,10 @@ curve: two or more module-shaded strings, strings from more than one array, or
 strings of one array with different DC cables. Its loss is about 0 where those
 curves happen to match.
 `pv_loss_waterfall.parallel_mismatch` then lists each such input
-with its strings and loss; otherwise it is `null`. There is no degradation
-stage because year 1 has none (see [Module aging](../api/pv.md#module-aging)),
-so the last stage equals `energy_balance.pv_dc.generation_kwh`. Dispatch
+with its strings and loss; otherwise it is `null`. Year 1 has no degradation
+from the projection (see [Module aging](../api/pv.md#module-aging)), only the
+`initial_age` stage when an array with `age_years` loses energy to it, so the
+last stage equals `energy_balance.pv_dc.generation_kwh`. Dispatch
 is a branching flow and is therefore reported under `energy_balance`, not
 forced into a misleading linear stage.
 
@@ -675,6 +679,7 @@ does not change.
 | `Cell_Temperature` | °C | The cell temperature the module model used. |
 | `PV_DC_Stage_Horizontal` … `PV_DC_Stage_Static_Losses` | W | The DC power after each step of the waterfall. |
 | `PV_DC_Loss_PVWatts_<Component>` | W | Each static PVWatts loss, for example `PV_DC_Loss_PVWatts_Soiling`. |
+| `PV_DC_Loss_Initial_Age` | W | The loss from the arrays' initial age; only when an array with `age_years` loses energy to it. |
 | `PV_DC_Loss_Shading_Mismatch`, `PV_DC_Loss_String_Wiring`, `PV_DC_Loss_Parallel_Mismatch`, `PV_DC_Loss_MPPT_Limit` | W | The electrical losses after the static ones. A loss the run does not model is zero. |
 
 With several arrays, the irradiance and cell temperature columns are means
@@ -686,13 +691,13 @@ The DC stages are, in order, `PV_DC_Stage_Horizontal`, `_POA`
 modifier), `_Rear` (bifacial rear gain), `_Module` (cell temperature and the
 module's efficiency at low irradiance) and `_Static_Losses`. Each one is mean
 power over the step, as `PV_DC` is. `PV_DC_Stage_Module` minus the PVWatts
-losses is `PV_DC_Stage_Static_Losses`, and that minus the four electrical
-losses is `PV_DC`. Summed over the year, each stage is its waterfall stage's
+losses is `PV_DC_Stage_Static_Losses`, and that minus the initial age loss
+and the four electrical losses is `PV_DC`. Summed over the year, each stage is its waterfall stage's
 energy. Without a near-shading table, `PV_DC_Stage_Shaded` equals
 `PV_DC_Stage_POA`. When only some of several arrays have a table, the
 waterfall has no near-shading stage, and their shading is part of
-`PV_DC_Stage_Effective`. Year 1 has no module ageing, so no ageing column is
-needed.
+`PV_DC_Stage_Effective`. Year 1 has no ageing from the projection, so the
+only ageing column is `PV_DC_Loss_Initial_Age`.
 
 ## Economic conventions
 
@@ -998,7 +1003,7 @@ BREOS 0.6.2 carry no `result_schema_version`; 0.7.0 results carry format
 | Monte Carlo `mean_pv_production_kwh` | Remove; read the existing `mean_usable_ac_system_production_kwh` |
 | `monthly[].import_kwh`, `yearly[].import_kwh` | Corresponding `grid_import_kwh` row field; values are unchanged |
 | `monthly[].export_kwh`, `yearly[].export_kwh` | Corresponding `grid_export_kwh` row field; values are unchanged |
-| `pv_loss_waterfall.stages` entry `year_1_degradation` | Remove; year 1 has no PV degradation, so `pvwatts_static` is the last stage |
+| `pv_loss_waterfall.stages` entry `year_1_degradation` | Remove; year 1 has no PV degradation from the projection. An array with `age_years` (0.9.0) adds an `initial_age` stage |
 | `preserve_irradiance_energy` in App `provenance.weather` and Monte Carlo `settings` and weather metadata | `irradiance_resampling` (requested) and `irradiance_resampling_resolved` |
 | `provenance.resolved_config.dc_coupled` | Remove the read |
 | `BatteryModelProfile.operating_defaults`, discovery JSON `operating_defaults`, and serialized `model_profile.operating_defaults` | Remove the read. Profiles did not define any defaults; this field was always empty. |

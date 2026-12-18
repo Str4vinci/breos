@@ -156,6 +156,12 @@ them slightly. The result format stays `"1"`.
 - A schedule's holidays may name a built-in calendar instead of listing
   dates: `calendar = "pt_national"` gives Portugal's mandatory national
   holidays for any year from 2004, in bundled and custom schedules.
+- An array that is already in service: `pv_arrays[i].age_years` starts that
+  array degraded by `pv_degradation_rate` compounded over its age, before the
+  string limits, DC cables and inverters. A home that already has PV can
+  model its old array beside a new one. The PV loss waterfall gains an
+  `initial_age` stage, and `pv_degradation_rate` now invalidates cached
+  inputs.
 
 ### Changed
 

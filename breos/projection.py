@@ -315,7 +315,8 @@ def build_year_row(
     the steps the battery served, every step unless it was retired, and
     ``in_service_t_cell_sum`` its ``T_cell`` summed over them. ``extra``
     columns (Monte Carlo's sampled weather year and load scale) follow
-    ``PV_Degradation_Factor``.
+    ``PV_Degradation_Factor``, the projection-year PV multiplier, which
+    excludes the initial age of an array with ``age_years``.
     """
 
     def kwh(column: str) -> float:
