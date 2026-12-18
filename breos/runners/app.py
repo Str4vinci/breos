@@ -141,6 +141,11 @@ def pvwatts_loss_column(component: str) -> str:
     )
 
 
+def _has_initial_age_loss(pv_breakdown: PVProductionBreakdown) -> bool:
+    """Whether an array with ``age_years`` removes any energy in year 1."""
+    return float(pv_breakdown.age_degradation_loss.sum()) > 0
+
+
 def first_year_pv_stages(pv_breakdown: PVProductionBreakdown, results_df: pd.DataFrame) -> pd.DataFrame:
     """The weather, plane-of-array irradiance and DC loss stages on the steps of ``results_df``, in its row order.
 
@@ -171,7 +176,7 @@ def first_year_pv_stages(pv_breakdown: PVProductionBreakdown, results_df: pd.Dat
         **{pvwatts_loss_column(name): loss for name, loss in pv_breakdown.pvwatts_component_losses.items()},
         "PV_DC_Stage_Static_Losses": pv_breakdown.dc_after_static_losses,
     }
-    if pv_breakdown.age_degradation_pct > 0:
+    if _has_initial_age_loss(pv_breakdown):
         columns["PV_DC_Loss_Initial_Age"] = pv_breakdown.age_degradation_loss
     for column, attribute in _ELECTRICAL_LOSS_COLUMNS:
         loss = getattr(pv_breakdown, attribute)
@@ -627,7 +632,7 @@ def _build_pv_loss_waterfall(
         _waterfall_stage("pvwatts_static", "Static PVWatts losses", dc_after_static, module_dc),
     ]
     after_age = dc_after_static
-    if pv_breakdown.age_degradation_pct > 0:
+    if _has_initial_age_loss(pv_breakdown):
         # Arrays already in service when the simulation starts.
         after_age = dc_after_static - _series_energy_kwh(pv_breakdown.age_degradation_loss, freq)
         stages.append(_waterfall_stage("initial_age", "Initial module age", after_age, dc_after_static))

@@ -732,10 +732,10 @@ def _age_degradation_percent(
     """Return the age-based PVWatts degradation percentage for ``current_year``.
 
     Age is counted at the start of the simulated year: the modules are
-    ``current_year - start_year`` full years old, so the installation year has
-    no age loss and year ``n`` of operation is degraded by ``n - 1`` years.
-    Degradation compounds, so the DC output after static losses is scaled by
-    ``(1 - degradation_rate) ** (current_year - start_year)``. App, Monte Carlo,
+    ``current_year - start_year + age_years`` years old, so without
+    ``age_years`` the installation year has no age loss and year ``n`` of
+    operation is degraded by ``n - 1`` years. Degradation compounds, so the DC
+    output after static losses is scaled by ``(1 - degradation_rate) ** age``. App, Monte Carlo,
     the optimizer and the economics projection use the same convention.
     Without both years there is no age loss. ``age_years`` is the modules'
     age at ``start_year`` and adds to it.
@@ -1504,13 +1504,18 @@ def default_azimuth(latitude: float) -> float:
 
 
 def _combined_age_pct(breakdowns: List[PVProductionBreakdown]) -> float:
-    """The arrays' age loss as a share of their DC after static losses, in %; arrays of one age keep it exactly."""
+    """The arrays' age loss as a share of their DC after static losses, in %, and 0 without production.
+
+    Arrays of one age keep their percentage exactly.
+    """
+    static = sum(float(b.dc_after_static_losses.sum()) for b in breakdowns)
+    if static <= 0:
+        return 0.0
     pcts = {b.age_degradation_pct for b in breakdowns}
     if len(pcts) == 1:
         return pcts.pop()
-    static = sum(float(b.dc_after_static_losses.sum()) for b in breakdowns)
     lost = sum(float(b.age_degradation_loss.sum()) for b in breakdowns)
-    return 100.0 * lost / static if static > 0 else 0.0
+    return 100.0 * lost / static
 
 
 def _sum_pv_breakdowns(breakdowns: list[PVProductionBreakdown]) -> PVProductionBreakdown:

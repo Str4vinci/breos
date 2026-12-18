@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from breos import App
+from breos import App, app_inputs
 from breos.app_config import resolve_app_config
 from breos.app_inputs import reuse_prepared_inputs
 from breos.community.config import parse_community_config
@@ -106,6 +106,21 @@ def test_the_combined_age_percentage_weights_by_energy_and_is_zero_without_produ
 
     assert _combined_age_pct([breakdown(300.0, 0.0), breakdown(100.0, 10.0)]) == pytest.approx(2.5)
     assert _combined_age_pct([breakdown(0.0, 0.0), breakdown(0.0, 10.0)]) == 0.0
+    assert _combined_age_pct([breakdown(0.0, 10.0), breakdown(0.0, 10.0)]) == 0.0
+
+
+def test_a_dark_aged_array_reports_no_initial_age(trina, _patch_weather, monkeypatch):
+    real = app_inputs._prepare_solarpos_and_weather
+
+    def dark(weather, *args, **kwargs):
+        weather = weather.copy()
+        weather[["ghi", "dni", "dhi"]] = 0.0
+        return real(weather, *args, **kwargs)
+
+    monkeypatch.setattr(app_inputs, "_prepare_solarpos_and_weather", dark)
+    app = run({"pv_arrays": [aged(EAST, 8)], "timeseries_pv_stages": True, "projection_years": 1})
+    assert "initial_age" not in stages(app)
+    assert "PV_DC_Loss_Initial_Age" not in app.timeseries()
 
 
 @pytest.mark.parametrize("period", [None, {"start": "2025-06-01", "end": "2025-06-08"}], ids=["annual", "period"])
@@ -134,6 +149,25 @@ def test_separate_inverters_and_cables_see_the_aged_array_and_the_stages_balance
     assert [s["key"] for s in waterfall["stages"]][5:7] == ["pvwatts_static", "initial_age"]
     last = waterfall["stages"][-1]["energy_kwh"]
     assert last == pytest.approx(waterfall["energy_balance"]["pv_dc"]["generation_kwh"], abs=0.02)
+
+
+def test_an_old_array_eases_a_binding_input_current_limit(trina, _patch_weather):
+    cfg = deepcopy(TWO_INVERTERS)
+    cfg = {**cfg, "timeseries_pv_stages": True}
+    cfg["inverters"][1]["mppts"][0]["max_input_current_a"] = 6
+    new = run(cfg)
+    cfg["pv_arrays"][1] = aged(cfg["pv_arrays"][1], 8)
+    old = run(cfg)
+    limit_new = stages(new)["pvwatts_static"]["energy_kwh"] - stages(new)["mppt_limits"]["energy_kwh"]
+    assert limit_new > 0
+    # The age acts before the limit: the clipped current is lower, so less is lost to the limit.
+    loss = {name: app.timeseries()["PV_DC_Loss_MPPT_Limit"].sum() for name, app in (("new", new), ("old", old))}
+    assert 0 <= loss["old"] < loss["new"]
+    waterfall = old.result()["pv_loss_waterfall"]
+    assert waterfall["stages"][-1]["key"] == "mppt_limits"
+    assert waterfall["stages"][-1]["energy_kwh"] == pytest.approx(
+        waterfall["energy_balance"]["pv_dc"]["generation_kwh"], abs=0.02
+    )
 
 
 def test_a_reused_preparation_follows_a_change_of_rate(trina, _patch_weather):

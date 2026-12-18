@@ -180,8 +180,9 @@ over `years_per_run` years. When every year yields zero, relative variability
 is undefined. The runs are still returned with `yield_exceedance` set to `null`.
 
 The method is PVsyst's P50/P90 evaluation. Each weather year's yield is the
-system's first-year, undegraded AC output without a battery, so it measures
-the weather and the PV system alone. `P50_kwh` is their mean, and
+system's first-year AC output without a battery, so it measures the weather
+and the PV system alone. The `basis` "undegraded" means before the projection
+years' degradation: an array with `age_years` counts at its initial age. `P50_kwh` is their mean, and
 `variability_pct` their standard deviation over it. Model uncertainty, from
 the irradiance data, the transposition and PV models and the loss
 assumptions, is not in the weather, so you state it as `model_uncertainty_pct`
