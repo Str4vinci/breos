@@ -80,8 +80,8 @@ no-system keys use the reference's prices instead.
 
 | Key | Description |
 |---|---|
-| `grid_import_cost_year1_prices` | Cost of the year-1 grid import, `grid_import_kwh` |
-| `grid_export_revenue_year1_prices` | Revenue from the year-1 grid export, `grid_export_kwh` |
+| `grid_import_cost_year1_prices` | Cost of the year-1 grid import, `grid_import_kwh` less any `netted_at_meter_kwh` (see [Grid export results](#grid-export-results)) |
+| `grid_export_revenue_year1_prices` | Revenue from the year-1 grid export, `grid_export_kwh` less any `netted_at_meter_kwh` |
 | `fixed_charge_year1_prices` | The fixed charge for the simulated duration of year 1: the daily charge times the simulated hours / 24 |
 | `grid_charge_cost_year1_prices` | Present only with smart charging (`smart_charging.mode = "fixed_target"`, `"daily_persistence"` or `"discharge_only"`): the part of `grid_import_cost_year1_prices` bought to charge the battery. Always 0 with `discharge_only`, which never charges from the grid |
 | `no_system_import_cost_year1_prices` | Import cost without a system: house demand alone, or R0's actual house and vehicle purchases with `[vehicle]`. The fixed charge is separate |
@@ -118,11 +118,48 @@ the two no-system keys match its `no_system_cost_import` and
 `no_system_cost_fixed_charge`; the later rows escalate. `breos sweep` copies every top-level scalar key into its
 CSV, so the sweep CSV carries these columns too.
 
+## Site connection results
+
+A run with site limits records the kVA and resolved W in
+`provenance.site_connection`. `site_load_unserved_kwh` counts requested house
+energy the system could not supply. It remains in the demand denominator and
+lowers grid independence. `site_pv_dc_curtailed_kwh` is the part of DC
+curtailment caused by the site's export limit. `site_baseline_grid_import_kwh`
+is the house import the same connection could deliver without the system.
+
+## Grid export results
+
+`grid_import_kwh` and `grid_export_kwh` are gross flows. When the stationary
+battery exports (`smart_charging.export_periods`) or the vehicle exports in
+`"v2g"`, `grid_export_kwh` is the sum of `pv_export_kwh`, `battery_export_kwh`
+and `vehicle_export_kwh`. The result reports these beside it, at the top
+level and in the monthly and annual rows.
+
+If import and export occur in the same step, the ledger column
+`Netted_At_Meter` records their offset for billing. The bill uses only the
+remaining direction. Each export source receives its proportional share of
+the billed export. A result whose year 1 has such an offset reports it as
+`netted_at_meter_kwh`, and annual rows report `netted_at_meter_kwh` when
+present.
+
+Each annual row of a battery-export run has a `battery_export` block with
+`pv_origin_kwh`, `grid_origin_kwh` and `revenue_year1_prices`. It adds
+`unattributed_kwh` when part of the export has no tracked origin, such as a
+fresh battery's opening charge, so the origins sum to `battery_export_kwh`.
+
+`breos run` shows the PV, battery and vehicle shares beside the grid export
+line. In {py:func}`breos.plotting.plot_monthly_balance`,
+{py:func}`breos.plotting.plot_monthly_comparison` and
+{py:func}`breos.plotting.yearly_graphs`, the battery and vehicle export is a
+series of its own, labelled with its sources, and the PV series is then
+labelled "Grid Export, direct PV". These plots show the gross flows, before
+meter netting.
+
 ## Vehicle results
 
 With `[vehicle]`, `vehicle` contains separate results for R0, R1 and R2.
 R0 has no PV or stationary storage and charges the vehicle uncontrolled.
-R1 has the configured system and the reference vehicle mode, usually V1G.
+R1 has the configured system and the reference vehicle mode. For V2G, R1 defaults to V2H.
 R2 has the configured system and study vehicle mode. R1 is absent with
 `reference_mode = "none"`. All households serve the same scheduled trips
 but can leave different amounts unserved. See
@@ -145,8 +182,18 @@ and model assumptions.
 | `household_adjusted_npv` | R2/R0 comparison, with NPV, wear, cost differences and `comparable` |
 | `vehicle_benefit` | R2/R1 comparison, with NPV, operating savings, charger premium, wear, `study_mode`, `reference_mode` and `comparable`; null without R1 |
 
-The R0 and R1 records use the same fields as R2. Energy reductions are kWh;
-`onboard_energy_end_wh` is Wh. Health is a fraction, not percent. Money uses
+For V2G, R2 also reports `export_kwh`, PV, home-grid, away and unattributed
+origin shares, and `vehicle_export_revenue_year1_prices`. These origin shares
+come from proportional mixing in the pack. They describe the simulation's
+energy account. The timeseries grid-origin column includes the away share,
+while the household result reports home-grid and away shares separately.
+`households.R2.vehicle_export_revenue_npv` is the discounted value of vehicle
+export alone. `grid_export_kwh` includes both PV and vehicle export, with
+`pv_export_kwh` and `vehicle_export_kwh` beside it in the main result and
+its monthly and annual rows.
+
+Energy reductions are kWh and `onboard_energy_end_wh` is Wh. Health is a
+fraction. Money uses
 the run's currency. Detailed vehicle amounts retain full precision;
 top-level headline NPVs follow the usual two-decimal convention. Partial
 `[period]` runs report energy and year-1-price costs, without lifetime NPVs
@@ -159,12 +206,16 @@ energy. `drive_unserved_kwh` is requested driving the pack could not supply.
 `departure_shortfall_kwh` and `departures_short` report missed home targets.
 An away charge can make a trip possible without curing its departure miss.
 `away_purchased_kwh` is energy bought away, before away-charging losses.
+Under a site import limit, each household's yearly records and totals also
+give `site_load_unserved_kwh`: the house demand the limit left unserved,
+which its bill does not pay for.
 
 ### The two vehicle comparisons
 
 `npv_savings` remains the system NPV. Its no-system home bill includes R0's
 actual vehicle charging, on the reference tariff when supplied. It counts
-the installed charger premium once in system CAPEX. It excludes vehicle pack
+the installed charger premium in system CAPEX, including `v2g_cost` in V2G
+mode. It excludes vehicle pack
 invoices, credits, away purchases and unserved-driving penalties.
 
 Household-adjusted NPV starts from that system NPV, subtracts R2 minus R0
@@ -176,7 +227,9 @@ Vehicle benefit compares R2 with R1 on the same PV/storage system. It takes R1
 minus R2 operating costs, subtracts the installed charger premium once,
 and subtracts W₂₋₁. It separates the vehicle control change from the benefit
 of having PV or a stationary battery. For V2H against V1G it measures V2H;
-for V1G against uncontrolled it measures smart charging. `study_mode` and
+for V1G against uncontrolled it measures smart charging. With V2G against
+V2H it includes only the V2G equipment premium and reports discounted vehicle
+export revenue and wear per kWh exported. `study_mode` and
 `reference_mode` name that comparison. A negative benefit means the study
 mode costs more under the stated inputs. The system's existing terminal-value
 sensitivity remains separate.
@@ -243,6 +296,7 @@ across R0/R1/R2. Load scaling affects the house only. The `runs` table keeps
 | `vehicle_replacement_outlays_difference_r2_r0_npv`, `vehicle_replacement_outlays_difference_r2_r1_npv` | Outlays-only differences |
 | `vehicle_household_adjusted_…` | Away and unserved cost differences |
 | `vehicle_benefit_…` | Operating/home-bill/export/away/unserved savings and charger premium |
+| `vehicle_benefit_vehicle_export_revenue_npv`, `vehicle_benefit_wear_npv_per_kwh_exported` | V2G only: vehicle export revenue NPV and R2 − R1 wear NPV per exported kWh, as App reports them. The ratio needs a V2H reference and is computed per trajectory; NaN where it is undefined (no export, or no comparison) |
 | `vehicle_r0_…`, `vehicle_r1_…`, `vehicle_r2_…` | Household energy totals, misses, swaps, health, retirement, home imports/exports, P/H, operating costs and emissions |
 
 For example, `vehicle_r2_departures_short`, `vehicle_r2_drive_unserved_kwh`,
@@ -262,6 +316,7 @@ than 1 Wh):
 |---|---|
 | `battery_soh_end_pct` | State of health at the end of the projection horizon |
 | `battery_replacements` | Total number of replacements over the projection |
+| `inverter_replacements` | Inverters replaced over the projection, without those replaced with their battery or priced at 0; see [Inverter replacement](configuration.md#inverter-replacement) |
 | `battery_replacement_cost_t0_prices` | Total replacement cost at t = 0 prices, neither inflated nor discounted |
 | `battery_replacement_cost_npv` | The same replacements inflated to and discounted from each swap instant, as `npv_savings` counts them |
 | `battery_end_of_life_events` | Every end-of-life crossing over the projection, in order; see [End-of-life events](#end-of-life-events) |
@@ -270,6 +325,7 @@ than 1 Wh):
 | `battery_first_end_of_life_reason` | Why, as in `battery_end_of_life_events`; None without one |
 | `battery_first_end_of_life_soh_pct` | State of health at the first crossing; None without one |
 | `battery_degradation_history` | The battery's state at the end of each project year, with the year's use and stress; see [Degradation history](#degradation-history) |
+| `battery_replacement_decision` | Only with `battery_replacement_decision = "economic"`: the objective, the threshold rule's replacements and NPV, every simulated branch (`replacements`, then `"keep"`, `"retire"` or None for the threshold run, and `npv`), the branch `chosen` and the `extra_projections` run. See [Deciding replacement on economics](configuration.md#deciding-replacement-on-economics) |
 
 With `battery_allow_terminal_replacement = false`, a pack that reaches end of
 life in the final degradation period of the horizon is not replaced. The
@@ -292,8 +348,9 @@ records one:
 | `time_years` | Years from commissioning to the end of the closing step: the instant a replacement is booked at, equal to the `financial` row's `replacement_time_years` |
 | `date` | Calendar date of the closing step; every project year replays the simulated calendar, moved forward by its year |
 | `action` | `"replaced"`: a new pack was installed. `"kept"`: no pack was bought and the old one stays in service below its threshold. `"retired"`: no pack was bought and the old one was switched off; the project finishes PV-only (`battery_skipped_replacement_action = "retire"`, or a kept pack whose state of health reached 0) |
-| `reason` | `"end_of_life"` for a replacement. For a skipped one, `"replacement_disabled"` (`battery_enable_replacement = false`), `"min_remaining_years"` (less than `battery_replacement_min_remaining_years` was left) or `"terminal_period"` (the final period with `battery_allow_terminal_replacement = false`). `"zero_health"` for a kept pack retired when its state of health reached 0 |
+| `reason` | `"end_of_life"` for a replacement. For a skipped one, `"replacement_disabled"` (`battery_enable_replacement = false`), `"min_remaining_years"` (less than `battery_replacement_min_remaining_years` was left) or `"terminal_period"` (the final period with `battery_allow_terminal_replacement = false`). `"zero_health"` for a kept pack retired when its state of health reached 0. `"economic"` when `battery_replacement_decision = "economic"` found keeping or retiring the pack worth more than a new one |
 | `soh_pct` | State of health at the crossing, the value compared with the threshold |
+| `decision` | Only with `battery_replacement_decision = "economic"`, on each crossing it decided: `chosen` (`"replace"`, `"keep"` or `"retire"`), the crossing's number among the decided ones, and `npv`, the NPV of each alternative. Replacing is valued at its best continuation, with later crossings decided the same way |
 
 A replaced pack's successor can cross again, so a long horizon can list
 several replacements. A pack that is kept or retired crosses once: it stays below its
@@ -413,7 +470,9 @@ Present only when `emissions_country` is set:
 | `co2_avoided_export_lifetime_kg` | Lifetime exported-generation benefit |
 | `co2_avoided_total_lifetime_kg` | Sum of the two lifetime pathways |
 
-Self-consumption uses the preset's avoided-grid factor. Export uses
+Self-consumption uses the preset's avoided-grid factor. Grid purchases
+for inverter night draw reduce avoided emissions, including at sites
+without a connection limit. Export uses
 `export_emissions_factor_gco2_kwh` when configured; otherwise it explicitly
 falls back to the same avoided-grid factor. Curtailed energy, conversion and
 storage losses, initial SOC, and PV energy remaining stored at the reporting
@@ -513,7 +572,10 @@ built.
 `pv_loss_waterfall` reports the year 1 PV production chain in kWh. Its
 ordered `stages` cover only the linear PV-model chain: horizontal reference,
 transposition, front-side incidence-angle modifier, optional bifacial rear
-gain, cell temperature, and static PVWatts losses, then `dc_wiring` with
+gain, cell temperature, and static PVWatts losses, then `initial_age` when an
+array with [`age_years`](../api/pv.md#an-array-already-in-service) loses
+energy to it, then
+`dc_wiring` with
 [DC cables](configuration.md#dc-cables), and `parallel_mismatch` and
 `mppt_limits` with [string-level energy](configuration.md#string-level-energy).
 `parallel_mismatch` appears only when an input holds more than one string
@@ -521,9 +583,10 @@ curve: two or more module-shaded strings, strings from more than one array, or
 strings of one array with different DC cables. Its loss is about 0 where those
 curves happen to match.
 `pv_loss_waterfall.parallel_mismatch` then lists each such input
-with its strings and loss; otherwise it is `null`. There is no degradation
-stage because year 1 has none (see [Module aging](../api/pv.md#module-aging)),
-so the last stage equals `energy_balance.pv_dc.generation_kwh`. Dispatch
+with its strings and loss; otherwise it is `null`. Year 1 has no degradation
+from the projection (see [Module aging](../api/pv.md#module-aging)), only the
+`initial_age` stage when an array with `age_years` loses energy to it, so the
+last stage equals `energy_balance.pv_dc.generation_kwh`. Dispatch
 is a branching flow and is therefore reported under `energy_balance`, not
 forced into a misleading linear stage.
 
@@ -540,8 +603,14 @@ evaluated (`offset_minutes`); see
 
 The `pvwatts` block contains fixed-loss percentages and attributed kWh. The
 `inverter` block reports AC rating plus separate direct-PV and
-battery-discharge conversion losses. With an
-[efficiency curve](configuration.md#inverter-efficiency-curve) it adds
+battery-discharge conversion losses. With several inverters, each row
+reports AC output and conversion loss after any site export limit. The row's
+`site_curtailment_kwh` is DC withheld by a site limit, separate from physical
+`clipping_kwh`. Add shared cable loss to the sum of the individual conversion
+losses to recover the site total, subject to rounding. A hybrid inverter's
+cable carries battery exports as well as discharge to the house.
+
+With an [efficiency curve](configuration.md#inverter-efficiency-curve) it adds
 `efficiency_curve`: the `row_position` the curve was read at, its `voltage_v`
 and the `voltage_basis`. That is `"fixed"`, or `"operating"` when
 string-level energy reads each step's operating voltage; then
@@ -579,16 +648,56 @@ losses and stored energy" and drawn in grey: the data does not separate
 PV-origin battery losses from PV energy still stored at the period end.
 Without battery flow the remainder uses a general energy-balance label. A bar under
 the diagram splits the usable AC energy into direct use, use through the
-battery and grid export. With an AC-coupled battery the inverter row is the
+battery or vehicle, direct PV export, and PV-origin export through the battery
+(`ac_delivery.pv_origin_battery_export_kwh`) or the vehicle
+(`ac_delivery.pv_origin_vehicle_export_kwh`). Grid-origin storage export is not
+PV energy and is not part of the diagram. With an AC-coupled battery the inverter row is the
 PV inverter's whole conversion loss. With a vehicle, PV charging it is a use,
 not a loss: the bar adds `pv_to_vehicle_kwh` less
-`pv_origin_vehicle_to_load_kwh`, the PV energy the vehicle returned to the
-home, and the last band is the usable AC energy and vehicle charging. If
+`pv_origin_vehicle_to_load_kwh` and `pv_origin_vehicle_export_kwh`, the PV
+energy the vehicle returned to the home or exported, and the last band is the usable AC energy and vehicle charging. If
 returns exceed charging, the net energy carried into the period joins the
 band as an incoming flow and the final band equals usable AC energy. Pass `yearly=result["yearly"]` to add the PV DC
 output and usable AC energy over the project years, and `replacement_years`
 to mark battery replacements on it. The diagram itself always shows year 1,
 or the simulated window of a `[period]` run.
+
+### PV stages per step
+
+`timeseries_pv_stages = true` adds the waterfall's inputs and stages to
+[`App.timeseries()`](../api/app.md), one column each, on the same steps as
+`PV_DC`. It is off by default because it adds about 30 columns; `result()`
+does not change.
+
+| Columns | Unit | Meaning |
+| --- | --- | --- |
+| `GHI`, `DNI`, `DHI` | W/m² | The weather the PV model read, after restamping, resampling and any `irradiance_decomposition`. |
+| `Air_Temperature`, `Wind_Speed` | °C, m/s | The same weather's air temperature and wind speed. |
+| `POA_Beam`, `POA_Sky_Diffuse`, `POA_Ground_Diffuse`, `POA_Global` | W/m² | Plane-of-array irradiance before near shading; the three parts add up to `POA_Global`. |
+| `POA_Global_Shaded` | W/m² | Plane-of-array irradiance after near shading. |
+| `POA_Effective` | W/m² | After near shading, the incidence-angle modifier and the bifacial rear side. |
+| `Cell_Temperature` | °C | The cell temperature the module model used. |
+| `PV_DC_Stage_Horizontal` … `PV_DC_Stage_Static_Losses` | W | The DC power after each step of the waterfall. |
+| `PV_DC_Loss_PVWatts_<Component>` | W | Each static PVWatts loss, for example `PV_DC_Loss_PVWatts_Soiling`. |
+| `PV_DC_Loss_Initial_Age` | W | The loss from the arrays' initial age; only when an array with `age_years` loses energy to it. |
+| `PV_DC_Loss_Shading_Mismatch`, `PV_DC_Loss_String_Wiring`, `PV_DC_Loss_Parallel_Mismatch`, `PV_DC_Loss_MPPT_Limit` | W | The electrical losses after the static ones. A loss the run does not model is zero. |
+
+With several arrays, the irradiance and cell temperature columns are means
+weighted by each array's STC power. The weather is the first array's; all
+arrays share it.
+
+The DC stages are, in order, `PV_DC_Stage_Horizontal`, `_POA`
+(transposition), `_Shaded` (near shading), `_Effective` (incidence-angle
+modifier), `_Rear` (bifacial rear gain), `_Module` (cell temperature and the
+module's efficiency at low irradiance) and `_Static_Losses`. Each one is mean
+power over the step, as `PV_DC` is. `PV_DC_Stage_Module` minus the PVWatts
+losses is `PV_DC_Stage_Static_Losses`, and that minus the initial age loss
+and the four electrical losses is `PV_DC`. Summed over the year, each stage is its waterfall stage's
+energy. Without a near-shading table, `PV_DC_Stage_Shaded` equals
+`PV_DC_Stage_POA`. When only some of several arrays have a table, the
+waterfall has no near-shading stage, and their shading is part of
+`PV_DC_Stage_Effective`. Year 1 has no ageing from the projection, so the
+only ageing column is `PV_DC_Loss_Initial_Age`.
 
 ## Economic conventions
 
@@ -665,7 +774,8 @@ the quickstart run:
  "cost_without_system": 1109.03, "no_system_cost_import": 1032.8,
  "no_system_cost_fixed_charge": 109.5, "cost_import": 216.91,
  "revenue_export": 199.84, "cost_operation": 100.0, "cost_fixed_charge": 109.5,
- "cost_replacement": 0.0, "replacement_time_years": None}
+ "cost_replacement": 0.0, "replacement_time_years": None,
+ "cost_inverter_replacement": 0.0}
 # ...
 ```
 
@@ -677,8 +787,9 @@ years, of a battery replacement in that year, or `None`. From year 1,
 `no_system_cost_import` and
 `no_system_cost_fixed_charge` give that year's no-system cost by component,
 escalated and not discounted, beside the system's `cost_import`,
-`revenue_export`, `cost_operation`, `cost_fixed_charge` and
-`cost_replacement`. With a
+`revenue_export`, `cost_operation`, `cost_fixed_charge`,
+`cost_replacement` (the battery) and `cost_inverter_replacement`, paid at the
+end of that year. With a
 [no-system reference tariff](configuration.md#no-system-reference-tariff),
 they are at the reference's prices and escalation. With an
 [annual network credit](configuration.md#annual-network-credit), the rows of
@@ -715,7 +826,8 @@ full-year keys, with these differences:
 - The lifetime economics are `None`: `npv_savings`, `payback_year`,
   the three residual-value fields,
   `lcoe_per_kwh`, `financial`, `battery_replacement_cost_t0_prices`,
-  `battery_replacement_cost_npv` and the lifetime CO2 keys. A window has no
+  `battery_replacement_cost_npv`, `inverter_replacements`,
+  `inverter_replacement_cost_t0_prices` and the lifetime CO2 keys. A window has no
   project lifetime to escalate, discount or pay back over. `total_investment`
   is still reported.
 - `battery_soh_end_pct` is the state of health at the end of the window,
@@ -818,7 +930,9 @@ by feature:
   `wear_cost_per_kwh`, `forecast_policy`, `warm_start_policy`,
   `planner_terminal_policy`, and the `initial_stored_energy` and
   `final_stored_energy` by origin. Under
-  `decision_boundary = "charge_window_start"` the two versions are `"2"`.
+  `decision_boundary = "charge_window_start"` the planner version is `"2"`,
+  and the controller version is `"2"` with persistence or weather. A
+  perfect forecast records controller version `"3"` for either boundary.
 - **Battery replacement at the end of the horizon.**
   `battery_allow_terminal_replacement` and
   `battery_replacement_min_remaining_years` are in the `resolved_config` of
@@ -889,7 +1003,7 @@ BREOS 0.6.2 carry no `result_schema_version`; 0.7.0 results carry format
 | Monte Carlo `mean_pv_production_kwh` | Remove; read the existing `mean_usable_ac_system_production_kwh` |
 | `monthly[].import_kwh`, `yearly[].import_kwh` | Corresponding `grid_import_kwh` row field; values are unchanged |
 | `monthly[].export_kwh`, `yearly[].export_kwh` | Corresponding `grid_export_kwh` row field; values are unchanged |
-| `pv_loss_waterfall.stages` entry `year_1_degradation` | Remove; year 1 has no PV degradation, so `pvwatts_static` is the last stage |
+| `pv_loss_waterfall.stages` entry `year_1_degradation` | Remove; year 1 has no PV degradation from the projection. An array with `age_years` (0.9.0) adds an `initial_age` stage |
 | `preserve_irradiance_energy` in App `provenance.weather` and Monte Carlo `settings` and weather metadata | `irradiance_resampling` (requested) and `irradiance_resampling_resolved` |
 | `provenance.resolved_config.dc_coupled` | Remove the read |
 | `BatteryModelProfile.operating_defaults`, discovery JSON `operating_defaults`, and serialized `model_profile.operating_defaults` | Remove the read. Profiles did not define any defaults; this field was always empty. |
@@ -920,7 +1034,7 @@ Other keys keep the spelling you configured.
 | `load_profile = "bdew_h0"` without `rlp_directory` | `bdew_h0` now reads the BDEW publication file you supply; use `"demandlib_h0"` for the bundled profile |
 | `[montecarlo] preserve_irradiance_energy`, `breos montecarlo --preserve-irradiance-energy` | Top-level `irradiance_resampling`, `--irradiance-resampling`; see [Hourly weather at 15-minute resolution](configuration.md#hourly-weather-at-15-minute-resolution) |
 | Optimizer `constraints.budget_eur` | `constraints.budget` |
-| Optimizer `optimization.objective_basis = "steady_state"` | Remove; `"projected"` is the only basis |
+| Optimizer `optimization.objective_basis` | Remove; `"projected"` is the only basis, and 0.9.0 refuses the key |
 | Optimizer `pv.params` `T_Pmax`, `T_Voc`, `T_Isc` | `T_Pmax_pct`, `T_Voc_pct`, `T_Isc_pct` |
 | Optimizer `name`, `[load]`, `[pv_specs]`, `simulation.weather_file`, `optimization.algorithm`, `costs.panel_wp`, `battery.battery_type` | Remove; the weather and load are function arguments, see [Optimization](optimization.md) |
 | Optimizer top-level `execution_backend` | Pass `execution_backend=` to the function |

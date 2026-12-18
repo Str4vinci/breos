@@ -16,7 +16,9 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 import re
+import threading
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from functools import lru_cache
@@ -28,6 +30,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import numpy as np
 import pandas as pd
 
+from breos.holidays import NAMED_HOLIDAY_CALENDARS
 from breos.resources import load_config_json
 
 # The active ISO 4217 currency codes, without fund codes, precious metals and
@@ -82,6 +85,22 @@ def _period_name(value: object, where: str) -> str:
     if not _PERIOD_PATTERN.fullmatch(result):
         raise ValueError(f"'{where}' must use lowercase letters, digits, and underscores")
     return result
+
+
+def _period_labels(period_labels: Sequence[object]) -> tuple[str, ...]:
+    """Validated period labels; when every label is a plain ``str``, each distinct one is checked once."""
+    values = tuple(period_labels)
+    names: dict[str, str] | None = None
+    if set(map(type, values)) <= {str}:
+        texts = cast(tuple[str, ...], values)
+        try:
+            names = {value: _period_name(value, "period_labels") for value in set(texts)}
+        except (TypeError, ValueError):
+            names = None
+    if names is None:
+        # Check each step, so an error names the first bad position.
+        return tuple(_period_name(label, f"period_labels[{position}]") for position, label in enumerate(values))
+    return tuple(map(names.__getitem__, texts))
 
 
 def _nonnegative_price(value: object, where: str) -> float:
@@ -255,6 +274,10 @@ class TariffPrices:
             period = _period_name(raw_period, f"prices.{name} period")
             resolved[period] = _nonnegative_price(raw_price, f"prices.{name}.{period}")
         return MappingProxyType(resolved)
+
+    def import_price(self, period: str, season: str | None = None) -> float | None:
+        """The import price of ``period`` in month ``season``, or None when the list gives none."""
+        return _effective_price(self.import_prices, season, period)
 
     @property
     def is_seasonal(self) -> bool:
@@ -544,16 +567,28 @@ class HolidayCalendar:
     ``years`` are the years ``dates`` is complete for: an index covering a
     day of any other year raises rather than miss a holiday. ``None`` means
     the dates are complete for every year.
+
+    ``calendar`` names a built-in calendar computed for any year it covers,
+    such as ``pt_national``, instead of ``dates`` and ``years``.
     """
 
     day_type: str
-    dates: frozenset[date]
+    dates: frozenset[date] = frozenset()
     years: frozenset[int] | None = None
     source: str | None = None
+    calendar: str | None = None
 
     def __post_init__(self) -> None:
         if self.day_type not in _DAY_TYPES:
             raise ValueError(f"'holidays.day_type' must be one of: {', '.join(_DAY_TYPES)}")
+        if self.calendar is not None:
+            if self.calendar not in NAMED_HOLIDAY_CALENDARS:
+                raise ValueError(
+                    f"'holidays.calendar' must be one of: {', '.join(sorted(NAMED_HOLIDAY_CALENDARS))}; "
+                    f"got {self.calendar!r}"
+                )
+            if self.dates or self.years is not None:
+                raise ValueError("'holidays' takes either a 'calendar' or 'dates', not both")
         dates = frozenset(self.dates)
         if any(not isinstance(day, date) or isinstance(day, datetime) for day in dates):
             raise TypeError("'holidays.dates' must hold dates")
@@ -716,8 +751,16 @@ def _parse_holidays(raw: object, where: str) -> HolidayCalendar | None:
     if day_type not in _DAY_TYPES:
         raise ValueError(f"'{where}.day_type' must be one of: {', '.join(_DAY_TYPES)}")
     raw_dates = raw.get("dates")
+    calendar = raw.get("calendar")
+    if calendar is not None:
+        if raw_dates is not None:
+            raise ValueError(f"'{where}' takes either a 'calendar' or 'dates', not both")
+        try:
+            return HolidayCalendar(day_type=day_type, calendar=calendar, source=raw.get("source"))
+        except (TypeError, ValueError) as exc:
+            raise type(exc)(f"'{where}': {exc}") from exc
     if not isinstance(raw_dates, Mapping) or not raw_dates:
-        raise TypeError(f"'{where}.dates' must map years to lists of ISO dates")
+        raise TypeError(f"'{where}' must name a 'calendar' or give 'dates' mapping years to lists of ISO dates")
     years: set[int] = set()
     dates: set[date] = set()
     for raw_year, values in raw_dates.items():
@@ -762,8 +805,8 @@ def parse_schedule_definition(
     ``effective_from``, ``effective_to``, ``holidays`` and ``seasons``. Each
     rule has a ``days`` selector, a ``season`` selector and ``intervals``
     mapping periods to ``["HH:MM", "HH:MM"]`` ranges; ``"24:00"`` closes the
-    day. Holidays have a ``day_type`` and ``dates`` mapping each year to its
-    dates. ``seasons`` maps season names to the calendar months, 1 through
+    day. Holidays have a ``day_type`` and either ``dates`` mapping each year
+    to its dates or a built-in ``calendar`` such as ``pt_national``. ``seasons`` maps season names to the calendar months, 1 through
     12, that make them up; together they hold every month once. The
     time resolution the schedule needs follows from the boundaries and the
     zone's UTC-offset changes.
@@ -882,17 +925,34 @@ def _validate_schedule_resolution(
         )
 
 
+class HolidayCoverageError(ValueError):
+    """A schedule's holiday calendar does not cover a year it is asked to classify."""
+
+
 def _holiday_dates(
     identifier: str, holidays: HolidayCalendar | None, years: set[int], touched: set[int]
 ) -> frozenset[date]:
     """The known holidays of every ``touched`` year; a calendar is required for each of ``years``."""
     if holidays is None:
         return frozenset()
+    if holidays.calendar is not None:
+        dates_of_year = NAMED_HOLIDAY_CALENDARS[holidays.calendar]
+        found: set[date] = set()
+        for year in sorted(touched):
+            # A named calendar computes any year it covers, so even a few
+            # hours in a year it does not cover are refused.
+            try:
+                found |= dates_of_year(year)
+            except ValueError as exc:
+                raise HolidayCoverageError(
+                    f"Schedule {identifier!r} treats national holidays as {holidays.day_type}s: {exc}"
+                ) from exc
+        return frozenset(found)
     if holidays.years is not None:
         missing = sorted(years - holidays.years)
         if missing:
             known = ", ".join(str(year) for year in sorted(holidays.years))
-            raise ValueError(
+            raise HolidayCoverageError(
                 f"Schedule {identifier!r} treats national holidays as {holidays.day_type}s, but BREOS has no "
                 f"holiday calendar for {', '.join(map(str, missing))} (it has {known}). The calendar is published "
                 "every year; simulate a year it covers."
@@ -1077,10 +1137,12 @@ def _classify_steps(
     """Check the index against the schedule, then label each step with its period and season."""
     metadata = definition.schedule
     local_index = resolved_index.tz_convert(zone)
-    # The clock changes that matter are those in the years the index touches.
-    touched_years = range(local_index[0].year, local_index[-1].year + 1) if len(local_index) else ()
-    required_minutes = schedule_resolution_minutes(definition, touched_years)
-    _validate_schedule_resolution(resolved_index, metadata.identifier, required_minutes, zone)
+    # A single instant has no cadence. For a series, use the clock changes in
+    # the years the index touches.
+    if len(local_index) > 1:
+        touched_years = range(local_index[0].year, local_index[-1].year + 1)
+        required_minutes = schedule_resolution_minutes(definition, touched_years)
+        _validate_schedule_resolution(resolved_index, metadata.identifier, required_minutes, zone)
     _validate_study_date(metadata, resolved_index, study_date, zone)
 
     holidays = definition.holidays
@@ -1143,8 +1205,15 @@ def _classify_steps(
     return tuple(labels.tolist()), tuple(seasons.tolist())
 
 
-def validate_season_prices(definition: ScheduleDefinition, prices: Mapping[str, Mapping[str, Any]], where: str) -> None:
-    """Check prices given per month season: every season, each pricing exactly the periods it uses."""
+def validate_season_prices(
+    definition: ScheduleDefinition, prices: Mapping[str, Mapping[str, Any]], where: str, *, complete: bool = True
+) -> None:
+    """Check prices given per month season: every season, each pricing exactly the periods it uses.
+
+    ``complete=False`` checks a partial list, such as ``[export].prices``: a
+    season or a period may then go unpriced, but each price must still name a
+    season and a period the schedule uses.
+    """
     schedule = definition.schedule
     if definition.seasons is None:
         raise ValueError(
@@ -1159,12 +1228,14 @@ def validate_season_prices(definition: ScheduleDefinition, prices: Mapping[str, 
             f"Its seasons: {', '.join(seasons)}."
         )
     missing = [season for season in seasons if season not in prices]
-    if missing:
+    if missing and complete:
         raise ValueError(
             f"'{where}' has no prices for season(s) {', '.join(missing)}. Price every season of "
             f"{schedule.identifier!r}: {', '.join(seasons)}."
         )
     for season in seasons:
+        if season not in prices:
+            continue
         given = set(prices[season])
         used = definition.season_periods(season)
         not_periods = sorted(given - set(schedule.periods) - {"all"})
@@ -1180,7 +1251,7 @@ def validate_season_prices(definition: ScheduleDefinition, prices: Mapping[str, 
                 f"Its periods: {', '.join(sorted(used))}; 'all' prices every one."
             )
         uncovered = sorted(used - given) if "all" not in given else []
-        if uncovered:
+        if uncovered and complete:
             raise ValueError(
                 f"'{where}.{season}' has no price for {', '.join(uncovered)}. Price every period season "
                 f"{season!r} uses, or give 'all'."
@@ -1211,12 +1282,13 @@ def resolve_named_tariff(
         boundary_policy=boundary_policy,
     )
     month_seasons = definition.seasons
-    return resolve_tariff(
-        index,
+    # Classification checked the index, timezone and policy, and its labels come from the schedule.
+    return _resolve_tariff(
+        index.copy(),
         labels,
         definition.schedule,
         prices,
-        timezone=timezone,
+        zone=definition.schedule.timezone,
         boundary_policy=boundary_policy,
         season_labels=seasons if month_seasons is not None else None,
         seasons=month_seasons,
@@ -1229,11 +1301,8 @@ def civil_day_starts(index: pd.DatetimeIndex, timezone: str) -> tuple[int, ...]:
         return (0,)
     # Civil dates are labels: local midnight can be missing or repeated at DST.
     local_days = cast(Any, index.tz_convert(timezone).tz_localize(None).normalize().as_unit("ns")).asi8
-    changes = [
-        0,
-        *(position for position in range(1, len(local_days)) if local_days[position] != local_days[position - 1]),
-    ]
-    return (*changes, len(index))
+    changes = np.flatnonzero(local_days[1:] != local_days[:-1]) + 1
+    return (0, *changes.tolist(), len(index))
 
 
 def _validate_index(index: pd.DatetimeIndex) -> pd.DatetimeIndex:
@@ -1307,12 +1376,18 @@ def _prices_for_labels(
         )
         if missing:
             raise ValueError(f"Missing {name} for used tariff period(s): {', '.join(missing)}")
-        return tuple(_period_price(tables[season], period) for period, season in zip(labels, seasons, strict=True))
+        pairs = tuple(zip(labels, seasons, strict=True))
+        seasonal = {(period, season): _period_price(tables[season], period) for period, season in set(pairs)}
+        return tuple(map(seasonal.__getitem__, pairs))
     flat = cast(Mapping[str, float], values)
-    missing = sorted({label for label in labels if label not in flat and "all" not in flat})
+    distinct = set(labels)
+    missing = sorted(label for label in distinct if label not in flat and "all" not in flat)
     if missing:
         raise ValueError(f"Missing {name} for used tariff period(s): {', '.join(missing)}")
-    return tuple(_period_price(flat, label) for label in labels)
+    if len(distinct) == 1:
+        return (_period_price(flat, labels[0]),) * len(labels)
+    by_label = {label: _period_price(flat, label) for label in distinct}
+    return tuple(map(by_label.__getitem__, labels))
 
 
 def _period_price(prices: Mapping[str, float], period: str) -> float:
@@ -1347,7 +1422,7 @@ def resolve_tariff(
         ZoneInfo(zone)
     except ZoneInfoNotFoundError as exc:
         raise ValueError(f"Unknown IANA timezone: {zone!r}") from exc
-    labels = tuple(_period_name(label, f"period_labels[{position}]") for position, label in enumerate(period_labels))
+    labels = _period_labels(period_labels)
     if len(labels) != len(resolved_index):
         raise ValueError("'period_labels' must have the same length as 'index'")
 
@@ -1360,6 +1435,96 @@ def resolve_tariff(
         allowed = ", ".join(sorted(BOUNDARY_POLICIES))
         raise ValueError(f"'boundary_policy' must be one of: {allowed}")
 
+    return _resolve_tariff(
+        resolved_index,
+        labels,
+        schedule,
+        prices,
+        zone=zone,
+        boundary_policy=boundary_policy,
+        season_labels=season_labels,
+        seasons=seasons,
+    )
+
+
+# Schedule hashes by everything they hash. A project year, a Monte Carlo
+# trajectory or a community year resolves the same calendar again, and the
+# canonical JSON of a 15-min year is about 1 MB.
+_SCHEDULE_HASHES: dict[tuple[Any, ...], str] = {}
+_SCHEDULE_HASHES_KEPT = 8
+_SCHEDULE_HASHES_LOCK = threading.Lock()
+
+
+def _new_schedule_hashes_lock_after_fork() -> None:
+    # A worker forked while another thread held the lock would inherit it held.
+    global _SCHEDULE_HASHES_LOCK
+    _SCHEDULE_HASHES_LOCK = threading.Lock()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_new_schedule_hashes_lock_after_fork)
+
+
+def _schedule_hash(
+    schedule: TariffSchedule,
+    zone: str,
+    index: pd.DatetimeIndex,
+    labels: tuple[str, ...],
+    step_seasons: tuple[str, ...] | None,
+) -> str:
+    utc_nanoseconds = np.ascontiguousarray(_utc_nanoseconds(index), dtype=np.int64)
+    # Only plain strings are remembered: a str subclass or a string-like
+    # object can compare equal to a key and still hash or encode differently.
+    texts = (schedule.identifier, schedule.version, zone, *labels, *(step_seasons or ()))
+    key = (
+        (
+            schedule.identifier,
+            schedule.version,
+            zone,
+            hashlib.blake2b(utc_nanoseconds.tobytes(), digest_size=32).digest(),
+            labels,
+            step_seasons,
+        )
+        if set(map(type, texts)) <= {str}
+        else None
+    )
+    if key is not None:
+        with _SCHEDULE_HASHES_LOCK:
+            cached = _SCHEDULE_HASHES.get(key)
+        if cached is not None:
+            return cached
+    schedule_payload: dict[str, Any] = {
+        "identifier": schedule.identifier,
+        "version": schedule.version,
+        "timezone": zone,
+        "instants_utc_ns": utc_nanoseconds.tolist(),
+        "period_labels": labels,
+    }
+    if step_seasons is not None:
+        # Only a schedule with month seasons hashes them, so every other
+        # schedule keeps the hash it had before seasons existed.
+        schedule_payload["season_labels"] = step_seasons
+    result = _canonical_hash(schedule_payload)
+    if key is not None:
+        with _SCHEDULE_HASHES_LOCK:
+            while len(_SCHEDULE_HASHES) >= _SCHEDULE_HASHES_KEPT:
+                _SCHEDULE_HASHES.pop(next(iter(_SCHEDULE_HASHES)))
+            _SCHEDULE_HASHES[key] = result
+    return result
+
+
+def _resolve_tariff(
+    resolved_index: pd.DatetimeIndex,
+    labels: tuple[str, ...],
+    schedule: TariffSchedule,
+    prices: TariffPrices,
+    *,
+    zone: str,
+    boundary_policy: str,
+    season_labels: Sequence[str] | None,
+    seasons: MonthSeasons | None,
+) -> ResolvedTariff:
+    """Price and hash tariff periods already validated against the index and schedule."""
     if (season_labels is None) != (seasons is None):
         raise ValueError("'season_labels' and 'seasons' must be given together")
     step_seasons: tuple[str, ...] | None = None
@@ -1382,21 +1547,8 @@ def resolve_tariff(
         else None
     )
     code_by_period = {period: code for code, period in enumerate(schedule.periods)}
-    codes = tuple(code_by_period[label] for label in labels)
-
-    utc_nanoseconds = tuple(int(value) for value in _utc_nanoseconds(resolved_index))
-    schedule_payload: dict[str, Any] = {
-        "identifier": schedule.identifier,
-        "version": schedule.version,
-        "timezone": zone,
-        "instants_utc_ns": utc_nanoseconds,
-        "period_labels": labels,
-    }
-    if step_seasons is not None:
-        # Only a schedule with month seasons hashes them, so every other
-        # schedule keeps the hash it had before seasons existed.
-        schedule_payload["season_labels"] = step_seasons
-    schedule_hash = _canonical_hash(schedule_payload)
+    codes = tuple(map(code_by_period.__getitem__, labels))
+    schedule_hash = _schedule_hash(schedule, zone, resolved_index, labels, step_seasons)
     price_payload: dict[str, Any] = {
         "currency": prices.currency,
         "identifier": prices.identifier,
@@ -1521,6 +1673,176 @@ class ReferenceTariffSpec:
             study_date=self.study_date,
             boundary_policy=self.boundary_policy,
         )
+
+
+@dataclass(frozen=True)
+class ExportSpec:
+    """The App's ``[export]`` table: the price of energy exported from storage (ADR 0010 G3).
+
+    ``prices`` has the shape of a tariff's export prices: per period, or per
+    month season and period, with ``all`` for every period it does not name.
+    It need not price every period, only those a store exports in. It prices
+    the vehicle's and the home battery's export of any origin; PV exported
+    directly keeps the tariff's export prices.
+    """
+
+    prices: PriceList
+    site_import_limit_kva: float | None = None
+    site_export_limit_kva: float | None = None
+    site_power_factor: float = 1.0
+
+    def __post_init__(self) -> None:
+        if self.prices:
+            object.__setattr__(self, "prices", TariffPrices._freeze_prices(self.prices, "export.prices"))
+        elif self.has_site_limit:
+            object.__setattr__(self, "prices", MappingProxyType({}))
+        else:
+            raise ValueError("[export] needs prices or at least one site connection limit")
+        for name, value, minimum, inclusive in (
+            ("site_import_limit_kva", self.site_import_limit_kva, 0.0, False),
+            ("site_export_limit_kva", self.site_export_limit_kva, 0.0, True),
+            ("site_power_factor", self.site_power_factor, 0.0, False),
+        ):
+            if value is not None and (
+                isinstance(value, bool)
+                or not math.isfinite(value)
+                or value < minimum
+                or (not inclusive and value == minimum)
+                or (name == "site_power_factor" and value > 1.0)
+            ):
+                raise ValueError(f"'export.{name}' has an invalid value: {value}")
+        for limit in (self.site_import_limit_kva, self.site_export_limit_kva):
+            if limit is not None and not math.isfinite(limit * self.site_power_factor * 1000.0):
+                raise ValueError("[export] site limits must resolve to finite watts")
+
+    @property
+    def has_site_limit(self) -> bool:
+        return self.site_import_limit_kva is not None or self.site_export_limit_kva is not None
+
+    @property
+    def site_limits_w(self) -> tuple[float, float]:
+        """The active import and export ratings in W."""
+        return (
+            math.inf
+            if self.site_import_limit_kva is None
+            else self.site_import_limit_kva * self.site_power_factor * 1000.0,
+            math.inf
+            if self.site_export_limit_kva is None
+            else self.site_export_limit_kva * self.site_power_factor * 1000.0,
+        )
+
+    @property
+    def is_seasonal(self) -> bool:
+        """Whether the prices are given per month season rather than per period."""
+        return _is_seasonal(self.prices)
+
+    def price(self, period: str, season: str | None = None) -> float | None:
+        """The export price of ``period`` in month ``season``, or None when the list gives none."""
+        return _effective_price(self.prices, season, period)
+
+    def resolve(self, tariff: ResolvedTariff) -> np.ndarray:
+        """The export price of each step of ``tariff``'s index, per kWh, at year-1 prices (decision 11).
+
+        A step whose period has no export price gets 0: validation refuses an
+        export period without one, so no store exports in such a step.
+        """
+        return resolve_export_prices(self.prices, tariff)
+
+    def record(self) -> dict[str, Any]:
+        """A JSON-safe record of the prices, in their configured shape."""
+        return {"prices": thaw_prices(self.prices)}
+
+    def site_limit_record(self) -> dict[str, float | None]:
+        """The configured apparent ratings and their resolved active power."""
+        imp, exp = self.site_limits_w
+        return {
+            "import_limit_kva": self.site_import_limit_kva,
+            "export_limit_kva": self.site_export_limit_kva,
+            "power_factor": self.site_power_factor,
+            "import_limit_w": imp if math.isfinite(imp) else None,
+            "export_limit_w": exp if math.isfinite(exp) else None,
+        }
+
+    def __reduce__(self) -> tuple[Any, tuple[Any, ...]]:
+        """Rebuild the immutable price map in worker processes."""
+        return type(self), (
+            thaw_prices(self.prices),
+            self.site_import_limit_kva,
+            self.site_export_limit_kva,
+            self.site_power_factor,
+        )
+
+
+@dataclass(frozen=True)
+class ExportMargin:
+    season: str | None
+    export_period: str
+    charge_period: str
+    export_price: float
+    import_price: float
+    margin: float
+
+
+def storage_export_margins(
+    tariff: TariffSpec,
+    export: ExportSpec,
+    export_periods: tuple[str, ...],
+    charge_periods: tuple[str, ...],
+    round_trip_efficiency: float,
+) -> tuple[ExportMargin, ...]:
+    """Nominal year-one margin for each pair of periods used in the same tariff season."""
+    definition = tariff.definition
+    by_season = definition.seasons is not None and (_is_seasonal(tariff.prices.import_prices) or export.is_seasonal)
+    seasons: tuple[str | None, ...] = definition.season_names if by_season else (None,)
+    rows = []
+    for season in seasons:
+        used = definition.season_periods(season) if season is not None else frozenset(definition.schedule.periods)
+        for export_period in export_periods:
+            for charge_period in charge_periods:
+                if export_period not in used or charge_period not in used:
+                    continue
+                export_price = export.price(export_period, season)
+                import_price = tariff.prices.import_price(charge_period, season)
+                if export_price is not None and import_price is not None:
+                    rows.append(
+                        ExportMargin(
+                            season,
+                            export_period,
+                            charge_period,
+                            export_price,
+                            import_price,
+                            export_price * round_trip_efficiency - import_price,
+                        )
+                    )
+    return tuple(rows)
+
+
+def resolve_export_prices(prices: PriceList, tariff: ResolvedTariff) -> np.ndarray:
+    """Each step's price under ``prices``, a price list in a tariff's shape, on ``tariff``'s steps.
+
+    Prices by month season read each step's season. A step whose period the
+    list does not price gets 0. The array is read-only.
+    """
+    seasonal = _is_seasonal(prices)
+    for name, entry in prices.items():
+        for label, amount in (entry if isinstance(entry, Mapping) else {name: entry}).items():
+            if not (isinstance(amount, (int, float)) and math.isfinite(amount) and amount >= 0):
+                raise ValueError(f"export price for {label!r} must be a finite number at or above 0, not {amount!r}")
+    if seasonal and tariff.season_labels is None:
+        raise ValueError("export prices are given by season, but the tariff's steps have no month seasons")
+    seasons: Sequence[str | None] = (
+        cast(tuple[str, ...], tariff.season_labels) if seasonal else (None,) * len(tariff.period_labels)
+    )
+    cache: dict[tuple[str | None, str], float] = {}
+    values = np.empty(len(tariff.period_labels), dtype=np.float64)
+    for position, (season, period) in enumerate(zip(seasons, tariff.period_labels, strict=True)):
+        key = (season, period)
+        if key not in cache:
+            price = _effective_price(prices, season, period)
+            cache[key] = 0.0 if price is None else price
+        values[position] = cache[key]
+    values.flags.writeable = False
+    return values
 
 
 def run_currency(configured: str | None, tariff_currency: str | None) -> str:

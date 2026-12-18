@@ -22,8 +22,7 @@ from breos.battery import align_simulation_inputs
 from breos.economics import DEFAULT_DISCOUNT_RATE, DEFAULT_INFLATION_RATE
 from breos.montecarlo import MonteCarloSettings, _simulate_trajectory, _Study
 from breos.runners import app as app_runner
-from breos.solar import PVProductionBreakdown
-from tests.conftest import declare_instant_at_labels
+from tests.conftest import declare_instant_at_labels, lossless_pv_breakdown
 from tests.project_year_runs import record_project_years
 
 # The rates resolve_optimization_config fills in; the private evaluator reads
@@ -55,25 +54,6 @@ def _year_inputs():
         pd.Series(pv, index=idx),
         pd.DataFrame({"Load": load}, index=idx),
         pd.Series(20.0, index=idx),
-    )
-
-
-def _pv_breakdown(pv: pd.Series) -> PVProductionBreakdown:
-    zeros = pd.Series(0.0, index=pv.index)
-    return PVProductionBreakdown(
-        horizontal_reference_dc=pv,
-        poa_global_dc=pv,
-        front_effective_irradiance_dc=pv,
-        rear_gain_dc=zeros,
-        effective_irradiance_dc=pv,
-        module_dc=pv,
-        dc_after_static_losses=pv,
-        dc_after_losses=pv,
-        pvwatts_component_losses={},
-        pvwatts_components_pct={},
-        pvwatts_combined_pct=0.0,
-        age_degradation_pct=0.0,
-        age_degradation_loss=zeros,
     )
 
 
@@ -120,7 +100,7 @@ def test_app_montecarlo_and_projected_optimization_age_the_battery_identically(m
         dc_system_base=pv,
         load_data=load,
         temperature_series=temperature,
-        pv_breakdown=_pv_breakdown(pv),
+        pv_breakdown=lossless_pv_breakdown(pv),
     )
     monkeypatch.setattr("breos.app_inputs.prepare_simulation_inputs", lambda cfg, resolved, deps: inputs)
     # App runs the shared loop's per-step years: simulate_energy_balance for

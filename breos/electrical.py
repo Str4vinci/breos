@@ -51,7 +51,10 @@ from breos.pv_modules import PVModuleParams
 
 #: Cell temperature above ambient at full irradiance, by mounting, in °C.
 #: Screening values from common string-sizing practice; they do not bound
-#: every mounting and wind condition. State ``hot_cell_temp_c`` and
+#: every mounting and wind condition. Source: SMA, "Designing PV Plants
+#: Optimised for Economic Efficiency", Table 1: ground +20, on-roof with good
+#: back ventilation +30. ``flush`` is roof-parallel on rails, not in-roof (SMA:
+#: +45). ``tilted_rack`` +25 has no SMA row. State ``hot_cell_temp_c`` and
 #: ``cold_operating_cell_temp_c`` to override them.
 MOUNTING_TEMPERATURE_RISE_C = {"flush": 30.0, "tilted_rack": 25.0, "ground_mount": 20.0}
 

@@ -11,6 +11,8 @@ import pytest
 from breos._dispatch import lfp_capacity_factor
 from breos.battery import BatteryConfig, simulate_energy_balance, simulate_energy_balance_summary
 from breos.dispatch_instructions import DispatchInstructions
+from breos.equipment import EfficiencyCurve
+from breos.inverter import InverterConversion
 from tests.backend_parity import BACKENDS
 from tests.energy_conservation import assert_energy_conservation, assert_origin_reconciliation
 
@@ -183,12 +185,14 @@ def test_the_target_is_a_fraction_of_the_window_that_moves_with_temperature():
     [
         # The battery's own charge-input limit: DC after conversion.
         ({"max_charge_power_w": 800.0}, math.inf, ("Grid_DC_To_Battery", 800.0)),
+        # The C-rate bounds the stored energy: 0.08 C of 10 kWh.
+        ({"power_limit_c_rate": 0.08}, math.inf, ("Battery_Charge_Stored", 800.0)),
         # The site limit counts the load's own import too.
         ({}, 1000.0, ("Import_From_Grid", 1000.0)),
         # The inverter's AC rating bounds the grid-charge AC input.
         ({"inverter_ac_capacity_w": 600.0}, math.inf, ("Grid_AC_To_Battery", 600.0)),
     ],
-    ids=["charge-power", "site-import", "inverter"],
+    ids=["charge-power", "c-rate", "site-import", "inverter"],
 )
 def test_grid_charge_respects_every_shared_limit(config_kwargs, limit_w, bound):
     pv, load, temperature = _night()
@@ -232,6 +236,107 @@ def test_no_grid_charge_while_pv_is_exported():
 
     assert (results["PV_AC_Export"] > 0.0).all()
     assert (results["Grid_AC_To_Battery"] == 0.0).all()
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_grid_charge_runs_when_the_battery_takes_all_the_surplus(backend):
+    """An ulp of export left by converting the load to DC and back is not export."""
+    n = 200
+    index = pd.date_range("2025-06-01", periods=n, freq="h", tz="UTC")
+    load = np.linspace(100.0, 2000.0, n)
+    config = _pack(nominal_energy_wh=1e6, inverter_ac_capacity_w=4000.0)
+    results = _simulate(
+        pd.Series(load * 1.1 + 100.0, index=index),
+        pd.DataFrame({"Load": load}, index=index),
+        pd.Series(25.0, index=index),
+        config,
+        _charge_everywhere(n, 1.0, limit_w=500.0),
+        backend=backend,
+        initial_energy_wh=_window(config)[0],
+    )
+    assert (results["PV_DC_To_Battery"] > 0.0).all()
+    assert (results["PV_AC_Export"] == 0.0).all()
+    np.testing.assert_allclose(results["Grid_AC_To_Battery"], 500.0, rtol=1e-12)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_a_jump_in_the_efficiency_curve_keeps_its_export(backend):
+    """The battery takes the whole surplus, but the curve still gives 1 kWh more than the load."""
+    index = pd.date_range("2025-06-01", periods=1, freq="h", tz="UTC")
+    curve = EfficiencyCurve((0.25, 1.0), ((0.2, 0.7999999999999998),))
+    config = _pack(inverter_ac_capacity_w=3000.0, inverter_conversion=InverterConversion.build(curve))
+    results = _simulate(
+        pd.Series(4000.0, index=index),
+        pd.DataFrame({"Load": 2000.0}, index=index),
+        pd.Series(25.0, index=index),
+        config,
+        _charge_everywhere(1, 1.0, limit_w=500.0),
+        backend=backend,
+        initial_energy_wh=_window(config)[0],
+    )
+    assert results["PV_AC_Export"].iloc[0] == pytest.approx(1000.0)
+    assert results["Grid_AC_To_Battery"].iloc[0] == 0.0
+    assert_energy_conservation(results, config)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_grid_charge_runs_under_a_near_zero_load(backend):
+    """The rounding residue scales with the inverter, so a tiny load must not block grid charging."""
+    index = pd.date_range("2025-06-01", periods=1, freq="h", tz="UTC")
+    config = _pack(inverter_ac_capacity_w=3000.0)
+    results = _simulate(
+        pd.Series(4000.0, index=index),
+        pd.DataFrame({"Load": 0.001}, index=index),
+        pd.Series(25.0, index=index),
+        config,
+        _charge_everywhere(1, 1.0, limit_w=500.0),
+        backend=backend,
+        initial_energy_wh=_window(config)[0],
+    )
+    assert results["PV_AC_Export"].iloc[0] == 0.0
+    assert results["Grid_AC_To_Battery"].iloc[0] == pytest.approx(500.0, rel=1e-12)
+    assert_energy_conservation(results, config)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_a_small_jump_in_the_efficiency_curve_keeps_its_export(backend):
+    """Export of a microwatt-hour from a curve jump is real and stays in the energy balance."""
+    index = pd.date_range("2025-06-01", periods=1, freq="h", tz="UTC")
+    curve = EfficiencyCurve((0.25, 1.0), ((0.2, 0.799999),))
+    config = _pack(inverter_ac_capacity_w=3000.0, inverter_conversion=InverterConversion.build(curve))
+    results = _simulate(
+        pd.Series(4000.0, index=index),
+        pd.DataFrame({"Load": 2500.0}, index=index),
+        pd.Series(25.0, index=index),
+        config,
+        _charge_everywhere(1, 1.0, limit_w=500.0),
+        backend=backend,
+        initial_energy_wh=_window(config)[0],
+    )
+    assert results["PV_AC_Export"].iloc[0] > 0.0
+    assert_energy_conservation(results, config)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("coupling", ["dc", "ac"])
+def test_a_battery_filled_to_nominal_can_start_the_next_run(coupling, backend):
+    """With max_soc = 1, rounding can end the charge a few ulps above nominal."""
+    index = pd.date_range("2025-06-01", periods=1, freq="h", tz="UTC")
+    pv, load, temperature = (pd.Series(value, index=index) for value in (340.0, 140.0, 25.0))
+    limits = {"inverter_ac_capacity_w": 6000.0, "power_limit_c_rate": math.inf}
+    if coupling == "ac":
+        pv[:] = load[:] = 0.0
+        limits = {"coupling": "ac", "battery_inverter_efficiency": 0.96, "battery_inverter_ac_capacity_w": 5000.0}
+    instructions = _charge_everywhere(1, 1.0, efficiency=None if coupling == "ac" else EFF)
+    above = 0
+    for nominal in np.linspace(1500.0, 4000.0, 26):
+        config = _pack(nominal_energy_wh=nominal, min_soc=0.0, max_soc=1.0, charge_efficiency=0.95, **limits)
+        inputs = (pv, load.to_frame("Load"), temperature, config, instructions, backend)
+        end = _simulate(*inputs, initial_energy_wh=0.0)["Battery_Energy_End"].iloc[-1]
+        assert end == pytest.approx(nominal, rel=1e-12)
+        above += end > nominal
+        _simulate(*inputs, initial_energy_wh=end, initial_grid_origin_energy_wh=end)
+    assert above > 0
 
 
 def test_discharge_gate_and_reserve_floor():

@@ -1,11 +1,11 @@
 # 0006 — Collective self-consumption: a community entry point beside App
 
 - **Status:** Accepted 2026-10-24
-- **Implementation:** PRs 1–5 are implemented for 0.8.0 (#421).
+- **Implementation:** implemented for 0.8.0 (#421).
   `breos.Community` is exported with priced results, settlement,
-  provenance, example and documentation. See [Implementation status](#implementation-status).
+  provenance, example and documentation. See [Implementation notes](#implementation-notes).
 - **Date:** 2026-10-06; decisions taken 2026-10-06, 2026-10-22 and 2026-10-24;
-  amended 2026-10-22; implementation status recorded 2026-10-23;
+  amended 2026-10-22; implementation interpretations recorded 2026-10-23;
   accepted 2026-10-24
 
 ## Context
@@ -201,9 +201,9 @@ note's wording.
   and no battery. Every site is simulated by the existing single-site
   physics.
 - **What is shared.** In 0.8.0 the community shares PV only: the assets'
-  output and, by default, the participants' own export. Batteries behind a
-  participant's meter work as in App. Community storage is deferred (K10;
-  decision 5).
+  output and, by default, the participants' own PV export. In 0.9.0 the
+  community can also pool export from behind-the-meter batteries (K5).
+  Community storage is deferred (K10, decision 5).
 - **Settlement** is a calculation on the sites' 15-minute import and export,
   as the regimes above apply it. It moves no energy.
 - **Out of scope for 0.8.0** (decision 10): community storage (K10),
@@ -287,10 +287,10 @@ tariff = { ... }                      # this participant's supplier tariff
   positive `annual_consumption_kwh`, so the community builds an asset's
   zero load itself rather than resolving one through App.
 - **Households without PV.** Community builds their 15-minute meter
-  import from their load, with zero export, and uses App's tariff code.
-  Shared energy is a settlement balance on metered kWh, not energy routed
-  to the household. Their alone reference bills that same load on the same
-  tariff without sharing; App's validation is unchanged (decision 14).
+  import from their load up to the site import limit ([ADR 0011](0011-site-grid-connection-limit.md)).
+  They have zero export. Community uses App's tariff code. Sharing settles
+  on metered kWh. Their alone reference bills the same delivered load
+  on the same tariff without sharing (decision 14).
 - **Identities.** `id` is required, unique across participants and assets,
   and matches `^[a-z0-9][a-z0-9_-]{0,63}$`. Results, the settlement ledger,
   ownership and provenance are keyed by it. Every community-wide sum runs in
@@ -316,8 +316,9 @@ For each interval `t` (sums in id order):
 
 ```text
 c_i  = participant i's metered import   (site Import_From_Grid, Wh)
-x_i  = participant i's metered export   (site PV_AC_Export, Wh)
-S    = sum of the assets' injection + sum of x_i if pooled   # energy for sharing
+x_i  = participant i's metered export   (net-billed PV_AC_Export + Battery_AC_Export, Wh)
+p_i  = the pooled part of x_i           (PV export; all of x_i with pool_battery_export)
+S    = sum of the assets' injection + sum of p_i if pooled   # energy for sharing
 R    = { i : x_i = 0 }                  # receivers; a site injecting in t receives nothing
 
 fixed:         k_i = coefficient_i / sum(coefficient_j for j in R)    for i in R
@@ -394,37 +395,57 @@ remaining grid import is billed at the asset's explicit import price,
 with its explicit supply-contract fixed charges (A7). These costs follow
 ownership (K7); the asset has no no-system baseline.
 
-**Participants' own export.** Decided 2026-10-06 (decision 6): (a). Options:
-(a) pooled into `S` when `pool_participant_export = true`, the default; (b)
-never pooled, always sold under the participant's own tariff. Portugal
-counts a consumer installation's injection as energy for sharing (Article
-28(3)); a §42b building shares one plant's production. The key covers both.
+**Participants' own export.** Direct PV export is pooled into `S` when
+`pool_participant_export = true`, the default (decision 6). In 0.9.0,
+`pool_battery_export = true` also pools battery export; it requires
+`pool_participant_export = true`. Both sources use their net-billed energy
+at the meter. Households sell unpooled export at their supplier export
+price (`tariff.export_prices`, or `costs.electricity_sold_cost` without a
+tariff) for direct PV and at `[export].prices` for the battery. Pooled energy from either
+source takes the community's shared and surplus prices. PV-only assets
+always pool. Portugal counts the net injection of consumer installations
+with integrated storage or PV as energy for sharing
+([ERSE Regulamento n.º 815/2023, Article 28(3)](https://diariodarepublica.pt/dr/detalhe/regulamento/815-2023-216251911)).
+Its amendment of Article 28 by Regulamento n.º 8/2026 was not read
+(ADR 0010). Battery export charged from PV, charged from the grid or of
+unattributed origin follows the same pooling and pricing rules. The
+settlement ledger (K6) reports the origins separately.
 
 ### K6. Settlement ledger
 
 A new frame, separate from the dispatch ledger, one row per interval and
 site, with a schema version of its own (`SETTLEMENT_SCHEMA_VERSION =
-"1.0"`). Energy columns are Wh per interval:
+"1.1"` in 0.9.0). Energy columns are Wh per interval:
 
 | Column | Participant rows | Asset rows |
 |---|---|---|
 | `Metered_Import` | `c_i` | actual asset import |
 | `Metered_Export` | `x_i` | injection |
-| `Pooled_Injection` | `x_i` if pooled, else 0 | injection |
+| `Pooled_Injection` | net export eligible for the pool under K5 | injection |
 | `Coefficient` | `k_i` (0 if not a receiver) | 0 |
 | `Shared_Allocated` | `a_i` | 0 |
 | `Shared_Used` | `u_i` | 0 |
 | `Participant_Surplus` | `s_i` | 0 |
 | `Supplier_Import` | `c_i − u_i` | actual asset import |
-| `Own_Export` | `x_i` if not pooled, else 0 | 0 |
+| `Own_Export` | `Own_PV_Export + Own_Battery_Export` | 0 |
 | `Attributed_Shared_Used` | `u` attributed to this injector | the same |
 | `Attributed_Surplus` | surplus attributed to this injector | the same |
+| `Own_PV_Export`, `Own_Battery_Export` | unpooled net PV and battery export | 0 |
+| `Own_Battery_PV_Origin`, `Own_Battery_Grid_Origin`, `Own_Battery_Unattributed` | own battery export by origin | 0 |
+| `Pooled_PV`, `Pooled_Battery_PV_Origin`, `Pooled_Battery_Grid_Origin`, `Pooled_Battery_Unattributed` | pooled export by source | direct PV only |
+| `Attributed_Shared_Used_PV`, `Attributed_Shared_Used_Battery_PV_Origin`, `Attributed_Shared_Used_Battery_Grid_Origin`, `Attributed_Shared_Used_Battery_Unattributed` | attributed shared use by source | direct PV only |
+| `Attributed_Surplus_PV`, `Attributed_Surplus_Battery_PV_Origin`, `Attributed_Surplus_Battery_Grid_Origin`, `Attributed_Surplus_Battery_Unattributed` | attributed surplus by source | direct PV only |
 
 Attribution to injectors is in proportion to each one's pooled injection in
-the interval (Articles 29(4), 30(2)). Community rows per interval:
-`Energy_For_Sharing` `S`, `Shared_Used_Total`, `Community_Surplus`.
-`Community.settlement()` returns the first project year's frame; each later
-year keeps its totals, as App keeps its later years.
+the interval (Articles 29(4), 30(2)). Each injector's attribution is split
+in proportion to its pooled sources and sums to its total attribution to
+floating-point precision. Battery export uses App's energy origins: PV,
+grid and unattributed. Unattributed energy is a fresh battery's opening
+charge or a replacement pack's initial charge, and is never credited as PV.
+Each interval's community row contains `Energy_For_Sharing` (`S`),
+`Shared_Used_Total` and `Community_Surplus`. `Community.settlement()`
+returns the first project year's frame; each later year keeps its totals,
+as App keeps its later years.
 
 ### K7. Money and ownership
 
@@ -480,10 +501,11 @@ the community's boundary.
   prices, with no share of any asset. By K5(a) its energy is the community
   run's, so only the money differs. The community's reference is the sum of
   its participants' references; the assets are not built.
-  For a household without PV, this is its whole load billed on its own
+  For a load-only household, this bills its delivered load at its own
   tariff without sharing, using App's no-system billing code (decision 14).
-- **No-system baseline.** Each participant's whole load at its own
-  `reference_tariff`, or at its tariff, as App's baseline (ADR 0002 A13).
+- **No-system baseline.** Each participant buys its requested load up to the
+  site import limit each step. It uses its `reference_tariff` if set and its
+  own prices otherwise, as in App (ADR 0002 A13 and ADR 0011).
 - **Per participant** the result has: energy (load, own PV, metered import
   and export, shared allocated and used, participant surplus, supplier
   import), money per year, NPV against the no-system baseline, and the
@@ -503,22 +525,21 @@ the community's boundary.
   registry and App goldens are untouched by the community package.
 - **Kernel.** Communities add no dispatch code. Sites with PV run the existing
   projection with the community's `execution_backend`; households without
-  PV use their load as meter import. The settlement is
+  PV use their load, up to any site import limit, as meter import. The settlement is
   NumPy. Python and Numba agree bit for bit on every site, and so on the
   settlement, which a parity scenario checks.
 - **A participant's run equals its App run.** A participant site resolved
   as an App config, at the community's shared keys, gives the same
   per-step flows as `App` on that config, bit for bit (Q2).
-  Without PV, Q2 checks meter import against the prepared load and export
-  against zero; Q3 checks the same load billed without sharing, using App's
+  Without PV, Q2 checks meter import against the prepared load (up to any
+  site import limit) and export against zero; Q3 checks the same delivered
+  load billed without sharing, using App's
   tariff code, rather than constructing an App with invalid zero PV.
 - **Input reuse.** Sites that share PV inputs reuse their preparation
   through `reuse_prepared_inputs`.
 - **Memory.** Settlement needs every site's import and export for one year
-  at a time. PR 3 settles year by year and keeps one year of steps per site;
-  whether it drives the sites year by year through `project_years` with an
-  `initial_carry`, or keeps each projection's `priced_flows`, is chosen there
-  by measured memory.
+  at a time. Settlement runs year by year and keeps one year of steps per
+  site (see money interpretation 1, retention).
 - **Monte Carlo and the optimizer** are not part of 0.8.0 for communities.
 
 ### K10. Deferred: community storage
@@ -619,11 +640,11 @@ attributed 2500 to the asset, 300 to A and 200 to B.
 - Q1. App runs are bit-identical to the release before.
 - Q2. A participant with PV has site flows equal to its standalone App run
   bit for bit. Without PV, meter import equals its prepared 15-minute load
-  and export is zero.
+  up to the site import limit. Export is zero.
 - Q3. A community with one participant, proportional allocation,
   `pool_participant_export = false` and no asset gives that participant's
   App energy and money, with every shared column 0. Without PV, the
-  comparison is the same load billed on the same tariff without sharing,
+  comparison is the same delivered load billed on the same tariff without sharing,
   using App's no-system billing code; no invalid App config is constructed.
 - Q4. Reordering the participants in the configuration gives bit-identical
   results.
@@ -645,46 +666,22 @@ attributed 2500 to the asset, 300 to A and 200 to B.
   pilot, and it needs groups in the configuration.
 - **A community battery in 0.8.0.** Deferred by decision 5 (K10).
 
-## Implementation status
+## Implementation notes
 
-PRs 1–5 are implemented. This section replaces the effort plan with the
-implementation account, as ADR 0005 does. PR 5 is the first state that
-exports `breos.Community` (`510a2a0`). The maintainer accepted this ADR on
-2026-10-24, including PR 4's money interpretations 1–10 and the retained
+Implemented for 0.8.0 in #421. The maintainer accepted this ADR on
+2026-10-24, including the money interpretations 1–10 and the retained
 first-year frame default. Decisions 16–20 below record the remaining policy
-choices. Dynamic allocation remains a later experimental PR.
+choices. `[vehicle]` in a community site and households with a battery but
+no PV are deferred to 0.9 (decision 20).
 
-| PR | Implemented scope | Commit |
-|---|---|---|
-| 1 | NumPy settlement, stable ids, schema 1.0, closure, S1–S3/S5 and Q4–Q6. | `2e7301e` |
-| 2 | Community, participant and asset configuration; PV/load-only paths; explicit agreements and validation. | `170bdc7` |
-| 3 | Whole-horizon standalone physics and carry, input reuse, annual settlement, Q2/Q3 and backend parity. | `24c28fd` |
-| 4 | Supplier bills, transfers, ownership, references, NPVs and S4/money closure; first-year retention. | `2f97686` |
-| 5 | Public facade, typed result, provenance, Porto example, guide, ledger/API reference and CHANGELOG. | `510a2a0` |
-
-ACC follows #419 and #420 and uses the final PV defaults, including
-`solar_position = "auto"`. The separate App inverter-draw fix (decision 12,
-ADR 0004 M9, `d5a9897`) is in the history before the Q2/Q3 checks. ACC adds
-no meter netting and changes no App module, registry, result or golden.
-Contrary to the original plan's expectation that vehicle site keys would
-be usable immediately, `[vehicle]` in a community site and households with
-a battery but no PV are deferred to 0.9 (issues to be filed).
-
-The full Porto example uses twenty years, shared roof ownership and three
-households, including a load-only household and a home battery. Its prices
-are labelled study assumptions. Tests load that file with a shortened horizon
-and offline weather, check energy and money closure and compare per-site
-provenance with App. The regulatory context remains the dated 2026-10-06
-record above; it was not refreshed for this implementation.
-
-### PR 4 implementation interpretations
+### Money interpretations
 
 Recorded 2026-10-23 and accepted by the maintainer on 2026-10-24, with
 interpretations 8 and 10 resolved below. These choices describe the internal
 money implementation; they do not introduce an App key or regulatory
 assumption beyond the explicit study prices.
 
-1. **Retention (maintainer's PR 4 instruction).** Interpret K9's memory note
+1. **Retention (maintainer's instruction).** Interpret K9's memory note
    as keeping the full first-year settlement and every year's per-site and
    community energy totals by default. `run_community` can explicitly keep
    every year's settlement frame. `price_community` can independently retain
@@ -693,8 +690,8 @@ assumption beyond the explicit study prices.
    Later settlement frames are rebuilt one year at a time from the retained
    unrounded meter arrays, priced and released. The money result does not
    retain the physics run. A3's full-horizon projection, battery carry and
-   event clocks remain unchanged. This replaces PR 3's retention of every
-   settlement frame (about 410 MiB for 50 participants over two years).
+   event clocks remain unchanged. Retaining every settlement frame would
+   take about 410 MiB for 50 participants over two years.
 2. **Price basis and signs.** Interval ledgers and priced yearly site rows
    use year-1 currency/kWh prices; positive costs are outflows and positive
    receipts are inflows. Cashflows and community yearly totals are nominal
@@ -717,10 +714,10 @@ assumption beyond the explicit study prices.
    at year end, and pack replacements at App's actual swap instants, with
    inflation and cost learning. AC coupling retains both inverter costs.
 5. **References and terminal credit.** The alone reference reuses the same
-   physical projection, owns no asset shares and sells all its own export.
-   Its no-system baseline uses its reference tariff, or its supplier tariff
-   or flat prices. All escalation rates remain community-wide as validated
-   by PR 2, including refusal of per-site reference escalation. Optional
+   physical projection, owns no asset shares and sells all its own export. Its
+   no-system baseline uses its reference tariff, or its supplier tariff or flat
+   prices. All escalation rates are community-wide. Configuration
+   validation rejects per-site reference escalation. Optional
    terminal health credit remains App's separate pack-only sensitivity;
    unadjusted NPV determines community benefit. Identical physical terminal
    credit in the alone and community accounts cancels from that benefit.
@@ -740,18 +737,18 @@ assumption beyond the explicit study prices.
    shared payments, shared-network fees, direct shared receipts, surplus
    receipts, the credit change, and asset ownership. The ownership NPV part
    includes initial investment as well as annual net costs.
-8. **Annual credits.** Recompute the cap using remaining supplier imports
-   and the supplier's fixed network part only; shared-network charges never
-   increase it. Keep the alone and no-system credits unchanged. The signed
-   sharing line is after-sharing credit minus alone credit, escalated at the
-   import rate; a negative number reduces the participant's benefit. PR 2
-   also accepts an explicit credit in an asset tariff: the implementation
-   honors App's supplier cap on that asset's actual imports and splits it by
-   ownership. **Decided 2026-10-24:** keep accepting producer-only asset
-   credits and emit one `UserWarning` at configuration time per such asset,
-   naming its id: a producer-only connection rarely qualifies for a network
-   credit and BREOS does not judge eligibility. Participants receive no such
-   warning. No eligibility rule is inferred from a household example.
+8. **Annual credits.** Recompute the cap using remaining supplier imports and
+   the supplier's fixed network part only; shared-network charges never increase
+   it. Keep the alone and no-system credits unchanged. The signed sharing line
+   is after-sharing credit minus alone credit, escalated at the import rate; a
+   negative number reduces the participant's benefit. The configuration also
+   accepts an explicit credit in an asset tariff: the implementation honors
+   App's supplier cap on that asset's actual imports and splits it by ownership.
+   **Decided 2026-10-24:** keep accepting producer-only asset credits and emit
+   one `UserWarning` at configuration time per such asset, naming its id: a
+   producer-only connection rarely qualifies for a network credit and BREOS does
+   not judge eligibility. Participants receive no such warning. No eligibility
+   rule is inferred from a household example.
 9. **Closure and precision.** Shared payments close against receipts to all
    injectors. The interval boundary includes supplier energy bills, shared
    network charges, surplus sales and external-owner receipts; the annual
@@ -770,22 +767,21 @@ assumption beyond the explicit study prices.
     Both fields remain, with zero for a zero denominator and no unqualified
     `coverage` field. Own PV self-consumption stays separate.
 
-The maintainer deferred `[vehicle]` in a community site and households with
-a battery but no PV to 0.9 on 2026-10-24; issues are to be filed. The prior
-producer-credit and coverage questions are resolved by decisions 18–19.
+The prior producer-credit and coverage questions are resolved by
+decisions 18–19.
 
-### PR 5 implementation interpretations
+### Public interface interpretations
 
 - **Constructor and result shape.** App's Python constructor accepts a
   mapping, not a file path, so Community does the same; the guide uses
   `tomllib.load`. The public result is a frozen `CommunityResult` wrapper
-  around PR 4's existing account objects. As App has no exported result
+  around the existing account objects. As App has no exported result
   class or `summary()`/`to_dict()` method, no new root result export or such
   method is invented. Pandas tables and the provenance dict remain mutable,
   as App's result dict is. `settlement()` returns a deep copy, following
   App's `timeseries()` convention. A successful rerun replaces the result;
   a failed rerun leaves the previous successful result, as App does.
-- **Retention and coverage.** The facade uses PR 4's first-year frames and
+- **Retention and coverage.** The facade uses the first-year frames and
   all-year totals default and releases the physical run after provenance
   capture. The public fields are yearly Series: present
   `shared_coverage_of_import` first as coverage of household grid purchases,
@@ -808,7 +804,7 @@ producer-credit and coverage questions are resolved by decisions 18–19.
   such asset at configuration time; the supplier cap and ownership split
   are unchanged. No participant warning is added. `[vehicle]` in a community
   site and households with a battery but no PV remain refused and are
-  deferred to 0.9 (issues to be filed). No regulatory eligibility or updated
+  deferred to 0.9 (decision 20). No regulatory eligibility or updated
   tariff is inferred; the guide preserves the ADR's dated source limits.
 - **Documentation boundary.** The generated App key/option references
   remain App-specific. The community guide documents the separate tables
@@ -1010,6 +1006,12 @@ Taken by the maintainer on 2026-10-06. The body sections follow them.
    had one community battery.
 6. **Participants' export:** pooled by default; `pool_participant_export =
    false` turns it off (K5).
+   *Amended 2026-12-02 (0.9.0):* participants with PV may export from a
+   stationary battery. Battery export is sold at the site's
+   `[export].prices` by default; `pool_battery_export = true` pools it
+   with PV export and requires `pool_participant_export = true` (K5).
+   Settlement schema 1.1 adds `Own_PV_Export` and `Own_Battery_Export`,
+   and splits own, pooled and attributed energy by source (K6).
 7. **Prices:** one shared-energy price per kWh, by period if needed, paid to
    the injecting sites; `shared_energy_price`, `shared_network_charge` and
    `surplus_price` required with no default, 0 allowed; one network charge
@@ -1019,8 +1021,7 @@ Taken by the maintainer on 2026-10-06. The body sections follow them.
    tariff, plus the no-system baseline (K8).
 10. **Out of 0.8.0:** Monte Carlo, the optimizer, hierarchical sharing and
     `revalue` for communities (K1, K9).
-11. **Release and order:** ships in 0.8.0, implemented after #419 and #420
-    (see [Implementation status](#implementation-status)).
+11. **Release and order:** ships in 0.8.0, implemented after #419 and #420.
     Changed from the proposal, which had no order.
 
 Decided 2026-10-22:
@@ -1044,6 +1045,9 @@ Decided 2026-10-22:
     tariff without sharing, as today's no-system billing does. Q2 checks
     the load-only meter flows; Q3 checks that no-sharing bill. App's
     validation is unchanged (A2).
+    *Amended 2026-12-02 (0.9.0, ADR 0011):* with a site import limit, the
+    meter import is the load up to that limit, the rest is reported as
+    unserved, and the alone reference bills the delivered load.
 15. **Annual network-credit caps use supplier network charges only.** Cap
     the credit against the household's remaining supplier network charges,
     including the fixed part, as App does. Report any change caused by
@@ -1054,8 +1058,9 @@ Decided 2026-10-24; this ADR is accepted on that date:
 16. **Retention default kept.** Keep full first-year settlement, money and
     residual frames plus every year's totals by default. Retain the internal
     all-year frame option; release later temporary frames after pricing.
-17. **Money interpretations accepted.** PR 4 implementation interpretations
-    1–10 are accepted, with the producer-credit and coverage choices below.
+17. **Money interpretations accepted.** The money interpretations 1–10 in
+    [Implementation notes](#implementation-notes) are accepted, with the
+    producer-credit and coverage choices below.
 18. **Producer-only asset credits accepted with a warning.** Keep accepting
     explicit `annual_network_credit` on an asset tariff, cap it against the
     asset's own eligible supplier network charges and split by ownership.

@@ -6,6 +6,7 @@ import difflib
 import math
 import os
 import re
+import warnings
 from dataclasses import dataclass, fields, replace
 from datetime import date, datetime
 from functools import partial
@@ -46,9 +47,12 @@ from breos.constants import (
     DEFAULT_INDOOR_SETPOINT_C,
     DEFAULT_MAX_SOC,
     DEFAULT_MIN_SOC,
+    DEFAULT_POWER_LIMIT_C_RATE,
     DEGRADATION_ENGINES,
+    REPLACEMENT_DECISIONS,
     RESOLUTIONS,
     SKIPPED_REPLACEMENT_ACTIONS,
+    default_power_limit_c_rate,
 )
 from breos.degradation.native import CALENDAR_PARAMETERS
 from breos.degradation.profiles import ENABLED_BLAST_MODEL_KEYS
@@ -56,10 +60,11 @@ from breos.economics import (
     COST_CONFIG_KEY_TO_PARAM,
     DEFAULT_DISCOUNT_RATE,
     DEFAULT_INFLATION_RATE,
+    DEFAULT_INVERTER_LIFETIME_YEARS,
+    NEVER_REPLACED,
     CostParams,
     calculate_costs,
     default_amount_cost_keys,
-    replacement_event_cost,
 )
 from breos.electrical import (
     DEFAULT_CONDUCTOR_TEMP_C,
@@ -81,8 +86,10 @@ from breos.execution import (
     resolve_execution_backend,
     validate_requested_backend,
 )
+from breos.holidays import NAMED_HOLIDAY_CALENDARS
 from breos.inverter import AcCable, InverterConversion, inverter_ac_capacity_w
 from breos.load_profiles import PROFILE_UNITS, resolve_profile_key, validate_profile_options
+from breos.pv.decomposition import DECOMPOSITION_MODELS
 from breos.pv.horizon import normalise_horizon_profile
 from breos.pv.mismatch import DEFAULT_BYPASS_DIODE_VOLTAGE_V
 from breos.pv.model_options import PER_ARRAY_MODEL_OPTION_KEYS, is_valid_albedo, normalise_model_name
@@ -106,6 +113,7 @@ from breos.smart_charging import (
     WEAR_COST_KEY,
     SmartChargingSpec,
     check_charge_windows,
+    check_export_periods,
     check_mode_settings,
     check_overlap_policy,
     check_period_overlap,
@@ -135,6 +143,7 @@ from breos.tariffs import (
     DEFAULT_CURRENCY,
     SCHEDULE_CYCLES,
     AnnualNetworkCredit,
+    ExportSpec,
     ReferenceTariffSpec,
     ScheduleDefinition,
     TariffPrices,
@@ -146,15 +155,34 @@ from breos.tariffs import (
     parse_schedule_definition,
     run_currency,
     schedule_resolution_minutes,
+    storage_export_margins,
     validate_season_prices,
 )
 from breos.utils import get_hours_per_step
 from breos.vehicle.config import VEHICLE_TABLE, VehicleConfig, validate_vehicle
+from breos.vehicle.export import vehicle_export_warnings
 from breos.weather import IRRADIANCE_RESAMPLING_POLICIES, validate_irradiance_resampling
 
 _NO_DEFAULT = object()
 # Checks several keys share: a growth or discount rate, and an efficiency.
 _RATE = number(minimum=-1, min_exclusive=True)
+
+
+def _inverter_lifetime(value: Any, where: str) -> int | str:
+    """Whole years, at least 1, or ``"never"`` (ADR 0003 E15)."""
+    if value == NEVER_REPLACED:
+        return NEVER_REPLACED
+    try:
+        return integer(minimum=1, whole_floats=True)(value, where)
+    except (TypeError, ValueError) as exc:
+        raise type(exc)(f"'{where}' must be a whole number of years, at least 1, or \"never\"{got(value)}") from None
+
+
+def _inverter_lifetime_argument(value: str) -> int | str:
+    """The command line's text as a whole number, where it is one."""
+    return int(value) if value.strip().lstrip("-").isdigit() else value
+
+
 _EFFICIENCY = number(minimum=0, maximum=1, min_exclusive=True)
 _EFFICIENCY_OR_NONE = number(minimum=0, maximum=1, min_exclusive=True, allow_none=True)
 _TRACKING_MODES = ("fixed", "single_axis", "dual_axis")
@@ -228,6 +256,9 @@ class AppConfigField:
     (``tools/generate_config_docs.py``). ``default_doc`` replaces the default
     shown there when the value alone would mislead: a required key, or a
     table that is unset by default.
+
+    ``cli_help`` puts the key on the command line. Its flag is the key with
+    hyphens; set ``cli_flags`` only for another spelling or an alias.
 
     ``summary`` is the key's ``"section.name"`` place in the resolved-config
     summary that ``breos validate-config`` and ``breos run --dry-run`` print.
@@ -315,7 +346,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     # them, and the existing App validators remain the source of required-key
     # errors.
     "location": AppConfigField(
-        cli_flags=("--location",),
         cli_help="Location preset key, for example 'porto'.",
         normalizer=_lower,
         doc=(
@@ -326,7 +356,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         summary="location.key",
     ),
     "n_modules": AppConfigField(
-        cli_flags=("--n-modules",),
         cli_type=int,
         cli_help="Number of PV modules.",
         doc="Number of PV modules",
@@ -335,7 +364,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     ),
     "annual_consumption_kwh": AppConfigField(
         check=number(minimum=0, min_exclusive=True),
-        cli_flags=("--annual-consumption-kwh",),
         cli_type=float,
         cli_help="Annual electricity demand in kWh.",
         doc="Annual electricity demand (kWh)",
@@ -346,7 +374,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         affects_inputs=False,
         check=number(minimum=0),
         default=0.0,
-        cli_flags=("--battery-kwh",),
         cli_type=float,
         cli_help="Battery capacity in kWh.",
         doc=(
@@ -359,44 +386,49 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         affects_inputs=False,
         check=number(minimum=0, allow_none=True),
         default=None,
-        cli_flags=("--battery-max-charge-power-w",),
         cli_type=float,
         cli_help="Maximum DC power entering the battery charge path in W (default: unlimited).",
-        doc="Maximum DC power entering the battery charge path; `None` is unlimited",
+        doc=(
+            "Maximum DC power entering the battery charge path. `None` leaves it unlimited; with both absolute limits "
+            "unset a DC-coupled battery runs at the default `battery_power_limit_c_rate`"
+        ),
         summary="battery.max_charge_power_w",
     ),
     "battery_max_discharge_power_w": AppConfigField(
         affects_inputs=False,
         check=number(minimum=0, allow_none=True),
         default=None,
-        cli_flags=("--battery-max-discharge-power-w",),
         cli_type=float,
         cli_help="Maximum battery AC power delivered to load in W (default: unlimited).",
-        doc="Maximum battery AC power delivered to load; `None` is unlimited",
+        doc=(
+            "Maximum battery AC power delivered to load. `None` leaves it unlimited; with both absolute limits unset "
+            "a DC-coupled battery runs at the default `battery_power_limit_c_rate`"
+        ),
         summary="battery.max_discharge_power_w",
     ),
     "battery_power_limit_c_rate": AppConfigField(
         affects_inputs=False,
-        check=number(minimum=0, min_exclusive=True, allow_none=True),
+        check=number(minimum=0, min_exclusive=True, allow_none=True, allow_inf=True),
         default=None,
-        cli_flags=("--battery-power-limit-c-rate",),
         cli_type=float,
         cli_help=(
             "Symmetric charge and discharge limit on the stored energy as a multiple of capacity, "
-            "for example 1.0 for 1 C. Scales with battery_kwh; cannot be combined with the absolute "
-            "battery_max_charge_power_w or battery_max_discharge_power_w."
+            f"for example 1.0 for 1 C (default: {DEFAULT_POWER_LIMIT_C_RATE:g} for a DC-coupled battery "
+            "without an absolute limit; inf for none). Scales with battery_kwh; a finite rate cannot be "
+            "combined with battery_max_charge_power_w or battery_max_discharge_power_w, which replace the default."
         ),
         doc=(
             "Charge and discharge limit on the stored energy, as a multiple of capacity (1.0 = 1 C). It scales with "
-            "`battery_kwh` and cannot be combined with `battery_max_charge_power_w` or "
-            "`battery_max_discharge_power_w`"
+            f"`battery_kwh`. Unset, a DC-coupled battery is limited to {DEFAULT_POWER_LIMIT_C_RATE:g} C, the "
+            "continuous rating of most home batteries, unless `battery_max_charge_power_w` or "
+            "`battery_max_discharge_power_w` replaces it; an AC-coupled battery is limited by its inverter. "
+            "`inf` removes the limit. A finite rate cannot be combined with the two absolute limits"
         ),
         summary="battery.power_limit_c_rate",
     ),
     "battery_coupling": AppConfigField(
         check=choice(BATTERY_COUPLINGS, case_insensitive=False),
         default="dc",
-        cli_flags=("--battery-coupling",),
         cli_help="Battery topology: 'dc' for a hybrid inverter, 'ac' for a battery inverter of its own.",
         doc=(
             '`"dc"` for a hybrid inverter that PV and the battery share, `"ac"` for a battery with its own '
@@ -409,7 +441,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         exclusive_with="battery_inverter_kw_per_kwh",
         check=number(minimum=0, min_exclusive=True, allow_none=True),
         default=None,
-        cli_flags=("--battery-inverter-ac-rating-kw",),
         cli_type=float,
         cli_help="AC-coupled battery inverter's AC rating in kW.",
         doc=(
@@ -422,7 +453,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         exclusive_with="battery_inverter_ac_rating_kw",
         check=number(minimum=0, min_exclusive=True, allow_none=True),
         default=None,
-        cli_flags=("--battery-inverter-kw-per-kwh",),
         cli_type=float,
         cli_help="AC-coupled battery inverter's AC rating per kWh of nominal battery capacity.",
         doc=(
@@ -434,7 +464,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     "battery_inverter_efficiency": AppConfigField(
         check=_EFFICIENCY_OR_NONE,
         default=None,
-        cli_flags=("--battery-inverter-efficiency",),
         cli_type=float,
         cli_help="AC-coupled battery inverter's nominal efficiency (no default).",
         doc=(
@@ -444,16 +473,28 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         ),
         summary="battery.inverter_efficiency",
     ),
+    "battery_inverter_lifetime_years": AppConfigField(
+        revalue=True,
+        check=optional(_inverter_lifetime),
+        default=None,
+        cli_type=_inverter_lifetime_argument,
+        cli_help="Whole years after which an AC-coupled battery's inverter is replaced, or 'never' (default: with the battery).",
+        doc=(
+            'Whole years after which the AC-coupled battery\'s inverter is replaced on its own, or `"never"`; a battery '
+            "replacement then prices the pack alone. `None` replaces the inverter with the battery"
+        ),
+        summary="battery.inverter_lifetime_years",
+    ),
     "battery_replacement_cost": AppConfigField(
         revalue=True,
         check=number(minimum=0, allow_none=True),
         default=None,
-        cli_flags=("--battery-replacement-cost",),
         cli_type=float,
-        cli_help="Price of one battery replacement at t = 0 (default: the pack at storage_cost_per_kwh).",
+        cli_help="Price of one battery replacement at t = 0 (default: the pack, plus an AC-coupled battery's inverter).",
         doc=(
-            "The price of one battery replacement at t = 0, such as a unit sold as pack and inverter. `None` prices "
-            "the pack at `storage_cost_per_kwh`. The terminal credit stays the pack's"
+            "The whole price of one battery replacement at t = 0. `None` prices the pack at `storage_cost_per_kwh` "
+            'and, with `battery_coupling = "ac"`, adds the battery inverter at `battery_inverter_cost_per_kw`. The '
+            "terminal credit stays the pack's"
         ),
         # A price, so App.revalue may change it.
         summary="economics.battery_replacement_cost",
@@ -462,7 +503,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         revalue=True,
         affects_inputs=False,
         default=None,
-        cli_flags=("--cost-preset",),
         cli_help="Cost preset key, for example 'residential-pt'.",
         normalizer=_underscored,
         doc=(
@@ -475,7 +515,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         revalue=True,
         affects_inputs=False,
         default=None,
-        cli_flags=("--currency",),
         cli_help="ISO 4217 code of the run's money, for example 'USD' (default: the tariff's, else EUR).",
         normalizer=_upper,
         doc=(
@@ -489,7 +528,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     "emissions_country": AppConfigField(
         affects_inputs=False,
         default=None,
-        cli_flags=("--emissions-country",),
         cli_help="Country code for emissions, for example 'pt'.",
         normalizer=_upper,
         doc=(
@@ -501,14 +539,12 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     "pv_module": AppConfigField(
         check=optional(_module_key),
         default=None,
-        cli_flags=("--pv-module",),
         cli_help="PV module catalogue key.",
         doc="Module key from the built-in catalogue. `None` uses the catalogue's first entry, `Suntech_STP550S_STC`",
         summary="pv.module",
     ),
     "load_profile": AppConfigField(
         default="demandlib_h0",
-        cli_flags=("--load-profile",),
         cli_help="Load profile key; see 'breos list load-profiles'.",
         doc=(
             "Load profile key; see [Load profiles](configuration.md#load-profiles) and [Packaged "
@@ -518,7 +554,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     ),
     "rlp_directory": AppConfigField(
         default=None,
-        cli_flags=("--rlp-directory",),
         cli_type=Path,
         cli_help="Directory containing licensed external RLP CSV files.",
         normalizer=_path_string,
@@ -527,7 +562,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     ),
     "load_profile_file": AppConfigField(
         default=None,
-        cli_flags=("--load-profile-file",),
         cli_type=Path,
         cli_help=(
             "Load-profile CSV to read instead of the key's filename pattern; required for 'custom'. "
@@ -542,7 +576,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     ),
     "load_profile_column": AppConfigField(
         default=None,
-        cli_flags=("--load-profile-column",),
         cli_help="For load_profile 'custom': the CSV column holding the load, if the file has several.",
         doc=(
             'For `load_profile = "custom"` only: the CSV column holding the load, if the file has several. Refused '
@@ -552,7 +585,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     ),
     "load_profile_unit": AppConfigField(
         default=None,
-        cli_flags=("--load-profile-unit",),
         cli_choices=PROFILE_UNITS,
         cli_help="For load_profile 'custom': W or kW (mean power per row), or Wh or kWh (energy per row).",
         doc=(
@@ -564,7 +596,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     "tilt": AppConfigField(
         check=_PV_CHECKS["tilt"],
         default=None,
-        cli_flags=("--tilt",),
         cli_type=float,
         cli_help="PV tilt angle in degrees.",
         doc="Tilt angle (degrees). `None` estimates it from the latitude",
@@ -573,7 +604,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     "azimuth": AppConfigField(
         check=_PV_CHECKS["azimuth"],
         default=None,
-        cli_flags=("--azimuth",),
         cli_type=float,
         cli_help="PV surface azimuth in degrees.",
         doc="Surface azimuth (degrees). `None` faces the equator: 180 in the northern hemisphere",
@@ -584,7 +614,7 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         default=DEFAULT_TRANSPOSITION_MODEL,
         cli_flags=("--transposition-model", "--sky-model"),
         cli_choices=tuple(TRANSPOSITION_MODELS),
-        cli_help="Sky-diffusion model for POA transposition (default: isotropic).",
+        cli_help="Sky-diffusion model for POA transposition (default: perez).",
         doc=(
             "Sky-diffusion model used to project GHI/DHI/DNI onto the plane of array; see [Sky-diffusion "
             "model](configuration.md#sky-diffusion-transposition-model)"
@@ -594,7 +624,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     "albedo": AppConfigField(
         check=_PV_CHECKS["albedo"],
         default=None,
-        cli_flags=("--albedo",),
         cli_type=float,
         cli_help="Ground reflectance 0-1 (default: pvlib 0.25). Excludes --surface-type.",
         doc=(
@@ -606,7 +635,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     "surface_type": AppConfigField(
         check=_PV_CHECKS["surface_type"],
         default=None,
-        cli_flags=("--surface-type",),
         cli_choices=tuple(SURFACE_TYPES),
         cli_help="Named ground cover mapped to an albedo (alternative to --albedo).",
         doc="Named ground cover mapped to an albedo; an alternative to `albedo`",
@@ -623,7 +651,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     ),
     "irradiance_resampling": AppConfigField(
         default="auto",
-        cli_flags=("--irradiance-resampling",),
         cli_choices=IRRADIANCE_RESAMPLING_POLICIES,
         cli_help=(
             "Hourly irradiance to 15 minutes: auto conserves interval means; clear_sky reconstructs instant samples; "
@@ -638,10 +665,31 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         ),
         summary="simulation.irradiance_resampling",
     ),
+    "irradiance_decomposition": AppConfigField(
+        check=optional(choice(DECOMPOSITION_MODELS)),
+        default=None,
+        cli_choices=DECOMPOSITION_MODELS,
+        cli_help="Estimate DNI/DHI from GHI with this pvlib model when the weather has GHI only.",
+        doc=(
+            "pvlib model that estimates DNI and DHI from GHI when the weather has GHI only; DHI follows from "
+            'closure. `"erbs_driesse"` is the recommended choice. Weather that already has DNI and DHI is used as '
+            "supplied; unset, GHI-only weather is an error"
+        ),
+        summary="simulation.irradiance_decomposition",
+    ),
+    "timeseries_pv_stages": AppConfigField(
+        check=boolean,
+        default=False,
+        doc=(
+            "Add the weather, plane-of-array irradiance, cell temperature and DC loss stages to "
+            "`App.timeseries()`, one column each per step. They telescope to `PV_DC`. See "
+            "[PV stages per step](interpreting-results.md#pv-stages-per-step)"
+        ),
+        summary="simulation.timeseries_pv_stages",
+    ),
     "solar_position": AppConfigField(
         check=choice(SOLAR_POSITION_METHODS),
         default=DEFAULT_SOLAR_POSITION,
-        cli_flags=("--solar-position",),
         cli_help=(
             "Where within each timestep the sun position is evaluated (default: auto, which reads the "
             "weather metadata and falls back to interval-start with a warning when it has no time basis)."
@@ -659,7 +707,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     "iam_model": AppConfigField(
         check=choice(IAM_MODELS),
         default=DEFAULT_IAM_MODEL,
-        cli_flags=("--iam-model",),
         cli_help="Beam incidence-angle modifier (default: ashrae, historical compatibility).",
         doc=(
             'Beam incidence-angle modifier. `"physical"` uses pvlib\'s physical optics model and `"martin_ruiz"` its '
@@ -672,14 +719,13 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         check=optional(choice(DIFFUSE_IAM_METHODS)),
         default=DEFAULT_DIFFUSE_IAM,
         cli_choices=tuple(DIFFUSE_IAM_METHODS),
-        cli_flags=("--diffuse-iam",),
         cli_help=(
             "Whether IAM is also applied to the diffuse POA components. 'marion' weighs sky- and "
-            "ground-diffuse with the view-factor-integrated selected IAM model (default: none, beam-only)."
+            "ground-diffuse with the view-factor-integrated selected IAM model (default); 'none' applies IAM to beam only."
         ),
         doc=(
             'Whether the incidence-angle modifier also applies to the diffuse POA components. `"marion"` weighs sky- '
-            "and ground-diffuse with the view-factor-integrated selected IAM model (Marion 2017); the default applies "
+            "and ground-diffuse with the view-factor-integrated selected IAM model (Marion 2017); `none` applies "
             "IAM to beam only, a known ~0.5-1% overestimate"
         ),
         summary="pv.diffuse_iam",
@@ -687,7 +733,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     "temperature_model": AppConfigField(
         check=_PV_CHECKS["temperature_model"],
         default=DEFAULT_TEMPERATURE_MODEL,
-        cli_flags=("--temperature-model",),
         cli_help=(
             "Cell-temperature model / mounting preset. The pvsyst-* and sapm-* presets use documented "
             "mounting coefficients; noct-sam additionally requires sourced module NOCT and efficiency "
@@ -703,7 +748,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     "bifacial_model": AppConfigField(
         check=_PV_CHECKS["bifacial_model"],
         default=DEFAULT_BIFACIAL_MODEL,
-        cli_flags=("--bifacial-model",),
         cli_choices=tuple(BIFACIAL_MODELS),
         cli_help=(
             "Rear-irradiance model (default: none; infinite_sheds requires bifacial module metadata and row geometry)."
@@ -717,7 +761,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     "pvrow_height": AppConfigField(
         check=_PV_CHECKS["pvrow_height"],
         default=None,
-        cli_flags=("--pvrow-height",),
         cli_type=float,
         cli_help="PV row center height above ground; use the same unit as --pvrow-pitch.",
         doc=(
@@ -729,7 +772,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     "pvrow_pitch": AppConfigField(
         check=_PV_CHECKS["pvrow_pitch"],
         default=None,
-        cli_flags=("--pvrow-pitch",),
         cli_type=float,
         cli_help="Distance between PV rows; use the same unit as --pvrow-height.",
         doc='Distance between adjacent PV rows; required by `"infinite_sheds"`, in the same unit as `pvrow_height`',
@@ -738,7 +780,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     "gcr": AppConfigField(
         check=_PV_CHECKS["gcr"],
         default=0.35,
-        cli_flags=("--gcr",),
         cli_type=float,
         cli_help="PV row ground coverage ratio (default: 0.35).",
         doc="Ground coverage ratio for single-axis tracking and infinite-sheds bifacial geometry",
@@ -747,7 +788,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     "resolution": AppConfigField(
         check=choice(RESOLUTIONS, case_insensitive=False),
         default="h",
-        cli_flags=("--resolution",),
         cli_help="Simulation time resolution.",
         doc="Simulation time resolution",
         summary="load.resolution",
@@ -756,7 +796,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         affects_inputs=False,
         check=_count,
         default=20,
-        cli_flags=("--projection-years",),
         cli_type=int,
         cli_help="Economic projection horizon.",
         doc="Economic projection horizon in years",
@@ -767,7 +806,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         affects_inputs=False,
         check=_RATE,
         default=DEFAULT_INFLATION_RATE,
-        cli_flags=("--inflation-rate",),
         cli_type=float,
         cli_help=(
             "General annual inflation. Import energy, the fixed charge and O&M escalate at it unless "
@@ -786,7 +824,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         affects_inputs=False,
         check=optional(_RATE),
         default=None,
-        cli_flags=("--import-price-escalation",),
         cli_type=float,
         cli_help="Annual escalation of the import price and the fixed charge. Default: inflation_rate.",
         doc="Annual escalation of the import price and the fixed charge; `None` uses `inflation_rate`",
@@ -797,7 +834,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         affects_inputs=False,
         check=optional(_RATE),
         default=None,
-        cli_flags=("--om-escalation",),
         cli_type=float,
         cli_help="Annual escalation of O&M costs. Default: inflation_rate.",
         doc="Annual escalation of O&M costs; `None` uses `inflation_rate`",
@@ -808,12 +844,11 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         affects_inputs=False,
         check=number(minimum=0, maximum=1, max_exclusive=True),
         default=0.0,
-        cli_flags=("--replacement-cost-learning",),
         cli_type=float,
         cli_help="Annual fall in the battery replacement price, on top of inflation. Default 0.",
         doc=(
             "Annual fall in the battery replacement price on top of inflation: a swap at `t` years costs `C0 × (1 + "
-            "inflation_rate)^t × (1 − learning)^t`"
+            "inflation_rate)^t × (1 − learning)^t`. It does not lower the price of an AC-coupled battery's inverter"
         ),
         summary="economics.replacement_cost_learning",
     ),
@@ -822,7 +857,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         affects_inputs=False,
         check=number(minimum=-1, maximum=1, min_exclusive=True, max_exclusive=True),
         default=0.0,
-        cli_flags=("--sell-price-inflation",),
         cli_type=float,
         cli_help="Annual inflation of the grid export (sell) price. Default 0.",
         doc="Annual escalation of the grid export (sell) price",
@@ -832,7 +866,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         affects_inputs=False,
         check=number(minimum=0, allow_none=True),
         default=None,
-        cli_flags=("--export-emissions-factor-gco2-kwh",),
         cli_type=float,
         cli_help="Exported-generation displacement factor in gCO2/kWh (default: grid avoided factor).",
         doc=(
@@ -846,41 +879,38 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         affects_inputs=False,
         check=_RATE,
         default=DEFAULT_DISCOUNT_RATE,
-        cli_flags=("--discount-rate",),
         cli_type=float,
         cli_help="Discount rate for NPV calculations.",
         doc="Nominal discount rate for NPV",
         summary="economics.discount_rate",
     ),
     "pv_degradation_rate": AppConfigField(
-        affects_inputs=False,
+        # An array with age_years starts degraded at this rate.
         check=number(minimum=0, maximum=1, max_exclusive=True),
         default=0.005,
-        cli_flags=("--pv-degradation-rate",),
         cli_type=float,
-        cli_help="Annual compound PV degradation rate; year 1 has none.",
+        cli_help="Annual compound PV degradation rate; year 1 has none unless an array sets age_years.",
         doc=(
-            "Annual PV degradation rate, compounded and counted from the start of each year, so year 1 has none; see "
-            "[Module aging](../api/pv.md#module-aging)"
+            "Annual PV degradation rate, compounded and counted from the start of each year, so year 1 has none "
+            "unless an array sets `age_years`; see [Module aging](../api/pv.md#module-aging)"
         ),
         summary="pv.degradation_rate",
     ),
     "calendar_model": AppConfigField(
         affects_inputs=False,
-        default="naumann_lam_field_calibrated",
-        cli_flags=("--calendar-model",),
+        default="naumann_lam_field_calibrated_v2",
         cli_help="Battery calendar aging model.",
         normalizer=_model_key,
         doc=(
-            "Battery calendar aging model. The default is the v1 field calibration; "
-            '`"naumann_lam_field_calibrated_v2"` is the v2 fit with Lam `Ea`/`n` fixed and `k0`/`b` fitted'
+            "Battery calendar aging model. The default is the v2 field calibration, with Lam `Ea`/`n` fixed "
+            'and `k0`/`b` fitted; `"naumann_lam_field_calibrated_v1"` and the unversioned '
+            '`"naumann_lam_field_calibrated"` select v1, the default before 0.9.0'
         ),
         summary="battery.calendar_model",
     ),
     "degradation_engine": AppConfigField(
         affects_inputs=False,
         default="native",
-        cli_flags=("--degradation-engine",),
         cli_choices=DEGRADATION_ENGINES,
         cli_help="Battery degradation engine (default: native Naumann/Lam).",
         doc='`"native"` keeps Naumann/Lam; `"blast"` opts into a vendored BLAST cell model',
@@ -889,7 +919,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     "blast_model": AppConfigField(
         affects_inputs=False,
         default=None,
-        cli_flags=("--blast-model",),
         cli_help="Stable BLAST battery-model key; requires --degradation-engine blast.",
         doc='Stable BLAST model key; required with `degradation_engine = "blast"` and invalid with the native engine',
         summary="battery.blast_model",
@@ -898,7 +927,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         affects_inputs=False,
         check=_EFFICIENCY,
         default=0.96,
-        cli_flags=("--inverter-efficiency",),
         cli_type=float,
         cli_help="Inverter efficiency.",
         doc="Nominal inverter efficiency used by the PVWatts part-load curve",
@@ -908,7 +936,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         exclusive_with="inverter_ac_rating_kw",
         affects_inputs=False,
         default=1.25,
-        cli_flags=("--inverter-loading-ratio",),
         cli_type=float,
         cli_help="DC/AC oversizing ratio.",
         doc=(
@@ -922,7 +949,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         affects_inputs=False,
         check=number(minimum=0, min_exclusive=True, allow_none=True),
         default=None,
-        cli_flags=("--inverter-ac-rating-kw",),
         cli_type=float,
         cli_help="Absolute inverter AC rating in kW, instead of --inverter-loading-ratio.",
         doc=(
@@ -930,6 +956,20 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
             "CAPEX prices it. Not with `inverter_loading_ratio`"
         ),
         summary="inverter.ac_rating_kw",
+    ),
+    "inverter_lifetime_years": AppConfigField(
+        revalue=True,
+        affects_inputs=False,
+        check=_inverter_lifetime,
+        default=DEFAULT_INVERTER_LIFETIME_YEARS,
+        cli_type=_inverter_lifetime_argument,
+        cli_help="Whole years after which the PV or hybrid inverter is replaced, or 'never'. Default 15.",
+        doc=(
+            "Whole years after which the PV or hybrid inverter is replaced at its year-0 price with inflation, while "
+            'at least one project year is left; `"never"` leaves replacements out. An AC-coupled battery\'s inverter is '
+            "replaced with the battery instead"
+        ),
+        summary="inverter.lifetime_years",
     ),
     "inverters": AppConfigField(
         default=None,
@@ -979,7 +1019,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     ),
     "start_date": AppConfigField(
         default="2023-01-01",
-        cli_flags=("--start-date",),
         cli_help="First simulated day: 1 January of the study year, YYYY-01-01.",
         doc=(
             "1 January of the study year, `YYYY-01-01`. The App simulates that year, or the `period` window in it. "
@@ -1027,6 +1066,20 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         default_doc="*unset*",
         summary="economics.reference_tariff",
     ),
+    # The [export] table (ADR 0010). Omitted: no store exports from storage.
+    "export": AppConfigField(
+        revalue=True,
+        affects_inputs=False,
+        doc=(
+            'Storage export prices (for the vehicle in `"v2g"` mode or the stationary battery) and site connection '
+            "limits. `prices` needs a `[tariff]` and is required when a store names `export_periods`. PV exported "
+            "directly keeps `tariff.export_prices`. The sizing optimizer supports stationary battery export and site "
+            "connection limits. Energy community participants with PV support stationary battery export. "
+            "Community sites support connection limits. Load-only community households can set an import limit and "
+            "an optional power factor, which needs a limit. See [`[export]`](#export)"
+        ),
+        default_doc="*unset*",
+    ),
     "terminal_value": AppConfigField(
         revalue=True,
         default=None,
@@ -1059,7 +1112,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     "weather_file": AppConfigField(
         exclusive_with="weather_source",
         default=None,
-        cli_flags=("--weather-file",),
         cli_type=Path,
         cli_help=(
             "One-year weather CSV to simulate, instead of the weather/ cache or a PVGIS fetch. "
@@ -1078,7 +1130,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     "weather_source": AppConfigField(
         exclusive_with="weather_file",
         default=None,
-        cli_flags=("--weather-source",),
         cli_help=(
             "Source part of the cached weather/<location>_tmy_*_<source>.csv (or .csv.gz) file to use when several "
             "TMY files exist for the location preset, for example 'pvgis-sarah3'."
@@ -1224,6 +1275,20 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         ),
         summary="battery.skipped_replacement_action",
     ),
+    "battery_replacement_decision": AppConfigField(
+        affects_inputs=False,
+        check=choice(REPLACEMENT_DECISIONS, case_insensitive=False),
+        default="threshold",
+        doc=(
+            'How an end-of-life replacement is decided. `"threshold"` replaces the battery whenever its health '
+            'crosses `battery_eol_percentage`, unless a guard skips it. `"economic"` also compares, at each '
+            "crossing, replacing it with keeping or retiring it, over the rest of the horizon with perfect "
+            "foresight, and takes the alternative with the highest NPV. It runs the projection about twice per "
+            "threshold replacement more. See "
+            "[Deciding replacement on economics](configuration.md#deciding-replacement-on-economics)"
+        ),
+        summary="battery.replacement_decision",
+    ),
     "battery_rte": AppConfigField(
         affects_inputs=False,
         check=_EFFICIENCY_OR_NONE,
@@ -1239,8 +1304,9 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         check=boolean,
         default=False,
         doc=(
-            "Grow the battery's internal resistance as it ages (Naumann), which lowers its charge and discharge "
-            'efficiencies. Native engine only: it cannot be combined with `degradation_engine = "blast"`'
+            "Grow the battery's internal resistance as it ages (Naumann). The charge and discharge losses grow "
+            "in proportion to the resistance, treating the whole loss as ohmic. Native engine only: it cannot "
+            'be combined with `degradation_engine = "blast"`'
         ),
         summary="battery.enable_resistance_fade",
     ),
@@ -1277,7 +1343,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     "execution_backend": AppConfigField(
         affects_inputs=False,
         default=DEFAULT_EXECUTION_BACKEND,
-        cli_flags=("--execution-backend",),
         cli_choices=EXECUTION_BACKENDS,
         cli_help=(
             "Within-day dispatch implementation. 'auto' runs 'numba' when Numba is installed and "
@@ -1305,6 +1370,11 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         default_doc="*unset*",
     ),
 }
+
+# The flag of a command-line key is the key with hyphens, unless the field spells its own.
+for _key, _field in APP_CONFIG_FIELDS.items():
+    if _field.cli_help is not None and not _field.cli_flags:
+        object.__setattr__(_field, "cli_flags", ("--" + _key.replace("_", "-"),))
 
 DEFAULTS: dict[str, Any] = {name: field.default for name, field in APP_CONFIG_FIELDS.items() if field.has_default}
 
@@ -1336,8 +1406,8 @@ COSTS_TABLE = TableSpec(
         ),
         "battery_inverter_cost_per_kw": (
             'An AC-coupled battery inverter\'s price per kW of its AC rating, required with `battery_coupling = "ac"` '
-            "and a battery. It has no default; 0 states that another price, such as `storage_cost_per_kwh`, "
-            "already includes it"
+            "and a battery; paid again at each battery replacement. It has no default; 0 states that another price, "
+            "such as `storage_cost_per_kwh`, already includes it"
         ),
         "installation_cost_per_module": "Installation cost per PV module",
         "installation_cost_battery": "Fixed battery installation cost, for a system with a battery",
@@ -1607,6 +1677,8 @@ class ResolvedAppConfig:
     # nominal capacity, or None for a DC-coupled or PV-only system.
     battery_inverter_ac_capacity_w: float | None = None
     vehicle: VehicleConfig | None = None
+    # The configured [export]: the prices of export from storage, or None.
+    export: ExportSpec | None = None
 
 
 def normalize_config_keys(config: dict[str, Any]) -> dict[str, Any]:
@@ -1680,6 +1752,7 @@ _PV_ARRAY_KEYS = frozenset(
         *PER_ARRAY_MODEL_OPTION_KEYS,
         *_PV_ARRAY_MOUNTING_KEYS,
         "shading",
+        "age_years",
     )
 )
 
@@ -1706,11 +1779,16 @@ PV_ARRAY_TABLE = TableSpec(
         "modules": _count,
         "module": optional(_module_key),
         "shading": _shading_table,
+        "age_years": number(minimum=0),
     },
     check=_check_albedo_or_surface,
     docs={
         "modules": "Number of PV modules in this array, at least 1",
         "module": "Module catalogue key for this array; inherits `pv_module`",
+        "age_years": (
+            "Age of this array's modules at the start of the simulation, in years; it starts degraded by "
+            "`pv_degradation_rate` compounded over this age. Default 0"
+        ),
         # Every other key is its top-level namesake, for this array only.
         **{
             key: f"`{key}` for this array; inherits the top-level value"
@@ -1731,7 +1809,10 @@ PV_ARRAY_TABLE = TableSpec(
 
 INVERTER_TABLE = TableSpec(
     "inverters[i]",
-    keys=dict.fromkeys((f.name for f in fields(InverterSpec)), anything),
+    keys={
+        **dict.fromkeys((f.name for f in fields(InverterSpec)), anything),
+        "lifetime_years": optional(_inverter_lifetime),
+    },
     required=frozenset({"nominal_power_w"}),
     docs={
         "nominal_power_w": "AC nameplate (W)",
@@ -1740,6 +1821,11 @@ INVERTER_TABLE = TableSpec(
             "`inverter_efficiency`"
         ),
         "is_hybrid": "Whether the inverter also connects a battery; metadata",
+        "charges_battery": (
+            "Whether this inverter's PV may charge an AC-coupled battery; `false` for an older inverter beside a "
+            "hybrid one. Default `true`. See [An inverter that does not charge the battery]"
+            "(configuration.md#an-inverter-that-does-not-charge-the-battery)"
+        ),
         "max_dc_voltage_v": "Maximum DC input voltage (V), or `inf` for none",
         "max_dc_power_w": "Maximum PV generator power the manufacturer permits (W), or `inf` for none",
         "recommended_dc_power_w": "Recommended PV generator power (W), or `inf` for none",
@@ -1776,6 +1862,10 @@ INVERTER_TABLE = TableSpec(
             "The inverter's own AC cable, with the keys of [`[ac_cable]`](#ac_cable); with several inverters it "
             "needs string-level energy, and `[ac_cable]` is then the run they share. See "
             "[Several inverters](configuration.md#several-inverters)"
+        ),
+        "lifetime_years": (
+            'Whole years after which this inverter is replaced, or `"never"`, instead of '
+            "`inverter_lifetime_years`. It pays its share of the inverter cost by AC nameplate"
         ),
     },
 )
@@ -2008,6 +2098,7 @@ class ValidatedSpecs:
     smart_charging: SmartChargingSpec | None
     currency: str
     vehicle: VehicleConfig | None = None
+    export: ExportSpec | None = None
 
 
 def validate_config(cfg: dict[str, Any]) -> ValidatedSpecs:
@@ -2022,11 +2113,25 @@ def validate_config(cfg: dict[str, Any]) -> ValidatedSpecs:
     _validate_battery_and_degradation(cfg)
     _validate_battery_coupling(cfg)
     _validate_period(cfg)
-    smart_charging, vehicle = _validate_tariff_controls(cfg, tariff_spec)
+    smart_charging, vehicle, export = resolve_tariff_controls(cfg, tariff_spec)
+    _validate_replacement_decision(cfg)
     _electrical_inputs(cfg)
     if cfg["electrical_fidelity"] == "string" and cfg.get("inverters") is None:
         raise ValueError("electrical_fidelity = 'string' needs 'inverters', 'pv_strings' and 'electrical_environment'")
-    return ValidatedSpecs(tariff_spec, reference_spec, smart_charging, currency, vehicle)
+    return ValidatedSpecs(tariff_spec, reference_spec, smart_charging, currency, vehicle, export)
+
+
+def _validate_replacement_decision(cfg: dict[str, Any]) -> None:
+    """The economic replacement decision prices one building's whole lifetime (ADR 0003 E14)."""
+    if cfg["battery_replacement_decision"] != "economic":
+        return
+    if cfg.get("period") is not None:
+        raise ValueError(
+            "'battery_replacement_decision' = 'economic' needs the lifetime economics, which a [period] window "
+            "does not price"
+        )
+    if "vehicle" in cfg:
+        raise ValueError("'battery_replacement_decision' = 'economic' is not supported with [vehicle] yet")
 
 
 def _validate_pricing(cfg: dict[str, Any], timezone: str) -> tuple[TariffSpec | None, ReferenceTariffSpec | None, str]:
@@ -2048,10 +2153,10 @@ def _validate_pricing(cfg: dict[str, Any], timezone: str) -> tuple[TariffSpec | 
     return tariff_spec, reference_spec, currency
 
 
-def _validate_tariff_controls(
-    cfg: dict[str, Any], tariff_spec: TariffSpec | None
-) -> tuple[SmartChargingSpec | None, VehicleConfig | None]:
-    """Validate controller settings against the active tariff's periods."""
+def resolve_tariff_controls(
+    cfg: dict[str, Any], tariff_spec: TariffSpec | None, battery_key: str = "battery_kwh"
+) -> tuple[SmartChargingSpec | None, VehicleConfig | None, ExportSpec | None]:
+    """Resolve dispatch controls and storage export for App or an adapted optimizer config."""
     vehicle = None
     if "vehicle" in cfg:
         periods = tuple(tariff_spec.definition.schedule.periods) if tariff_spec is not None else None
@@ -2059,8 +2164,108 @@ def _validate_tariff_controls(
         smart = cfg.get("smart_charging")
         if isinstance(smart, Mapping) and str(smart.get("mode")).strip().lower() == "daily_persistence":
             raise ValueError("'smart_charging.mode' = 'daily_persistence' is not supported with [vehicle]")
-    smart_charging = resolve_smart_charging_spec(cfg, tariff_spec)
-    return smart_charging, vehicle
+    smart_charging = resolve_smart_charging_spec(cfg, tariff_spec, battery_key)
+    export = _validate_export(cfg, tariff_spec, vehicle, smart_charging)
+    if smart_charging is not None and smart_charging.charge_periods and smart_charging.export_periods:
+        assert tariff_spec is not None and export is not None
+        battery_rte = cfg["battery_rte"]
+        if battery_rte is None:
+            battery_rte = DEFAULT_CHARGE_EFFICIENCY * DEFAULT_DISCHARGE_EFFICIENCY
+        if smart_charging.battery_coupling == "ac":
+            efficiency = battery_rte * cfg["battery_inverter_efficiency"] ** 2
+        else:
+            assert smart_charging.grid_charge_efficiency is not None
+            efficiency = battery_rte * smart_charging.grid_charge_efficiency * cfg["inverter_efficiency"]
+        margins = storage_export_margins(
+            tariff_spec, export, smart_charging.export_periods, smart_charging.charge_periods, efficiency
+        )
+        if margins and not any(row.margin > 0.0 for row in margins):
+            warnings.warn(
+                "No pair of smart_charging.export_periods and smart_charging.charge_periods has a positive margin. "
+                f"The stationary battery's nominal round-trip efficiency is {efficiency:.6g}. "
+                "See provenance.smart_charging.export_margin_table for the year-one prices and margins",
+                UserWarning,
+                stacklevel=5,
+            )
+        smart_charging = replace(smart_charging, export_margins=margins)
+    return smart_charging, vehicle, export
+
+
+def _validate_export(
+    cfg: dict[str, Any],
+    tariff_spec: TariffSpec | None,
+    vehicle: VehicleConfig | None,
+    smart_charging: SmartChargingSpec | None,
+) -> ExportSpec | None:
+    """Check ``[export]`` against the tariff and the stores that export in it (ADR 0010 G7), and warn."""
+    vehicle_periods = vehicle.export_periods if vehicle is not None else ()
+    battery_periods = smart_charging.export_periods if smart_charging is not None else ()
+    exporting = tuple(
+        (key, periods)
+        for key, periods in (("vehicle", vehicle_periods), ("smart_charging", battery_periods))
+        if periods
+    )
+    table = EXPORT_TABLE.validate(cfg["export"]) if cfg.get("export") is not None else {}
+    if "prices" not in table and exporting:
+        key = exporting[0][0]
+        raise ValueError(
+            f"'{key}.export_periods' needs '[export].prices', the price of energy exported from storage; it "
+            "has no default. Repeat the tariff's export prices there to sell at them"
+        )
+    if cfg.get("export") is None:
+        return None
+    site_keys = {"site_import_limit_kva", "site_export_limit_kva"}
+    if "site_power_factor" in table and not site_keys.intersection(table):
+        raise ValueError("'export.site_power_factor' needs a site import or export limit")
+    if "prices" not in table:
+        if not site_keys.intersection(table):
+            raise ValueError("'[export]' needs prices or a site connection limit")
+        return ExportSpec({}, **table)
+    if tariff_spec is None:
+        raise ValueError(
+            "'[export]' needs a [tariff]: its prices name tariff periods, and a run without one cannot export "
+            "from storage"
+        )
+    definition = tariff_spec.definition
+    _check_price_list(definition, table["prices"], "export.prices", complete=False)
+    if not exporting:
+        raise ValueError(
+            "'[export]' prices export from storage, but no store names export_periods. Configure export periods "
+            "for the vehicle or stationary battery, or remove [export]"
+        )
+    export = ExportSpec(**table)
+    by_season = export.is_seasonal
+    for key, periods in exporting:
+        for period in periods:
+            seasons = (
+                [s for s in definition.season_names if period in definition.season_periods(s)] if by_season else [None]
+            )
+            unpriced = [season for season in seasons if export.price(period, season) is None]
+            if unpriced:
+                where = f" in season(s) {', '.join(str(season) for season in unpriced)}" if by_season else ""
+                raise ValueError(
+                    f"'{key}.export_periods' names {period}, which '[export].prices' does not price{where}. Price "
+                    "every export period, or give 'all'"
+                )
+    charging = smart_charging.charge_periods if smart_charging is not None else ()
+    both = sorted(set(vehicle_periods) & set(charging))
+    if both:
+        raise ValueError(
+            f"A period cannot be in both vehicle.export_periods and smart_charging.charge_periods: {', '.join(both)}. "
+            "At the meter the vehicle would in effect charge the home battery (ADR 0010 G2)"
+        )
+    if vehicle is not None:
+        both = sorted(set(battery_periods) & set(vehicle.charge_periods))
+        if both:
+            raise ValueError(
+                "A period cannot be in both smart_charging.export_periods and vehicle.charge_periods: "
+                f"{', '.join(both)}. At the meter the home battery would in effect charge the vehicle (ADR 0010 G2)"
+            )
+        smart = cfg.get("smart_charging")
+        limit = smart.get("grid_import_limit_w") if isinstance(smart, Mapping) else None
+        for message in vehicle_export_warnings(vehicle, tariff_spec, export, grid_import_limit_w=limit):
+            warnings.warn(message, UserWarning, stacklevel=5)
+    return export
 
 
 def _tariff_study_date(value: Any, where: str) -> date:
@@ -2122,8 +2327,13 @@ def _custom_rules(value: Any, where: str) -> list[dict[str, Any]]:
 
 _CUSTOM_HOLIDAYS_TABLE = TableSpec(
     "custom_schedule.holidays",
-    keys={"day_type": choice(("saturday", "sunday", "weekday")), "dates": _holiday_dates, "source": text},
-    required=frozenset({"day_type", "dates"}),
+    keys={
+        "day_type": choice(("saturday", "sunday", "weekday")),
+        "dates": _holiday_dates,
+        "calendar": choice(tuple(sorted(NAMED_HOLIDAY_CALENDARS))),
+        "source": text,
+    },
+    required=frozenset({"day_type"}),
 )
 _CUSTOM_SCHEDULE_TABLE = TableSpec(
     "custom_schedule",
@@ -2178,31 +2388,42 @@ def _check_tariff_prices(table: dict[str, Any], where: str) -> None:
 
 def _check_period_prices(table: dict[str, Any], where: str, names: tuple[str, ...]) -> None:
     definition = _selected_schedule(table)
+    for name in names:
+        _check_price_list(definition, table[name], f"{where}.{name}")
+
+
+def _check_price_list(
+    definition: ScheduleDefinition, prices: Mapping[str, Any], where: str, *, complete: bool = True
+) -> None:
+    """Check a price list against a schedule: by period, or by month season and period.
+
+    ``complete=False`` lets a period or season go unpriced, for a list that
+    prices only some periods, such as ``[export].prices``.
+    """
     schedule = definition.schedule
     periods = set(schedule.periods)
-    for name in names:
-        nested = [isinstance(value, Mapping) for value in table[name].values()]
-        if any(nested) and not all(nested):
-            raise ValueError(
-                f"'{where}.{name}' mixes prices and season tables. Give every entry as a period price, or every "
-                "entry as a table of period prices for one month season."
-            )
-        if nested and all(nested):
-            validate_season_prices(definition, table[name], f"{where}.{name}")
-            continue
-        given = set(table[name])
-        unknown = sorted(given - periods - {"all"})
-        if unknown:
-            raise ValueError(
-                f"'{where}.{name}' has period(s) {', '.join(unknown)} that schedule {schedule.identifier!r} "
-                f"does not have. Its periods: {', '.join(sorted(periods))}; 'all' prices every period."
-            )
-        missing = sorted(periods - given) if "all" not in given else []
-        if missing:
-            raise ValueError(
-                f"'{where}.{name}' has no price for {', '.join(missing)}. Price every period of "
-                f"{schedule.identifier!r}, or give 'all'."
-            )
+    nested = [isinstance(value, Mapping) for value in prices.values()]
+    if any(nested) and not all(nested):
+        raise ValueError(
+            f"'{where}' mixes prices and season tables. Give every entry as a period price, or every "
+            "entry as a table of period prices for one month season."
+        )
+    if nested and all(nested):
+        validate_season_prices(definition, prices, where, complete=complete)
+        return
+    given = set(prices)
+    unknown = sorted(given - periods - {"all"})
+    if unknown:
+        raise ValueError(
+            f"'{where}' has period(s) {', '.join(unknown)} that schedule {schedule.identifier!r} "
+            f"does not have. Its periods: {', '.join(sorted(periods))}; 'all' prices every period."
+        )
+    missing = sorted(periods - given) if "all" not in given else []
+    if missing and complete:
+        raise ValueError(
+            f"'{where}' has no price for {', '.join(missing)}. Price every period of "
+            f"{schedule.identifier!r}, or give 'all'."
+        )
 
 
 _PERIOD_PRICES = mapping_of(text, number(minimum=0))
@@ -2310,6 +2531,27 @@ TARIFF_TABLE = TableSpec(
         "annual_network_credit": (
             "Annual network credit of the system household, capped at its own network charges; see "
             "[`annual_network_credit`](#annual_network_credit)"
+        ),
+    },
+)
+EXPORT_TABLE = TableSpec(
+    "export",
+    keys={
+        "prices": _PRICE_LIST,
+        "site_import_limit_kva": number(minimum=0, min_exclusive=True),
+        "site_export_limit_kva": number(minimum=0),
+        "site_power_factor": number(minimum=0, maximum=1, min_exclusive=True),
+    },
+    docs={
+        "site_import_limit_kva": "Absolute site import rating in kVA. Omit for unlimited import",
+        "site_export_limit_kva": (
+            "Absolute site export rating in kVA. Zero disables export. Load-only community households refuse this key"
+        ),
+        "site_power_factor": "Power factor used to convert site ratings to W. Defaults to 1",
+        "prices": (
+            "Price per kWh of energy exported from storage, by tariff period name, at year-1 prices; `all` prices "
+            "every period. With month seasons, a table of period prices per season instead. Not negative. Only the "
+            "periods a store names in `export_periods` need a price; there is no default"
         ),
     },
 )
@@ -2509,6 +2751,12 @@ def _check_smart_charging_keys(table: dict[str, Any], where: str, coupling: str 
         check_period_overlap(
             table.get("charge_periods", ()), table["discharge_periods"], table.get("overlap_policy", "reject")
         )
+        check_export_periods(
+            table.get("export_periods", ()),
+            table.get("export_min_soc"),
+            table.get("charge_periods", ()),
+            table["discharge_periods"],
+        )
 
 
 SMART_CHARGING_TABLE = TableSpec(
@@ -2519,6 +2767,8 @@ SMART_CHARGING_TABLE = TableSpec(
         "target_usable_fraction": number(minimum=0, maximum=1),
         "charge_periods": list_of(text, min_length=1),
         "discharge_periods": list_of(text, min_length=1),
+        "export_periods": list_of(text, min_length=1),
+        "export_min_soc": number(minimum=0, maximum=1),
         "grid_charge_efficiency": number(minimum=0, maximum=1, min_exclusive=True),
         # None, as well as omitting the key, leaves site import unlimited.
         "grid_import_limit_w": number(minimum=0, min_exclusive=True, allow_none=True),
@@ -2597,6 +2847,14 @@ SMART_CHARGING_TABLE = TableSpec(
             "Tariff periods in which the battery may discharge to the load; overlap needs `hold_target`. Under "
             "`discharge_only` the battery holds its charge in every other period"
         ),
+        "export_periods": (
+            "Tariff periods in which the stationary battery can export. Requires `fixed_target` or `discharge_only` "
+            "and a price for each export period in `[export].prices`. Supported for community participants with PV"
+        ),
+        "export_min_soc": (
+            "Stationary battery SOC floor during export. Defaults to `battery_min_soc` in App and `battery.min_soc` "
+            "in sizing optimization. Supported for community participants with PV"
+        ),
         "grid_charge_efficiency": (
             "AC-to-DC conversion efficiency of the grid-charging path, before the battery's own charge efficiency. "
             'No default. Not with `discharge_only`, nor with `battery_coupling = "ac"`, whose battery inverter '
@@ -2636,6 +2894,7 @@ NESTED_TABLE_SPECS: Mapping[str, TableSpec] = {
     "battery_indoor_model": INDOOR_MODEL_TABLE,
     "tariff": TARIFF_TABLE,
     "reference_tariff": REFERENCE_TARIFF_TABLE,
+    "export": EXPORT_TABLE,
     "terminal_value": TERMINAL_VALUE_TABLE,
     "smart_charging": SMART_CHARGING_TABLE,
     "vehicle": VEHICLE_TABLE,
@@ -2669,7 +2928,7 @@ def _checked_smart_charging(
     if not battery_kwh > 0:
         raise ValueError(f"'smart_charging.mode' = '{mode}' needs a battery; set {battery_key} > 0")
     periods = schedule.periods
-    for name in ("charge_periods", "discharge_periods"):
+    for name in ("charge_periods", "discharge_periods", "export_periods"):
         unknown = sorted(set(table.get(name, ())) - set(periods))
         if unknown:
             raise ValueError(
@@ -2711,6 +2970,14 @@ def resolve_smart_charging_spec(
     table = _checked_smart_charging(value, schedule, cfg["battery_kwh"], battery_key, coupling)
     if table["mode"] == "disabled":
         return SmartChargingSpec(mode="disabled")
+    export_periods = tuple(dict.fromkeys(table.get("export_periods", ())))
+    export_min_soc = None
+    if export_periods:
+        battery_min = cfg.get("battery_min_soc", DEFAULT_MIN_SOC)
+        battery_max = cfg.get("battery_max_soc", DEFAULT_MAX_SOC)
+        export_min_soc = table.get("export_min_soc", battery_min)
+        if not battery_min <= export_min_soc <= battery_max:
+            raise ValueError("'smart_charging.export_min_soc' must be between 'battery_min_soc' and 'battery_max_soc'")
     return SmartChargingSpec(
         mode=table["mode"],
         overlap_policy=table.get("overlap_policy", "reject"),
@@ -2718,6 +2985,8 @@ def resolve_smart_charging_spec(
         # A period named twice is still one period.
         charge_periods=tuple(dict.fromkeys(table.get("charge_periods", ()))),
         discharge_periods=tuple(dict.fromkeys(table["discharge_periods"])),
+        export_periods=export_periods,
+        export_min_soc=export_min_soc,
         grid_charge_efficiency=table.get("grid_charge_efficiency"),
         grid_import_limit_w=table.get("grid_import_limit_w"),
         # Omitted planner settings take the planner's defaults, which the
@@ -2799,6 +3068,11 @@ def _validate_pv_and_inverter(cfg: dict[str, Any], has_arrays: bool) -> None:
             for arr in cfg["pv_arrays"]
         ]
         for i, arr in enumerate(cfg["pv_arrays"]):
+            if isinstance(arr, Mapping) and "charges_battery" in arr:
+                raise ValueError(
+                    f"'pv_arrays[{i}].charges_battery' is not a key: an array can feed several inverters. Set "
+                    "'charges_battery' on the inverter, in '[[inverters]]'"
+                )
             PV_ARRAY_TABLE.validate(arr, f"pv_arrays[{i}]")
             if "modules" not in arr:
                 raise ValueError(f"'pv_arrays[{i}].modules' must be >= 1")
@@ -2823,6 +3097,12 @@ def _validate_pv_and_inverter(cfg: dict[str, Any], has_arrays: bool) -> None:
                     f"'pv_arrays[{i}]' has a 'shading' table and strings with 'module_shading'; its modules' "
                     "shading sets its irradiance, so give one or the other"
                 )
+        total = sum(arr["modules"] for arr in cfg["pv_arrays"])
+        if cfg.get("n_modules") is not None and cfg["n_modules"] != total:
+            raise ValueError(
+                f"'n_modules' is {cfg['n_modules']!r}, but 'pv_arrays' has {total} modules, which set the count. "
+                "Drop 'n_modules' or change the arrays' 'modules'"
+            )
         shaded = ["shading" in arr or i in by_modules for i, arr in enumerate(cfg["pv_arrays"])]
         if any(shaded) and not all(shaded):
             raise ValueError(
@@ -2867,6 +3147,9 @@ def _validate_shading_table(value: Any, where: str) -> None:
 def _validate_time_and_weather(cfg: dict[str, Any]) -> None:
     """Validate simulation horizon, resolution, and solar-model selections."""
     cfg["irradiance_resampling"] = validate_irradiance_resampling(cfg["irradiance_resampling"])
+    cfg["irradiance_decomposition"] = optional(choice(DECOMPOSITION_MODELS))(
+        cfg["irradiance_decomposition"], "irradiance_decomposition"
+    )
     _validate_weather_source(cfg)
     _validate_weather_file(cfg)
     cfg["horizon_profile"] = normalise_horizon_profile(cfg["horizon_profile"])
@@ -2944,7 +3227,8 @@ def _validate_battery_and_degradation(cfg: dict[str, Any]) -> None:
             "'battery_min_soc' and 'battery_max_soc' must satisfy 0 <= min < max <= 1; "
             f"got {shown(cfg['battery_min_soc'])} and {shown(cfg['battery_max_soc'])}{percent}"
         )
-    if cfg["battery_power_limit_c_rate"] is not None:
+    c_rate = cfg["battery_power_limit_c_rate"]
+    if c_rate is not None and c_rate != math.inf and not (isinstance(c_rate, str) and c_rate.lower() == "inf"):
         if cfg["battery_max_charge_power_w"] is not None or cfg["battery_max_discharge_power_w"] is not None:
             raise ValueError(
                 "'battery_power_limit_c_rate' limits both directions from capacity; do not also "
@@ -3009,6 +3293,7 @@ BATTERY_INVERTER_KEYS: tuple[str, ...] = (
     "battery_inverter_ac_rating_kw",
     "battery_inverter_kw_per_kwh",
     "battery_inverter_efficiency",
+    "battery_inverter_lifetime_years",
 )
 
 
@@ -3153,6 +3438,8 @@ def normalise_pv_arrays(
                 entry[key] = arr[key]
         if "shading" in arr:
             entry["shading"] = _plain_shading(arr["shading"])
+        if "age_years" in arr:
+            entry["age_years"] = float(arr["age_years"])
         normalized.append(entry)
     return normalized
 
@@ -3317,6 +3604,11 @@ def resolve_costs(cfg: dict[str, Any]) -> CostParams:
 def resolve_emissions(cfg: dict[str, Any]) -> EmissionsParams | None:
     """Resolve optional emissions preset."""
     if not cfg["emissions_country"]:
+        if cfg["export_emissions_factor_gco2_kwh"] is not None:
+            raise ValueError(
+                "'export_emissions_factor_gco2_kwh' needs 'emissions_country', which turns emissions on; "
+                "set it or drop the export factor"
+            )
         return None
 
     emissions_db = load_config_json("emissions.json")
@@ -3330,12 +3622,32 @@ def resolve_emissions(cfg: dict[str, Any]) -> EmissionsParams | None:
     return EmissionsParams(**params)
 
 
+def inverter_lifetime_arguments(cfg: Mapping[str, Any], electrical: ElectricalSetup | None) -> dict[str, Any]:
+    """The inverter lives as :func:`~breos.economics.value_year_rows` takes them (ADR 0003 E15).
+
+    Each of ``[[inverters]]`` pays its share of the inverter cost by AC rating
+    and has its own ``lifetime_years``, else ``inverter_lifetime_years``.
+    """
+    lifetime: Any = cfg.get("inverter_lifetime_years", DEFAULT_INVERTER_LIFETIME_YEARS)
+    if electrical is not None:
+        total = sum(inverter.nominal_power_w for inverter in electrical.inverters)
+        lifetime = [
+            (i.nominal_power_w / total, lifetime if i.lifetime_years is None else i.lifetime_years)
+            for i in electrical.inverters
+        ]
+    return {
+        "inverter_lifetime_years": lifetime,
+        "battery_inverter_lifetime_years": cfg.get("battery_inverter_lifetime_years"),
+    }
+
+
 def build_costs_dict(cfg: dict[str, Any], resolved: ResolvedAppConfig) -> dict[str, float]:
     """Build the cost-analysis input dictionary for the resolved system.
 
     A replacement is priced at the storage cost per kWh of the configured
-    capacity (ADR 0003 E4), the price the optimizer uses too, unless
-    ``battery_replacement_cost`` states the price of one (ADR 0004 C9).
+    capacity, plus an AC-coupled battery's inverter (ADR 0003 E4), the price
+    the optimizer uses too, unless ``battery_replacement_cost`` states the
+    price of one (ADR 0004 C9).
     """
     if resolved.vehicle is not None:
         from breos.vehicle.economics import require_vehicle_prices
@@ -3348,16 +3660,18 @@ def build_costs_dict(cfg: dict[str, Any], resolved: ResolvedAppConfig) -> dict[s
         cost_params=resolved.cost_params,
         # The rating that clips production is the one CAPEX prices (#181).
         inverter_ac_capacity_w=resolved.inverter_ac_capacity_w,
-        replacement_cost_each=replacement_event_cost(
-            cfg["battery_kwh"], resolved.cost_params.battery_cost_per_kwh, cfg.get("battery_replacement_cost")
-        ),
+        replacement_cost_each=cfg.get("battery_replacement_cost"),
         battery_coupling=cfg.get("battery_coupling", "dc"),
         battery_inverter_ac_capacity_w=resolved.battery_inverter_ac_capacity_w,
+        battery_inverter_own_life=cfg.get("battery_inverter_lifetime_years") is not None,
     )
 
     if resolved.vehicle is not None:
         costs["vehicle_charger_cost"] = float(resolved.vehicle.charger_cost or 0.0)
         costs["total_initial_cost"] += costs["vehicle_charger_cost"]
+        if resolved.vehicle.mode == "v2g":
+            costs["vehicle_v2g_cost"] = float(resolved.vehicle.v2g_cost or 0.0)
+            costs["total_initial_cost"] += costs["vehicle_v2g_cost"]
     return costs
 
 
@@ -3402,6 +3716,25 @@ def _check_one_inverter_sizing(config: Mapping[str, Any]) -> None:
         raise ValueError("'inverter_ac_rating_kw' and 'inverter_loading_ratio' both size the inverter; set one of them")
 
 
+def _resolve_power_limit_c_rate(cfg: dict[str, Any]) -> None:
+    """Write the C-rate limit the battery runs with, so the result records it and replays it.
+
+    Unset, a DC-coupled battery without an absolute limit gets the default
+    rating; "inf" (JSON has no infinity) becomes ``math.inf``.
+    """
+    rate = cfg["battery_power_limit_c_rate"]
+    if isinstance(rate, str):
+        cfg["battery_power_limit_c_rate"] = math.inf
+        return
+    if rate is not None:
+        rate = float(rate)
+        cfg["battery_power_limit_c_rate"] = rate
+    if cfg["battery_kwh"]:
+        cfg["battery_power_limit_c_rate"] = default_power_limit_c_rate(
+            rate, cfg["battery_coupling"], cfg["battery_max_charge_power_w"], cfg["battery_max_discharge_power_w"]
+        )
+
+
 def resolve_app_config(config: dict[str, Any]) -> ResolvedAppConfig:
     """Merge, validate, and resolve App configuration."""
     module_catalogue = catalogue_snapshot()
@@ -3414,6 +3747,7 @@ def resolve_app_config(config: dict[str, Any]) -> ResolvedAppConfig:
         cfg["inverter_loading_ratio"] = None
     _normalise_config_values(cfg)
     specs = validate_config(cfg)
+    _resolve_power_limit_c_rate(cfg)
     # Resolved once, before anything runs: every later reader of cfg sees
     # "python" or "numba", and the request is kept for the provenance.
     requested_execution_backend = cfg["execution_backend"]
@@ -3493,6 +3827,16 @@ def resolve_app_config(config: dict[str, Any]) -> ResolvedAppConfig:
                 "An inverter's own 'ac_cable' with several inverters needs electrical_fidelity = 'string', which "
                 "converts each inverter on its own"
             )
+    if (
+        electrical is not None
+        and not all(inverter.charges_battery for inverter in electrical.inverters)
+        and config_has_battery(cfg)
+        and specs.export is not None
+        and math.isfinite(specs.export.site_limits_w[1])
+    ):
+        # The curtailment under the limit is spread over every inverter, not
+        # kept off the PV that charges the battery.
+        raise ValueError("An inverter with charges_battery = false does not run with a site export limit")
     return ResolvedAppConfig(
         cfg=cfg,
         lat=lat,
@@ -3513,6 +3857,7 @@ def resolve_app_config(config: dict[str, Any]) -> ResolvedAppConfig:
         tariff=tariff,
         smart_charging=specs.smart_charging,
         vehicle=specs.vehicle,
+        export=specs.export,
         cost_params=cost_params,
         emissions_params=resolve_emissions(cfg),
         period=resolve_period(cfg, timezone),
@@ -3557,7 +3902,7 @@ def resolve_app_revaluation(
         if check is not None and key in config:
             check(cfg[key], key)
     tariff, reference_tariff, currency = _validate_pricing(cfg, original.timezone)
-    smart_charging, vehicle = _validate_tariff_controls(cfg, tariff)
+    smart_charging, vehicle, export = resolve_tariff_controls(cfg, tariff)
     cost_params = replace(resolve_costs(cfg), dc_ac_ratio=original.cost_params.dc_ac_ratio)
     _check_battery_inverter_cost(cost_params, original.battery_inverter_ac_capacity_w)
     return replace(
@@ -3568,6 +3913,7 @@ def resolve_app_revaluation(
         currency=currency,
         smart_charging=smart_charging,
         vehicle=vehicle,
+        export=export,
         cost_params=cost_params,
     )
 
@@ -3714,4 +4060,37 @@ def _resolve_electrical(
             )
         if problems:
             raise ValueError("electrical_fidelity = 'string' cannot run: " + "; ".join(problems))
+    _check_charging_inverters(cfg, setup)
     return setup
+
+
+def _check_charging_inverters(cfg: Mapping[str, Any], setup: ElectricalSetup) -> None:
+    """Refuse what an inverter with ``charges_battery = false`` cannot run (ADR 0004 C15)."""
+    flags = [inverter.charges_battery for inverter in setup.inverters]
+    if all(flags) or not config_has_battery(cfg):
+        return
+    if cfg["battery_coupling"] != "ac":
+        raise ValueError(
+            "An inverter with charges_battery = false needs an AC-coupled battery (battery_coupling = 'ac'); a "
+            "DC-coupled battery charges from its hybrid inverter's PV"
+        )
+    if any(flags) and setup.fidelity != "string":
+        raise ValueError(
+            "Inverters that differ in charges_battery need electrical_fidelity = 'string', which converts each "
+            "inverter on its own"
+        )
+    smart_charging = cfg.get("smart_charging") or {}
+    mode = str(smart_charging.get("mode", "greedy")).strip().lower()
+    if mode in PLANNER_MODES:
+        raise ValueError(
+            f"smart_charging.mode = '{smart_charging['mode']}' plans with every inverter's PV; with "
+            "charges_battery = false use mode = 'fixed_target'"
+        )
+    connected = {string.inverter for string in setup.strings}
+    charging = any(flag and i in connected for i, flag in enumerate(flags))
+    target = smart_charging.get("target_usable_fraction")
+    if not charging and not (mode == "fixed_target" and target is not None and target > 0):
+        raise ValueError(
+            "No connected inverter has charges_battery = true. Enable one, or configure grid charging with a "
+            "positive target."
+        )

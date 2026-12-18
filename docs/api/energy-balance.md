@@ -83,14 +83,20 @@ battery has not crossed the inverter and is never classified as clipping.
 
 `max_charge_power_w` limits DC input to the battery path before charge loss.
 `max_discharge_power_w` limits battery AC delivered to load after cell and
-inverter losses. Both limits scale with the timestep. `None` means unlimited
-for backward compatibility; users should configure product nameplate limits.
+inverter losses. Both limits scale with the timestep. Set them to the
+product's nameplate powers.
 
 `power_limit_c_rate` replaces both with one limit on the stored energy, the
 way a cell current rating works. At 1 C a 5 kWh pack stores or releases at
 most 5 kW in either direction. Its DC input while charging is higher by the
 charge loss, and its AC output while discharging is lower by the discharge and
 inverter losses.
+
+A DC-coupled battery with none of the three set is limited to 0.5 C
+(`DEFAULT_POWER_LIMIT_C_RATE`), the continuous rating of most home batteries.
+Either absolute limit replaces that default. An AC-coupled battery gets no
+default, because its battery inverter rating limits it. `power_limit_c_rate =
+math.inf` removes the limit.
 
 ### AC coupling
 
@@ -112,9 +118,9 @@ its PV share is
 `min(Inverter_Night_Consumption, max(0, PV_DC_To_Inverter - PV_Direct_Inverter_Loss - PV_AC_To_Load))`.
 Single-inverter runs are unchanged. An AC-coupled battery is costed with its own
 inverter price, `battery_inverter_cost_per_kw`; see
-[Cost and emissions presets](../getting-started/configuration.md#cost-and-emissions-presets). Inverter replacement on
-its own schedule is not modelled, for the PV, hybrid and battery inverters
-alike. The battery inverter's standby consumption is not modelled either; a
+[Cost and emissions presets](../getting-started/configuration.md#cost-and-emissions-presets). That inverter is
+replaced with the battery; a PV or hybrid inverter is replaced every
+`inverter_lifetime_years`. The battery inverter's standby consumption is not modelled either; a
 PV or hybrid inverter's stated `night_consumption_w` is.
 
 ## Dispatch instructions and grid charging
@@ -208,9 +214,20 @@ operating point, and the DC is split in proportion to each source's AC.
 | `Capacity_Window_Loss` | W | Energy explicitly removed when temperature/SOH lowers `Emax` |
 | `Battery_Energy_Beginning` / `Battery_Energy_End` | Wh | Stored energy at interval boundaries |
 | `Battery_Energy_Delta` | W-equivalent | End minus beginning, including explicit boundary adjustments |
+| `Battery_AC_Export` | W, AC | Stationary battery discharge exported in `smart_charging.export_periods`; not part of `PV_AC_Export` (3.2) |
+| `PV_Origin_Battery_AC_Export`, `Grid_Origin_Battery_AC_Export` | W, AC | Its PV- and grid-origin shares; the unattributed share is the rest (3.2) |
+| `Netted_At_Meter` | W, AC | Import and export that offset each other at the meter in the step: the smaller of `Import_From_Grid` and the meter's export (3.2) |
+
+The export columns are gross flows by source. The meter's export is
+`PV_AC_Export + Battery_AC_Export + Vehicle_AC_Export`. Billing removes
+`Netted_At_Meter` from both import and export, and each export source
+receives its proportional share of the export that is billed.
 
 Ledger schema 3.1 adds `PV_AC_To_Battery`, `PV_Charge_Conversion_Loss` and
-the vehicle columns below.
+the vehicle columns below. Ledger schema 3.2 adds the vehicle's export to the
+grid and the away origin (see [Vehicle ledger](#vehicle-ledger)), and the
+stationary battery's export with its two origin shares and
+`Netted_At_Meter`; it renames and removes no column.
 With `"ac"`, `Battery_Charge_Input` is `PV_AC_To_Battery −
 PV_Charge_Conversion_Loss + Grid_DC_To_Battery`.
 
@@ -256,9 +273,10 @@ to a free full state at calendar boundaries.
 ## Vehicle ledger
 
 The vehicle dispatches after the stationary battery, through its own AC
-charger. It can serve only the remaining house load. It neither exports
-nor transfers energy to another store. With no vehicle, all vehicle columns
-are zero and existing flows are unchanged. See the
+charger. It serves the remaining house load and, in `"v2g"` mode, exports to
+the grid in its export periods. It never transfers energy to another store.
+With no vehicle, all vehicle columns are zero and existing flows are
+unchanged. Outside `"v2g"`, the export columns are zero. See the
 [configuration guide](../getting-started/configuration.md#vehicle-to-home)
 for schedules, limits and the model assumptions.
 
@@ -275,6 +293,7 @@ A sum of flows times `hours_per_step / 1000` gives kWh.
 | `Vehicle_Energy` | Wh | On-board energy while plugged in; zero away |
 | `Vehicle_SOC_Absolute`, `Vehicle_SOH` | fraction | On-board SOC against current capacity; pack health |
 | `Vehicle_PV_Origin_Energy_End`, `Vehicle_Grid_Origin_Energy_End` | Wh | On-board energy by origin, including while away |
+| `Vehicle_Away_Origin_Energy_End` | Wh | The part of the grid origin charged away from home (3.2) |
 | `PV_AC_To_Vehicle`, `Grid_AC_To_Vehicle` | W | Home charger AC input by source; grid input is part of `Import_From_Grid` |
 | `Vehicle_Charge_Conversion_Loss`, `Vehicle_Charge_Input` | W | Charger charging loss and resulting DC input to the pack |
 | `Vehicle_Charge_Loss` | W | Pack charging loss; input minus this loss is stored |
@@ -292,6 +311,10 @@ A sum of flows times `hours_per_step / 1000` gives kWh.
 | `PV_Origin_Vehicle_Drive_Energy`, `Grid_Origin_Vehicle_Drive_Energy` | W | Driving withdrawal by origin |
 | `PV_Origin_Vehicle_Capacity_Window_Loss`, `Grid_Origin_Vehicle_Capacity_Window_Loss` | W | Capacity-window removal by origin |
 | `PV_Origin_Vehicle_Replacement_Energy_Removed`, `Grid_Origin_Vehicle_Replacement_Energy_Removed` | W | Outgoing pack energy by origin |
+| `Vehicle_AC_Export` | W | Charger AC exported through the meter in `"v2g"`; not part of `PV_AC_Export` or `Import_From_Grid` (3.2) |
+| `PV_Origin_Vehicle_AC_Export`, `Grid_Origin_Vehicle_AC_Export` | W | Export by origin (3.2) |
+| `Away_Origin_Vehicle_AC_Export`, `Away_Origin_Vehicle_Discharge_DC`, `Away_Origin_Vehicle_AC_To_Load` | W | Away-origin part of the grid-origin column of the same name (3.2) |
+| `Away_Origin_Vehicle_Drive_Energy`, `Away_Origin_Vehicle_Capacity_Window_Loss`, `Away_Origin_Vehicle_Replacement_Energy_Removed` | W | Away-origin part of the grid-origin column of the same name (3.2) |
 
 ### Home balances
 
@@ -311,13 +334,16 @@ PV_AC_To_Vehicle + Grid_AC_To_Vehicle
 
 Vehicle_Discharge_DC
     = Vehicle_Discharge_Loss + Vehicle_Charger_Loss + Vehicle_AC_To_Load
+      + Vehicle_AC_Export
 ```
 
 The PV equation applies to AC coupling or no stationary pack. With DC
 coupling the stationary DC routing is unchanged; the vehicle reduces its
 remaining AC export. PV and grid AC share one charger operating point.
-Their sum cannot exceed `charger_ac_rating_kw × 1000`, nor can AC discharge.
-Home charge and discharge never occur together.
+Their sum cannot exceed `charger_ac_rating_kw × 1000`, nor can
+`Vehicle_AC_To_Load + Vehicle_AC_Export`. Home charge and discharge never
+occur together, so a step never both charges and exports. The meter's export
+is `PV_AC_Export + Battery_AC_Export + Vehicle_AC_Export`.
 
 ### On-board and site balances
 
@@ -339,12 +365,15 @@ transfer is the same at arrival. The whole-site balance is:
 ```text
 PV_DC + Import_From_Grid + Battery_Replacement_Energy_Added
     + Vehicle_Arrival_Energy + plugged × Vehicle_Replacement_Energy_Added
-  = Houseload + PV_AC_Export + PV_DC_Curtailed + L_stationary + L_vehicle
+  = Houseload − Site_Load_Unserved
+    + PV_AC_Export + Battery_AC_Export + Vehicle_AC_Export + PV_DC_Curtailed
+    + L_stationary + L_vehicle
     + Battery_Energy_Delta + ΔVehicle_Energy / h + Vehicle_Departure_Energy
     + plugged × (Vehicle_Capacity_Window_Loss + Vehicle_Replacement_Energy_Removed)
 ```
 
-Here `plugged` is 0 or 1. `L_stationary` sums `Inverter_Loss`,
+Here `plugged` is 0 or 1. `Houseload` is the requested demand, so the part
+a site import limit leaves unserved comes off it. `L_stationary` sums `Inverter_Loss`,
 `Inverter_Night_Consumption`, `Battery_Charge_Loss`, `Battery_Discharge_Loss`,
 `Grid_Charge_Conversion_Loss`, `PV_Charge_Conversion_Loss`, `Standby_Loss`,
 `Capacity_Window_Loss` and `Battery_Replacement_Energy_Removed`.
@@ -361,9 +390,11 @@ times away efficiency. It is bounded by power times permitted parked hours
 and stops at the target, without removing energy already above it.
 
 PV, grid and unattributed origins reconcile on board. Home charging adds its
-stored shares; away charging adds to the grid origin. Discharge, driving,
-capacity-window loss and replacement removal take from every origin in
-proportion at that operation. Initial and replacement energy are
+stored shares; away charging adds to the grid origin and to its away part.
+Discharge, to the house or to the grid, driving, capacity-window loss and
+replacement removal take from every origin in proportion at that operation,
+the away part included. The away origin is never larger than the grid origin;
+the home-grid origin is the grid origin less the away origin. Initial and replacement energy are
 unattributed. Departure and arrival leave origins unchanged. Summing the
 origin balances therefore gives the on-board balance above.
 
@@ -378,7 +409,9 @@ physical AC delivery through storage, and new KPIs do not derive from it.
 Self-consumed PV is `PV_AC_To_Load + PV_Origin_Battery_AC_To_Load`, plus
 `PV_Origin_Vehicle_AC_To_Load` with a vehicle. PV-origin driving is reported
 separately, not counted as house self-consumption. Usable system AC
-generation is self-consumed PV plus `PV_AC_Export`. Grid independence is
+generation is self-consumed PV plus `PV_AC_Export`, plus the PV-origin
+exports `PV_Origin_Battery_AC_Export` and, in `"v2g"`,
+`PV_Origin_Vehicle_AC_Export`. Grid independence is
 `1 − Import_From_Grid / Houseload`, and with a vehicle
 `1 − Import_From_Grid / (Houseload + PV_AC_To_Vehicle + Grid_AC_To_Vehicle − Vehicle_AC_To_Load)`:
 the home meter also serves the vehicle charger, and the house load already

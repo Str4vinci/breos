@@ -7,10 +7,10 @@ import pandas as pd
 import pytest
 
 pytest.importorskip("pymoo")
-pytest.importorskip("numba", reason="the compiled backend needs the breos[fast] extra")
 
 from breos.load_profiles import load_profile  # noqa: E402
 from breos.optimization import SolarDesignProblem, evaluate_projected_design  # noqa: E402
+from tests.backend_parity import BACKENDS, needs_numba  # noqa: E402
 
 _CONFIG = {
     "location": {"latitude": 41.15, "longitude": -8.61, "timezone": "UTC"},
@@ -46,6 +46,7 @@ def _assert_metrics_identical(python, compiled):
 
 
 @pytest.mark.parametrize("design", _DESIGNS)
+@needs_numba
 def test_projected_scoring_is_identical_on_both_backends(_inputs, design):
     weather, load = _inputs
 
@@ -56,6 +57,7 @@ def test_projected_scoring_is_identical_on_both_backends(_inputs, design):
 
 
 @pytest.mark.parametrize("design", _DESIGNS)
+@needs_numba
 def test_evaluate_projected_design_is_identical_on_both_backends(_inputs, design):
     weather, load = _inputs
     n_modules, battery_kwh, tilt = design
@@ -133,6 +135,7 @@ def _lisbon_inputs(request):
 
 @pytest.mark.parametrize("engine", ["native", "blast"])
 @pytest.mark.filterwarnings("ignore::breos.degradation.validation.BlastExperimentalRangeWarning")
+@needs_numba
 def test_fixed_target_scoring_is_identical_on_both_backends(_lisbon_inputs, engine):
     resolution, weather, load = _lisbon_inputs
     config = _fixed_target_config(resolution, engine)
@@ -148,6 +151,7 @@ def test_fixed_target_scoring_is_identical_on_both_backends(_lisbon_inputs, engi
 
 @pytest.mark.parametrize("engine", ["native", "blast"])
 @pytest.mark.filterwarnings("ignore::breos.degradation.validation.BlastExperimentalRangeWarning")
+@needs_numba
 def test_fixed_target_evaluation_is_identical_on_both_backends(_lisbon_inputs, engine):
     resolution, weather, load = _lisbon_inputs
     config = _fixed_target_config(resolution, engine)
@@ -198,7 +202,7 @@ def _evaluate_per_step(monkeypatch, weather, load, config, backend, **kwargs):
     ("case", "battery_kwh"),
     [("flat", 0.0), ("tou", 0.0), ("flat", 5.0), ("fixed_target", 5.0), ("fixed_target_blast", 5.0)],
 )
-@pytest.mark.parametrize("backend", ["python", "numba"])
+@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.filterwarnings("ignore::breos.degradation.validation.BlastExperimentalRangeWarning")
 def test_summary_years_equal_per_step_years_bit_for_bit(_lisbon_inputs, monkeypatch, case, battery_kwh, backend):
     """The optimizer runs its years as summaries; every metric equals a per-step run to the last bit.

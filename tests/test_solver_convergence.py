@@ -1,88 +1,16 @@
 """Search error on the represented curves, independent of cell-level accuracy."""
 
-from dataclasses import replace
-
 import numpy as np
 import pytest
 
 from breos.electrical import _curves_power, _CurveSource
-from breos.pv.mismatch import ShadedStringCurve
-from breos.pv.shading import ModuleShading
-from breos.pv_modules import get_module
-from breos.solar import IrradianceParts
+from tests.solver_cases import CASES, SEED, represented
 
 # A 8k-point global grid plus local polishing resolves these represented
 # curves much more closely than 0.01%. This tolerance covers the production
 # search's finite bracketing and golden-section precision, not compression.
 TOL = 1e-4
-SEED = 80621
-CASES = 16
 DENSE_POINTS = 8193
-
-
-def represented(seed, diodes, parallel, breakdown, cases=CASES, step=None, cable_ohm=0.2):
-    rng = np.random.default_rng(seed)
-    module = replace(
-        get_module("Generic_400W"),
-        bypass_diodes=diodes,
-        cell_strings_in_parallel=parallel,
-        breakdown_voltage_v=breakdown,
-    )
-    azimuth = np.arange(cases) * 360 / cases
-    one = np.ones(cases)
-    parts = IrradianceParts(
-        beam=rng.uniform(300, 1100, cases),
-        circumsolar=one * 0,
-        sky=rng.choice([0.0, 5.0, 80.0], cases),
-        other=one * 0,
-        temp_cell=rng.uniform(-10, 65, cases),
-        sun_azimuth=azimuth,
-        sun_elevation=one * 50,
-        pv_params=module,
-    )
-    positions = module.N_Cells / parallel / diodes
-
-    chain_index = 0
-
-    def chain():
-        nonlocal chain_index
-        limiting = rng.uniform(0.1, 1.0, cases)
-        mean = limiting * rng.uniform(1 / positions, 1.0, cases)
-        # Structured steps include weakly separated knees and one dark cell.
-        mean[0], limiting[0] = 1 / positions, 1.0
-        # Three current levels with about equal current times active area:
-        # high-current bypass peaks compete with low-current full-string peaks.
-        group = (chain_index // parallel) / (4 * diodes)
-        mean[1] = limiting[1] = 0.0 if group < 0.25 else (0.5 if group < 0.5 else 0.75)
-        chain_index += 1
-        return {"beam_shaded_fraction": [mean.tolist()], "limiting_shaded_fraction": [limiting.tolist()]}
-
-    modules = []
-    for _ in range(4):
-        substrings = []
-        for _ in range(diodes):
-            substrings.append({"halves": [chain() for _ in range(parallel)]} if parallel > 1 else chain())
-        modules.append({"substrings": substrings})
-    scale = rng.uniform(0.85, 1.0, cases)
-    if step is not None:
-        azimuth = azimuth[step : step + 1]
-        scale = scale[step : step + 1]
-        parts = replace(
-            parts,
-            **{
-                key: getattr(parts, key)[step : step + 1]
-                for key in ("beam", "circumsolar", "sky", "other", "temp_cell", "sun_azimuth", "sun_elevation")
-            },
-        )
-        for entry in modules:
-            for substring in entry["substrings"]:
-                for half in substring.get("halves", [substring]):
-                    for key in ("beam_shaded_fraction", "limiting_shaded_fraction"):
-                        half[key] = [[half[key][0][step]]]
-    shading = ModuleShading.from_mapping(
-        {"azimuth_deg": azimuth.tolist(), "elevation_deg": [50], "modules": modules}
-    ).for_module(diodes, parallel)
-    return ShadedStringCurve(shading, parts, scale, len(modules), cable_ohm=cable_ohm)
 
 
 def polish(grid, power):
@@ -216,10 +144,7 @@ def parallel_reference(sources, v_min, v_max, current_limit, string_limit):
     return np.where(feasible, polish(grid, power), 0.0)
 
 
-LAYOUTS = [(3, 1, None), (3, 2, -3.0), (2, 2, -5.5), (6, 1, -15.0)]
-
-
-@pytest.mark.parametrize("diodes,parallel,breakdown", LAYOUTS)
+@pytest.mark.parametrize("diodes,parallel,breakdown", [(3, 2, -3.0)])
 def test_string_peak_convergence(diodes, parallel, breakdown):
     curve = represented(SEED, diodes, parallel, breakdown)
     rows = np.ones(CASES, dtype=bool)
@@ -244,7 +169,7 @@ def test_string_peak_convergence(diodes, parallel, breakdown):
         )
 
 
-@pytest.mark.parametrize("diodes,parallel,breakdown", LAYOUTS)
+@pytest.mark.parametrize("diodes,parallel,breakdown", [(2, 2, -5.5)])
 def test_parallel_peak_convergence(diodes, parallel, breakdown):
     sources = [_CurveSource(represented(SEED + j, diodes, parallel, breakdown)) for j in range(3)]
     for limits in [(0.0, np.inf, np.inf, np.inf), (65.0, 130.0, 9.0, 4.0)]:
@@ -305,25 +230,3 @@ def test_a_lower_ranked_parallel_peak_wins_after_refinement():
     reference = parallel_reference(sources, 0.0, np.inf, np.inf, np.inf)
     production = _curves_power(sources, 0.0, np.inf, np.inf, np.inf)[1]
     np.testing.assert_allclose(production, reference, rtol=TOL, atol=1e-6)
-
-
-def test_convergence_cases_detect_reducing_each_peak_count_to_one(monkeypatch):
-    import breos.electrical as electrical
-    import breos.pv.mismatch as mismatch
-
-    reference = string_reference(challenging_string())
-    with monkeypatch.context() as reduced:
-        reduced.setattr(mismatch, "_REFINED_PEAKS", 1)
-        production = challenging_string().mpp
-    assert np.all(production < reference * (1 - TOL))
-    with pytest.raises(AssertionError):
-        np.testing.assert_allclose(production, reference, rtol=TOL, atol=1e-6)
-
-    sources = challenging_parallel()
-    reference = parallel_reference(sources, 0.0, np.inf, np.inf, np.inf)
-    with monkeypatch.context() as reduced:
-        reduced.setattr(electrical, "_CURVE_PEAKS", 1)
-        production = _curves_power(sources, 0.0, np.inf, np.inf, np.inf)[1]
-    assert np.all(production < reference * (1 - TOL))
-    with pytest.raises(AssertionError):
-        np.testing.assert_allclose(production, reference, rtol=TOL, atol=1e-6)

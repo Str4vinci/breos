@@ -198,32 +198,40 @@ battery_inverter_cost_per_kw = 150  # no default; 0 if the battery price include
   [Several inverters](#several-inverters).
 - The prices follow the topology; see
   [Cost and emissions presets](#cost-and-emissions-presets).
-  `battery_replacement_cost` prices a replacement as one unit, such as a pack
-  sold with its inverter, in either topology.
+  The battery's inverter is replaced with the battery, so each replacement
+  pays for both, unless it has its own life (see
+  [Inverter replacement](#inverter-replacement)). `battery_replacement_cost` sets the whole price of a
+  replacement instead, in either topology.
 - The results report the PV inverter in the loss waterfall's `inverter`
   block, and the battery inverter in a `battery_inverter` block with its
   rating, efficiency and conversion losses; `energy_balance.ac_delivery`
   gains `pv_to_battery_kwh`. Year rows have `PV_AC_To_Battery_kWh` and
   `PV_Charge_Conversion_Loss_kWh`.
-- Not modelled: inverter replacement on its own schedule, for the PV, hybrid
-  and battery inverters alike, and the battery inverter's standby
-  consumption while the battery idles. A PV or hybrid inverter's stated
-  `night_consumption_w` is modelled. The omissions matter most for low
-  loads, long idle periods and studies of inverter lifetime cost.
+- Not modelled: the battery inverter's standby consumption while the battery
+  idles. A PV or hybrid inverter's stated
+  `night_consumption_w` is modelled. The omission matters most for low loads
+  and long idle periods.
 
 The optimizer takes the same settings in its `[battery]` table: `coupling`,
-`inverter_ac_rating_kw` or `inverter_kw_per_kwh`, and `inverter_efficiency`,
-with `[costs] battery_inverter_cost_per_kw`. The coupling is fixed for a
+`inverter_ac_rating_kw` or `inverter_kw_per_kwh`, `inverter_efficiency` and
+`inverter_lifetime_years`, with `[costs] battery_inverter_cost_per_kw`. The coupling is fixed for a
 study; with `inverter_kw_per_kwh` each candidate's rating follows its
 capacity, and its CAPEX includes the battery inverter.
 
 ## Battery degradation calibration
 
-`calendar_model = "naumann_lam_field_calibrated"` is the stable default and
-maps to the v1 field calibration. The explicit
-`"naumann_lam_field_calibrated_v1"` alias is equivalent. Use
-`"naumann_lam_field_calibrated_v2"` for the v2 field-calibrated fit with Lam
-`Ea`/`n` fixed and `k0`/`b` fitted to field data.
+`calendar_model = "naumann_lam_field_calibrated_v2"` is the default: the v2
+field-calibrated fit, with Lam `Ea`/`n` fixed and `k0`/`b` fitted to field
+data. `"naumann_lam_field_calibrated_v1"` and the unversioned
+`"naumann_lam_field_calibrated"` select the v1 fit, the default before 0.9.0.
+
+In the residential cases the degradation policy compares, the field fits lose
+capacity faster than laboratory and BLAST cell models, and the models often
+disagree on whether a battery needs a replacement within the
+horizon. Run the study a second time with a laboratory or BLAST model, for
+example `calendar_model = "naumann"` or `degradation_engine = "blast"` with
+`blast_model = "lfp_gr_sonymurata_3ah"`, and report both results. See
+[checking a result with a second model](../api/degradation-models.md#checking-a-result-with-a-second-model).
 
 The native BREOS degradation path is calibrated for LFP cells only. Omit
 `degradation_engine` for native behavior, or set `degradation_engine="blast"`
@@ -422,6 +430,77 @@ Carlo applies the key to each trajectory, and the optimizer takes it as
 its `replacement_policy`. A direct {py:class}`~breos.battery.BatteryConfig`
 call takes `enable_replacement`.
 
+### Deciding replacement on economics
+
+The rules above decide a replacement by health and by the time left. They do
+not ask whether the new battery pays for itself, and at current prices a
+replacement often does not: a pack bought at 70 % health in year 10 or 11
+usually costs more than the extra savings it brings. A threshold sweep over
+`battery_eol_percentage` and `battery_replacement_min_remaining_years` only
+finds the best of the values tried. `battery_replacement_decision =
+"economic"` decides each replacement on the money:
+
+```toml
+projection_years = 20
+battery_replacement_decision = "economic"  # "threshold" is the default
+```
+
+- At each end-of-life crossing BREOS compares three alternatives over the
+  rest of the horizon: **replace** the pack (and decide later crossings the
+  same way), **keep** the worn pack in service, or **retire** it and finish
+  PV-only. It takes the one with the highest NPV savings, or the NPV
+  including the estimated residual value when `[terminal_value]` is enabled.
+  The projected optimizer decides on `Projected_NPV`, the NPV it ranks
+  designs by, and ignores `[terminal_value]` there as it does everywhere.
+- Each alternative is simulated with the same weather, load, dispatch, tariff
+  and degradation model, and priced by the same economics. Keeping or retiring
+  ends the pack's crossings, so a run whose threshold rule replaces `n` times
+  needs `2n` simulations more. Each starts in the year of the replacement it
+  decides, because the years before it are the same. A 20-year run at
+  15-minute resolution with one replacement takes 0.50 s instead of 0.28 s,
+  and a BLAST run with three takes 3.6 s instead of 1.1 s. The added time
+  matters only with dozens of replacements, such as a long horizon with a
+  high end-of-life threshold.
+- The decision looks ahead with **perfect information**: it knows the
+  future weather, load, prices and ageing of the simulated project. It is
+  the best the replacement can be timed by these three choices, an upper
+  bound on what a real owner deciding without hindsight would get, not a
+  forecast of their behaviour.
+- With `"economic"`, `battery_eol_percentage` sets when a replacement is
+  considered, not whether it happens. It decides only at the crossings of
+  that threshold: a kept pack is not reconsidered later, and a pack is never
+  replaced before its threshold. In our tests the decision matched the best
+  fixed rule in every case and fell at most about 1.5 % of NPV short of the
+  best replacement timing. What it missed was a replacement that pays off
+  later, around 55–60 % health. A lower threshold lets the decision consider
+  a later replacement, but no single threshold found the best timing in
+  every case. A kept pack ages below the threshold, often far below it,
+  outside the ageing data the models were fitted to (see
+  [Running without replacement](#running-without-replacement)).
+- The other replacement keys still apply first. A crossing that
+  `battery_replacement_min_remaining_years` or
+  `battery_allow_terminal_replacement = false` skips is not decided and
+  keeps its reason; with `battery_enable_replacement = false` there is
+  nothing to decide.
+- A crossing decided not to replace is an end-of-life event with the action
+  `"kept"` or `"retired"` and the reason `"economic"`. Every decided
+  crossing in `battery_end_of_life_events` has a `decision` with the
+  alternative chosen and the NPV of each alternative (`replace` is valued
+  at its best continuation). The result's `battery_replacement_decision`
+  lists every simulated branch, its replacements and what it did next, its
+  NPV, the branch chosen and the threshold rule's NPV.
+- `App.revalue` simulates such a run again, since new prices can change the
+  decision.
+
+Monte Carlo decides each trajectory on its own sampled years. The
+optimizer's projected scoring takes it as `[battery] replacement_decision`,
+scores each candidate at its decided NPV, and adds
+`Projected_Threshold_Rule_NPV` and `Projected_Replacement_Decision_Projections`
+to its columns. It is not available with `[period]`, with `[vehicle]` or in
+a community yet. A direct {py:class}`~breos.battery.BatteryConfig` call caps
+its swaps with `replacement_limit` and `replacement_limit_action`, which is
+how each branch is run.
+
 ## Discovering available options
 
 Use the CLI to list packaged option keys:
@@ -453,16 +532,17 @@ percentage after applying any `pv_loss_overrides`.
 ## Recommended PV-model starting point
 
 BREOS keeps most historical defaults stable so existing studies remain
-reproducible; the solar-position default changed in 0.8.0. For a new hourly
+reproducible. The solar-position default changed in 0.8.0, and the sky
+transposition and diffuse IAM defaults changed in 0.9.0. For a new hourly
 study using interval-averaged weather, the explicit profile in
 `configs/examples/recommended-pv.toml` is a stronger starting point:
 
 | Choice | Default | Recommended starting point |
 |---|---|---|
-| Sky transposition | `isotropic` | `perez` |
+| Sky transposition | `perez` (`isotropic` before 0.9.0) | `perez` |
 | Solar position | `auto` (see [Solar position](#solar-position)) | `weather` when the input has content-bound timing metadata; otherwise choose a label-aware explicit method |
 | Beam IAM | `ashrae` | `physical` |
-| Diffuse IAM | `none` | `marion` |
+| Diffuse IAM | `marion` (`none` before 0.9.0) | `marion` |
 | Cell temperature | `faiman` open rack | A mount-appropriate PVsyst or SAPM preset |
 
 These are explicit modeling assumptions, not universally correct replacements.
@@ -521,6 +601,13 @@ historical default, `"ashrae"`, remains the compatible choice. Set it to
 for its empirical model. BREOS deliberately uses pvlib's published default
 parameters for both alternatives; it does not fabricate module-specific
 optical inputs.
+
+`diffuse_iam` sets whether that optical loss also applies to the diffuse
+components. `"marion"` (the default from 0.9.0) weighs the sky- and
+ground-diffuse irradiance with the selected IAM integrated over their view
+factors (Marion 2017). `"none"`, the default before 0.9.0, lets diffuse
+irradiance pass without optical loss, which overestimates yield by about
+0.5–1%.
 
 For `diffuse_iam = "marion"`, fixed-tilt arrays use pvlib's exact Marion
 diffuse integration with that same selected IAM model. Tracking arrays
@@ -823,7 +910,8 @@ its own `max_usable_dc_power_w` cap and its own start-up, and converts its
 DC with its own nameplate, `inverter_efficiency` (the App's
 `inverter_efficiency` when unset), `efficiency_curve` read at its own inputs'
 voltage, and `temperature_derating`. Each draws its `night_consumption_w` on
-the steps it receives no DC. Their AC outputs then add up into one energy
+the steps it receives no DC. Each can set its own `lifetime_years` (see
+[Inverter replacement](#inverter-replacement)). Their AC outputs then add up into one energy
 balance with the household's load, the grid and the tariff.
 
 ```toml
@@ -868,6 +956,43 @@ through one PV inverter, so it is refused with several; `fixed_target` and
 keeps treating several inverters as one of their combined nameplate, with
 their nameplate-weighted efficiency, and refuses their curves, derating and
 own cables.
+
+### An inverter that does not charge the battery
+
+A home that already has PV often keeps its old inverter when it adds a
+hybrid inverter and a battery. The hybrid inverter measures the whole house
+at the meter and discharges for it, but charges the battery only from its
+own PV. Set `charges_battery = false` on the old inverter:
+
+```toml
+[[inverters]]
+nominal_power_w = 3000
+charges_battery = false   # the old inverter: serves the house, exports the rest
+# ...
+
+[[inverters]]
+nominal_power_w = 5000     # the hybrid inverter
+# ...
+```
+
+BREOS models the battery as AC-coupled (`battery_coupling = "ac"`), with
+string-level energy so that each inverter has its own output. In each step
+the old inverter's PV serves the house first. The battery then charges with
+at most what is left of the hybrid inverter's PV, and the rest is exported.
+The battery still serves the whole house. Grid charging stays blocked in a
+step that exports any PV, as without the key.
+
+A run is refused when:
+
+- the battery is DC-coupled, or the inverters differ in the key without
+  string-level energy;
+- `smart_charging.mode = "daily_persistence"`, or a site export limit is set;
+- the battery is active and no inverter with strings has
+  `charges_battery = true`, unless `smart_charging.mode = "fixed_target"`
+  charges it from the grid toward a positive target.
+
+A run without a battery is not refused, so a baseline or a sizing sweep at
+0 kWh keeps the same inverters.
 
 ### DC cables
 
@@ -1011,23 +1136,26 @@ it is the run they share; see [Several inverters](#several-inverters).
 
 To compute plane-of-array (POA) irradiance, BREOS transposes the horizontal
 irradiance components (GHI/DHI/DNI) onto the tilted module surface using a
-*sky-diffusion* (transposition) model. The default, `"isotropic"`, treats
-diffuse sky radiance as uniform — simple and robust, but it underestimates POA
-on clear days because it ignores circumsolar and horizon brightening.
+*sky-diffusion* (transposition) model. The default, `"perez"`, captures
+circumsolar and horizon brightening, as PVWatts, SAM and PVsyst do.
+`"isotropic"` treats diffuse sky radiance as uniform. It is simple and robust,
+but it underestimates POA on clear days, and over a full year it gives a few
+percent less POA than Perez at mid-latitude sites. Set `transposition_model`
+to any of:
 
-Anisotropic models capture those effects and are generally more accurate; over
-a full year, Perez can raise modeled POA by a few percent relative to
-isotropic at mid-latitude sites. Set `transposition_model` to any of:
-
-`isotropic` (default), `klucher`, `haydavies`, `reindl`, `king`, `perez`,
+`isotropic`, `klucher`, `haydavies`, `reindl`, `king`, `perez` (default),
 `perez-driesse`.
+
+Before 0.9.0 the default was `isotropic`, with `diffuse_iam = "none"`. To
+reproduce results from an earlier version, set both:
 
 ```python
 breos.App({
     "location": "porto",
     "n_modules": 10,
     "annual_consumption_kwh": 4000,
-    "transposition_model": "perez",
+    "transposition_model": "isotropic",
+    "diffuse_iam": "none",
 })
 ```
 
@@ -1112,9 +1240,47 @@ Each price is per kW of the inverter's AC rating. `battery_inverter_cost_per_kw`
 has no default: an AC-coupled battery without it is refused before
 simulation. Set it to 0 when another price, such as `storage_cost_per_kwh`,
 already includes the inverter. A replacement prices the pack at
-`storage_cost_per_kwh` unless `battery_replacement_cost` gives the price of
-one replacement, such as a unit sold as pack and inverter. The terminal
-health credit always values the pack alone.
+`storage_cost_per_kwh` and, for an AC-coupled battery, its inverter at the
+year-0 price, since the two are replaced together. Set
+`battery_replacement_cost` to give the whole price of one replacement
+yourself, for example the pack alone when you expect to keep the inverter.
+`replacement_cost_learning` lowers the pack's price, not the inverter's. The
+terminal health credit always values the pack alone.
+
+### Inverter replacement
+
+The PV or hybrid inverter is bought again every `inverter_lifetime_years`,
+15 by default, at its year-0 price with inflation:
+
+```toml
+inverter_lifetime_years = 12        # whole years
+# inverter_lifetime_years = "never"  # leave inverter replacements out
+```
+
+- A swap happens at the end of the year and is discounted from then.
+- There is no swap when less than one project year would be left: with the
+  default life, a 15-year study pays for none and a 16- to 30-year study pays
+  for one.
+- BREOS gives no credit for the life an inverter has left at the end. A
+  20-year study pays in full for an inverter that serves 5 of its 15 years.
+- The price is the inverter price above times the AC rating. Each of
+  several `[[inverters]]` pays its share by AC rating, and can set its own
+  `lifetime_years`.
+- An AC-coupled battery's inverter is replaced with the battery. Set
+  `battery_inverter_lifetime_years`, whole years or `"never"`, to replace it
+  on its own instead: a battery replacement then pays for the pack alone, and
+  a battery that has been retired gets no new inverter.
+- Vehicle chargers are not replaced.
+- `replacement_cost_learning` is for batteries and does not lower it.
+
+The result reports `inverter_replacements`, counting each inverter, and
+`inverter_replacement_cost_t0_prices`, and each `financial` row has its
+`cost_inverter_replacement`. An inverter with a price of 0 costs nothing to
+replace and is not counted. `App.revalue` can change the two top-level lifetimes
+without a new simulation, except in a run with
+`battery_replacement_decision = "economic"`, where new prices can change the
+decisions. The optimizer takes `[financials] inverter_lifetime_years` and
+`[battery] inverter_lifetime_years`.
 
 For full control, build a {py:class}`~breos.economics.CostParams` and
 {py:class}`~breos.emissions.EmissionsParams` yourself and call the lower-level
@@ -1213,11 +1379,12 @@ fixed_charge_per_day = 0.25              # optional, default 0
   does not convert; see [Currency](#currency).
 - Holidays of a custom schedule are optional and explicit. The
   `[tariff.custom_schedule.holidays]` table needs `day_type`, the day type
-  holidays follow, and `dates`, which maps each covered year to its dates;
-  provide the complete calendar you intend for each year the simulation can
-  use. A run in a year absent from that map fails rather than guessing or
-  reusing dates. The bundled `es_2_0td` carries Spanish national holidays for
-  2026 only.
+  holidays follow, and either `dates`, which maps each covered year to its
+  dates, or `calendar = "pt_national"`, Portugal's mandatory national
+  holidays computed for any year from 2004. With `dates`, provide the
+  complete calendar you intend for each year the simulation can use. A run in
+  a year absent from that map fails rather than guessing or reusing dates.
+  The bundled `es_2_0td` carries Spanish national holidays for 2026 only.
 - The schedule must be defined in the location's timezone, and the
   resolution fine enough for its boundaries. Of the bundled schedules, only
   `pt_mainland_2026_daily_bi` and `es_2_0td` run at hourly resolution; the
@@ -1407,13 +1574,39 @@ network_import_prices = { low = 0.0311, standard = 0.0888, high = 0.1659 }
 Results then carry each household's eligible network charges and credit;
 see [Year-1 money keys](interpreting-results.md#year-1-money-keys).
 
+## Site grid connection
+
+Set independent site ratings in `[export]`. For example, 6 kVA import and
+3.5 kVA export at a power factor of 0.9 allow 5.4 kW and 3.15 kW respectively.
+A zero export rating prevents export. Omitted ratings leave that direction
+unlimited. The section needs `prices` only when a configured store names
+export periods.
+
+```toml
+[export]
+site_import_limit_kva = 6
+site_export_limit_kva = 3.5
+site_power_factor = 0.9
+```
+
+PV claims export capacity before either store. The stationary battery has
+first use of the remaining capacity, followed by the vehicle. The export
+limit can curtail PV surplus after the house and store charging have used
+what they can. BREOS allocates the withheld AC power and a proportional share
+of that step's inverter losses to DC curtailment. The import limit caps
+charging and the house's remaining grid draw. If the house needs more than
+PV, storage and the grid can deliver, the ledger records
+`Site_Load_Unserved`. The legacy `[smart_charging].grid_import_limit_w`
+continues to constrain grid charging alongside the connection rating.
+
 ## Vehicle-to-home
 
 A vehicle is a part-time AC-coupled store behind its own charger. PV serves
 the house and the stationary battery first. The vehicle then charges from
 the remaining PV surplus or the grid. In V2H mode it can serve the remaining
-house load while plugged in. It never exports, charges the stationary
-battery or receives energy from it. Idle PV inverters take their draw before
+house load while plugged in. V2G mode adds export during configured tariff
+periods. The vehicle never transfers energy to or from the stationary battery.
+Idle PV inverters take their draw before
 surplus reaches the vehicle; the grid supplies any uncovered draw.
 
 Add `[vehicle]` to an App configuration. This minimal example uses
@@ -1436,10 +1629,9 @@ weekend = { arrive = "14:00", depart = "10:00", trip_kwh = 12 }
 
 Capacity, departure target, charger rating and charger efficiency have no
 defaults. The pack price is required for economics. `charger_cost` is
-required in V2H mode; it defaults to zero in the other modes. BREOS supplies
-no vehicle equipment or price preset. Use your own charger premium,
-efficiencies, away-charging price and pack price. Explicit zero prices are
-valid. The complete [vehicle key reference](config-reference.md#vehicle)
+required in V2H and V2G modes and defaults to zero in the charging-only
+modes. Use your own charger premium, efficiencies, away-charging price and
+pack price. Explicit zero prices are valid. The complete [vehicle key reference](config-reference.md#vehicle)
 lists defaults and accepted values. A runnable example is
 `configs/examples/vehicle-to-home-portugal.toml`.
 
@@ -1450,11 +1642,12 @@ lists defaults and accepted values. A runnable example is
 | `"uncontrolled"` | Charges at available full power toward the departure target, PV first and then grid |
 | `"v1g"` | Uses surplus PV up to `max_soc`; grid charging goes toward the departure target in allowed periods or when the deadline guard needs it |
 | `"v2h"` | V1G charging plus discharge to remaining house load, subject to its floor and deadline guard |
+| `"v2g"` | V2H dispatch plus vehicle export during the named export periods |
 
 SOC is a fraction of current capacity: nominal kWh times vehicle health.
 It is not a fraction of the usable window. `min_soc` defaults to 0.10,
-`max_soc` to 1.0. `v2h_min_soc` defaults to `min_soc` and applies only to
-V2H discharge; driving may use energy down to `min_soc`. The project starts
+`max_soc` to 1.0. `v2h_min_soc` defaults to `min_soc` and applies to discharge
+to the house. Driving may use energy down to `min_soc`. The project starts
 at `departure_soc`, with unattributed energy. Arrival SOC is calculated from
 the trip and away charging, never supplied as an input.
 
@@ -1491,6 +1684,33 @@ A binding limit can leave V1G/V2H
 short where uncontrolled charging would succeed: the guard cannot know how
 much room future house loads will leave. Always inspect departure and driving
 shortfalls. `daily_persistence` is refused with a vehicle.
+
+### Vehicle-to-grid
+
+Use `mode = "v2g"` with a `[tariff]`, a list of `vehicle.export_periods`,
+and an `[export]` table that prices those periods. `v2g_cost` is the installed
+premium over equivalent V2H equipment. `v2g_min_soc` defaults to
+`v2h_min_soc` and protects the pack during export. Export periods must lie
+outside the charge periods and, if you specify discharge periods, inside
+those periods.
+
+The plugged-in vehicle serves remaining house load first. Its available charger
+power can then export energy above the floor needed to reach the next departure
+target. With charge periods configured, the floor accounts for the number of
+available charge steps before departure. Without them, the vehicle exports only
+above the departure target. A binding import limit or competing household demand
+can leave less recharge energy than the floor calculation assumed. Check missed
+departures and unserved driving alongside the export revenue.
+
+The storage tariff prices exports of every origin. Direct PV export keeps
+`tariff.export_prices`. The dispatcher follows the named periods even when a
+buy-back cycle loses money. Review `provenance.vehicle.export.margin_table`,
+which screens each charge and export pair before wear, and compare the
+replacement-adjusted results with the default V2H reference.
+
+See `configs/examples/vehicle-to-grid-portugal.toml` for a runnable example.
+Its storage export price is a study assumption. Check which energy can be sold
+and at which price before modelling a real installation.
 
 ### Schedule and driving
 
@@ -1569,7 +1789,7 @@ it, unserved driving is reported and can make a comparison non-comparable.
 
 The vehicle has its own degradation lifecycle on real on-board SOC, at home
 and away. `vehicle.degradation_engine` defaults to `"native"`, with
-`vehicle.calendar_model = "naumann_lam_field_calibrated"`. App also accepts
+`vehicle.calendar_model = "naumann_lam_field_calibrated_v2"`. App also accepts
 `degradation_engine = "blast"` with an enabled `vehicle.blast_model` key.
 `vehicle.battery_temperature` accepts `"weather"` (the default),
 a fixed °C value or the same timestamped CSV format as
@@ -1602,7 +1822,7 @@ The model replaces the pack, not the whole car.
 | R1 | Configured PV/storage system; vehicle in `reference_mode` |
 | R2 | Configured system and study vehicle mode |
 
-For V2H the default reference is V1G; for V1G it is uncontrolled. An
+The default reference is V2H for V2G, V1G for V2H and uncontrolled for V1G. An
 uncontrolled study defaults to no R1. Set `reference_mode = "none"` to omit
 R1 explicitly. R0's charging is independent of the configured PV/storage.
 System NPV uses R0's actual home bill. Household-adjusted NPV compares R2
@@ -1659,6 +1879,9 @@ overlap_policy = "reject"           # default; "hold_target" permits overlap
 - `target_usable_fraction` is a fraction of the usable window between
   `battery_min_soc` and `battery_max_soc`, not of nominal capacity. The window
   shrinks with temperature and state of health, and the target moves with it.
+- The default native degradation model may overstate the ageing from a medium
+  target. Check a choice of target with a BLAST model too; see
+  [comparing charging targets and SOC windows](../api/degradation-models.md#comparing-charging-targets-and-soc-windows).
 - The period names must exist in the tariff's schedule, and the two lists
   must not share a period under the default `overlap_policy = "reject"`.
   With `overlap_policy = "hold_target"` (`fixed_target` and
@@ -1723,7 +1946,8 @@ discharge_periods = ["peak"]        # required: the battery holds its charge in 
 - In a discharge period the battery may discharge to the load. In every
   other period it holds its charge. PV may charge the battery in every
   period, and the grid never does.
-- The mode takes `discharge_periods` only. `charge_periods`,
+- The mode takes `discharge_periods` and, optionally, the
+  [battery export](#battery-export) keys. `charge_periods`,
   `target_usable_fraction`, `grid_charge_efficiency`, `grid_import_limit_w`
   and the planner settings are errors, since no grid charging takes place.
 - A peak-only policy lists the peak period; a selected-period policy lists
@@ -1733,6 +1957,31 @@ discharge_periods = ["peak"]        # required: the battery holds its charge in 
   Carlo and projected optimization, on both execution backends.
   `provenance.smart_charging` records the mode, the discharge periods and
   the instruction and schedule hashes, with the grid-charge settings unset.
+
+### Battery export
+
+With `mode = "fixed_target"` or `"discharge_only"`, the battery can also export
+to the grid in the tariff periods that `export_periods` names:
+
+```toml
+[smart_charging]
+mode = "discharge_only"
+discharge_periods = ["peak"]
+export_periods = ["peak"]           # within discharge_periods, disjoint from charge_periods
+export_min_soc = 0.40               # optional; default battery_min_soc
+
+[export]
+prices = { peak = 0.20 }            # required: a price for each export period
+```
+
+- In an export period, the battery first serves the load. In a step where
+  PV does not charge it, it then exports down to `export_min_soc`, within its
+  discharge power, the inverter's spare capacity and any site export limit.
+- Storage export uses the `[export]` prices. PV exported directly keeps
+  `tariff.export_prices`. See [`[export]`](config-reference.md#export).
+- The result reports `battery_export_kwh` beside `pv_export_kwh`, and each
+  annual row has a `battery_export` block with the export split by origin. See
+  [Grid export results](interpreting-results.md#grid-export-results).
 
 ### Daily persistence (experimental)
 
@@ -1778,12 +2027,16 @@ booleans or `2.0`), `wear_cost_per_kwh` is a number of at least 0 (see
 or `"charge_window_start"` (see "Deciding at the start of each charge
 window" below); `fixed_target`,
 `discharge_only` and `disabled` refuse every planner setting. `target_levels = 1` is valid and selects the sole target 0.
-The run starts with no complete day to repeat, so until one
-complete local day has been observed it sets no grid target
+With `forecast = "persistence"` or `"weather"`, the run sets no grid target
+until one complete local day has been observed
 (`warm_start_policy = "no_grid_until_one_complete_local_day"`); PV charging
 and the discharge periods run as configured. A partial first or last day
 does not count as observed, and the two ends of a `[period]` are never
 joined into one day.
+
+With `forecast = "perfect"`, the planner already has the PV, load and
+temperature inputs and can plan from its first decision
+(`warm_start_policy = "plan_at_first_decision"`).
 
 The planner's terminal target is the day's starting energy, capped at the
 max-SOC capacity at the final forecast temperature and current state of
@@ -1904,21 +2157,23 @@ and the target holds until the next window starts:
   several windows, and a window can cross midnight or last a whole weekend:
   under the 2026 weekly cycle, off-peak from Saturday 22:00 to Monday 07:00
   is one window with one target.
-- The decision sees the battery's state at the window start and only the
-  data observed before it. Its forecast repeats the local day before the
-  decision: today's observed hours, and the rest from the last complete
-  day.
+- The decision sees the battery's state at the window start. Persistence
+  uses today's observed hours and fills the other hours from the last
+  complete day.
 - Each planning stage is one window. The planner looks ahead over the
   windows that start within `forecast_horizon_days` days.
 - Under `overlap_policy = "hold_target"` the floor is the window's one
   target for the whole window, across midnight.
-- A window that starts before one complete local day has been observed
-  gets no grid target, and holds none until the next window.
+- Persistence and weather forecasts set no grid target until a window
+  starts after one complete local day has been observed. A perfect forecast
+  plans at the first charge-window start in the run. If the run begins
+  inside an ongoing window, it waits for the next window start.
 - At least one tariff period must be outside `charge_periods`, or a window
   would never end.
 
 `provenance.smart_charging.decision_boundary` records the boundary; under
-`charge_window_start` the controller and planner versions are `"2"`. The
+`charge_window_start` the planner version is `"2"`. The controller version
+is `"3"` for a perfect forecast and `"2"` for the other window forecasts. The
 daily-target oracle takes the same choice as `--decision-boundary`, so a
 perfect-information replay stays comparable with the controller. The oracle
 plans one project year at a time, so it still splits the night that crosses
@@ -1951,7 +2206,9 @@ Each planned step takes the youngest forecast that was published before
 the decision. A forecast is published `forecast_publication_delay_hours`
 after it is issued, and at 15-minute resolution a step's PV also depends on
 the raw hours up to 4 hours either side of it, through the hourly-to-15-minute
-resampling, so those hours must be published too. A step beyond the last
+resampling, so those hours must be published too. When a lead file contains only
+GHI and uses DIRINT or DIRINDEX, its forecast also needs the next raw reading
+for decomposition, including on hourly runs. A step beyond the last
 lead file keeps persistence. Ages are counted in the weather's own time,
 through the App's own restamping, so 29 February of a leap-year file
 restamped onto a common year still counts.

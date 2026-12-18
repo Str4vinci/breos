@@ -40,7 +40,8 @@ class Community:
     def simulate(self) -> None:
         """Run sites, settle and price the full horizon, replacing prior results."""
         # The same dependency seam as App also supports offline App providers.
-        run = run_community(self._resolved, deps=App._runtime_dependencies())
+        # Pricing settles the later years, so each year is settled once.
+        run = run_community(self._resolved, deps=App._runtime_dependencies(), settle_later_years=False)
         accounts = price_community(run)
         result = build_result(run, accounts)
         self._settlement = accounts.settlements[1]

@@ -14,8 +14,13 @@ from breos.degradation.engine import (
     BlastEngine,
     BlastNumericalError,
     build_endpoint_day,
+    normalize_step_inputs,
 )
-from breos.degradation.validation import BlastAgingHorizonWarning, BlastExperimentalRangeWarning
+from breos.degradation.validation import (
+    BlastAgingHorizonWarning,
+    BlastExperimentalRangeWarning,
+    BlastWarningCollector,
+)
 
 
 def _daily_profile() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -51,6 +56,100 @@ def test_build_endpoint_day_rejects_mismatched_samples():
             start_soc=0.5,
             start_temperature_c=25.0,
         )
+
+
+_TINY_LONG_DOUBLE = np.longdouble("1e-1000")  # positive, but a zero float64
+
+
+@pytest.mark.parametrize(
+    ("step_seconds", "start_soc", "start_temperature_c", "peak_soc", "error"),
+    [
+        (900.0, 0.5, 25.0, 0.6, None),
+        (900.0, float("nan"), 25.0, 0.6, "soc must contain only finite values"),
+        (900.0, 0.5, float("inf"), 0.6, "temperature_c must contain only finite values"),
+        (900.0, 1.5, 25.0, 0.6, "soc must be normalized"),
+        (900.0, 0.5, 25.0, 1.2, "soc must be normalized"),
+        (1e308, 0.5, 25.0, 0.6, "t_secs must contain only finite values"),
+        # Several bad inputs: the error the full check raises first.
+        (1e308, float("nan"), 25.0, 0.6, "t_secs must contain only finite values"),
+        (900.0, 1.5, float("inf"), 0.6, "temperature_c must contain only finite values"),
+        (_TINY_LONG_DOUBLE, 0.5, 25.0, 0.6, "t_secs must be strictly increasing"),
+    ],
+)
+def test_build_endpoint_day_matches_the_full_input_check(step_seconds, start_soc, start_temperature_c, peak_soc, error):
+    # build_endpoint_day skips checks its own grid already passes; it must
+    # return what the full check returns and raise what it raises.
+    if step_seconds is _TINY_LONG_DOUBLE and not (step_seconds > 0 and float(step_seconds) == 0.0):
+        pytest.skip("this platform's long double has no wider exponent range than float64")
+    soc_post = np.linspace(0.4, peak_soc, 96)
+    t_secs = np.arange(97, dtype=float) * float(step_seconds)
+    full = (t_secs, np.concatenate(([start_soc], soc_post)), np.concatenate(([start_temperature_c], np.full(96, 20.0))))
+    if error is None:
+        for got, want in zip(
+            build_endpoint_day(step_seconds, soc_post, 20.0, start_soc, start_temperature_c),
+            normalize_step_inputs(*full),
+            strict=True,
+        ):
+            np.testing.assert_array_equal(got, want)
+        return
+    for build in (
+        lambda: build_endpoint_day(step_seconds, soc_post, 20.0, start_soc, start_temperature_c),
+        lambda: normalize_step_inputs(*full),
+    ):
+        with pytest.raises(ValueError, match=error):
+            build()
+
+
+def test_recorded_range_fields_are_skipped_without_changing_the_records():
+    # The collector skips fields already recorded. A fresh collector computes
+    # every field, so the first record each fresh one makes per code is what
+    # the run must report, in the same order, after a restored record.
+    # Supported: 0-50 degC, DoD 0.2-0.8, SOC 0.1-0.9, 1 C charge, 3 C discharge.
+    key = "nmc811_grsi_lgmj1_4ah"
+    restored = {"code": "experimental_range.c_rate_charge", "message": "restored", "category": "experimental_range"}
+    t_secs = np.arange(97, dtype=float) * 900.0
+    rng = np.random.default_rng(11)
+
+    def day(charge=False, high=False, drop=False, temperature=25.0):
+        soc = 0.5 + 0.05 * np.sin(np.linspace(0, 2 * np.pi, 97) + rng.uniform(0, 1))  # DoD about 0.1
+        if charge:
+            soc[48:] += 0.3  # 0.3 in one 15-minute step: 1.2 C
+        if high:
+            soc[20] = 0.95  # above 0.9
+        if drop:
+            soc[60:62] = (0.85, 0.05)  # 0.8 in one step: 3.2 C, and below 0.1
+        return t_secs, soc, np.full(97, temperature)
+
+    days = [
+        day(),  # DoD below 0.2: the DoD warning
+        day(),
+        day(charge=True),  # against the restored charge record
+        day(high=True),  # the SOC warning, after the DoD one
+        day(),
+        day(drop=True),  # the discharge warning
+        day(temperature=-5.0),  # too cold: all five fields now recorded
+        day(charge=True, high=True, drop=True, temperature=-5.0),
+        day(drop=True),
+    ]
+    collector = BlastWarningCollector(key, [restored])
+    expected = {restored["code"]: restored}
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", BlastExperimentalRangeWarning)
+        for day in days:
+            collector.check_experimental_range(*day)
+            fresh = BlastWarningCollector(key)
+            fresh.check_experimental_range(*day)
+            for record in fresh.records():
+                expected.setdefault(record["code"], record)
+    assert collector.records() == list(expected.values())
+    assert [record["code"] for record in collector.records()] == [
+        "experimental_range.c_rate_charge",
+        "experimental_range.dod",
+        "experimental_range.soc",
+        "experimental_range.c_rate_discharge",
+        "experimental_range.temperature_c",
+    ]
+    assert collector.records()[0] == restored
 
 
 def test_all_models_snapshot_restore_continuity():
@@ -167,7 +266,8 @@ def test_warning_records_have_stable_json_shape_and_order():
     engine = BlastEngine("nmc811_grsi_lgmj1_4ah")
 
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
+        warnings.simplefilter("ignore", BlastExperimentalRangeWarning)
+        warnings.simplefilter("ignore", BlastAgingHorizonWarning)
         engine.step(
             np.array([0.0, 900.0, 1800.0]),
             np.array([0.0, 1.0, 0.0]),
@@ -266,7 +366,8 @@ def test_all_models_stay_finite_when_daily_stressors_soften():
     for key in BLAST_MODEL_CLASSES:
         engine = BlastEngine(key)
         with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
+            warnings.simplefilter("ignore", BlastExperimentalRangeWarning)
+            warnings.simplefilter("ignore", BlastAgingHorizonWarning)
             for soc in (deep, deep, light, light):
                 soh = engine.step(t_secs, soc, temperature_c)
         assert np.isfinite(soh), key
@@ -373,7 +474,8 @@ def test_power_state_real_lto_reproducer_stays_finite():
 
     engine = BlastEngine("nmc_lto_10ah")
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
+        warnings.simplefilter("ignore", BlastExperimentalRangeWarning)
+        warnings.simplefilter("ignore", BlastAgingHorizonWarning)
         for soc in (deep, deep, light, light, deep, light):
             soh = engine.step(t_secs, soc, temperature_c)
             assert np.isfinite(soh)
@@ -393,7 +495,8 @@ def test_step_raises_on_non_finite_capacity_output():
 
     engine.model.update_battery_state = corrupting_update
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
+        warnings.simplefilter("ignore", BlastExperimentalRangeWarning)
+        warnings.simplefilter("ignore", BlastAgingHorizonWarning)
         with pytest.raises(BlastNumericalError, match=r"outputs\.q") as excinfo:
             engine.step(t_secs, soc, temperature_c)
 
@@ -418,8 +521,36 @@ def test_step_raises_on_non_finite_internal_state():
     engine.model.update_battery_state = corrupting_update
     assert np.isfinite(engine.soh())
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
+        warnings.simplefilter("ignore", BlastExperimentalRangeWarning)
+        warnings.simplefilter("ignore", BlastAgingHorizonWarning)
         with pytest.raises(BlastNumericalError, match=r"states\.qLoss_t") as excinfo:
             engine.step(t_secs, soc, temperature_c)
 
     assert "nca_grsi_sonymurata_2p5ah" in str(excinfo.value)
+
+
+@pytest.mark.parametrize("key", ["lfp_gr_250ah_prismatic", "nmc111_gr_sanyo_2ah"])
+def test_engine_snapshot_keeps_the_full_history_the_model_would_hold(key):
+    from breos.degradation.engine import BLAST_MODEL_CLASSES, BlastEngine, build_endpoint_day
+
+    engine = BlastEngine(key)
+    reference = BLAST_MODEL_CLASSES[key]()
+    hours = np.arange(96) / 4.0
+    start_soc, start_t = 0.5, 20.0
+    for day in range(60):
+        soc = np.clip(0.5 + 0.35 * np.sin(2 * np.pi * (hours - 6 + day) / 24), 0.05, 0.95)
+        temp = 20 + 5 * np.sin(2 * np.pi * (hours + day) / 24)
+        arrays = build_endpoint_day(900.0, soc, temp, start_soc, start_t)
+        soh = engine.step_normalized(*arrays)
+        reference.update_battery_state(*arrays)
+        assert np.float64(soh).tobytes() == np.float64(reference.outputs["q"][-1]).tobytes()
+        start_soc, start_t = float(soc[-1]), float(temp[-1])
+        if day == 30:
+            # A rebuilt engine continues from the full history.
+            engine = BlastEngine.from_snapshot(key, engine.state_snapshot())
+    snapshot = engine.state_snapshot(serializable=False)
+    for group in ("states", "outputs", "stressors", "rates"):
+        expected = getattr(reference, group)
+        assert set(snapshot[group]) == set(expected)
+        for name, values in expected.items():
+            assert snapshot[group][name].tobytes() == np.asarray(values, dtype=float).tobytes(), (group, name)

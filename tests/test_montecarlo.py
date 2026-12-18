@@ -293,7 +293,7 @@ def test_run_montecarlo_run_streams_are_spawned_from_the_base_seed(tmp_path, wri
             assert row["Weather_Year"] == year
             assert row["Load_Scale"] == scale
     assert "SeedSequence(base_seed).spawn(n_runs)" in result.provenance["random_stream"]
-    assert result.provenance["ledger_schema_version"] == "3.1"
+    assert result.provenance["ledger_schema_version"] == "3.2"
     assert result.provenance["result_schema_version"] == RESULT_SCHEMA_VERSION
     assert result.provenance["currency"] == "EUR"
     assert result.runs.attrs["currency"] == "EUR"
@@ -402,6 +402,9 @@ def test_pv_chain_cache_is_declined_when_it_cannot_pay_off(monkeypatch):
     # Enough reuse, small enough, forkable: worth it.
     monkeypatch.setattr(montecarlo_module.multiprocessing, "get_start_method", lambda: "fork")
     assert _pv_chain_cache_is_worthwhile(10000, 19, 20, 35040, 19)
+    # Per-step derating and curve rows also occupy a snapshot for each pair.
+    assert _pv_chain_cache_is_worthwhile(10000, 19, 40, 35040, 19)
+    assert not _pv_chain_cache_is_worthwhile(10000, 19, 40, 35040, 19, arrays_per_pair=6)
     # Python 3.14 defaults to forkserver. Multiple workers cannot share the
     # parent-built cache through that context, so decline it rather than copy
     # the arrays into every worker.
@@ -603,6 +606,14 @@ def test_montecarlo_cli_labels_conditional_payback_statistics(monkeypatch, tmp_p
     assert "Paid back within the horizon: 1 of 10 runs (10.0%)" in out
 
 
+def test_zero_yield_preserves_runs_without_exceedance(tmp_path, write_multiyear_weather):
+    weather = write_multiyear_weather(tmp_path / "weather.csv")
+    cfg = {**_base_config(), "battery_kwh": 0.0, "pv_loss_overrides": {"shading": 100}}
+    result = run_montecarlo(cfg, MonteCarloSettings(str(weather), n_runs=1, years_per_run=1, seed=1))
+    assert result.runs["mean_usable_ac_system_production_kwh"].tolist() == [0.0]
+    assert result.yield_exceedance is None
+
+
 def test_run_montecarlo_reports_yield_exceedance_and_keeps_its_draws(tmp_path, write_multiyear_weather):
     weather = write_multiyear_weather(tmp_path / "multi.csv")
     base = MonteCarloSettings(weather_file=str(weather), n_runs=6, years_per_run=2, seed=11, collect_yearly=True)
@@ -625,3 +636,15 @@ def test_run_montecarlo_reports_yield_exceedance_and_keeps_its_draws(tmp_path, w
         pd.testing.assert_series_equal(uncertain.yearly[column], plain.yearly[column])
     assert (uncertain.runs["pv_model_factor"] != 1.0).all()
     assert not uncertain.runs["npv_savings"].equals(plain.runs["npv_savings"])
+
+
+def test_montecarlo_summary_leaves_out_non_finite_values():
+    # An infinite LCOE made the mean infinite and the spread NaN (#175).
+    runs = pd.DataFrame({"lcoe_per_kwh": [0.10, 0.20, np.inf, np.nan]})
+
+    entry = montecarlo_module._summarize(runs)["lcoe_per_kwh"]
+
+    assert entry["count"] == 2
+    assert entry["n_runs"] == 4
+    assert entry["mean"] == pytest.approx(0.15)
+    assert np.isfinite(entry["std"])

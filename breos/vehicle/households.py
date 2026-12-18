@@ -22,10 +22,11 @@ from breos.projection import (
     project_years,
     value_projection,
 )
-from breos.tariffs import ResolvedTariff
+from breos.tariffs import ExportSpec, ResolvedTariff, TariffSpec
 from breos.vehicle import AwayChargingConfig, VehicleConfig, VehicleSchedule
 from breos.vehicle.economics import vehicle_pack_value, vehicle_wear
-from breos.vehicle.results import VEHICLE_ENERGY_FIELDS, vehicle_year_record
+from breos.vehicle.export import vehicle_export_record
+from breos.vehicle.results import VEHICLE_ENERGY_FIELDS, VEHICLE_EXPORT_FIELDS, vehicle_year_record
 
 
 def household_configs(study: VehicleConfig) -> dict[str, VehicleConfig]:
@@ -40,6 +41,10 @@ def household_configs(study: VehicleConfig) -> dict[str, VehicleConfig]:
             v2h_min_soc=study.v2h_min_soc if mode == "v2h" else None,
             charge_periods=study.charge_periods if mode != "uncontrolled" else (),
             discharge_periods=study.discharge_periods if mode == "v2h" else (),
+            # Only the study can export (ADR 0010 G7): a reference is never "v2g".
+            export_periods=(),
+            v2g_min_soc=None,
+            v2g_cost=None,
         )
 
     configs = {"R0": with_mode("uncontrolled"), "R2": study}
@@ -53,15 +58,38 @@ class VehicleHouseholds:
     runs: dict[str, ProjectionRun]
     schedule: VehicleSchedule
 
-    def provenance(self, config: VehicleConfig) -> dict[str, Any]:
-        return vehicle_provenance(config, self.schedule)
+    def provenance(
+        self, config: VehicleConfig, *, tariff: TariffSpec | None = None, export: ExportSpec | None = None
+    ) -> dict[str, Any]:
+        return vehicle_provenance(config, self.schedule, tariff=tariff, export=export)
 
 
-def vehicle_provenance(config: VehicleConfig, schedule: VehicleSchedule) -> dict[str, Any]:
-    """The physical household definitions shared by App and Monte Carlo."""
+# The keys only a "v2g" vehicle sets; any other vehicle's record leaves them out.
+_V2G_KEYS = ("export_periods", "v2g_min_soc", "v2g_cost")
+
+
+def vehicle_provenance(
+    config: VehicleConfig,
+    schedule: VehicleSchedule,
+    *,
+    tariff: TariffSpec | None = None,
+    export: ExportSpec | None = None,
+) -> dict[str, Any]:
+    """The physical household definitions shared by App and Monte Carlo.
+
+    A "v2g" vehicle also records its export screen (ADR 0010 G4): the round
+    trip, the margin table, and the cap at the departure target without
+    charge_periods.
+    """
     configs = household_configs(config)
+    record = asdict(config)
+    if config.mode != "v2g":
+        for key in _V2G_KEYS:
+            del record[key]
+    export_record = vehicle_export_record(config, tariff, export)
     return {
-        "config": asdict(config),
+        "config": record,
+        **({"export": export_record} if export_record is not None else {}),
         "schedule_hash": schedule.schedule_hash(),
         "rounding": {"departure": "floor", "arrival": "ceil", "timezone": "configured civil time"},
         "households": {
@@ -78,6 +106,7 @@ def run_vehicle_baseline(
     freq: str,
     execution_backend: str,
     grid_import_limit_w: float,
+    site_import_limit_w: float = float("inf"),
 ) -> ProjectionRun:
     """The no-system household (R0, ADR 0005 V8) has no PV equipment, inverter draw or stationary storage."""
 
@@ -96,13 +125,14 @@ def run_vehicle_baseline(
     return project_years(
         years,
         baseline_inputs,
-        battery_config=lambda _: BatteryConfig(nominal_energy_wh=0.0),
+        battery_config=lambda _: BatteryConfig(nominal_energy_wh=0.0, site_import_limit_w=site_import_limit_w),
         freq=freq,
         has_battery=False,
         execution_backend=execution_backend,
         vehicle_config=config,
         grid_import_limit_w=grid_import_limit_w,
         record_priced_flows=True,
+        site_limited=np.isfinite(site_import_limit_w),
     )
 
 
@@ -118,11 +148,17 @@ _MONEY_COLUMNS = (
 )
 
 
-def _price_run(run: ProjectionRun, tariff: ResolvedTariff | None, costs: dict[str, float], freq: str) -> pd.DataFrame:
+def _price_run(
+    run: ProjectionRun,
+    tariff: ResolvedTariff | None,
+    costs: dict[str, float],
+    freq: str,
+    export: ExportSpec | None = None,
+) -> pd.DataFrame:
     rows = run.yearly_df.drop(columns=[column for column in _MONEY_COLUMNS if column in run.yearly_df])
     if tariff is not None:
         assert run.priced_flows is not None
-        rows = price_tariff_year_rows_by_step(rows, run.priced_flows, tariff, freq)
+        rows = price_tariff_year_rows_by_step(rows, run.priced_flows, tariff, freq, export=export)
     return price_year_rows(rows, costs)
 
 
@@ -181,7 +217,13 @@ def value_vehicle_households(
     configs = household_configs(config)
     costs = build_costs_dict(cfg, resolved)
     rows = {
-        key: _price_run(run, (reference or tariff) if key == "R0" else tariff, costs, cfg["resolution"])
+        key: _price_run(
+            run,
+            (reference or tariff) if key == "R0" else tariff,
+            costs,
+            cfg["resolution"],
+            resolved.export if key != "R0" else None,
+        )
         for key, run in households.runs.items()
     }
     baseline = rows["R0"]
@@ -241,6 +283,9 @@ def value_vehicle_households(
                 fixed_charge_year1_prices=float(year["Fixed_Charge"]),
                 network_credit_year1_prices=float(year.get("Network_Credit", 0.0)),
             )
+            if "Site_Load_Unserved_kWh" in year:
+                # ADR 0011: a bill under a site import limit shows the demand it left unserved.
+                record["site_load_unserved_kwh"] = float(year["Site_Load_Unserved_kWh"])
             if co2 is not None:
                 record["avoided_co2_kg"] = float(co2.iloc[record["year"] - 1]["CO2_Avoided_Total_kg"])
             events = [event for event in pack["replacement_history"] if event["year"] == record["year"]]
@@ -254,7 +299,21 @@ def value_vehicle_households(
         )
         if co2 is not None:
             totals["avoided_co2_kg"] = float(co2["CO2_Avoided_Total_kg"].sum())
+        if "Site_Load_Unserved_kWh" in row:
+            totals["site_load_unserved_kwh"] = sum(record["site_load_unserved_kwh"] for record in year_records)
+        vehicle_export = {}
+        if configs[key].mode == "v2g":
+            totals.update(
+                {
+                    name: sum(record[name] for record in year_records)
+                    for name in (*VEHICLE_EXPORT_FIELDS, "unattributed_export_kwh")
+                }
+            )
+            vehicle_export["vehicle_export_revenue_npv"] = annual_npv(
+                row["Vehicle_Export_Revenue"], cfg["sell_price_inflation"]
+            )
         valued[key] = {
+            **vehicle_export,
             "mode": configs[key].mode,
             "yearly": year_records,
             "totals": totals,
@@ -305,6 +364,12 @@ def value_vehicle_households(
         study, ref = valued["R2"], valued["R1"]
         saving = ref["operating_cost_npv"] - study["operating_cost_npv"]
         premium = float(config.charger_cost or 0.0)
+        if config.mode == "v2g":
+            premium = float(config.v2g_cost or 0.0) + (0.0 if ref["mode"] == "v2h" else premium)
+            benefit["vehicle_export_revenue_npv"] = study["vehicle_export_revenue_npv"]
+            exported = study["totals"]["export_kwh"]
+            if ref["mode"] == "v2h":
+                benefit["wear_npv_per_kwh_exported"] = benefit["wear_npv"] / exported if exported > 0 else None
         benefit.update(
             operating_savings_npv=saving,
             charger_premium=premium,

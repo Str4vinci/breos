@@ -162,17 +162,29 @@ def number(
     min_exclusive: bool = False,
     max_exclusive: bool = False,
     allow_none: bool = False,
+    allow_inf: bool = False,
 ) -> Checker:
-    """A finite real number, optionally within a range; returned as ``float``."""
+    """A finite real number, optionally within a range; returned as ``float``.
+
+    With ``allow_inf``, positive infinity, as a float or the text "inf"
+    (JSON has no infinity), is accepted too and returned as ``math.inf``.
+    """
+
+    expected = 'a finite number or "inf"' if allow_inf else "a finite number"
 
     def check(value: Any, where: str) -> float | None:
         if value is None and allow_none:
             return None
+        if allow_inf and (
+            (isinstance(value, str) and value.lower() == "inf")
+            or (isinstance(value, Real) and not isinstance(value, bool) and float(value) == math.inf)
+        ):
+            return math.inf
         if isinstance(value, bool) or not isinstance(value, Real):
-            raise TypeError(f"'{where}' must be a finite number{got(value)}")
+            raise TypeError(f"'{where}' must be {expected}{got(value)}")
         result = float(value)
         if not math.isfinite(result):
-            raise ValueError(f"'{where}' must be a finite number{got(value)}")
+            raise ValueError(f"'{where}' must be {expected}{got(value)}")
         low_ok = minimum is None or (result > minimum if min_exclusive else result >= minimum)
         high_ok = maximum is None or (result < maximum if max_exclusive else result <= maximum)
         if not (low_ok and high_ok):

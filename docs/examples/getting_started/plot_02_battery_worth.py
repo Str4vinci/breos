@@ -57,7 +57,7 @@ rows = pd.DataFrame(
         "Grid independence (%)": [d["grid_independence_pct"] for d in designs],
         "Self-consumption (%)": [d["self_consumption_pct"] for d in designs],
         "Payback year": [d["payback_year"] for d in designs],
-        "Replacements": [d.get("battery_replacements", 0) for d in designs],
+        "Battery replacements": [d.get("battery_replacements", 0) for d in designs],
         "NPV savings": [d["npv_savings"] for d in designs],
     }
 )
@@ -89,7 +89,7 @@ say(
 # Cumulative cost with and without the system
 # -------------------------------------------
 # Each curve starts at the investment in year 0 and falls below the no-system
-# line at payback. A battery replacement shows as a step up.
+# line at payback. A battery or inverter replacement shows as a step up.
 
 fig = plot_breakeven_comparison(designs, [f"{d['battery_kwh']:g} kWh" for d in designs])
 

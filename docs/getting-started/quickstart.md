@@ -23,20 +23,20 @@ line with the BREOS version, the location and the weather source, it reads:
 System: 5.5 kWp PV (10 modules), 4.4 kW inverter, 5 kWh battery (DC)
 
 Year 1 energy
-  PV delivered (AC)             8143 kWh
+  PV delivered (AC)             7968 kWh
   House load                    4000 kWh
-  Self-consumed PV              3153 kWh       38.7 % of delivered PV
-  Grid import                    843 kWh       78.9 % grid independence
-  Grid export                   4991 kWh
+  Self-consumed PV              3094 kWh       38.8 % of delivered PV
+  Grid import                    903 kWh       77.4 % grid independence
+  Grid export                   4875 kWh
 
 Battery over 20 years
-  Health at the end             70.5 %         replaced in year 11
+  Health at the end             88.1 %         replaced in year 17
 
 Economics, 20 years, EUR, 3 % discount rate
   Investment                    7789 EUR
-  Net present value             4717 EUR
-  Discounted payback              13 years
-  LCOE                         0.102 EUR/kWh
+  Net present value             4155 EUR
+  Discounted payback              10 years
+  LCOE                         0.106 EUR/kWh
 ```
 
 Your last digits can differ: PVGIS updates its typical year from time to
@@ -131,7 +131,8 @@ print(f"CO2 avoided: {result['co2_avoided_total_lifetime_kg'] / 1000:.1f} t")
 What just happened, end-to-end:
 
 1. **Weather** — BREOS loaded a Typical Meteorological Year (TMY) for Porto
-   from a local cache if present, otherwise fetched it from PVGIS.
+   from PVGIS and kept it, so the next run here needs no network; see
+   [Run offline with cached weather](../how-to/offline-weather.md).
 2. **PV** — Ten panels at the configured tilt and azimuth produced a
    year-long DC power series. BREOS uses pvlib under the hood for solar
    position, irradiance transposition, cell temperature, and PV performance
@@ -141,8 +142,8 @@ What just happened, end-to-end:
    4000 kWh/yr.
 4. **Energy balance** — Per-timestep energy-flow accounting determined how
    much PV is self-consumed, stored, or exported.
-5. **Battery degradation** — Twenty years of operation with Naumann calendar
-   aging and field-calibrated LFP cycle aging.
+5. **Battery degradation** — Twenty years of operation with field-calibrated
+   calendar aging (v2) and Naumann's LFP cycle aging.
 6. **Economics** — Costs derived from the `residential_pt` preset, NPV /
    LCOE / payback computed over the projection horizon.
 7. **Emissions** — CO2 savings computed against the Portuguese grid

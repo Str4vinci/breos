@@ -558,12 +558,6 @@ def east_west(ctx: Context) -> Output:
 
 # The optical and solar-position choices of configs/examples/recommended-pv.toml,
 # applied to the PV-only example so that only the sky and optics model changes.
-PEREZ_MARION = {
-    "transposition_model": "perez",
-    "diffuse_iam": "marion",
-    "iam_model": "physical",
-    "solar_position": "weather",
-}
 
 
 # What the orientation page reads from each of its ~1900 runs.
@@ -573,7 +567,7 @@ ORIENTATION_FIELDS = ("usable_ac_system_production_kwh", "self_consumption_pct",
 @case("orientation", "Array tilt and azimuth", cheap=False)
 def orientation(ctx: Context) -> Output:
     base = ctx.config("configs/examples/pv-only.toml")
-    models = {"default": {}, "perez_marion": PEREZ_MARION}
+    models = {"isotropic": {"transposition_model": "isotropic", "diffuse_iam": "none"}, "default": {}}
     tilts = list(range(0, 65, 5))
     azimuths = list(range(90, 275, 5))
     fine_tilts = list(range(30, 45))
@@ -609,6 +603,81 @@ def orientation(ctx: Context) -> Output:
             "azimuths": azimuths,
             "fine_tilts": fine_tilts,
             "fine_azimuths": fine_azimuths,
+        },
+    )
+
+
+# A south roof at 30 degrees in metres, x to the east and y up the slope: a grid of
+# module positions, a chimney standing in for one of them, and a taller building to the
+# west. Each obstacle is a box from its lowest to its highest (east, north, up) corner.
+ROOF_TILT, ROOF_ROWS, ROOF_COLUMNS = 30, 5, 12
+MODULE_WIDTH, MODULE_LENGTH = 1.134, 2.278
+CHIMNEY = (2, 7)
+BOXES = {
+    "chimney": ((8.1, 4.4, 2.0), (8.9, 5.1, 5.0)),
+    "building": ((-9.0, -6.0, -5.0), (-4.0, 12.0, 7.0)),
+}
+
+
+def panel_shading(row: int, column: int) -> dict[str, Any]:
+    """One roof position's shading table: the share of rays from the module to the sun that a box stops."""
+    tilt = math.radians(ROOF_TILT)
+    across, up = np.meshgrid((np.arange(6) + 0.5) / 6, (np.arange(12) + 0.5) / 12)
+    x = (column + across.ravel()) * MODULE_WIDTH
+    y = (row + up.ravel()) * MODULE_LENGTH
+    points = np.column_stack([x, y * math.cos(tilt), y * math.sin(tilt)])
+    azimuth, elevation = np.arange(0, 360, 2), np.arange(0, 92, 2)
+    el, az = np.meshgrid(np.radians(elevation), np.radians(azimuth), indexing="ij")
+    sun = np.stack([np.cos(el) * np.sin(az), np.cos(el) * np.cos(az), np.sin(el)], axis=-1)
+    blocked = np.zeros((*el.shape, len(points)), dtype=bool)
+    for low, high in BOXES.values():
+        with np.errstate(divide="ignore"):
+            near = (np.array(low) - points) / sun[:, :, None, :]
+            far = (np.array(high) - points) / sun[:, :, None, :]
+        enter, leave = np.minimum(near, far).max(axis=-1), np.maximum(near, far).min(axis=-1)
+        blocked |= (leave > 0) & (enter < leave)
+    shaded = blocked.mean(axis=-1)
+    # The sky view factor: the share of the sky's light on the module that no box stops.
+    weight = np.clip(sun @ np.array([0.0, -math.sin(tilt), math.cos(tilt)]), 0.0, None) * np.cos(el)
+    weight[0] /= 2  # the trapezoidal rule's end weight at the horizon; at the zenith the weight is 0
+    return {
+        "azimuth_deg": azimuth.tolist(),
+        "elevation_deg": elevation.tolist(),
+        "beam_shaded_fraction": shaded.round(4).tolist(),
+        "sky_view_factor": round(float(1.0 - (shaded * weight).sum() / weight.sum()), 4),
+    }
+
+
+@case("panel_positions", "Ranking the module positions of one roof", cheap=True)
+def panel_positions(ctx: Context) -> Output:
+    from pvlib.location import Location
+
+    import breos
+
+    positions = [(row, column) for row in range(ROOF_ROWS) for column in range(ROOF_COLUMNS)]
+    positions.remove(CHIMNEY)
+    tables = [panel_shading(row, column) for row, column in positions]
+    weather = breos.load_weather("porto", "tmy", weather_dir=str(ctx.stage_tmy("porto").parent))
+
+    site = breos.prepare_site(weather, Location(41.1579, -8.6291), resolution="h")
+    roof = site.orientation(tilt=ROOF_TILT, azimuth=180, module="Suntech_STP550S_STC")
+    power_w = roof.evaluate(shading=tables)
+
+    clear = {"azimuth_deg": [0], "elevation_deg": [0], "beam_shaded_fraction": [[0.0]]}
+    clear_kwh = roof.evaluate(shading=[clear]).sum() / 1000
+    month = weather.index.month
+    frame = pd.DataFrame(positions, columns=["row", "column"])
+    frame["sky_view_factor"] = [table["sky_view_factor"] for table in tables]
+    frame["year_kwh"] = (power_w.sum(axis=1) / 1000).round(2)
+    frame["winter_kwh"] = (power_w[:, np.isin(month, (11, 12, 1, 2))].sum(axis=1) / 1000).round(2)
+    return Output(
+        {"positions.csv": frame},
+        {
+            "timezone": "Europe/Lisbon",
+            "rows": ROOF_ROWS,
+            "columns": ROOF_COLUMNS,
+            "chimney": CHIMNEY,
+            "clear_kwh": round(float(clear_kwh), 2),
         },
     )
 
@@ -747,6 +816,68 @@ def vehicle_to_home(ctx: Context) -> Output:
     )
 
 
+@case("vehicle_to_grid", "Vehicle export on a bi-hourly tariff in Porto", cheap=True)
+def vehicle_to_grid(ctx: Context) -> Output:
+    config = ctx.config("configs/examples/vehicle-to-grid-portugal.toml")
+    result = ctx.simulate(config).result()
+    vehicle = result["vehicle"]
+    ref = vehicle["households"]["R1"]["yearly"][0]
+    study = vehicle["households"]["R2"]["yearly"][0]
+    rows = pd.DataFrame(
+        [
+            {
+                "mode": mode,
+                "grid_import_kwh": row["grid_import_kwh"],
+                "grid_export_kwh": row["grid_export_kwh"],
+                "vehicle_export_kwh": row.get("export_kwh", 0.0),
+                "vehicle_export_revenue": row.get("vehicle_export_revenue_year1_prices", 0.0),
+                "departures_short": row["departures_short"],
+                "drive_unserved_kwh": row["drive_unserved_kwh"],
+            }
+            for mode, row in (("V2H", ref), ("V2G", study))
+        ]
+    )
+    return Output(
+        {"households.csv": rows, "comparison.json": vehicle["vehicle_benefit"]},
+        {"projection_years": config["projection_years"], "storage_export_prices": config["export"]["prices"]},
+    )
+
+
+@case("site_connection", "Site import and export ratings in Porto", cheap=True)
+def site_connection(ctx: Context) -> Output:
+    smart_charging = {"mode": "discharge_only", "discharge_periods": ["peak"], "export_periods": ["peak"]}
+    base = with_overrides(
+        ctx.config("configs/examples/vehicle-to-grid-portugal.toml"),
+        {"resolution": "15min", "projection_years": 1, "smart_charging": smart_charging},
+    )
+    ratings = {"site_import_limit_kva": 3.5, "site_export_limit_kva": 1.5, "site_power_factor": 0.9}
+    rows = []
+    for label, config in (
+        ("Unrestricted", base),
+        ("With site ratings", with_overrides(base, {"export": {**base["export"], **ratings}})),
+    ):
+        app = ctx.simulate(config)
+        frame = first_year_frame(app)
+        result = app.result()
+        export = frame[["PV_AC_Export", "Battery_AC_Export", "Vehicle_AC_Export"]].sum(axis=1)
+        rows.append(
+            {
+                "connection": label,
+                "peak_import_kw": frame["Import_From_Grid"].max() / 1000,
+                "peak_export_kw": export.max() / 1000,
+                "grid_export_kwh": result["grid_export_kwh"],
+                "battery_export_kwh": result["battery_export_kwh"],
+                "vehicle_export_kwh": result["vehicle"]["households"]["R2"]["yearly"][0]["export_kwh"],
+                "site_pv_dc_curtailed_kwh": result.get("site_pv_dc_curtailed_kwh", 0.0),
+                "site_load_unserved_kwh": result.get("site_load_unserved_kwh", 0.0),
+            }
+        )
+    return Output(
+        {"connections.csv": pd.DataFrame(rows)},
+        {"resolution": base["resolution"], "smart_charging": smart_charging, **ratings},
+    )
+
+
 # The ageing page's degradation models: the native engine's two field fits and
 # three BLAST cell models, by key, label and the config keys that select them.
 AGEING_MODELS = (
@@ -788,12 +919,13 @@ def blast_inputs(record: dict[str, dict[str, list[float]]]) -> Iterator[None]:
     from breos.degradation.engine import BlastEngine
     from breos.degradation.validation import BlastWarningCollector
 
-    step, check = BlastEngine.step, BlastWarningCollector.check_experimental_range
+    # Every BLAST step, checked or already normalised, goes through step_normalized.
+    step, check = BlastEngine.step_normalized, BlastWarningCollector.check_experimental_range
     start_soh: dict[str, float] = {}
 
-    def stepping(self: Any, t_secs_day: Any, soc_abs_day: Any, t_cell_day_c: Any) -> float:
+    def stepping(self: Any, t_secs: np.ndarray, soc: np.ndarray, temperature_c: np.ndarray) -> float:
         start_soh[self.blast_model_key] = self.soh()
-        return step(self, t_secs_day, soc_abs_day, t_cell_day_c)
+        return step(self, t_secs, soc, temperature_c)
 
     def recording(self: Any, t_secs: np.ndarray, soc: np.ndarray, temperature_c: np.ndarray) -> None:
         periods = record.setdefault(
@@ -809,7 +941,7 @@ def blast_inputs(record: dict[str, dict[str, list[float]]]) -> Iterator[None]:
         check(self, t_secs, soc, temperature_c)
 
     with (
-        mock.patch.object(BlastEngine, "step", stepping),
+        mock.patch.object(BlastEngine, "step_normalized", stepping),
         mock.patch.object(BlastWarningCollector, "check_experimental_range", recording),
     ):
         yield
@@ -1059,7 +1191,9 @@ def ageing(ctx: Context) -> Output:
 
 @case("replacement_timing", "Battery replacement timing", cheap=False)
 def replacement_timing(ctx: Context) -> Output:
-    base = with_overrides(ctx.config(QUICKSTART), {"terminal_value": {"basis": "battery_health_fraction"}})
+    # Without the inverter purchase after 15 years, only the battery's timing moves the NPV.
+    overrides = {"terminal_value": {"basis": "battery_health_fraction"}, "inverter_lifetime_years": "never"}
+    base = with_overrides(ctx.config(QUICKSTART), overrides)
 
     def row(result: Mapping[str, Any], **extra: Any) -> dict[str, Any]:
         swaps = replacement_times(result)
@@ -1080,11 +1214,17 @@ def replacement_timing(ctx: Context) -> Output:
         row(ctx.simulate(with_overrides(base, {"projection_years": years})).result(), projection_years=years)
         for years in horizons
     ]
+    # The first replacement falls between 14.5 and 16.3 years across the
+    # module counts, so a 16-year horizon puts it on both sides of the end.
+    module_horizon = 16
     module_counts = list(range(8, 15))
     module_rows = []
     for count in module_counts:
         for allow in (True, False):
-            config = with_overrides(base, {"n_modules": count, "battery_allow_terminal_replacement": allow})
+            config = with_overrides(
+                base,
+                {"n_modules": count, "battery_allow_terminal_replacement": allow, "projection_years": module_horizon},
+            )
             result = ctx.simulate(config).result()
             module_rows.append(
                 row(
@@ -1098,9 +1238,10 @@ def replacement_timing(ctx: Context) -> Output:
     return Output(
         {"horizons.csv": pd.DataFrame(horizon_rows), "modules.csv": pd.DataFrame(module_rows)},
         {
-            "overrides": {"terminal_value": {"basis": "battery_health_fraction"}},
+            "overrides": overrides,
             "projection_years": horizons,
             "n_modules": module_counts,
+            "module_sweep_projection_years": module_horizon,
         },
     )
 
@@ -1317,8 +1458,6 @@ def _mc_history(ctx: Context) -> Path:
             site["longitude"],
             MC_HISTORY["start"],
             MC_HISTORY["end"],
-            tilt=35,
-            azimuth=0,
             location_name=MC_HISTORY["location"],
             output_dir="weather",
         )

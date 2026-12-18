@@ -1,6 +1,6 @@
 [project]
 name = "breos"
-version = "0.8.1"
+version = "0.9.0"
 description = "Python library for PV and battery energy-system simulation and optimization"
 readme = "README.md"
 license = "BSD-3-Clause"
@@ -98,12 +98,13 @@ testpaths = ["tests"]
 # stays fast. Run them explicitly with `pytest -m slow` (manual CI runs
 # and release gates both do this); `-m slow` on the command line
 # overrides this default marker expression.
-addopts = ["-m", "not slow"]
-# Nothing in BREOS or its tests may call an API deprecated for removal in
-# 0.9.0 outside pytest.warns; delete this filter with those APIs.
-filterwarnings = ["error:.*0\\.9\\.0:DeprecationWarning"]
+# The Python-backend half of tests that run on both backends is deselected too:
+# the no-numba CI job runs it with `-m "not slow"`, and the default suite
+# compares the two backends bit for bit in the parity tests.
+addopts = ["-m", "not slow and not python_backend"]
 markers = [
     "slow: long-running endurance and multi-year integration tests; deselected by default, run with -m slow",
+    "python_backend: Python-backend case of a test that runs on both backends; deselected by default, run with -m python_backend",
 ]
 
 [tool.coverage.run]
@@ -190,18 +191,4 @@ ignore_missing_imports = true
 # through breos.degradation.engine, so its errors are silenced here too.
 [[tool.mypy.overrides]]
 module = ["breos.degradation.blast.*"]
-ignore_errors = true
-
-# Modules not yet clean. Each is a follow-up; remove it from this list once
-# `uv run mypy breos` passes without it. battery.py's errors come mostly from
-# its dynamically attached buffer attributes (#178).
-[[tool.mypy.overrides]]
-module = [
-    "breos.battery",
-    "breos.load_profiles",
-    "breos.montecarlo",
-    "breos.optimization",
-    "breos.plotting",
-    "breos.weather",
-]
 ignore_errors = true

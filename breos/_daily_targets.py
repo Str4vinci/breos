@@ -391,7 +391,7 @@ class _DayEvaluator:
         self.target_levels = np.where(np.isnan(base), np.nan, column)
         self.reserve_levels = np.where(held, column, problem.instructions.reserve_fraction)
         self.scratch = (np.empty((0, 0)), np.empty((0, 0)), np.empty((0, 0)), np.empty(0))
-        self.memo: dict[bytes, tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
+        self.grid_days: dict[bytes, tuple[np.ndarray, np.ndarray]] = {}
         soh, eff_charge, eff_discharge = problem.health()
         if config.conversion.night_consumption_w > 0.0:
             # The inverter's night draw is a cost of the system, not of a
@@ -406,7 +406,11 @@ class _DayEvaluator:
             # forecast PV converts once, on the scalar curve row at the full
             # rating, as the dispatch below runs (ADR 0004 M7, ADR 0007 D9).
             ac, loss, clip, _night = _pv_inverter_conversion(
-                np.maximum(0.0, self.series[0] * hours), battery_config=config, hours_per_step=hours, cap_wh=cap_wh
+                np.maximum(0.0, self.series[0] * hours),
+                battery_config=config,
+                hours_per_step=hours,
+                cap_wh=cap_wh,
+                execution_backend=execution_backend,
             )
             pv_chain = (ac, loss, clip, np.zeros(len(ac)))
         self.state: dict[str, Any] = {
@@ -465,21 +469,6 @@ class _DayEvaluator:
         lo, hi = problem.day_starts[day], problem.day_starts[day + 1]
         energies_wh = np.ascontiguousarray(energies_wh, dtype=np.float64)
         levels = np.ascontiguousarray(levels, dtype=np.int64)
-        # A day whose every input is the same, bit for bit, as one already run
-        # (a persistence forecast repeats one day over the horizon) has the
-        # same candidates' results: the dispatch reads only steps [lo, hi).
-        key = b"".join(
-            (
-                energies_wh.tobytes(),
-                levels.tobytes(),
-                self.reserve_levels[:, lo:hi].tobytes(),
-                self.target_levels[:, lo:hi].tobytes(),
-                *(array[lo:hi].tobytes() for array in self.step_arrays),
-            )
-        )
-        cached = self.memo.get(key)
-        if cached is not None:
-            return cached
         n = len(energies_wh)
         width = hi - lo
         if self.scratch[0].shape[0] < n or self.scratch[0].shape[1] < width:
@@ -506,11 +495,39 @@ class _DayEvaluator:
         )
         money = money_w * hours / 1000.0
         wear = discharge[:n, :width].sum(axis=1) * hours / 1000.0 * self.wear_cost_per_kwh
-        result = (money, wear, ends[:n].copy())
-        for array in result:
-            array.setflags(write=False)
-        self.memo[key] = result
-        return result
+        return money, wear, ends[:n].copy()
+
+    def run_grid(self, day: int, grid: np.ndarray, states: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """``(cost, end_energy_wh)`` of ``day`` as :meth:`run`, by state and level, from the energies ``grid[states]``.
+
+        A day whose every input is the same, bit for bit, as one already run
+        (a persistence forecast repeats one day over the horizon) runs only
+        from the states that day did not: the dispatch reads only its steps.
+        """
+        lo, hi = self.problem.day_starts[day], self.problem.day_starts[day + 1]
+        key = b"".join(
+            array[..., lo:hi].tobytes() for array in (self.reserve_levels, self.target_levels, *self.step_arrays)
+        )
+        n_levels = len(self.target_levels)
+        if key not in self.grid_days:
+            self.grid_days[key] = (np.full((len(grid), n_levels), np.nan), np.full((len(grid), n_levels), np.nan))
+        costs, ends = self.grid_days[key]
+        missing = states[np.isnan(ends[states, 0])]
+        if len(missing):
+            levels = np.tile(np.arange(n_levels, dtype=np.int64), len(missing))
+            money, wear, end_wh = self.run_many(day, np.repeat(grid[missing], n_levels), levels)
+            costs[missing] = (money + wear).reshape(-1, n_levels)
+            ends[missing] = end_wh.reshape(-1, n_levels)
+        return costs[states], ends[states]
+
+
+def _neighbours(grid: np.ndarray, energies_wh: np.ndarray) -> np.ndarray:
+    """The indices of ``grid`` that ``np.interp`` at any of ``energies_wh`` reads, in order."""
+    above = np.searchsorted(grid, energies_wh.ravel(), side="right")
+    used = np.zeros(len(grid) + 1, dtype=bool)
+    used[np.maximum(above - 1, 0)] = True
+    used[above] = True
+    return np.flatnonzero(used[: len(grid)])
 
 
 def _window_cost(matrix: np.ndarray, problem: DailyTargetProblem, lo: int, hi: int) -> float:
@@ -612,6 +629,7 @@ def solve_daily_targets(
             battery_config=config,
             hours_per_step=problem.hours_per_step,
             cap_wh=_step_energy_cap(config.inverter_ac_capacity_w, problem.hours_per_step),
+            execution_backend=execution_backend,
         )
         stage = sum(
             _window_cost(buffers.matrix, problem, problem.day_starts[day], problem.day_starts[day + 1])
@@ -628,29 +646,37 @@ def solve_daily_targets(
             wear += day_wear
         return _plan(np.full(n_days, levels[0]), stage, float(terminal_cost(energy)), start, energy, soc_grid, wear)
 
-    # Backward pass: the cheapest cost to go from each grid energy at each day
-    # boundary. A day's candidates, every grid energy at every level, run in
-    # one dispatch call, state by state and level by level within each.
+    if n_days == 0:
+        return _plan(np.empty(0), 0.0, float(terminal_cost(start)), start, start, soc_grid)
+
+    # The costs to go are read only at the grid energies on either side of an
+    # energy that a day can end at, so each day runs from those alone: first
+    # day 0 from the exact energy, then each later day from what it needs.
     n_levels = len(levels)
-    grid_energies = np.repeat(soc_grid, n_levels)
-    grid_levels = np.tile(np.arange(n_levels, dtype=np.int64), len(soc_grid))
-    values = np.empty((n_days + 1, len(soc_grid)))
+    every_level = np.arange(n_levels, dtype=np.int64)
+    first_day = evaluator.run_many(0, np.full(n_levels, start), every_level)
+    needed, reached = [], first_day[2]
+    for day in range(1, n_days):
+        states = _neighbours(soc_grid, reached)
+        costs, ends = evaluator.run_grid(day, soc_grid, states)
+        needed.append((states, costs, ends))
+        reached = ends
+
+    # Backward pass: the cheapest cost to go from each of those energies at
+    # each day boundary. The others are NaN, and no interpolation reads them.
+    values = np.full((n_days + 1, len(soc_grid)), np.nan)
     values[n_days] = terminal_cost(soc_grid)
-    for day in range(n_days - 1, -1, -1):
-        money, day_wear, end_wh = evaluator.run_many(day, grid_energies, grid_levels)
-        totals = ((money + day_wear) + np.interp(end_wh, soc_grid, values[day + 1])).tolist()
-        for state in range(len(soc_grid)):
-            best = math.inf
-            for total in totals[state * n_levels : (state + 1) * n_levels]:
-                best = min(best, total)
-            values[day, state] = best
+    for day in range(n_days - 1, 0, -1):
+        states, costs, ends = needed[day - 1]
+        values[day, states] = (costs + np.interp(ends, soc_grid, values[day + 1])).min(axis=1)
 
     # Forward pass from the exact energy; the grid only prices what follows.
-    every_level = np.arange(n_levels, dtype=np.int64)
     schedule = np.empty(n_days)
     energy, stage, wear = start, 0.0, 0.0
     for day in range(n_days):
-        money, day_wear, end_wh = evaluator.run_many(day, np.full(n_levels, energy), every_level)
+        money, day_wear, end_wh = (
+            first_day if day == 0 else evaluator.run_many(day, np.full(n_levels, energy), every_level)
+        )
         totals = (money + day_wear + np.interp(end_wh, soc_grid, values[day + 1])).tolist()
         best_total, best_level, best_cost, best_wear, best_end = math.inf, 0, 0.0, 0.0, energy
         for level, total in enumerate(totals):

@@ -132,7 +132,7 @@ def test_q2_standalone_identity_closure_and_asset_physics(community_case, offlin
     assert "Community" in breos.__all__
     assert tuple(run.sites) == ("ac", "dc", "load", "multi", "multi-ac", "roof")
     assert tuple(run.settlements) == (1, 2)
-    assert run.provenance["settlement_schema_version"] == "1.0"
+    assert run.provenance["settlement_schema_version"] == "1.1"
     for participant in parsed.participants:
         site_run = run.sites[participant.id]
         if isinstance(participant.site, HouseholdConfig):
@@ -512,3 +512,50 @@ def test_household_input_errors_name_site(offline_deps, bad):
     }
     with pytest.raises(ValueError, match="bad-load.*" + ("calendar" if bad == "missing" else "nonnegative")):
         run_community(parse_community_config(raw), deps=replace(offline_deps, load_profile=corrupt))
+
+
+def test_site_meter_keeps_battery_share_of_net_export():
+    from breos.battery import _net_billing_columns
+    from breos.community.runner import _site_meter
+
+    flows = {
+        "Import_From_Grid": np.array([200.0, 0.0, 150.0]),
+        "PV_AC_Export": np.array([300.0, 0.0, 40.0]),
+        "Battery_AC_Export": np.array([100.0, 200.0, 60.0]),
+        "PV_Origin_Battery_AC_Export": np.array([60.0, 150.0, 30.0]),
+        "Grid_Origin_Battery_AC_Export": np.array([40.0, 50.0, 30.0]),
+        "Netted_At_Meter": np.array([200.0, 0.0, 100.0]),
+    }
+    meter = _site_meter(flows)
+    assert_bits(meter.import_wh, [0.0, 0.0, 12.5])
+    assert_bits(meter.export_wh, [50.0, 50.0, 0.0])
+    assert_bits(meter.battery_export_wh, [12.5, 50.0, 0.0])
+    assert_bits(meter.battery_pv_origin_export_wh, [7.5, 37.5, 0.0])
+    assert_bits(meter.battery_grid_origin_export_wh, [5.0, 12.5, 0.0])
+    billed = _net_billing_columns(flows)
+    assert_bits(billed["PV_Origin_Battery_AC_Export"], [30.0, 150.0, 0.0])
+    assert_bits(billed["Grid_Origin_Battery_AC_Export"], [20.0, 50.0, 0.0])
+
+
+def test_the_site_meter_nets_simultaneous_import_and_export_once_for_flat_billing(community_case):
+    from breos.community.money import _bill_row
+    from breos.community.runner import SiteRun, _site_meter
+
+    flows = {
+        "Import_From_Grid": np.array([400.0, 0.0, 100.0]),
+        "PV_AC_Export": np.array([100.0, 300.0, 0.0]),
+        "Netted_At_Meter": np.array([100.0, 0.0, 0.0]),
+    }
+    meter = _site_meter(flows)
+    assert_bits(np.asarray(meter.import_wh), np.array([300.0, 0.0, 100.0]) * 0.25)
+    assert_bits(np.asarray(meter.export_wh), np.array([0.0, 300.0, 0.0]) * 0.25)
+
+    parsed = parse_community_config(community_case)
+    config = next(participant.site for participant in parsed.participants if participant.id == "dc")
+    index = pd.date_range("2026-01-01", periods=3, freq="15min", tz="UTC")
+    site = SiteRun(config, index, None, (meter,), pd.Series(400.0, index=index), None, None, {})
+    physics = pd.DataFrame({"Load_kWh": [0.3], "Netted_At_Meter_kWh": [0.025]})
+    costs = {"electricity_cost": 0.2, "electricity_sold_cost": 0.1, "daily_power_cost": 0.0}
+    billed = _bill_row(site, 1, physics, costs, np.asarray(meter.import_wh), np.asarray(meter.export_wh), asset=False)
+    assert billed["Import_Cost"].iloc[0] == pytest.approx(0.1 * costs["electricity_cost"])
+    assert billed["Export_Revenue"].iloc[0] == pytest.approx(0.075 * costs["electricity_sold_cost"])

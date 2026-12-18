@@ -28,7 +28,7 @@ and the ``.png`` extension, for example ``"breakeven_cumulative"``.
 import math
 import os
 import warnings
-from typing import Any, List, Mapping, Optional, Sequence, Tuple, TypeVar, Union
+from typing import Any, Dict, List, Literal, Mapping, Optional, Sequence, Tuple, TypeVar, Union, cast
 
 import numpy as np
 import pandas as pd
@@ -82,6 +82,38 @@ _ENERGY_LABELS = {
     "Import_From_Grid": "Grid Import",
     "PV_AC_Export": "Grid Export",
 }
+# Grid export from the stationary battery and the vehicle, in that order.
+_STORAGE_EXPORT_SOURCES = (("Battery_AC_Export", "battery"), ("Vehicle_AC_Export", "vehicle"))
+_STORAGE_EXPORT = "Storage_Export"
+
+
+def _energy_columns(df: pd.DataFrame) -> Tuple[pd.DataFrame, Dict[str, str]]:
+    """The energy-flow columns of ``df`` and their legend labels.
+
+    When the battery or the vehicle exports, their export is one more column
+    and ``PV_AC_Export`` is labelled as the direct PV export, so the export
+    series together give the whole grid export.
+    """
+    columns = [c for c in _ENERGY_LABELS if c in df.columns]
+    frame = df[columns].copy()
+    labels = {c: _ENERGY_LABELS[c] for c in columns}
+    sources = [
+        (column, name) for column, name in _STORAGE_EXPORT_SOURCES if column in df.columns and (df[column] > 0).any()
+    ]
+    if sources:
+        frame[_STORAGE_EXPORT] = df[[column for column, _ in sources]].sum(axis=1)
+        labels["PV_AC_Export"] = "Grid Export, direct PV"
+        labels[_STORAGE_EXPORT] = "Grid Export, " + " and ".join(name for _, name in sources)
+    return frame, labels
+
+
+def _energy_ylabel(frame: pd.DataFrame) -> str:
+    """The y-axis label of an energy plot: gross ledger flows when storage exports.
+
+    With battery or vehicle export, a step can import and export at once, and
+    the bill nets them at the meter (``Netted_At_Meter``); the bars stay gross.
+    """
+    return "Energy (kWh, gross before meter netting)" if _STORAGE_EXPORT in frame.columns else "Energy (kWh)"
 
 
 def _scenario_suffix(scenario_name: str) -> str:
@@ -121,6 +153,7 @@ def _result_instants(results_df: pd.DataFrame) -> pd.DatetimeIndex:
     CSV of a run in a DST zone mixes UTC offsets; those rows are read as UTC
     instants, which step evenly where their wall-clock labels do not.
     """
+    values: pd.Series | pd.Index
     if "Datetime" in results_df.columns:
         values = results_df["Datetime"]
     elif "Datetime_UTC" in results_df.columns:
@@ -136,6 +169,16 @@ def _result_instants(results_df: pd.DataFrame) -> pd.DatetimeIndex:
 
 
 _Frame = TypeVar("_Frame", pd.DataFrame, pd.Series)
+
+
+def _values(series: pd.Series) -> np.ndarray:
+    """``series.values``, typed as the NumPy array a float column gives."""
+    return cast(np.ndarray, series.values)
+
+
+def _index_months(frame: pd.Series | pd.DataFrame) -> pd.Index:
+    """The month number of each row of ``frame``, whose index holds timestamps."""
+    return cast(pd.DatetimeIndex, frame.index).month
 
 
 def _on_wall_clock(frame: _Frame) -> _Frame:
@@ -171,7 +214,7 @@ def _power_frame_to_energy_kwh(frame: pd.DataFrame, instants: Optional[pd.Dateti
         raise ValueError("Power-to-energy plotting requires a DatetimeIndex")
     if len(index) < 2:
         raise ValueError("Power-to-energy plotting requires at least two timestamps")
-    intervals = np.diff(index.asi8)
+    intervals = np.diff(cast(Any, index).asi8)  # pandas-stubs lacks DatetimeIndex.asi8
     if np.any(intervals <= 0) or not np.all(intervals == intervals[0]):
         raise ValueError("Power-to-energy plotting requires a regular increasing time index")
     hours_per_step = (index[1] - index[0]).total_seconds() / 3600.0
@@ -233,7 +276,9 @@ _FLOW_END_USES = (
     ("direct_pv_to_load_kwh", "Direct to load", "#1baf7a"),
     ("pv_origin_battery_to_load_kwh", "Via battery to load", "#eda100"),
     ("pv_origin_vehicle_to_load_kwh", "Via vehicle to load", "#e9a3c6"),
-    ("export_kwh", "Grid export", "#6250d6"),
+    ("export_kwh", "Grid export, direct PV", "#6250d6"),
+    ("pv_origin_battery_export_kwh", "Grid export via battery", "#9a8cf0"),
+    ("pv_origin_vehicle_export_kwh", "Grid export via vehicle", "#3a2a9a"),
 )
 _FLOW_VEHICLE_CHARGING = ("Vehicle charging, net of energy returned", "#c2387f")
 _FLOW_STAGE_LABELS = {
@@ -241,6 +286,7 @@ _FLOW_STAGE_LABELS = {
     "transposition": "Tilt and orientation (transposition)",
     "iam": "Incidence angle (front side)",
     "pvwatts_static": "Static losses",
+    "initial_age": "Initial module age",
 }
 _FLOW_STATIC_LABELS = {"lid": "Light-induced degradation"}
 # Tiny static components share the residual row; their energy is never discarded.
@@ -342,6 +388,7 @@ def _flow_rows(waterfall: Mapping[str, Any], stages: Sequence[Mapping[str, Any]]
             ("to_battery_kwh", pv.get("to_battery_kwh", 0)),
             ("pv_to_battery_kwh", ac.get("pv_to_battery_kwh", 0)),
             ("pv_origin_battery_to_load_kwh", ac.get("pv_origin_battery_to_load_kwh", 0)),
+            ("pv_origin_battery_export_kwh", ac.get("pv_origin_battery_export_kwh", 0)),
         )
     )
     if abs(remainder) > 1e-9:
@@ -362,12 +409,13 @@ def _flow_rows(waterfall: Mapping[str, Any], stages: Sequence[Mapping[str, Any]]
 
 
 def _flow_vehicle_charging(ac: Mapping[str, Any]) -> Optional[float]:
-    """PV AC sent to the charger less PV-origin energy returned to the load, counted once."""
+    """PV AC sent to the charger less PV-origin energy returned to the load or exported, counted once."""
     if "pv_to_vehicle_kwh" not in ac:
         return None
-    return _flow_kwh(ac["pv_to_vehicle_kwh"], "pv_to_vehicle_kwh") - _flow_kwh(
-        ac.get("pv_origin_vehicle_to_load_kwh", 0), "pv_origin_vehicle_to_load_kwh"
+    returned = sum(
+        _flow_kwh(ac.get(key, 0), key) for key in ("pv_origin_vehicle_to_load_kwh", "pv_origin_vehicle_export_kwh")
     )
+    return _flow_kwh(ac["pv_to_vehicle_kwh"], "pv_to_vehicle_kwh") - returned
 
 
 def _flow_end_uses(ac: Mapping[str, Any]) -> List[Tuple[str, str, float]]:
@@ -404,7 +452,8 @@ def plot_pv_loss_waterfall(
     ``battery_inverter`` block) all PV passes through the PV inverter, so its
     row reads "PV inverter conversion", and the remainder includes the
     battery inverter. A bar under the last band splits the usable AC energy
-    into direct use, use through the battery or vehicle and grid export.
+    into direct use, use through the battery or vehicle, direct PV export, and
+    PV-origin export through the battery or vehicle.
     Small static components share the residual row, preserving continuity.
     A waterfall without the
     ``pvwatts``, ``inverter`` or ``energy_balance`` block draws the stages it
@@ -412,10 +461,10 @@ def plot_pv_loss_waterfall(
 
     With a vehicle (``ac_delivery.pv_to_vehicle_kwh``), charging it from PV is
     a use, not a loss. The bar gains a "Vehicle charging" segment:
-    ``pv_to_vehicle_kwh`` less ``pv_origin_vehicle_to_load_kwh``, the PV
-    energy the vehicle gave back to the home, which is already in the usable
-    AC energy. The waterfall does not split the vehicle's own losses by
-    origin, so the segment holds the charger and vehicle losses on the
+    ``pv_to_vehicle_kwh`` less ``pv_origin_vehicle_to_load_kwh`` and
+    ``pv_origin_vehicle_export_kwh``, the PV energy the vehicle gave back to
+    the home or exported, which is already in the usable AC energy. The
+    waterfall does not split the vehicle's own losses by origin, so the segment holds the charger and vehicle losses on the
     returned energy, and the energy driven or still on board. The last band is
     then the usable AC energy and vehicle charging together. If returns
     exceed charging, the net energy carried into the period joins the band
@@ -553,10 +602,15 @@ def plot_pv_loss_waterfall(
                 weight="bold",
             )
             # A band too narrow for its label gets it beside the band, in ink.
-            text_px = mark.get_window_extent(renderer=fig.canvas.get_renderer()).width
+            # No renderer argument: only Agg canvases have get_renderer(). On
+            # vector canvases the lookup leaves fig.dpi at 72; measure at that
+            # dpi, then restore it.
+            dpi = fig.dpi
+            text_px = mark.get_window_extent().width
             band_px = ax.transData.transform((width, 0))[0] - ax.transData.transform((0, 0))[0]
             if text_px + 0.2 * scale * fig.dpi > band_px:
                 mark.set(x=x0 + width + 0.12, ha="left", color=_FLOW_INK)
+            fig.set_dpi(dpi)
             s += h
             continue
         thickness = abs(value) * ipk
@@ -771,6 +825,7 @@ def _draw_lifetime_strip(
 def yearly_graphs(results_df: pd.DataFrame, results_directory: Optional[str] = None) -> Figure:
     """
     Create yearly aggregated summary.
+    Import and export are gross ledger flows, before meter netting.
 
     Args:
         results_df: Energy balance results DataFrame
@@ -782,17 +837,17 @@ def yearly_graphs(results_df: pd.DataFrame, results_directory: Optional[str] = N
     """
     df = _local_time_indexed(results_df)
 
-    columns = [c for c in _ENERGY_LABELS if c in df.columns]
+    frame, labels = _energy_columns(df)
 
-    yearly = _on_wall_clock(_power_frame_to_energy_kwh(df[columns], _result_instants(results_df))).resample("YE").sum()
+    yearly = _on_wall_clock(_power_frame_to_energy_kwh(frame, _result_instants(results_df))).resample("YE").sum()
 
     fig, ax = plt.subplots(figsize=(10, 6))
 
     yearly.plot(kind="bar", ax=ax, width=0.8, alpha=0.8)
 
     ax.set_xticklabels([d.strftime("%Y") for d in yearly.index], rotation=0)
-    ax.set_ylabel("Energy (kWh)")
-    ax.legend([_ENERGY_LABELS[column] for column in columns])
+    ax.set_ylabel(_energy_ylabel(frame))
+    ax.legend([labels[column] for column in frame.columns])
     ax.grid(True, alpha=0.3, axis="y")
 
     fig.tight_layout()
@@ -821,7 +876,7 @@ def weekly_graphs(
     """
     df = _local_time_indexed(results_df)
 
-    df["Week"] = df.index.isocalendar().week
+    df["Week"] = cast(pd.DatetimeIndex, df.index).isocalendar().week
     week_data = df[df["Week"] == week_number]
 
     if week_data.empty:
@@ -831,7 +886,7 @@ def weekly_graphs(
     fig, ax = plt.subplots(figsize=(14, 6))
     # The legend goes on the top axes, so the battery line does not hide it.
     legend_ax = ax
-    handles = []
+    handles: list[Any] = []
 
     if "PV_Production" in week_data.columns:
         handles.append(
@@ -1025,9 +1080,9 @@ def plot_cell_temperature(
     monthly_max = t_cell.resample("ME").max()
 
     # Group by month number (handles multi-year data)
-    mean_by_month = monthly_mean.groupby(monthly_mean.index.month).mean()
-    min_by_month = monthly_min.groupby(monthly_min.index.month).min()
-    max_by_month = monthly_max.groupby(monthly_max.index.month).max()
+    mean_by_month = monthly_mean.groupby(_index_months(monthly_mean)).mean()
+    min_by_month = monthly_min.groupby(_index_months(monthly_min)).min()
+    max_by_month = monthly_max.groupby(_index_months(monthly_max)).max()
 
     # Ensure all 12 months; a month without data is a gap, not 0 °C.
     months = np.arange(1, 13)
@@ -1038,10 +1093,12 @@ def plot_cell_temperature(
     month_names = MONTH_LABELS
 
     fig, ax = plt.subplots(figsize=(12, 5))
-    ax.fill_between(months, min_by_month.values, max_by_month.values, alpha=0.25, color="red", label="Min–Max range")
-    ax.plot(months, mean_by_month.values, "r-o", linewidth=1.5, markersize=5, label="Mean")
-    ax.plot(months, min_by_month.values, "b--", linewidth=1, alpha=0.7, label="Min")
-    ax.plot(months, max_by_month.values, "r--", linewidth=1, alpha=0.7, label="Max")
+    ax.fill_between(
+        months, _values(min_by_month), _values(max_by_month), alpha=0.25, color="red", label="Min–Max range"
+    )
+    ax.plot(months, _values(mean_by_month), "r-o", linewidth=1.5, markersize=5, label="Mean")
+    ax.plot(months, _values(min_by_month), "b--", linewidth=1, alpha=0.7, label="Min")
+    ax.plot(months, _values(max_by_month), "r--", linewidth=1, alpha=0.7, label="Max")
 
     ax.set_xticks(months)
     ax.set_xticklabels(month_names)
@@ -1126,7 +1183,7 @@ def plot_breakeven(
 
     # Break-even with month precision, by the same interpolation Monte Carlo
     # and the optimizer report.
-    savings = pd.DataFrame({"Year": years.to_numpy(), "Savings_Cumulative_NPV": no_sys.values - with_sys.values})
+    savings = pd.DataFrame({"Year": years.to_numpy(), "Savings_Cumulative_NPV": _values(no_sys) - _values(with_sys)})
     be_year_interpolated = find_payback_year_interpolated(savings, initial_investment=initial_investment)
     be_text = "Not reached"
     if be_year_interpolated is not None:
@@ -1259,7 +1316,7 @@ def plot_battery_soh_timeseries(
     # Between the degradation fill at the top and the end-of-life line.
     ax.legend(loc="center left")
     ax.grid(True, alpha=0.3)
-    ax.set_ylim([min(eol_pct - 5, df["Battery_SOH"].min() - 5), 102])
+    ax.set_ylim((min(eol_pct - 5, df["Battery_SOH"].min() - 5), 102))
 
     fig.tight_layout()
     return _finish(fig, results_directory, f"battery_soh_timeseries{suffix}.png")
@@ -1270,6 +1327,7 @@ def plot_monthly_comparison(
 ) -> Figure:
     """
     Compare PV production, load, import, and export by month.
+    Import and export are gross ledger flows, before meter netting.
 
     Creates a stacked/grouped bar chart showing energy flows for each month.
 
@@ -1286,28 +1344,32 @@ def plot_monthly_comparison(
 
     df = _local_time_indexed(results_df)
 
-    columns = [c for c in _ENERGY_LABELS if c in df.columns]
+    frame, labels = _energy_columns(df)
+    columns = list(frame.columns)
+    if not columns:
+        raise ValueError(f"results_df has none of the energy-flow columns: {', '.join(_ENERGY_LABELS)}")
 
-    monthly = _on_wall_clock(_power_frame_to_energy_kwh(df[columns], _result_instants(results_df))).resample("ME").sum()
-    monthly["Month"] = monthly.index.strftime("%b")
+    monthly = _on_wall_clock(_power_frame_to_energy_kwh(frame, _result_instants(results_df))).resample("ME").sum()
+    monthly["Month"] = cast(pd.DatetimeIndex, monthly.index).strftime("%b")
 
     fig, ax = plt.subplots(figsize=(14, 7))
 
     x = np.arange(len(monthly))
-    width = 0.2
+    width = 0.8 / len(columns)
 
     colors = {
         "PV_Production": "#FFD700",
         "Houseload": "#4169E1",
         "Import_From_Grid": "#FF6347",
         "PV_AC_Export": "#32CD32",
+        _STORAGE_EXPORT: "#1E7B1E",
     }
     for i, col in enumerate(columns):
         ax.bar(
             x + i * width,
             monthly[col],
             width,
-            label=_ENERGY_LABELS[col],
+            label=labels[col],
             color=colors.get(col, "gray"),
             alpha=0.85,
             edgecolor="black",
@@ -1316,7 +1378,7 @@ def plot_monthly_comparison(
 
     ax.set_xticks(x + width * (len(columns) - 1) / 2)
     ax.set_xticklabels(monthly["Month"], fontsize=11)
-    ax.set_ylabel("Energy (kWh)", fontsize=12)
+    ax.set_ylabel(_energy_ylabel(frame), fontsize=12)
     ax.set_xlabel("Month", fontsize=12)
     ax.legend(loc="upper right", fontsize=10)
     ax.grid(True, alpha=0.3, axis="y")
@@ -1341,6 +1403,8 @@ def plot_monthly_comparison(
 def plot_monthly_balance(results_df: pd.DataFrame, results_directory: Optional[str] = None) -> Figure:
     """
     Plot monthly energy balance with positive (PV, Export) and negative (Load, Import) bars.
+    When the battery or the vehicle exports, its export stacks on the direct PV export.
+    Import and export are gross ledger flows, before meter netting.
     X-axis shows only month names (1-12).
 
     Args:
@@ -1358,15 +1422,12 @@ def plot_monthly_balance(results_df: pd.DataFrame, results_directory: Optional[s
     if missing:
         raise ValueError(f"Missing energy-balance column(s): {', '.join(missing)}")
 
+    frame, labels = _energy_columns(df)
     # Convert power to interval energy before monthly aggregation.
-    monthly = (
-        _on_wall_clock(_power_frame_to_energy_kwh(df[energy_columns], _result_instants(results_df)))
-        .resample("ME")
-        .sum()
-    )
+    monthly = _on_wall_clock(_power_frame_to_energy_kwh(frame, _result_instants(results_df))).resample("ME").sum()
 
     # Group by month (1-12) to aggregate multi-year data
-    monthly_avg = monthly.groupby(monthly.index.month).mean()
+    monthly_avg = monthly.groupby(_index_months(monthly)).mean()
 
     monthly_avg = monthly_avg.reindex(np.arange(1, 13), fill_value=0.0)
 
@@ -1378,13 +1439,22 @@ def plot_monthly_balance(results_df: pd.DataFrame, results_directory: Optional[s
     width = 0.35
 
     # Positives
-    labels = _ENERGY_LABELS
     ax.bar(
         months - width / 2, monthly_avg["PV_Production"], width, label=labels["PV_Production"], color="gold", alpha=0.9
     )
     ax.bar(
         months + width / 2, monthly_avg["PV_AC_Export"], width, label=labels["PV_AC_Export"], color="green", alpha=0.9
     )
+    if _STORAGE_EXPORT in monthly_avg:
+        ax.bar(
+            months + width / 2,
+            monthly_avg[_STORAGE_EXPORT],
+            width,
+            bottom=monthly_avg["PV_AC_Export"],
+            label=labels[_STORAGE_EXPORT],
+            color="darkgreen",
+            alpha=0.9,
+        )
 
     # Negatives (Load and Import)
     ax.bar(
@@ -1403,7 +1473,7 @@ def plot_monthly_balance(results_df: pd.DataFrame, results_directory: Optional[s
 
     ax.set_xticks(months)
     ax.set_xticklabels(month_names)
-    ax.set_ylabel("Energy (kWh)")
+    ax.set_ylabel(_energy_ylabel(frame))
     ax.grid(True, alpha=0.3, axis="y")
     ax.legend(loc="upper right", ncol=2)
 
@@ -1467,7 +1537,7 @@ def _plot_montecarlo_distribution(
     ):
         ax.axvline(val, color="tab:red", linestyle=linestyle, linewidth=linewidth, label=f"{label}: {_grouped(val, 2)}")
 
-    legend_loc = "best"
+    legend_loc: Literal["best", "upper left"] = "best"
     if zero_line or (zero_line is None and _zero_is_near(values)):
         ax.axvline(0, color="black", linewidth=1.2, alpha=0.7, label="Break-even (0)")
     elif zero_line is None:
@@ -1609,9 +1679,11 @@ def plot_breakeven_distribution(
     bin_width = 0.1
     min_be = float(paid_back.min())
     max_be = float(paid_back.max())
-    bins = np.arange(min_be - 0.05, max_be + 0.15, bin_width)
+    edges = np.arange(min_be - 0.05, max_be + 0.15, bin_width)
 
-    n, bins, patches = ax.hist(paid_back, bins=bins, color="skyblue", edgecolor="black", alpha=0.7, linewidth=1)
+    n, bins, patches = ax.hist(
+        paid_back, bins=cast(Sequence[float], edges), color="skyblue", edgecolor="black", alpha=0.7, linewidth=1
+    )
 
     achieved = len(paid_back)
     mean_val = np.mean(paid_back)
@@ -1643,7 +1715,14 @@ def plot_breakeven_distribution(
 
     for i in range(len(n)):
         if n[i] > 0:
-            ax.text((bins[i] + bins[i + 1]) / 2, n[i] + 0.1, int(n[i]), ha="center", va="bottom", fontsize=8)
+            ax.text(
+                float(bins[i] + bins[i + 1]) / 2,
+                float(n[i]) + 0.1,
+                str(int(n[i])),
+                ha="center",
+                va="bottom",
+                fontsize=8,
+            )
 
     fig.tight_layout()
     return _finish(fig, results_directory, f"breakeven_histogram{suffix}.png")
@@ -1896,11 +1975,12 @@ def _weather_monthly(weather: pd.DataFrame, variable: str, source: str = "The we
             UserWarning,
             stacklevel=3,
         )
-    by_month = values.groupby(values.index.month)
+    by_month = values.groupby(_index_months(values))
     if variable == "temp_air":
         monthly = by_month.mean()
     else:
-        hours_per_step = values.index.to_series().diff().median().total_seconds() / 3600.0
+        step = cast(pd.Timedelta, values.index.to_series().diff().median())
+        hours_per_step = step.total_seconds() / 3600.0
         monthly = by_month.sum(min_count=1) * hours_per_step / 1000.0
     return monthly.reindex(range(1, 13))
 
@@ -1991,11 +2071,11 @@ def plot_weather_monthly_comparison(
     monthly_stats = _weather_monthly_stats(historical_years, variable)
 
     x = np.arange(12)
-    hist_mean = monthly_stats["mean"].values
-    hist_ci_low = monthly_stats["ci_low"].values
-    hist_ci_high = monthly_stats["ci_high"].values
-    hist_min = monthly_stats["min"].values
-    hist_max = monthly_stats["max"].values
+    hist_mean = _values(monthly_stats["mean"])
+    hist_ci_low = _values(monthly_stats["ci_low"])
+    hist_ci_high = _values(monthly_stats["ci_high"])
+    hist_min = _values(monthly_stats["min"])
+    hist_max = _values(monthly_stats["max"])
 
     fig, ax = plt.subplots(figsize=(14, 7))
 
@@ -2094,7 +2174,7 @@ def plot_weather_annual_ghi_distribution(
     n_years = len(annual_ghi_per_year)
     fig, ax = plt.subplots(figsize=(10, 6))
     ax.hist(
-        annual_ghi_per_year.values,
+        _values(annual_ghi_per_year),
         bins=10,
         color="steelblue",
         edgecolor="black",
@@ -2121,8 +2201,8 @@ def plot_weather_annual_ghi_distribution(
     ax.legend(loc="upper left", frameon=True)
 
     # Ensure TMY and mean lines are always visible with padding
-    data_min = annual_ghi_per_year.values.min()
-    data_max = annual_ghi_per_year.values.max()
+    data_min = _values(annual_ghi_per_year).min()
+    data_max = _values(annual_ghi_per_year).max()
     x_min = min(data_min, tmy_annual_ghi, hist_annual_ghi_mean)
     x_max = max(data_max, tmy_annual_ghi, hist_annual_ghi_mean)
     span = (x_max - x_min) or 1.0
@@ -2689,7 +2769,7 @@ def plot_orientation_landscape(
         best = int(pick(profile.to_numpy()))
 
         fig, ax = plt.subplots(figsize=(10, 6))
-        ax.plot(profile.index, profile.values, "b-", marker="o", linewidth=2)
+        ax.plot(profile.index, _values(profile), "b-", marker="o", linewidth=2)
         ax.plot(
             profile.index[best],
             profile.iloc[best],
@@ -2706,7 +2786,7 @@ def plot_orientation_landscape(
         return _finish(fig, results_directory, filename, bbox_inches="tight")
 
     grid = _sweep_grid(frame, azimuth_column, tilt_column, metric)
-    row, col = np.unravel_index(int(pick(grid.to_numpy())), grid.shape)
+    row, col = (int(i) for i in np.unravel_index(int(pick(grid.to_numpy())), grid.shape))
     best_tilt, best_azimuth = float(grid.index[row]), float(grid.columns[col])
     azimuths = grid.columns.to_numpy(dtype=float)
     optimum = (

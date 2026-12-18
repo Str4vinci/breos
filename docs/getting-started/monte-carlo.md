@@ -32,8 +32,6 @@ fetch_weather_data(
     longitude=-8.6291,
     start_date="2005-01-01",
     end_date="2024-12-31",
-    tilt=35,
-    azimuth=0,
     location_name="porto",
 )
 ```
@@ -120,7 +118,8 @@ auditable later. Both names follow the `--output` path unless
 `--json` output carry `result_schema_version` and `currency`, the currency of
 every money column (see
 [Interpreting results](interpreting-results.md#currency-and-result-format)),
-and each CSV has a `currency` column.
+and each CSV has a `currency` column. Each output must have its own path.
+The CLI refuses to overwrite a study input, including through a file link.
 
 `--collect-yearly` adds `monte_carlo_results_yearly.csv`, with one row per run
 and projection year, carrying the energy, degradation, and discounted-cost
@@ -177,11 +176,13 @@ percentile of its distribution. Lenders read P50 and P90 as the expected and
 the conservative yield. With two or more weather years, the result's
 `yield_exceedance`, also in the provenance and the `--json` output, gives
 `P50_kwh`, `P75_kwh`, `P90_kwh` and `P99_kwh` for one year and for the mean
-over `years_per_run` years.
+over `years_per_run` years. When every year yields zero, relative variability
+is undefined. The runs are still returned with `yield_exceedance` set to `null`.
 
 The method is PVsyst's P50/P90 evaluation. Each weather year's yield is the
-system's first-year, undegraded AC output without a battery, so it measures
-the weather and the PV system alone. `P50_kwh` is their mean, and
+system's first-year AC output without a battery, so it measures the weather
+and the PV system alone. The `basis` "undegraded" means before the projection
+years' degradation: an array with `age_years` counts at its initial age. `P50_kwh` is their mean, and
 `variability_pct` their standard deviation over it. Model uncertainty, from
 the irradiance data, the transposition and PV models and the loss
 assumptions, is not in the weather, so you state it as `model_uncertainty_pct`

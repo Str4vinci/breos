@@ -3,19 +3,20 @@
 Configuration, indoor temperature modelling, and the calendar and cycle
 degradation primitives used by the energy balance.
 
-The default calendar model, `naumann_lam_field_calibrated`, maps to the v1
-field-calibrated parameters. `naumann_lam_field_calibrated_v1` is the explicit
-alias. `naumann_lam_field_calibrated_v2` selects the v2 field-calibrated fit
-with Lam `Ea`/`n` fixed and `k0`/`b` fitted to field data.
+The default calendar model, `naumann_lam_field_calibrated_v2`, is the v2
+field-calibrated fit, with Lam `Ea`/`n` fixed and `k0`/`b` fitted to field
+data. `naumann_lam_field_calibrated_v1` and the unversioned
+`naumann_lam_field_calibrated` select the v1 fit, the default before 0.9.0.
 
 ## Configuration
 
 BREOS models stationary batteries, DC-coupled behind a hybrid inverter or
 AC-coupled with their own inverter (see
 [Energy balance](energy-balance.md#physical-boundary-and-coupling)).
-Optional charge and discharge nameplate limits default to unlimited;
-configure them for realistic sizing studies. Charge power is measured at the
-DC charge-path input. Discharge power is measured as AC delivered to load.
+Without a power limit, a DC-coupled battery is limited to 0.5 C on its stored
+energy; set the product's charge and discharge nameplate limits, or its
+C-rate, once a product is chosen. Charge power is measured at the DC
+charge-path input. Discharge power is measured as AC delivered to load.
 
 ```{eval-rst}
 .. autosummary::
@@ -77,13 +78,8 @@ Low-level update functions for the degradation model. The energy balance
 ages the pack once per daily degradation window, not each timestep. With the
 native engine, it calls `update_battery_soh_calendar` once per window, with that window's mean cell
 temperature and mean absolute SOC. When resistance fade is enabled, it also
-calls the two resistance functions once per window. It does not call
-`update_battery_soh_cyclewise`: its cycle step takes the window's cycles from
-an incremental rainflow counter. `update_battery_soh_cyclewise` is a
-standalone equivalent of that cycle step for one whole SOC series. It closes
-the rainflow residue at the end of the series, so calling it once per day
-does not reproduce a simulation. It is deprecated in 0.8.0 and will be
-removed in 0.9.0. Use these functions directly only when reproducing or
+calls the two resistance functions once per window. Its cycle step takes the
+window's cycles from an incremental rainflow counter. Use these functions directly only when reproducing or
 critiquing the degradation model.
 
 ```{eval-rst}
@@ -91,7 +87,6 @@ critiquing the degradation model.
    :toctree: generated/
 
    breos.battery.update_battery_soh_calendar
-   breos.battery.update_battery_soh_cyclewise
    breos.battery.update_battery_resistance_calendar
    breos.battery.update_battery_resistance_cyclewise
    breos.battery.resistance_to_efficiency

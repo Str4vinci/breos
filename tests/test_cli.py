@@ -5,11 +5,14 @@ import json
 import logging
 import re
 import tomllib
+import weakref
 from pathlib import Path
 
 import pytest
 
 from breos import cli
+from breos.app import _revalued_config
+from breos.app_config import APP_CONFIG_FIELDS
 from breos.result_schema import RESULT_SCHEMA_VERSION
 
 EXAMPLE_CONFIGS = sorted((Path(__file__).resolve().parents[1] / "configs" / "examples").glob("*.toml"))
@@ -178,6 +181,48 @@ def test_montecarlo_refuses_a_bad_setting_instead_of_coercing_it(tmp_path, capsy
 
     assert cli.main(["montecarlo", "--config", str(config_path)]) == 1
     assert message in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("collision", ["default", "config", "yearly", "provenance", "outputs"])
+def test_montecarlo_refuses_collisions_before_writing(tmp_path, monkeypatch, capsys, collision):
+    monkeypatch.chdir(tmp_path)
+    config = _montecarlo_config(tmp_path)
+    weather = tmp_path / "monte_carlo_results.csv"
+    weather.write_text("weather")
+    alias = tmp_path / "alias.csv"
+    alias.hardlink_to(weather)
+    original = config.read_bytes()
+    options = {
+        "default": [],
+        "config": ["--output", str(config)],
+        "yearly": ["--output", "runs.csv", "--collect-yearly", "--yearly-output", str(alias)],
+        "provenance": ["--output", "runs.csv", "--provenance-output", str(config)],
+        "outputs": ["--output", "runs.csv", "--provenance-output", "./runs.csv"],
+    }
+    assert cli.main(["montecarlo", "--config", str(config), "--weather-file", str(weather), *options[collision]]) == 1
+    assert "conflicts with" in capsys.readouterr().err
+    assert config.read_bytes() == original
+    assert weather.read_text() == "weather"
+    assert not (tmp_path / "runs.csv").exists()
+
+
+def test_montecarlo_plots_without_the_extra_fail_before_the_run(tmp_path, monkeypatch, capsys):
+    import sys
+
+    from breos import montecarlo
+
+    monkeypatch.chdir(tmp_path)
+    config = _montecarlo_config(tmp_path)
+    weather = tmp_path / "weather.csv"
+    weather.write_text("weather")
+    monkeypatch.setitem(sys.modules, "breos.plotting", None)
+
+    def never(*_args, **_kwargs):
+        raise AssertionError("the study ran")
+
+    monkeypatch.setattr(montecarlo, "run_montecarlo", never)
+    assert cli.main(["montecarlo", "--config", str(config), "--weather-file", str(weather), "--plots"]) == 1
+    assert "breos.plotting" in capsys.readouterr().err
 
 
 def test_montecarlo_flags_beat_the_checked_table(tmp_path, monkeypatch):
@@ -448,7 +493,7 @@ pvrow_pitch = 6.0
 
 
 def _fake_sweep_app(monkeypatch, result=lambda config: {}):
-    """Replace App in the CLI with a fake that records each config and returns ``result(config)``."""
+    """Replace App in the CLI with a fake that records each config, simulated or re-priced, and returns ``result(config)``."""
     seen_configs = []
 
     class SweepFakeApp:
@@ -461,6 +506,11 @@ def _fake_sweep_app(monkeypatch, result=lambda config: {}):
 
         def result(self):
             return result(self.config)
+
+        def revalue(self, changes):
+            config = _revalued_config(self.config, changes)
+            seen_configs.append(config)
+            return result(config)
 
     monkeypatch.setattr(cli, "App", SweepFakeApp)
     return seen_configs
@@ -537,6 +587,181 @@ battery_kwh = [0.0, 5.0]
         ):
             assert float(row[key]) >= 0.0
         assert float(row["no_system_import_cost_year1_prices"]) > float(row["grid_import_cost_year1_prices"])
+
+
+_SWEEP_BASE = """
+location = "porto"
+n_modules = 8
+annual_consumption_kwh = 3500
+projection_years = 3
+cost_preset = "residential_pt"
+"""
+_STORAGE_EXPORT = """
+[tariff]
+schedule = "pt_mainland_2026_daily_bi"
+currency = "EUR"
+import_prices = { peak = 0.28, off_peak = 0.11 }
+export_prices = { all = 0.05 }
+
+[smart_charging]
+mode = "fixed_target"
+target_usable_fraction = 0.5
+charge_periods = ["off_peak"]
+discharge_periods = ["peak"]
+export_periods = ["peak"]
+grid_charge_efficiency = 0.95
+
+[export]
+prices = { all = 0.05 }
+"""
+
+
+@pytest.mark.usefixtures("_patch_weather")
+@pytest.mark.parametrize(
+    ("extra", "grid", "simulated"),
+    [
+        pytest.param(
+            "",
+            'discount_rate = [0.03, 0.07]\nbattery_kwh = [5.0, 10.0]\n"costs.storage_cost_per_kwh" = [300.0, 500.0]',
+            [5.0, 10.0],
+            id="one simulation per battery size",
+        ),
+        # The replacement cost is also in the prepared-input key; its price
+        # group still runs together, so it is simulated once per size.
+        pytest.param(
+            "",
+            "battery_replacement_cost = [300.0, 600.0]\nbattery_kwh = [5.0, 10.0]",
+            [5.0, 10.0],
+            id="price key in the input key",
+        ),
+        # Equal as numbers, but the residual value keeps the sign of zero.
+        pytest.param(
+            'battery_kwh = 5.0\n\n[terminal_value]\nbasis = "battery_health_fraction"\n',
+            '"costs.storage_cost_per_kwh" = [0.0, -0.0]',
+            [5.0],
+            id="signed zero",
+        ),
+        # A battery too small to dispatch has no smart-charging instructions.
+        pytest.param(
+            "battery_kwh = 0.001\n" + _STORAGE_EXPORT,
+            "discount_rate = [0.03, 0.07]",
+            [0.001],
+            id="storage export without a dispatchable battery",
+        ),
+    ],
+)
+def test_sweep_reprices_money_keys_and_writes_the_csv_of_one_simulation_per_run(
+    monkeypatch, tmp_path, extra, grid, simulated
+):
+    simulations = []
+
+    class CountingApp(cli.App):
+        def simulate(self):
+            simulations.append(self._config["battery_kwh"])
+            return super().simulate()
+
+    monkeypatch.setattr(cli, "App", CountingApp)
+    config_path = tmp_path / "price-sweep.toml"
+    # Top-level keys go before the first table.
+    head, _, tables = extra.partition("\n\n")
+    config_path.write_text(f"{_SWEEP_BASE}{head}\n\n{tables}\n[sweep]\n{grid}\n", encoding="utf-8")
+
+    grouped = tmp_path / "grouped.csv"
+    assert cli.main(["sweep", "--config", str(config_path), "--output", str(grouped)]) == 0
+    assert simulations == simulated
+
+    runs = len(list(csv.DictReader(grouped.open(encoding="utf-8"))))
+    simulations.clear()
+    monkeypatch.setattr(cli, "_SWEEP_PRICE_KEYS", frozenset())
+    each = tmp_path / "each.csv"
+    assert cli.main(["sweep", "--config", str(config_path), "--output", str(each)]) == 0
+    assert len(simulations) == runs
+    assert grouped.read_bytes() == each.read_bytes()
+
+
+@pytest.mark.usefixtures("_patch_weather")
+def test_sweep_run_that_cannot_be_repriced_prepares_inputs_in_its_own_place(monkeypatch, tmp_path):
+    from breos import app_inputs
+
+    prepared = []
+    prepare = app_inputs.prepare_simulation_inputs
+
+    def counting_prepare(cfg, resolved, deps):
+        prepared.append(cfg["battery_kwh"])
+        return prepare(cfg, resolved, deps)
+
+    monkeypatch.setattr(app_inputs, "prepare_simulation_inputs", counting_prepare)
+    config_path = tmp_path / "fallback-sweep.toml"
+    # An empty table does not remove the basis the first table set, so revalue()
+    # cannot reach the second terminal_value, and those runs simulate.
+    config_path.write_text(
+        f'{_SWEEP_BASE}\n[sweep]\nterminal_value = [{{ basis = "battery_health_fraction" }}, {{}}]\n'
+        "battery_kwh = [5.0, 10.0]\n",
+        encoding="utf-8",
+    )
+
+    assert cli.main(["sweep", "--config", str(config_path), "--output", str(tmp_path / "grouped.csv")]) == 0
+    grouped = list(prepared)
+    prepared.clear()
+    monkeypatch.setattr(cli, "_SWEEP_PRICE_KEYS", frozenset())
+    assert cli.main(["sweep", "--config", str(config_path), "--output", str(tmp_path / "each.csv")]) == 0
+    assert grouped == prepared == [5.0, 5.0]
+    assert (tmp_path / "grouped.csv").read_bytes() == (tmp_path / "each.csv").read_bytes()
+
+
+def test_sweep_holds_one_finished_app_at_a_time(monkeypatch, tmp_path):
+    finished = weakref.WeakSet()
+
+    class SweepFakeApp:
+        def __init__(self, config):
+            self.config = config
+
+        def simulate(self):
+            assert not finished, "the previous group's App is still held"
+            finished.add(self)
+
+        def result(self):
+            return {}
+
+        def revalue(self, changes):
+            return {}
+
+    monkeypatch.setattr(cli, "App", SweepFakeApp)
+    config_path = tmp_path / "held-sweep.toml"
+    config_path.write_text(
+        'location = "porto"\nn_modules = 8\nannual_consumption_kwh = 3500\n\n'
+        "[sweep]\nbattery_kwh = [5.0, 10.0]\ndiscount_rate = [0.03, 0.07]\n"
+    )
+
+    assert cli.main(["sweep", "--config", str(config_path), "--output", str(tmp_path / "out.csv")]) == 0
+
+
+def test_sweep_simulates_each_run_of_an_economic_replacement_decision(monkeypatch, tmp_path):
+    simulated = []
+
+    class SweepFakeApp:
+        def __init__(self, config):
+            self.config = config
+
+        def simulate(self):
+            simulated.append(self.config["discount_rate"])
+
+        def result(self):
+            return {}
+
+        def revalue(self, changes):
+            raise AssertionError("an economic replacement decision must not be re-priced")
+
+    monkeypatch.setattr(cli, "App", SweepFakeApp)
+    config_path = tmp_path / "economic-sweep.toml"
+    config_path.write_text(
+        'location = "porto"\nn_modules = 8\nannual_consumption_kwh = 3500\nbattery_kwh = 5.0\n'
+        'battery_replacement_decision = "economic"\n\n[sweep]\ndiscount_rate = [0.03, 0.07]\n'
+    )
+
+    assert cli.main(["sweep", "--config", str(config_path), "--output", str(tmp_path / "out.csv")]) == 0
+    # The prices decide its replacements, so each run simulates.
+    assert simulated == [0.03, 0.07]
 
 
 def test_sweep_applies_dotted_cost_keys_without_mutating_base_config(monkeypatch, tmp_path, capsys):
@@ -729,7 +954,8 @@ def test_sweep_resolves_a_season_price_that_the_season_never_uses(tmp_path, caps
         (
             "location.foo",
             r"Unknown sweep key 'location\.foo'.*Dotted keys are supported only under 'ac_cable', "
-            r"'battery_indoor_model', 'costs', 'electrical_environment', 'period', 'reference_tariff', "
+            r"'battery_indoor_model', 'costs', 'electrical_environment', 'export', 'period', "
+            r"'reference_tariff', "
             r"'smart_charging', 'tariff'",
         ),
     ],
@@ -808,3 +1034,34 @@ n_modules = [8, 10]
     payload = json.loads(capsys.readouterr().out)
     assert payload["sweep"] == {"points": 2, "summary_of": "the first point"}
     assert payload["pv"]["n_modules"] == 8
+
+
+def test_sweep_json_keeps_an_unbounded_c_rate_as_text(monkeypatch, tmp_path, capsys):
+    seen_configs = _fake_sweep_app(monkeypatch)
+    config_path = tmp_path / "c-rate-sweep.toml"
+    config_path.write_text(
+        """
+location = "porto"
+n_modules = 8
+annual_consumption_kwh = 3500
+battery_kwh = 5
+
+[sweep]
+battery_power_limit_c_rate = [0.5, inf]
+""".strip(),
+        encoding="utf-8",
+    )
+    output_path = tmp_path / "c-rate-sweep.csv"
+
+    assert cli.main(["sweep", "--config", str(config_path), "--output", str(output_path), "--json"]) == 0
+
+    assert [config["battery_power_limit_c_rate"] for config in seen_configs] == [0.5, float("inf")]
+    rows = json.loads(capsys.readouterr().out)["rows"]
+    assert [row["param_battery_power_limit_c_rate"] for row in rows] == [0.5, "inf"]
+
+
+def test_a_flag_is_its_key_with_hyphens_unless_the_field_spells_its_own():
+    for key, field in APP_CONFIG_FIELDS.items():
+        flag = "--" + key.replace("_", "-")
+        own = {"model_perez": ("--perez-model",), "transposition_model": (flag, "--sky-model")}
+        assert field.cli_flags == (own.get(key, (flag,)) if field.cli_help else ())

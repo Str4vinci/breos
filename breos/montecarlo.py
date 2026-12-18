@@ -31,6 +31,7 @@ from typing import Any, cast
 
 import numpy as np
 import pandas as pd
+from pvlib.location import Location
 
 from breos.app import App
 from breos.app_config import ResolvedAppConfig, resolve_app_config
@@ -46,6 +47,7 @@ from breos.app_inputs import (
     resample_hourly_weather,
     weather_input_frequency,
 )
+from breos.app_results import _infinity_as_text
 from breos.battery import (
     LEDGER_SCHEMA_VERSION,
     AlignedSimulationInputs,
@@ -76,6 +78,7 @@ from breos.projection import (
     value_projection,
 )
 from breos.pv._solver import SolverDiagnostics
+from breos.pv.decomposition import decompose_ghi
 from breos.pv.model_options import (
     DEFAULT_SOLAR_POSITION,
     resolve_solar_position_method,
@@ -231,7 +234,7 @@ class MonteCarloResult:
     yearly: pd.DataFrame | None = None
     provenance: dict[str, Any] = field(default_factory=dict)
     # P50/P75/P90/P99 annual yield over the weather years, for one year and
-    # the study horizon (breos.exceedance); None with fewer than two years.
+    # the study horizon (breos.exceedance). None with fewer than two years or zero mean yield.
     yield_exceedance: dict[str, Any] | None = None
     # Recoveries in the parent's prepared inputs, by source weather year and
     # summed over those years; not multiplied by trajectory sampling.
@@ -280,7 +283,7 @@ def _index_weather(df: pd.DataFrame) -> pd.DataFrame:
     would still have an hour dated 29 February, and the fill would be skipped.
     """
     w = fill_leap_day(df)
-    return w.tz_localize("UTC") if w.index.tz is None else w.tz_convert("UTC")
+    return w.tz_localize("UTC") if cast(pd.DatetimeIndex, w.index).tz is None else w.tz_convert("UTC")
 
 
 def _load_weather_years(
@@ -316,6 +319,15 @@ def _load_weather_years(
             columns=[c for c in weather.columns if irradiance_component(c) is not None and c not in used]
         )
         require_hourly_weather_on_local_hours(weather, freq, resolved.timezone)
+        if cfg.get("irradiance_decomposition") is not None:
+            # On the restamped year at its own resolution, as App does: the
+            # resampler and the PV model both need the split.
+            weather = decompose_ghi(
+                weather,
+                Location(resolved.lat, resolved.lon, tz=resolved.timezone),
+                cfg["irradiance_decomposition"],
+                solar_position=cfg.get("solar_position", DEFAULT_SOLAR_POSITION),
+            )
         input_frequency = weather_input_frequency(weather)
         weather = resample_hourly_weather(
             weather,
@@ -358,7 +370,10 @@ def _build_pv_years(
     *,
     solver_by_year: dict[int, dict[str, Any]] | None = None,
 ) -> _PvYears:
-    """Build each year's undegraded DC production, battery temperature and inverter series.
+    """Build each year's first-year DC production, battery temperature and inverter series.
+
+    The production is undegraded by the projection years; an array with
+    ``age_years`` starts at its initial age.
 
     All read the weather frames without writing to them, which is what lets
     a :class:`MonteCarloYearCache` build them again from the frames it holds.
@@ -376,12 +391,12 @@ def _build_pv_years(
         dc_by_year[year] = breakdown.dc_after_losses
         temp_by_year[year] = build_battery_temperature_series(
             cfg["battery_temperature"],
-            index=dc_by_year[year].index,
+            index=cast(pd.DatetimeIndex, dc_by_year[year].index),
             weather_df=weather,
             indoor_model=cfg["battery_indoor_model"],
         )
         inverter_by_year[year] = InverterSteps(
-            build_inverter_ac_derate(resolved, weather, dc_by_year[year].index),
+            build_inverter_ac_derate(resolved, weather, cast(pd.DatetimeIndex, dc_by_year[year].index)),
             build_inverter_curve_row(resolved, breakdown),
         )
     return dc_by_year, temp_by_year, inverter_by_year
@@ -445,7 +460,10 @@ def _weather_cache_key(
         "resolution": cfg["resolution"],
         "latitude": resolved.lat,
         "longitude": resolved.lon,
+        # The hourly weather is checked against local hours in this zone.
+        "timezone": resolved.timezone,
         "irradiance_resampling": cfg.get("irradiance_resampling", "auto"),
+        "irradiance_decomposition": cfg.get("irradiance_decomposition"),
         "solar_position": resolve_solar_position_method(cfg.get("solar_position", DEFAULT_SOLAR_POSITION)),
     }
 
@@ -476,11 +494,12 @@ class MonteCarloYearCache:
     restamped and resampled to the study resolution. It is keyed on the
     weather file's absolute path, its SHA-256 and that of its metadata
     sidecar, the year window and target year, the resolution, the
-    coordinates, ``irradiance_resampling`` and the solar-position
-    method, and a study whose weather key differs is refused. The PV layer
-    is each year's DC production and battery temperature. It is keyed on the
-    resolved config without :data:`YEAR_CACHE_INDEPENDENT_KEYS`, such as the
-    battery sizing and dispatch, inverter, cost and demand settings, and on
+    coordinates, ``irradiance_resampling``, ``irradiance_decomposition``
+    and the solar-position method, and a study whose weather key differs is
+    refused. The PV layer is each year's DC production and battery
+    temperature. It is keyed on the resolved config without
+    :data:`YEAR_CACHE_INDEPENDENT_KEYS`, such as the battery sizing and
+    dispatch, inverter, cost and demand settings, and on
     the contents of a ``battery_temperature`` CSV. A study with another PV
     key, such as another module count or battery temperature, builds the PV
     layer again from the cached weather and keeps it in place of the old
@@ -620,7 +639,7 @@ def _reject_planned_smart_charging(resolved: ResolvedAppConfig) -> None:
         )
 
 
-def _reject_vehicle_blast(resolved: ResolvedAppConfig) -> None:
+def _reject_unsupported_vehicle(resolved: ResolvedAppConfig) -> None:
     if resolved.vehicle is not None and resolved.vehicle.degradation_engine == "blast":
         raise ValueError("vehicle.degradation_engine=blast is not supported with Monte Carlo yet")
 
@@ -641,7 +660,7 @@ def build_year_cache(config: dict[str, Any], settings: MonteCarloSettings) -> Mo
         run without it.
     """
     resolved = resolve_app_config(config)
-    _reject_vehicle_blast(resolved)
+    _reject_unsupported_vehicle(resolved)
     cfg = resolved.cfg
     _reject_period(cfg)
     _reject_weather_file(cfg)
@@ -703,13 +722,10 @@ def _align_years(
     }
 
 
-# A PV-only study memoizes the DC-to-AC conversion for every distinct
-# (weather year, project year) pair. That is bounded work, but it is not
-# bounded memory: four arrays per pair (the PV input and three conversion
-# outputs), at eight bytes per timestep. Nineteen weather years over a
-# 20-year project at 15-minute resolution come to about 407 MiB. Past this
-# budget the study runs without the cache
-# rather than exhausting the machine -- same numbers, less speed.
+# Each (weather year, project year) pair holds the PV input, three conversion
+# outputs and any per-step derating and curve rows. At eight bytes per value,
+# 19 weather years over 20 project years at 15-minute resolution take about
+# 407 MiB without the optional inputs. Above the budget, skip the cache.
 _PV_CHAIN_CACHE_MAX_BYTES = 1 << 30
 
 # Below this many trajectories per distinct weather year there is not enough
@@ -723,6 +739,8 @@ def _pv_chain_cache_is_worthwhile(
     years_per_run: int,
     n_steps: int,
     n_procs: int,
+    *,
+    arrays_per_pair: int = 4,
 ) -> bool:
     """Decide whether memoizing the PV chain pays for this study.
 
@@ -736,7 +754,7 @@ def _pv_chain_cache_is_worthwhile(
     """
     if n_runs < _PV_CHAIN_CACHE_MIN_REUSE * n_years:
         return False
-    if 4 * n_years * years_per_run * n_steps * 8 > _PV_CHAIN_CACHE_MAX_BYTES:
+    if arrays_per_pair * n_years * years_per_run * n_steps * 8 > _PV_CHAIN_CACHE_MAX_BYTES:
         return False
     return n_procs == 1 or multiprocessing.get_start_method() == "fork"
 
@@ -773,6 +791,7 @@ def _prepare_pv_chains(
         years_per_run,
         len(any_year.index),
         settings.n_procs,
+        arrays_per_pair=4 + (any_year.inverter_ac_derate is not None) + (any_year.inverter_curve_row is not None),
     ):
         return None
 
@@ -781,7 +800,7 @@ def _prepare_pv_chains(
     freq = cfg["resolution"]
     return {
         (year, year_idx): aligned.scaled(pv_factor=(1 - degradation_rate) ** year_idx).with_pv_only_chain(
-            batt_cfg, freq=freq
+            batt_cfg, freq=freq, execution_backend=cast(str, settings.execution_backend)
         )
         for year, aligned in aligned_by_year.items()
         for year_idx in range(years_per_run)
@@ -859,7 +878,15 @@ def _vehicle_run_metrics(block: dict[str, Any]) -> dict[str, Any]:
             "charger_premium",
         ):
             metrics[f"vehicle_benefit_{name}"] = benefit[name]
-    for key, household in block["households"].items():
+    households = block["households"]
+    if households["R2"]["mode"] == "v2g":
+        # App's V2G figures of the paired comparison, per trajectory. NaN
+        # where App gives none: no R1, an R1 that is not V2H (no wear
+        # ratio), or no export to divide the wear by.
+        for name in ("vehicle_export_revenue_npv", "wear_npv_per_kwh_exported"):
+            value = None if benefit is None else benefit.get(name)
+            metrics[f"vehicle_benefit_{name}"] = math.nan if value is None else value
+    for key, household in households.items():
         prefix = f"vehicle_{key.lower()}_"
         metrics.update({prefix + name: value for name, value in household["totals"].items()})
         for name in (
@@ -874,6 +901,8 @@ def _vehicle_run_metrics(block: dict[str, Any]) -> dict[str, Any]:
             "operating_cost_npv",
         ):
             metrics[prefix + name] = household[name]
+        if "vehicle_export_revenue_npv" in household:
+            metrics[prefix + "vehicle_export_revenue_npv"] = household["vehicle_export_revenue_npv"]
         for name in ("grid_import_kwh", "grid_export_kwh"):
             metrics[prefix + name] = sum(year[name] for year in household["yearly"])
     return metrics
@@ -972,6 +1001,7 @@ def _simulate_trajectory(
                 freq=cfg["resolution"],
                 execution_backend=cast(str, settings.execution_backend),
                 grid_import_limit_w=grid_limit,
+                site_import_limit_w=float("inf") if resolved.export is None else resolved.export.site_limits_w[0],
             ),
             "R2": projection,
         }
@@ -992,6 +1022,8 @@ def _simulate_trajectory(
     trajectory = yearly_df.merge(cost_projection, on="Year", how="left", suffixes=("", "_Financial"))
     lifetime_load = float(site_demand_kwh(yearly_df).sum())
     lifetime_import = float(yearly_df["Import_kWh"].sum())
+    if "Site_Load_Unserved_kWh" in yearly_df:
+        lifetime_import += float(yearly_df["Site_Load_Unserved_kWh"].sum())
     lifetime_gi = 100.0 * (1.0 - lifetime_import / lifetime_load) if lifetime_load > 0.0 else 0.0
 
     metrics = {
@@ -1018,6 +1050,13 @@ def _simulate_trajectory(
         "mean_import_kwh": float(yearly_df["Import_kWh"].mean()),
         "mean_export_kwh": float(yearly_df["Export_kWh"].mean()),
     }
+    for name in ("Site_Load_Unserved", "Site_PV_DC_Curtailed"):
+        if (column := f"{name}_kWh") in yearly_df:
+            metrics[f"mean_{name.lower()}_kwh"] = float(yearly_df[column].mean())
+    for source in ("PV", "Battery", "Vehicle"):
+        column = f"{source}_Export_kWh"
+        if column in yearly_df:
+            metrics[f"mean_{source.lower()}_export_kwh"] = float(yearly_df[column].mean())
     terminal = value.terminal_health
     metrics.update(
         terminal_health_credit=terminal.nominal if terminal else float("nan"),
@@ -1049,9 +1088,19 @@ def _summarize(runs: pd.DataFrame) -> dict[str, dict[str, float]]:
     summary: dict[str, dict[str, float]] = {}
     n_runs = len(runs)
     vehicle_metrics = tuple(
-        column for column in runs if column.startswith("vehicle_") or column in _VEHICLE_COMPARISON_METRICS
+        column
+        for column in map(str, runs.columns)
+        if column.startswith("vehicle_") or column in _VEHICLE_COMPARISON_METRICS
     )
-    for col in (*_SUMMARY_METRICS, *vehicle_metrics):
+    for col in (
+        *_SUMMARY_METRICS,
+        *vehicle_metrics,
+        "mean_pv_export_kwh",
+        "mean_battery_export_kwh",
+        "mean_vehicle_export_kwh",
+        "mean_site_load_unserved_kwh",
+        "mean_site_pv_dc_curtailed_kwh",
+    ):
         if col not in runs.columns:
             continue
         # A non-finite value (an infinite LCOE with no production) is no
@@ -1100,9 +1149,11 @@ def _yield_exceedance(
 ) -> dict[str, Any] | None:
     """P50/P75/P90/P99 annual AC yield over the weather years, for one year and ``years_per_run``.
 
-    Each weather year's yield is the system's first-year, undegraded AC output
-    without a battery, so it measures the weather and the PV system alone.
-    None with fewer than two weather years.
+    Each weather year's yield is the system's first-year AC output without a
+    battery, so it measures the weather and the PV system alone. It is
+    undegraded by the projection years; an array with ``age_years`` counts at
+    its initial age.
+    None with fewer than two weather years or no production in any year.
     """
     if len(aligned_by_year) < 2:
         return None
@@ -1111,6 +1162,8 @@ def _yield_exceedance(
         year: simulate_energy_balance_summary(aligned=aligned, battery_config=battery_config).total_pv_wh / 1000.0
         for year, aligned in aligned_by_year.items()
     }
+    if all(value == 0.0 for value in yields.values()):
+        return None
     result = yield_exceedance(yields, model_uncertainty_pct=settings.model_uncertainty_pct)
     return result.as_dict(horizons=(1, years_per_run))
 
@@ -1173,7 +1226,7 @@ def _run_trajectory_index(
     settings = study.settings
     # One observation window per trajectory: that is the unit of work whose
     # compile cost is being attributed. A no-op on the Python backend.
-    reset_jit_cache_observation(settings.execution_backend)
+    reset_jit_cache_observation(cast(str, settings.execution_backend))
     # Each run takes its own child of the base seed's SeedSequence, the same
     # stream as SeedSequence(seed).spawn(n_runs)[run_idx], so studies under
     # different base seeds share no trajectory. Without a seed, every run
@@ -1228,7 +1281,7 @@ def run_montecarlo(
         A :class:`MonteCarloResult` with one row per run and summary statistics.
     """
     resolved = resolve_app_config(config)
-    _reject_vehicle_blast(resolved)
+    _reject_unsupported_vehicle(resolved)
     cfg = resolved.cfg
     _reject_planned_smart_charging(resolved)
     _reject_several_string_inverters(resolved)
@@ -1254,7 +1307,7 @@ def run_montecarlo(
     # than hours into it.
     has_battery = config_has_battery(cfg)
     execution = backend_provenance(
-        settings.execution_backend,
+        cast(str, settings.execution_backend),
         pv_only=not has_battery and resolved.vehicle is None,
         requested=requested_backend,
     )
@@ -1307,7 +1360,7 @@ def run_montecarlo(
         vehicle_temperature_by_year = {
             year: build_battery_temperature_series(
                 resolved.vehicle.battery_temperature,
-                index=dc_by_year[year].index,
+                index=cast(pd.DatetimeIndex, dc_by_year[year].index),
                 weather_df=weather,
                 indoor_model={"enabled": False},
             )
@@ -1390,7 +1443,8 @@ def run_montecarlo(
             "currency": currency,
             # The config's own request, "auto" by default; settings and the
             # execution block name the backend that ran.
-            "resolved_config": {**cfg, "execution_backend": resolved.requested_execution_backend},
+            # An unbounded limit is written "inf", as JSON has no infinity.
+            "resolved_config": _infinity_as_text({**cfg, "execution_backend": resolved.requested_execution_backend}),
             "settings": asdict(settings),
             "available_weather_years": [int(y) for y in available_years],
             "solver": deepcopy(solver),
@@ -1412,10 +1466,18 @@ def run_montecarlo(
                 else {}
             ),
             "ledger_schema_version": LEDGER_SCHEMA_VERSION,
+            # As App records it: the resolved import and export limits in W.
+            **(
+                {"site_connection": resolved.export.site_limit_record()}
+                if resolved.export is not None and resolved.export.has_site_limit
+                else {}
+            ),
             **(
                 {
                     "vehicle": {
-                        **vehicle_provenance(resolved.vehicle, vehicle_schedule),
+                        **vehicle_provenance(
+                            resolved.vehicle, vehicle_schedule, tariff=resolved.tariff, export=resolved.export
+                        ),
                         "pairing": "weather/load drawn once per project year; persistent trajectory PV factor; shared by R0/R1/R2",
                         "load_scale_applies_to": "house load only",
                     }

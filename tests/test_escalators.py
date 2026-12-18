@@ -178,12 +178,25 @@ def test_optimizer_prices_and_records_its_financials_escalators(monkeypatch):
     assert faster.provenance["economics"]["import_price_escalation"] == 0.08
 
 
+def test_optimizer_replaces_the_inverter_of_each_design(monkeypatch):
+    never = _optimizer_case(monkeypatch, {"inverter_lifetime_years": "never"})
+    swapped = _optimizer_case(monkeypatch, {"inverter_lifetime_years": 2})
+    cost = swapped.metrics["Projected_Inverter_Replacement_Cost_T0_Prices"]
+
+    assert cost > 0
+    assert never.metrics["Projected_Inverter_Replacement_Cost_T0_Prices"] == 0.0
+    assert swapped.financial["Cost_Inverter_Replacement"].tolist() == pytest.approx([0.0, cost * 1.02**2, 0.0])
+    assert never.metrics["Projected_NPV"] - swapped.metrics["Projected_NPV"] == pytest.approx(cost * (1.02 / 1.03) ** 2)
+    assert swapped.provenance["economics"]["inverter_lifetime_years"] == 2
+
+
 @pytest.mark.parametrize(
     ("financials", "message"),
     [
         ({"inflation_rate": -1.0}, "'financials.inflation_rate' must be > -1"),
         ({"om_escalation": -1.5}, "'financials.om_escalation' must be > -1"),
         ({"replacement_cost_learning": 1.0}, "'financials.replacement_cost_learning' must be between 0 and 1"),
+        ({"inverter_lifetime_years": 0}, "'financials.inverter_lifetime_years' must be a whole number of years"),
     ],
 )
 def test_optimizer_rejects_invalid_financials_rates(monkeypatch, financials, message):

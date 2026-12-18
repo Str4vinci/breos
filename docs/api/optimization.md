@@ -26,9 +26,7 @@ key is absent. It optimizes two values: projected lifetime grid independence
 and projected NPV. A design is selected for how it performs across the project
 lifetime, which is the question a sizing study asks.
 This is the only basis, so the config does not name it.
-`optimization.objective_basis` is deprecated in 0.8.0: `"projected"` still
-passes with a warning, and 0.9.0 refuses the key. The annual `"steady_state"`
-basis was removed in 0.7.0, and a config that still sets it raises an error.
+0.9.0 refuses `optimization.objective_basis`, whatever its value.
 
 Projected mode repeats the configured TMY. Each year applies the configured PV
 degradation factor and carries battery stored energy, PV-origin stored energy,
@@ -43,6 +41,11 @@ the new pack less than that many project years before the end of the
 projection, and `battery.skipped_replacement_action = "retire"` switches off a
 battery whose swap either skips; see
 [Battery replacement at the end of the horizon](../getting-started/configuration.md#battery-replacement-at-the-end-of-the-horizon).
+`battery.replacement_decision = "economic"` decides each replacement on the
+candidate's `Projected_NPV`, comparing replace, keep and retire with perfect
+foresight, and adds `Projected_Threshold_Rule_NPV` and
+`Projected_Replacement_Decision_Projections`; see
+[Deciding replacement on economics](../getting-started/configuration.md#deciding-replacement-on-economics).
 
 Lifetime grid independence is calculated from aggregate energy, not from the
 mean annual percentage:
@@ -77,12 +80,12 @@ call takes them as DataFrames.
 | --- | --- |
 | `location` | `latitude`, `longitude` (required); `timezone` (`"UTC"`); `altitude` (looked up from the coordinates); `name` (`""`) |
 | `pv` | `module` (the App's default module); `params` (an inline module: `Mpp`, `Vmp`, `Imp`, `Voc`, `Isc` required; temperature coefficients `T_Pmax_pct`, `T_Voc_pct` and `T_Isc_pct`, `N_Cells` and `celltype` optional); `dimensions` or `module_width_m` and `module_length_m` (1.134 × 2.278 m); `degradation_rate` (0.005, or `financials.pv_degradation_rate`) |
-| `battery` | the `BatteryConfig` keys `min_soc`, `max_soc`, `charge_efficiency`, `discharge_efficiency`, `standby_loss_wh`, `eol_percentage`, `max_charge_power_w`, `max_discharge_power_w`, `power_limit_c_rate`, `calendar_model`, `enable_resistance_fade` (the App's defaults); `temperature` (`"weather"`); `indoor_model` (the App's `battery_indoor_model` table); `degradation_engine` (`"native"`); `blast_model`; `replacement_cost` (storage cost per kWh times capacity); `enable_replacement` (`true`); `allow_terminal_replacement` (`true`); `replacement_min_remaining_years` (0); `skipped_replacement_action` (`"keep"`); `initial_soh` (100); `coupling` (`"dc"`), and for `"ac"` the battery inverter's `inverter_ac_rating_kw` or `inverter_kw_per_kwh` and `inverter_efficiency` (no defaults), with `[costs] battery_inverter_cost_per_kw`; see [AC-coupled batteries](../getting-started/configuration.md#ac-coupled-batteries) |
+| `battery` | the `BatteryConfig` keys `min_soc`, `max_soc`, `charge_efficiency`, `discharge_efficiency`, `standby_loss_wh`, `eol_percentage`, `max_charge_power_w`, `max_discharge_power_w`, `power_limit_c_rate`, `calendar_model`, `enable_resistance_fade` (the App's defaults); `temperature` (`"weather"`); `indoor_model` (the App's `battery_indoor_model` table); `degradation_engine` (`"native"`); `blast_model`; `replacement_cost` (storage cost per kWh times capacity, plus the battery inverter of an AC-coupled battery); `enable_replacement` (`true`); `allow_terminal_replacement` (`true`); `replacement_min_remaining_years` (0); `skipped_replacement_action` (`"keep"`); `replacement_decision` (`"threshold"`; `"economic"` decides each replacement on the candidate's projected NPV); `initial_soh` (100); `coupling` (`"dc"`), and for `"ac"` the battery inverter's `inverter_ac_rating_kw` or `inverter_kw_per_kwh` and `inverter_efficiency` (no defaults), with `[costs] battery_inverter_cost_per_kw`; see [AC-coupled batteries](../getting-started/configuration.md#ac-coupled-batteries) |
 | `costs` | the App's `costs` keys, plus `dc_ac_ratio` (1.25), the DC peak over the inverter AC rating |
-| `financials` | `inflation_rate` (0.02), `sell_price_inflation` (0), `import_price_escalation`, `om_escalation`, `replacement_cost_learning`, `discount_rate` (0.03), `project_lifespan`, `pv_degradation_rate`, and the flat-price fallbacks `electricity_cost` and `electricity_sold_cost` |
+| `financials` | `inflation_rate` (0.02), `sell_price_inflation` (0), `import_price_escalation`, `om_escalation`, `replacement_cost_learning`, `discount_rate` (0.03), `inverter_lifetime_years` (15, or `"never"`), `project_lifespan`, `pv_degradation_rate`, and the flat-price fallbacks `electricity_cost` and `electricity_sold_cost` |
 | `constraints` | see below |
 | `mode` | `fixed_azimuth` (none: azimuth is searched, 90–270° in the northern hemisphere, −90–90° in the southern); `layouts` (`["single"]`; add `"east_west"` to search East–West roofs too); `east_west_tilt_deg` (10), the fixed tilt of an East–West design |
-| `optimization` | `objective_basis` (`"projected"`, deprecated in 0.8.0); `early_stop` (off; `true` or a table turns it on, and a table takes `enabled` (`true`), `ftol` 0.0025, `period` 10, `n_skip` 0, `min_gen` min(20, `n_gen`), `only_feasible` `true`); `pop_size` (40), `n_gen` (100), `n_offsprings` (pymoo's), `seed` (1) |
+| `optimization` | `early_stop` (off; `true` or a table turns it on, and a table takes `enabled` (`true`), `metric` (`"objective_space"`, or `"front_hypervolume"`), `ftol` (0.0025, or 0.001 with `"front_hypervolume"`), `period` 10, `min_gen` min(20, `n_gen`), and with `"objective_space"` only `n_skip` 0 and `only_feasible` `true`; see [When the search stops](#when-the-search-stops)); `pareto_front` (`"final_population"`, or `"all_evaluated"`; see [Which designs the front holds](#which-designs-the-front-holds)); `polish` (`"off"`, `"battery"` or `"all"`; see [Polishing the front](#polishing-the-front)); `pop_size` (40), `n_gen` (100), `n_offsprings` (pymoo's), `seed` (1) |
 | `simulation` | `resolution` (`"h"`, or `"15min"`); `irradiance_resampling` (`"auto"`); `years_projection` (20, or `financials.project_lifespan`) |
 | `inverter` | `efficiency`, used when the top-level `inverter_efficiency` (0.96) is not set |
 | `emissions` | the `EmissionsParams` fields; the search then reports `Projected_CO2_*` for every Pareto row |
@@ -114,7 +117,7 @@ The search bounds:
 | --- | ---: | --- |
 | `constraints.budget` | 10000 | Maximum initial system cost, in the run's currency. A run in another currency than EUR must set it. `budget_eur`, its name before 0.7.0, is an error |
 | `constraints.max_area_m2` | 20 | Maximum PV-module frame area in m² |
-| `constraints.max_battery_kwh` | 30 | Maximum battery decision-variable value in kWh |
+| `constraints.max_battery_kwh` | 30 | Maximum battery size in kWh. The search steps in whole kWh, so a bound of 13.5 searches up to 13; 0 searches PV only, and a bound between 0 and 1 is refused |
 | `constraints.max_modules` | 60 | Maximum PV-module decision-variable value |
 | `constraints.min_tilt_deg` | 10 | Minimum tilt in degrees |
 | `constraints.max_tilt_deg` | 90 | Maximum tilt, or `"adjust"` for the latitude-based bound |
@@ -158,6 +161,80 @@ design alone, so the search, its front and every value are the same as
 without the cache. The record of scored designs stays in the parent process,
 and worker processes simulate only designs not yet scored.
 
+### Which designs the front holds
+
+`optimization.pareto_front` picks the designs the Pareto table is taken from.
+
+- `"final_population"`, the default, is the feasible non-dominated part of
+  NSGA-II's last population.
+- `"all_evaluated"` is the feasible non-dominated set of every design in
+  `details["evaluated"]`, in the order first scored.
+
+NSGA-II drops non-dominated designs from its population when the front has
+more designs than the population, and `"all_evaluated"` keeps them. Its front
+is never worse than the default one and can have more rows than `pop_size`.
+The search, its simulations and its generation count are the same, so it costs
+nothing. `details["pareto_front"]`, also in the provenance, records the choice.
+
+A study compared both fronts with the exact one, found by scoring every design
+of the example config's design space: 91 575 designs, 7 tariff and dispatch
+scenarios and 100 seeds each, shortly before BREOS 0.8.1. Hypervolume is the area that a
+front dominates. The shipped search, a population of 40 for 40 generations,
+reached a median of 0.991 to 0.997 of the exact front's hypervolume with
+`"final_population"` and 0.994 to 0.999 with `"all_evaluated"`.
+
+### When the search stops
+
+The search runs `n_gen` generations unless `optimization.early_stop` is on.
+Early stopping never ends a search before `min_gen` generations.
+`early_stop.metric` picks what it watches:
+
+- `"objective_space"`, the default, is pymoo's tolerance on NSGA-II's
+  population. The search stops once the population's front moved by less
+  than `ftol` in each of the last `period` generations.
+- `"front_hypervolume"` watches the front of every design scored, the one
+  that `pareto_front = "all_evaluated"` returns. The search stops once that
+  front's hypervolume grew by at most `ftol`, as a share, over the last
+  `period` generations. Both fronts are measured in the current front's own
+  scale, with its best and worst values at 0 and 1 and the reference point
+  at 1.1. It watches this front whichever `pareto_front` is set.
+
+On two problems whose exact fronts were enumerated, with the shipped settings
+and 10 seeds each, `"front_hypervolume"` saved 11 % and 13 % of the simulations
+against running all 40 generations. The worst front still had 0.999 of the
+exact front's hypervolume. A larger `period` or a smaller `ftol` stops later.
+With a large population the front can be complete before `min_gen`, which then
+decides when the search ends.
+
+`details["early_stop"]` records the settings used, `metric` included, or
+`None` when early stopping is off.
+
+### Polishing the front
+
+`optimization.polish` adds a local search after NSGA-II. Each round scores
+every unscored design one grid step from a design on the front of everything
+scored so far, and it repeats until a round leaves that front unchanged.
+
+- `"battery"` steps the battery by one kWh.
+- `"all"` steps any gene: a module, a kWh, 5° of tilt or azimuth, or the other
+  layout.
+- `"off"`, the default, skips it.
+
+Polish needs `pareto_front = "all_evaluated"`. A neighbour over the budget or
+the area limit is skipped without a simulation, because its cost and area are
+known. The NSGA-II search, its seed and its generation count stay the same.
+Polish runs on the search's worker processes, and its designs join
+`details["evaluated"]` and `details["evaluation_counts"]`, but not
+`details["pymoo_result"]`. `details["polish"]`, also in the provenance,
+records `genes`, `rounds`, `simulations` and `screened`, the neighbours it
+skipped.
+
+In the enumeration study above, battery polish cost 1 to 30 % more evaluations
+and was better than spending them on more generations, above all for the
+worst seed. Full polish reached the exact front in several scenarios. It cost
+2 to 5 % more where the front is short, and 50 to 120 % more when tilt and
+azimuth are both searched.
+
 Results expose `Projected_*` diagnostics. The ordinary `Grid_Independence_%`
 and `NPV` columns equal `Projected_Grid_Independence_%` and
 `Projected_NPV`. `ZEB_Ratio` mirrors `Projected_ZEB_Ratio` but is not an
@@ -173,6 +250,9 @@ plus the tariff and smart-charging records when the config has them. Their
 configured `replacement_min_remaining_years` and `skipped_replacement_action`
 with a `minimum_service` description;
 `details["battery_replacement_treatment"]` holds the same record.
+`battery_degradation_model` records the ageing model the study scores
+batteries with: `degradation_engine`, and `calendar_model` (native) or
+`blast_model` (BLAST), the other one `null`.
 
 Both also carry an `execution` record, built as App and Monte Carlo build
 theirs: the backend that ran (`execution_backend`), the one asked for

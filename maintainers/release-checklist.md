@@ -58,15 +58,20 @@ uv run ruff check breos/ tests/ tools/
 uv run ruff format --check breos/ tests/ tools/
 uv run mypy breos
 uv run pytest tests/ -v -n auto
+uv run pytest tests/ -m python_backend -v -n auto
 uv run pytest tests/ -m slow -v
 uv run python tools/verify_release_artifacts.py
 BREOS_DOCS_OFFLINE=1 uv run --extra docs sphinx-build -W -b html docs docs/_build/html
 uvx cffconvert --validate
 ```
 
-The test suite includes `tools/generate_config_docs.py --check` (the
-generated configuration reference matches the schema) and the App golden
-outputs (`tools/generate_app_golden.py --check`, bit for bit).
+The test suite compares the App golden outputs to 1e-9 relative tolerance;
+`tools/generate_app_golden.py --check` compares them bit for bit. The
+`quality-docs` CI job runs
+`tools/generate_option_docs.py --check`, `tools/generate_config_docs.py
+--check` (the generated pages match the packaged data and the schema) and the
+quickstart gallery case (`tools/regenerate_gallery_results.py --check
+first_home --cross-machine`).
 
 The release artifact verifier must build both wheel and sdist, confirm packaged
 runtime data is present, confirm generated docs are not shipped, and import
@@ -103,7 +108,9 @@ entry.
 
 The `Tests` workflow runs the complete matrix on Python 3.11, 3.12, 3.13, and
 3.14 on every PR and push, together with a `floors` job on the lowest declared
-dependency versions and a `no-numba` job without the optional Numba backend.
+dependency versions and a `no-numba` job without the optional Numba backend,
+the only job on an ordinary PR that runs the Python-backend cases
+(`-m python_backend`). The coverage job of a release PR also runs them.
 Draft PRs run nothing until they are marked ready for review. A PR that
 changes only documentation (`docs/`, `design/`, `maintainers/`, the top-level
 Markdown files and `CITATION.cff`) runs the suite on Python 3.12, with lint,
@@ -136,7 +143,7 @@ following release claims must remain tied to executable checks:
 | App results match the committed golden outputs bit for bit | `tests/test_app_golden.py` |
 | Tariff valuation, reference tariff, and smart charging | `tests/test_app_tariff.py`, `tests/test_reference_tariff.py`, `tests/test_smart_charging.py` |
 | Python and Numba dispatch backends are bit-identical | `tests/test_numba_dispatch_parity.py` |
-| Importing BREOS does not need Numba | `no-numba` job in `.github/workflows/tests.yml` |
+| Importing BREOS does not need Numba, and the Python backend passes its tests | `no-numba` job in `.github/workflows/tests.yml` |
 
 The upstream parity fixture records the generating Python and NumPy versions;
 it is a checked release artifact, not regenerated during CI. Regeneration must

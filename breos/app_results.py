@@ -11,6 +11,7 @@ from typing import Any, cast
 import pandas as pd
 
 from breos.app_config import ResolvedAppConfig
+from breos.app_inputs import full_year_clock
 from breos.battery import LEDGER_SCHEMA_VERSION, resistance_to_efficiency
 from breos.economics import projection_rates_record
 from breos.electrical import electrical_result
@@ -42,12 +43,39 @@ def irradiance_fields(
     }
 
 
+def _monthly_clock(artifacts: SimulationArtifacts, resolved: ResolvedAppConfig, cfg: Mapping[str, Any]) -> Any:
+    """The clock to cut the monthly table on, or ``None`` for the results' own.
+
+    A [period] run groups its window by the location's civil months. An
+    annual run groups by the clock on which its weather covered the year:
+    local-time weather whose UTC offset changes during the year is parsed to
+    UTC, but covers the year on the location's clock, so cutting its months
+    on UTC would shift every boundary and add a thirteenth row (#514).
+    """
+    if artifacts.period is not None:
+        return resolved.timezone
+    frame = artifacts.first_year_results_df
+    if isinstance(frame.index, pd.DatetimeIndex):
+        index = frame.index
+    elif "Datetime" in frame.columns:
+        index = local_datetime_index(frame["Datetime"])
+    else:
+        return None
+    if index.tz is None or index.empty:
+        return None
+    clock = full_year_clock(index, pd.Timestamp(cfg["start_date"]).year, cfg["resolution"], resolved.timezone)
+    return None if clock is None or str(clock) == str(index.tz) else clock
+
+
 def monthly_to_dicts(
     results_df: pd.DataFrame,
     freq: str,
-    timezone: str | None = None,
+    timezone: Any = None,
     *,
     vehicle: bool = False,
+    vehicle_export: bool = False,
+    battery_export: bool = False,
+    site_limited: bool = False,
     irradiance: pd.DataFrame | None = None,
     system_kwp: float | None = None,
 ) -> list[dict[str, Any]]:
@@ -84,6 +112,13 @@ def monthly_to_dicts(
     ]
     if vehicle:
         columns += ["PV_Origin_Vehicle_AC_To_Load", "PV_AC_To_Vehicle", "Grid_AC_To_Vehicle", "Vehicle_AC_To_Load"]
+    export_sources = tuple(
+        name for name, enabled in (("Battery", battery_export), ("Vehicle", vehicle_export)) if enabled
+    )
+    for source in export_sources:
+        columns += [f"{source}_AC_Export", f"PV_Origin_{source}_AC_Export"]
+    if site_limited:
+        columns += ["Site_Load_Unserved", "Site_PV_DC_Curtailed"]
     if irradiance is not None:
         columns += ["GHI", "POA_STC_DC"]
     # Group on the wall clock: resampling a zone-aware index normalises its
@@ -104,7 +139,22 @@ def monthly_to_dicts(
             usable_pv += vehicle_pv
         consumption = float(row["Houseload"])
         export = float(row["PV_AC_Export"])
+        export_breakdown = {"pv_export_kwh": round(export, 2)} if export_sources else {}
+        for source in export_sources:
+            storage_kwh = float(row[f"{source}_AC_Export"])
+            export_breakdown[f"{source.lower()}_export_kwh"] = round(storage_kwh, 2)
+            export += storage_kwh
+            usable_pv += float(row[f"PV_Origin_{source}_AC_Export"])
         imported = float(row["Import_From_Grid"])
+        unserved = float(row["Site_Load_Unserved"]) if site_limited else 0.0
+        site_fields = (
+            {
+                "site_load_unserved_kwh": round(unserved, 2),
+                "site_pv_dc_curtailed_kwh": round(float(row["Site_PV_DC_Curtailed"]), 2),
+            }
+            if site_limited
+            else {}
+        )
         demand = consumption
         if vehicle:
             # The home meter also serves the vehicle charger (#503).
@@ -126,7 +176,9 @@ def monthly_to_dicts(
                 "self_consumption_kwh": round(self_consumption, 2),
                 "grid_import_kwh": round(imported, 2),
                 "grid_export_kwh": round(export, 2),
-                "grid_independence_pct": round((1 - imported / demand) * 100, 2) if demand > 0 else 0.0,
+                **export_breakdown,
+                **site_fields,
+                "grid_independence_pct": round((1 - (imported + unserved) / demand) * 100, 2) if demand > 0 else 0.0,
                 **irradiance_fields(
                     usable_pv,
                     float(row["GHI"]) if irradiance is not None else None,
@@ -163,6 +215,7 @@ def financial_to_dicts(cost_proj: pd.DataFrame, total_initial_cost: float) -> li
                 "replacement_time_years": (
                     round(float(row["Replacement_Time_Years"]), 4) if pd.notna(row["Replacement_Time_Years"]) else None
                 ),
+                "cost_inverter_replacement": round(float(row["Cost_Inverter_Replacement"]), 2),
                 # A household with an annual network credit: its eligible
                 # network charges (the cap basis) and the credit, escalated
                 # and not discounted (ADR 0002 A15).
@@ -199,7 +252,9 @@ def end_of_life_fields(events: Sequence[Mapping[str, Any]], soh_digits: int) -> 
     retirement at zero health (reason ``"zero_health"``), in project order:
     its project ``year``, ``time_years`` from commissioning (the instant a
     replacement is booked at), ``date``, the ``action`` taken, the
-    ``reason`` for it and the ``soh_pct`` at the crossing. The
+    ``reason`` for it and the ``soh_pct`` at the crossing; with
+    ``battery_replacement_decision = "economic"``, each decided crossing's
+    ``decision`` too (ADR 0003 E14). The
     ``battery_first_end_of_life_*`` fields repeat the first crossing, or are
     None without one, so a sweep CSV keeps them.
     """
@@ -208,6 +263,7 @@ def end_of_life_fields(events: Sequence[Mapping[str, Any]], soh_digits: int) -> 
             **event,
             "time_years": round(float(event["time_years"]), 4),
             "soh_pct": round(float(event["soh_pct"]), soh_digits),
+            **({"decision": _decision_dict(event["decision"])} if "decision" in event else {}),
         }
         for event in events
     ]
@@ -218,6 +274,25 @@ def end_of_life_fields(events: Sequence[Mapping[str, Any]], soh_digits: int) -> 
         "battery_first_end_of_life_action": first.get("action"),
         "battery_first_end_of_life_reason": first.get("reason"),
         "battery_first_end_of_life_soh_pct": first.get("soh_pct"),
+    }
+
+
+def _decision_dict(decision: Mapping[str, Any]) -> dict[str, Any]:
+    """An economic crossing's decision (ADR 0003 E14), its NPVs rounded to cents."""
+    return {**decision, "npv": {name: round(float(value), 2) for name, value in decision["npv"].items()}}
+
+
+def replacement_decision_dict(record: Mapping[str, Any]) -> dict[str, Any]:
+    """The economic replacement decision's record (ADR 0003 E14), its NPVs rounded to cents."""
+
+    def branch(row: Mapping[str, Any]) -> dict[str, Any]:
+        return {**row, "npv": round(float(row["npv"]), 2)}
+
+    return {
+        **record,
+        "chosen": branch(record["chosen"]),
+        "threshold_npv": round(float(record["threshold_npv"]), 2),
+        "branches": [branch(row) for row in record["branches"]],
     }
 
 
@@ -291,6 +366,22 @@ def degradation_history_to_dicts(
     return rows
 
 
+def _export_by_source(row: pd.Series) -> dict[str, float]:
+    return {
+        f"{source.lower()}_export_kwh": round(float(row[column]), 2)
+        for source in ("PV", "Battery", "Vehicle")
+        if (column := f"{source}_Export_kWh") in row
+    }
+
+
+def _site_fields(row: pd.Series) -> dict[str, float]:
+    return {
+        f"{name.lower()}_kwh": round(float(row[column]), 2)
+        for name in ("Site_Load_Unserved", "Site_PV_DC_Curtailed", "Site_Baseline_Grid_Import")
+        if (column := f"{name}_kWh") in row
+    }
+
+
 def yearly_to_dicts(yearly_df: pd.DataFrame, period: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """Convert yearly summary DataFrame to a list of plain dicts.
 
@@ -311,8 +402,27 @@ def yearly_to_dicts(yearly_df: pd.DataFrame, period: dict[str, Any] | None = Non
             "self_consumption_kwh": round(float(row["Self_Consumption_kWh"]), 2),
             "grid_import_kwh": round(float(row["Import_kWh"]), 2),
             "grid_export_kwh": round(float(row["Export_kWh"]), 2),
+            **_export_by_source(row),
+            **_site_fields(row),
             "grid_independence_pct": round(float(row["Grid_Independence_%"]), 2),
         }
+        if row.get("Netted_At_Meter_kWh", 0.0) > 0.0:
+            item["netted_at_meter_kwh"] = round(float(row["Netted_At_Meter_kWh"]), 2)
+        if "Battery_Export_kWh" in row:
+            battery_export = {
+                "pv_origin_kwh": round(float(row["PV_Origin_Battery_AC_Export_kWh"]), 2),
+                "grid_origin_kwh": round(float(row["Grid_Origin_Battery_AC_Export_kWh"]), 2),
+            }
+            # Energy whose origin the battery does not track, such as its
+            # opening charge, so the origins add up to the export.
+            unattributed = _round2(
+                row["Battery_Export_kWh"]
+                - row["PV_Origin_Battery_AC_Export_kWh"]
+                - row["Grid_Origin_Battery_AC_Export_kWh"]
+            )
+            if unattributed > 0:
+                battery_export["unattributed_kwh"] = unattributed
+            item["battery_export"] = {**battery_export, "revenue_year1_prices": _round2(row["Battery_Export_Revenue"])}
         if row["Battery_SOH_%"] is not None:
             item["soh_pct"] = round(float(row["Battery_SOH_%"]), 2)
         if "Vehicle_SOH" in row:
@@ -382,12 +492,16 @@ def _provenance(
         # benchmarks. Same keys as the Monte Carlo block, from the same code.
         "execution": deepcopy(artifacts.execution),
         "economics": projection_rates_record(cfg),
-        "vehicle": artifacts.vehicle_households.provenance(resolved.vehicle)
+        "vehicle": artifacts.vehicle_households.provenance(
+            resolved.vehicle, tariff=resolved.tariff, export=resolved.export
+        )
         if artifacts.vehicle_households is not None and resolved.vehicle is not None
         else None,
     }
     # Only runs given repair reports carry the key, so existing results are
     # unchanged. An empty list is recorded as given.
+    if resolved.export is not None and resolved.export.has_site_limit:
+        provenance["site_connection"] = resolved.export.site_limit_record()
     if input_repairs is not None:
         provenance["input_repairs"] = deepcopy(input_repairs)
     # Flat-price runs carry no tariff block, so their results are unchanged.
@@ -511,6 +625,8 @@ def build_result(
         "self_consumption_kwh": round(float(self_consumption_kwh), 2),
         "grid_import_kwh": round(float(yr1_import), 2),
         "grid_export_kwh": round(float(yr1_export), 2),
+        **_export_by_source(year1),
+        **_site_fields(year1),
         "grid_independence_pct": round(float(grid_indep_y1), 2),
         "self_consumption_pct": round(float(self_consumption_pct), 2),
         **_year_irradiance_fields(float(yr1_pv), artifacts.irradiance, cfg["resolution"], resolved.system_kwp),
@@ -527,12 +643,22 @@ def build_result(
         "monthly": monthly_to_dicts(
             artifacts.first_year_results_df,
             cfg["resolution"],
-            timezone=resolved.timezone if artifacts.period is not None else None,
+            timezone=_monthly_clock(artifacts, resolved, cfg),
             vehicle=resolved.vehicle is not None,
+            vehicle_export="Vehicle_Export_kWh" in year1,
+            battery_export="Battery_Export_kWh" in year1,
+            site_limited="Site_Load_Unserved_kWh" in year1,
             irradiance=artifacts.irradiance,
             system_kwp=resolved.system_kwp,
         ),
         "financial": financial_to_dicts(cost_projection, total_initial) if cost_projection is not None else None,
+        # Without an AC-coupled battery's inverter that is replaced with the battery; that one is in the battery's cost.
+        "inverter_replacements": cost_projection.attrs["inverter_replacements"]
+        if cost_projection is not None
+        else None,
+        "inverter_replacement_cost_t0_prices": (
+            _round2(cost_projection.attrs["total_inverter_replacement_cost"]) if cost_projection is not None else None
+        ),
         # Copied, so editing a result cannot reach the stored run that
         # App.revalue prices again.
         "pv_loss_waterfall": deepcopy(artifacts.pv_loss_waterfall),
@@ -562,6 +688,11 @@ def build_result(
             "no_system_fixed_charge_year1_prices": _round2(year1["Baseline_Fixed_Charge"]),
         }
     )
+    if year1.get("Netted_At_Meter_kWh", 0.0) > 0.0:
+        result["netted_at_meter_kwh"] = round(float(year1["Netted_At_Meter_kWh"]), 2)
+    for source in ("PV", "Battery", "Vehicle"):
+        if (column := f"{source}_Export_Revenue") in year1:
+            result[f"{source.lower()}_export_revenue_year1_prices"] = _round2(year1[column])
     # Only a household with an annual network credit reports it, so other
     # results are unchanged.
     result.update(
@@ -590,6 +721,10 @@ def build_result(
             round(float(cost_projection.attrs["replacement_cost_npv"]), 2) if cost_projection is not None else None
         )
         result.update(end_of_life_fields(artifacts.end_of_life_events, soh_digits))
+        decision = artifacts.projection.replacement_decision if artifacts.projection is not None else None
+        if decision is not None:
+            # Only an economic decision reports one, so threshold results are unchanged.
+            result["battery_replacement_decision"] = replacement_decision_dict(decision)
         result["battery_degradation_history"] = degradation_history_to_dicts(
             artifacts.yearly_df, artifacts.end_of_life_events, resolved, soh_digits
         )
@@ -647,6 +782,8 @@ PERIOD_SKIPPED_FIELDS = (
     "financial",
     "battery_replacement_cost_t0_prices",
     "battery_replacement_cost_npv",
+    "inverter_replacements",
+    "inverter_replacement_cost_t0_prices",
     "co2_avoided_self_consumption_lifetime_kg",
     "co2_avoided_export_lifetime_kg",
     "co2_avoided_total_lifetime_kg",

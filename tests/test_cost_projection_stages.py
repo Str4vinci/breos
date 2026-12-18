@@ -48,6 +48,30 @@ def _rows():
     )
 
 
+def test_missing_billed_days_fall_back_per_row():
+    rows = _rows()
+    rows["Billed_Days"] = pd.Series([30, None, None], dtype="Int64")
+    rows.loc[1, "Simulated_Hours"] = None
+    assert price_year_rows(rows, COSTS)["Fixed_Charge"].tolist() == pytest.approx([9.0, 109.5, 109.8])
+    assert cost_analysis_projection(rows, COSTS, num_years=3)["Cost_Daily"].notna().all()
+
+
+def test_a_vehicle_ledger_without_its_reference_household_keeps_generation_emissions():
+    rows = _rows()
+    generation = price_year_rows(rows, COSTS)
+    add_co2_projection(generation, rows, EMISSIONS)
+    ledger = rows.assign(
+        Battery_AC_To_Load_kWh=0.0,
+        PV_Origin_Battery_AC_Load_kWh=0.0,
+        Grid_Origin_Battery_AC_Load_kWh=0.0,
+        Grid_AC_To_Vehicle_kWh=800.0,
+        Import_kWh=rows["Import_kWh"] + 800.0,
+    )
+    vehicle = price_year_rows(ledger, COSTS)
+    add_co2_projection(vehicle, ledger, EMISSIONS)
+    assert vehicle["CO2_Avoided_Total_kg"].tolist() == generation["CO2_Avoided_Total_kg"].tolist()
+
+
 def test_the_stages_compose_to_the_projection(tmp_path):
     whole = cost_analysis_projection(
         _rows(),

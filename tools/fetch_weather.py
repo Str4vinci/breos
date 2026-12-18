@@ -10,7 +10,7 @@ Usage:
     python tools/fetch_weather.py tmy --location porto --force
 
 Locations are the packaged presets (breos/data/configs/locations.json).
-Run the list subcommand to see them, and tools/add_location.py to add one.
+Run the list subcommand to see them; add one as an entry in that file.
 """
 
 import argparse
@@ -36,7 +36,7 @@ def resolve_location(name: str) -> dict:
         available = ", ".join(locations.keys())
         print(f"ERROR: Location '{name}' not found.")
         print(f"Available: {available}")
-        print('\nTo add a new location, run: python tools/add_location.py "<address>"')
+        print("\nTo add a location, add an entry to breos/data/configs/locations.json.")
         sys.exit(1)
     return locations[name]
 
@@ -62,6 +62,7 @@ def fetch_tmy(args):
         return
 
     print("Fetching TMY from PVGIS...")
+    os.environ["BREOS_CACHE_DIR"] = "off"  # a weather file to keep is always a new download
     tmy_data, metadata = fetch_tmy_weather_data(
         latitude=loc["latitude"],
         longitude=loc["longitude"],
@@ -103,8 +104,6 @@ def fetch_historical(args):
         longitude=loc["longitude"],
         start_date=f"{args.start}-01-01",
         end_date=f"{args.end}-12-31",
-        tilt=0,
-        azimuth=0,
         freq="h",
         save_to_file=False,
         radiation_time_basis=args.radiation_time_basis,

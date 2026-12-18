@@ -1,0 +1,36 @@
+{
+ "case": "panel_positions",
+ "title": "Ranking the module positions of one roof",
+ "breos_version": "0.9.0",
+ "git_describe": "v0.8.1-348-g562f6cf9",
+ "generated_utc": "2026-12-17T20:52:14+00:00",
+ "runtime_s": 5.0,
+ "cheap": true,
+ "configs": {},
+ "weather": {
+  "validation/data/weather/porto_tmy_2005_2023_pvgis-sarah3.csv.gz": {
+   "sha256": "bf84e31b02ad9bf39f331a5ce8629b1ea8f80cd1597748e72a87a0fce56b4f15",
+   "attribution": "PVGIS typical meteorological year 2005-2023 (PVGIS-SARAH3). PVGIS data © European Union, 2001-2024, reused under Commission Decision 2011/833/EU."
+  }
+ },
+ "dependencies": {
+  "python": "3.13.14",
+  "numpy": "2.4.6",
+  "pandas": "3.0.5",
+  "pvlib": "0.15.2",
+  "scipy": "1.17.1",
+  "numba": "0.66.0",
+  "pymoo": "0.6.2"
+ },
+ "timezone": "Europe/Lisbon",
+ "rows": 5,
+ "columns": 12,
+ "chimney": [
+  2,
+  7
+ ],
+ "clear_kwh": 917.1,
+ "files": {
+  "positions.csv": "4aa218987aedb60353568732b8a30656bfc5647d2a648f1d4f85f54c0d0b49d3"
+ }
+}

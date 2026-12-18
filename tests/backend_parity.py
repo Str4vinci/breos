@@ -8,12 +8,13 @@ import numpy as np
 import pandas as pd
 import pytest
 
-# The Python reference always runs; the compiled backend only where numba is installed.
+needs_numba = pytest.mark.skipif(not importlib.util.find_spec("numba"), reason="numba not installed")
+
+# One test on each backend. The Python cases are deselected by default and run in
+# the no-numba CI job; the default run compares the two backends bit for bit instead.
 BACKENDS = [
-    "python",
-    pytest.param(
-        "numba", marks=pytest.mark.skipif(not importlib.util.find_spec("numba"), reason="numba not installed")
-    ),
+    pytest.param("python", marks=pytest.mark.python_backend),
+    pytest.param("numba", marks=needs_numba),
 ]
 
 

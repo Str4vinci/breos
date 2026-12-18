@@ -7,6 +7,7 @@ using pvlib, with support for both hourly and 15-minute time resolutions.
 
 import warnings
 from dataclasses import dataclass
+from functools import cached_property
 from typing import Any, Dict, List, Mapping, NamedTuple, Optional, Tuple
 
 import numpy as np
@@ -18,7 +19,7 @@ from pvlib.location import Location
 from breos.cec_fit import fit_cec_params
 from breos.inverter import _calculate_dc_ac_power_arrays
 from breos.pv import _solver
-from breos.pv.iam import calculate_front_effective_irradiance
+from breos.pv.iam import FrontIAM, front_iam
 from breos.pv.model_options import (
     BIFACIAL_MODELS as BIFACIAL_MODELS,
 )
@@ -60,10 +61,16 @@ from breos.pv.model_options import (
 from breos.pv.model_options import (
     TRANSPOSITION_MODELS as TRANSPOSITION_MODELS,
 )
-from breos.pv.shading import CIRCUMSOLAR_MODELS, ArrayShading, ModuleMeanShading, ShadingTable, as_shading_table
+from breos.pv.shading import CIRCUMSOLAR_MODELS, ArrayShading, ModuleMeanShading, as_shading_table
 from breos.pv.temperature import calculate_cell_temperature
 from breos.pv_modules import PVModuleParams, get_module
-from breos.utils import IRRADIANCE_COLUMN_ALIASES, MET_COLUMN_ALIASES, find_irradiance_column, find_met_column
+from breos.utils import (
+    IRRADIANCE_COLUMN_ALIASES,
+    MET_COLUMN_ALIASES,
+    find_irradiance_column,
+    find_met_column,
+    ghi_only_hint,
+)
 from breos.weather import validate_weather_irradiance
 
 # The module an entry point models when it is given none.
@@ -274,6 +281,18 @@ class PVProductionBreakdown:
     inverter_dc: Optional[Tuple[pd.Series, ...]] = None
     inverter_dc_voltage: Optional[Tuple[pd.Series, ...]] = None
     solver_diagnostics: Optional[dict[str, Any]] = None
+    # The weather the PV model read on these steps: columns DNI, DHI (W/m2),
+    # Air_Temperature (C) and Wind_Speed (m/s). None when not recorded.
+    weather_in: Optional[pd.DataFrame] = None
+    # Per-step plane-of-array irradiance (W/m2) and cell temperature (C), each
+    # times the array's STC power in kW and summed over arrays, like
+    # ``poa_global_stc_dc``. Divided by ``stc_power_kw`` they are means
+    # weighted by array power. Columns POA_Beam, POA_Sky_Diffuse,
+    # POA_Ground_Diffuse and POA_Global (unshaded), POA_Global_Shaded,
+    # POA_Effective (after shading, IAM and the rear side) and
+    # Cell_Temperature. None when not recorded.
+    stc_weighted: Optional[pd.DataFrame] = None
+    stc_power_kw: Optional[float] = None
 
 
 @dataclass(frozen=True)
@@ -292,6 +311,16 @@ class _IrradianceModelResult:
     effective_irradiance_unshaded: Optional[np.ndarray] = None
     # The irradiance by how shading reaches it, for module-level shading.
     parts: Optional[IrradianceParts] = None
+    # The weather the model read (DNI, DHI in W/m2, air temperature in C, wind
+    # speed in m/s) and the unshaded transposition's beam, sky-diffuse and
+    # ground-diffuse parts (W/m2), for the per-step PV stages.
+    dni: Optional[np.ndarray] = None
+    dhi: Optional[np.ndarray] = None
+    temp_air: Optional[np.ndarray] = None
+    wind_speed: Optional[np.ndarray] = None
+    poa_beam: Optional[np.ndarray] = None
+    poa_sky_diffuse: Optional[np.ndarray] = None
+    poa_ground_diffuse: Optional[np.ndarray] = None
 
 
 class _SolarGrid(NamedTuple):
@@ -355,16 +384,101 @@ def _require_weather_grid(index: pd.DatetimeIndex, freq: str) -> pd.DatetimeInde
     return times
 
 
-def _compute_irradiance_and_cell_temp_detail(
+@dataclass(frozen=True, eq=False)
+class _OrientedIrradiance:
+    """The irradiance on one orientation before near shading: what every panel that faces that way shares.
+
+    Holds the transposed irradiance ``poa``, the incidence-angle multipliers
+    ``iam`` and the rear side, with the weather values and the sun they came from.
+    :func:`_irradiance_at_panel` adds one panel's shading and its cell
+    temperature. ``rear_effective_irradiance`` is None without a rear-side model.
+    """
+
+    solarpos: pd.DataFrame
+    surface_tilt: Any
+    surface_azimuth: Any
+    pv_params: PVModuleParams
+    model_options: PVModelOptions
+    dni: Any
+    ghi: Any
+    dhi: Any
+    temp_air: Any
+    wind_speed: Any
+    dni_extra: Any
+    airmass: Any
+    poa: pd.DataFrame
+    iam: FrontIAM
+    rear_effective_irradiance: Optional[np.ndarray]
+
+    @cached_property
+    def poa_global(self) -> np.ndarray:
+        return self._part("poa_global")
+
+    @cached_property
+    def front_effective_irradiance(self) -> np.ndarray:
+        return self.iam.effective_irradiance(
+            self._part("poa_direct"),
+            self._part("poa_sky_diffuse"),
+            self._part("poa_ground_diffuse"),
+            diffuse=self._part("poa_diffuse"),
+        )
+
+    @cached_property
+    def shading_parts(self) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        """The direct, circumsolar, other sky diffuse and ground-reflected irradiance, which shading scales apart."""
+        direct, sky, ground = (
+            self._part(name).astype(float) for name in ("poa_direct", "poa_sky_diffuse", "poa_ground_diffuse")
+        )
+        circumsolar = self._circumsolar()
+        if circumsolar is None:
+            circumsolar = np.zeros_like(sky)
+        return direct, circumsolar, sky - circumsolar, ground
+
+    def _part(self, name: str) -> np.ndarray:
+        # Finite weather can still yield NaN POA, e.g. Reindl with a small negative
+        # GHI reading accepted by the measurement tolerances. Keep POA cleanup for
+        # those model-domain cases, after refusing missing weather at extraction.
+        # The precision is the transposition's own: an extended-precision tilt keeps it.
+        return np.nan_to_num(self.poa[name].to_numpy(), nan=0.0)
+
+    def _circumsolar(self) -> Optional[np.ndarray]:
+        """The sky diffuse from around the sun, or None for a model that does not separate it."""
+        model = self.model_options.transposition_model
+        if model not in CIRCUMSOLAR_MODELS:
+            return None
+        # The same call get_total_irradiance makes, with its parts.
+        common = {
+            "surface_tilt": self.surface_tilt,
+            "surface_azimuth": self.surface_azimuth,
+            "dhi": self.dhi,
+            "dni": self.dni,
+            "dni_extra": self.dni_extra,
+            "solar_zenith": self.solarpos.apparent_zenith,
+            "solar_azimuth": self.solarpos.azimuth,
+        }
+        if model == "haydavies":
+            parts = pvlib.irradiance.haydavies(**common, return_components=True)
+        elif model == "perez":
+            with np.errstate(divide="ignore"):
+                parts = pvlib.irradiance.perez(
+                    **common, airmass=self.airmass, model=self.model_options.model_perez, return_components=True
+                )
+        else:
+            parts = pvlib.irradiance.perez_driesse(**common, airmass=self.airmass, return_components=True)
+        # Not capped at the sky total: Perez's isotropic and horizon terms
+        # can be negative, so its circumsolar part can exceed their sum.
+        return np.clip(np.nan_to_num(np.asarray(parts["poa_circumsolar"], dtype=float), nan=0.0), 0.0, None)
+
+
+def _oriented_irradiance(
     weather_aligned: pd.DataFrame,
     solarpos: pd.DataFrame,
     surface_tilt,
     surface_azimuth,
     pv_params: PVModuleParams,
     model_options: PVModelOptions,
-    shading: Optional[ArrayShading] = None,
-) -> _IrradianceModelResult:
-    """Compute GHI, POA, effective irradiance, and cell temperature.
+) -> _OrientedIrradiance:
+    """Transpose the weather to one orientation and find its incidence-angle and rear-side terms.
 
     surface_tilt / surface_azimuth may be scalars (fixed) or per-timestep arrays/Series
     (tracking). Uses pvlib.irradiance.get_total_irradiance which is array-aware.
@@ -372,21 +486,10 @@ def _compute_irradiance_and_cell_temp_detail(
     ``model_options`` must come from
     :func:`breos.pv.model_options.resolve_pv_model_options`; every model name
     and geometry value it carries is taken as already validated. Its BREOS
-    defaults (isotropic transposition, beam-only IAM, faiman cell temperature,
-    no rear-side model, pvlib's own 0.25 albedo) reproduce pre-0.4 behaviour
-    bit-for-bit — see ``breos.pv.model_options`` for what each choice means.
-
-    The cell-temperature model is driven by front-side ``poa_global`` plus the
-    bifaciality-weighted rear irradiance, so rear gain contributes heat as well
-    as power; with ``bifacial_model="none"`` the rear term is zero and the
-    result is unchanged.
-
-    ``shading`` reduces the front plane-of-array irradiance before the
-    incidence-angle modifier: the beam by the table's shaded fraction at the
-    sun's position, the sky diffuse by the sky view factor, and, with a
-    transposition model that separates it, the circumsolar diffuse by the
-    beam's shaded fraction. The ground-reflected and rear irradiance are not
-    shaded.
+    defaults are Perez transposition with Marion diffuse IAM (from 0.9.0),
+    faiman cell temperature, no rear-side model and pvlib's own 0.25 albedo;
+    ``transposition_model="isotropic"`` with ``diffuse_iam="none"`` reproduces
+    earlier releases. See ``breos.pv.model_options`` for what each choice means.
     """
     dni, ghi, dhi = _extract_irradiance(weather_aligned)
     temp_air, wind_speed = _extract_met_data(weather_aligned)
@@ -419,57 +522,27 @@ def _compute_irradiance_and_cell_temp_detail(
                 "Klucher transposition divides DHI by GHI. "
                 "Repair these values explicitly before computing PV."
             )
-    poa = pvlib.irradiance.get_total_irradiance(
-        surface_tilt=surface_tilt,
-        surface_azimuth=surface_azimuth,
-        solar_zenith=solarpos.apparent_zenith,
-        solar_azimuth=solarpos.azimuth,
-        dni=dni,
-        ghi=ghi,
-        dhi=dhi,
-        dni_extra=dni_extra,
-        airmass=airmass,
-        model=model_options.transposition_model,
-        model_perez=model_options.model_perez,
-        **ground_kwargs,
-    )
-
-    # Finite weather can still yield NaN POA, e.g. Reindl with a small negative
-    # GHI reading accepted by the measurement tolerances. Keep POA cleanup for
-    # those model-domain cases, after refusing missing weather at extraction.
-    poa_global_unshaded = None
-    front_unshaded = None
-    components = None
-    if shading is not None:
-        poa_global_unshaded = np.nan_to_num(poa["poa_global"].values, nan=0.0)
-        front_unshaded = calculate_front_effective_irradiance(
-            poa,
-            aoi,
-            surface_tilt,
-            model_options.diffuse_iam,
-            model_options.iam_model,
-        )
-        poa, components = _shaded_poa(
-            poa,
-            shading,
-            solarpos,
-            surface_tilt,
-            surface_azimuth,
+    # pvlib's Perez clearness divides by DHI and guards only the 0/0 case, so a
+    # step with beam but no diffuse would warn on every run of the default model.
+    with np.errstate(divide="ignore"):
+        poa = pvlib.irradiance.get_total_irradiance(
+            surface_tilt=surface_tilt,
+            surface_azimuth=surface_azimuth,
+            solar_zenith=solarpos.apparent_zenith,
+            solar_azimuth=solarpos.azimuth,
             dni=dni,
+            ghi=ghi,
             dhi=dhi,
             dni_extra=dni_extra,
             airmass=airmass,
-            model_options=model_options,
+            model=model_options.transposition_model,
+            model_perez=model_options.model_perez,
+            **ground_kwargs,
         )
-    poa_global = np.nan_to_num(poa["poa_global"].values, nan=0.0)
-    front_effective_irradiance = calculate_front_effective_irradiance(
-        poa,
-        aoi,
-        surface_tilt,
-        model_options.diffuse_iam,
-        model_options.iam_model,
-    )
 
+    iam = front_iam(aoi, surface_tilt, model_options.diffuse_iam, model_options.iam_model)
+
+    rear_effective_irradiance = None
     if model_options.bifacial_model == "infinite_sheds":
         tilt = np.asarray(surface_tilt, dtype=float)
         azimuth = np.asarray(surface_azimuth, dtype=float)
@@ -506,10 +579,64 @@ def _compute_irradiance_and_cell_temp_detail(
         )
         rear_poa = np.clip(np.nan_to_num(np.asarray(rear["poa_global"], dtype=float), nan=0.0), 0.0, None)
         rear_effective_irradiance = float(model_options.bifaciality) * rear_poa  # type: ignore[arg-type]
-        effective_irradiance = front_effective_irradiance + rear_effective_irradiance
-    else:
-        rear_effective_irradiance = np.zeros_like(front_effective_irradiance)
-        effective_irradiance = front_effective_irradiance
+
+    return _OrientedIrradiance(
+        solarpos=solarpos,
+        surface_tilt=surface_tilt,
+        surface_azimuth=surface_azimuth,
+        pv_params=pv_params,
+        model_options=model_options,
+        dni=dni,
+        ghi=ghi,
+        dhi=dhi,
+        temp_air=temp_air,
+        wind_speed=wind_speed,
+        dni_extra=dni_extra,
+        airmass=airmass,
+        poa=poa,
+        iam=iam,
+        rear_effective_irradiance=rear_effective_irradiance,
+    )
+
+
+def _irradiance_at_panel(
+    oriented: _OrientedIrradiance, shading: Optional[ArrayShading] = None
+) -> _IrradianceModelResult:
+    """One panel's plane-of-array and effective irradiance and cell temperature, after its near shading.
+
+    The cell-temperature model is driven by front-side ``poa_global`` plus the
+    bifaciality-weighted rear irradiance, so rear gain contributes heat as well
+    as power; with ``bifacial_model="none"`` the rear term is zero and the
+    result is unchanged.
+
+    ``shading`` reduces the front plane-of-array irradiance before the
+    incidence-angle modifier: the beam by the table's shaded fraction at the
+    sun's position, the sky diffuse by the sky view factor, and, with a
+    transposition model that separates it, the circumsolar diffuse by the
+    beam's shaded fraction. The ground-reflected and rear irradiance are not
+    shaded.
+    """
+    pv_params, solarpos = oriented.pv_params, oriented.solarpos
+    poa_global = oriented.poa_global
+    front_effective_irradiance = oriented.front_effective_irradiance
+    rear = oriented.rear_effective_irradiance
+    rear_effective_irradiance = np.zeros_like(front_effective_irradiance, dtype=float) if rear is None else rear
+    poa_global_unshaded = None
+    effective_irradiance_unshaded = None
+    sun_azimuth = np.asarray(solarpos.azimuth, dtype=float)
+    sun_elevation = 90.0 - np.asarray(solarpos.apparent_zenith, dtype=float)
+    if shading is not None:
+        poa_global_unshaded = poa_global
+        effective_irradiance_unshaded = front_effective_irradiance + rear_effective_irradiance
+        direct, circumsolar, sky_rest, ground = oriented.shading_parts
+        beam_kept = 1.0 - shading.beam_fraction(sun_azimuth, sun_elevation)
+        shaded_direct = direct * beam_kept
+        shaded_sky = np.clip(sky_rest * shading.sky_view_factor + circumsolar * beam_kept, 0.0, None)
+        poa_global = np.nan_to_num(shaded_direct + shaded_sky + ground, nan=0.0)
+        front_effective_irradiance = oriented.iam.effective_irradiance(shaded_direct, shaded_sky, ground)
+    effective_irradiance = front_effective_irradiance
+    if rear is not None:
+        effective_irradiance = front_effective_irradiance + rear
 
     # Rear irradiance heats the module as well as powering it, so it belongs in
     # the thermal balance too. This matches pvlib's bifacial convention, where
@@ -519,117 +646,50 @@ def _compute_irradiance_and_cell_temp_detail(
     # power but no heat and overstates net bifacial gain. On the non-bifacial
     # path rear_effective_irradiance is all zeros, so bifacial_model="none"
     # stays bit-for-bit identical.
-    thermal_irradiance = poa_global + rear_effective_irradiance
-    temp_cell = calculate_cell_temperature(
-        thermal_irradiance,
-        temp_air,
-        wind_speed,
-        model_options.temperature_model,
-        module_efficiency=pv_params.Module_Efficiency,
-        noct=pv_params.NOCT,
+    temp_cell = np.asarray(
+        calculate_cell_temperature(
+            poa_global + rear_effective_irradiance,
+            oriented.temp_air,
+            oriented.wind_speed,
+            oriented.model_options.temperature_model,
+            module_efficiency=pv_params.Module_Efficiency,
+            noct=pv_params.NOCT,
+        ),
+        dtype=float,
     )
     parts = None
     if isinstance(shading, ModuleMeanShading):
-        assert components is not None
-        direct, circumsolar, sky_rest, ground = components
-
-        def effective(direct_part, sky_part, ground_part) -> np.ndarray:
-            frame = pd.DataFrame(
-                {
-                    "poa_direct": direct_part,
-                    "poa_diffuse": sky_part + ground_part,
-                    "poa_sky_diffuse": sky_part,
-                    "poa_ground_diffuse": ground_part,
-                }
-            )
-            return calculate_front_effective_irradiance(
-                frame, aoi, surface_tilt, model_options.diffuse_iam, model_options.iam_model
-            )
-
+        effective = oriented.iam.effective_irradiance
         zeros = np.zeros_like(direct)
         parts = IrradianceParts(
             beam=effective(direct, zeros, zeros),
             circumsolar=effective(zeros, circumsolar, zeros),
             sky=effective(zeros, sky_rest, zeros),
             other=effective(zeros, zeros, ground) + rear_effective_irradiance,
-            temp_cell=np.asarray(temp_cell, dtype=float),
-            sun_azimuth=np.asarray(solarpos.azimuth, dtype=float),
-            sun_elevation=90.0 - np.asarray(solarpos.apparent_zenith, dtype=float),
+            temp_cell=temp_cell,
+            sun_azimuth=sun_azimuth,
+            sun_elevation=sun_elevation,
             pv_params=pv_params,
         )
+    poa = oriented.poa
     return _IrradianceModelResult(
-        ghi=np.nan_to_num(np.asarray(ghi, dtype=float), nan=0.0),
+        ghi=np.nan_to_num(np.asarray(oriented.ghi, dtype=float), nan=0.0),
         poa_global=poa_global,
         front_effective_irradiance=front_effective_irradiance,
         rear_effective_irradiance=rear_effective_irradiance,
         effective_irradiance=effective_irradiance,
-        temp_cell=np.asarray(temp_cell, dtype=float),
+        temp_cell=temp_cell,
         poa_global_unshaded=poa_global_unshaded,
-        effective_irradiance_unshaded=(None if front_unshaded is None else front_unshaded + rear_effective_irradiance),
+        effective_irradiance_unshaded=effective_irradiance_unshaded,
         parts=parts,
+        dni=np.asarray(oriented.dni, dtype=float),
+        dhi=np.asarray(oriented.dhi, dtype=float),
+        temp_air=np.asarray(oriented.temp_air, dtype=float),
+        wind_speed=np.asarray(oriented.wind_speed, dtype=float),
+        poa_beam=np.asarray(poa["poa_direct"], dtype=float),
+        poa_sky_diffuse=np.asarray(poa["poa_sky_diffuse"], dtype=float),
+        poa_ground_diffuse=np.asarray(poa["poa_ground_diffuse"], dtype=float),
     )
-
-
-def _shaded_poa(
-    poa: pd.DataFrame,
-    shading: ArrayShading,
-    solarpos: pd.DataFrame,
-    surface_tilt,
-    surface_azimuth,
-    *,
-    dni,
-    dhi,
-    dni_extra,
-    airmass,
-    model_options: PVModelOptions,
-) -> tuple[pd.DataFrame, tuple[np.ndarray, ...]]:
-    """The plane-of-array components after near shading from ``shading``, and the unshaded parts.
-
-    The parts are the direct, circumsolar, other sky diffuse and
-    ground-reflected irradiance before shading.
-    """
-    elevation = 90.0 - np.asarray(solarpos.apparent_zenith, dtype=float)
-    beam_shaded = shading.beam_fraction(np.asarray(solarpos.azimuth, dtype=float), elevation)
-    direct = np.nan_to_num(poa["poa_direct"].to_numpy(dtype=float), nan=0.0)
-    sky = np.nan_to_num(poa["poa_sky_diffuse"].to_numpy(dtype=float), nan=0.0)
-    ground = np.nan_to_num(poa["poa_ground_diffuse"].to_numpy(dtype=float), nan=0.0)
-    circumsolar = np.zeros_like(sky)
-    model = model_options.transposition_model
-    if model in CIRCUMSOLAR_MODELS:
-        # The same call get_total_irradiance makes, with its parts.
-        common = {
-            "surface_tilt": surface_tilt,
-            "surface_azimuth": surface_azimuth,
-            "dhi": dhi,
-            "dni": dni,
-            "dni_extra": dni_extra,
-            "solar_zenith": solarpos.apparent_zenith,
-            "solar_azimuth": solarpos.azimuth,
-        }
-        if model == "haydavies":
-            parts = pvlib.irradiance.haydavies(**common, return_components=True)
-        elif model == "perez":
-            parts = pvlib.irradiance.perez(
-                **common, airmass=airmass, model=model_options.model_perez, return_components=True
-            )
-        else:
-            parts = pvlib.irradiance.perez_driesse(**common, airmass=airmass, return_components=True)
-        # Not capped at the sky total: Perez's isotropic and horizon terms
-        # can be negative, so its circumsolar part can exceed their sum.
-        circumsolar = np.clip(np.nan_to_num(np.asarray(parts["poa_circumsolar"], dtype=float), nan=0.0), 0.0, None)
-    shaded_direct = direct * (1.0 - beam_shaded)
-    shaded_sky = np.clip((sky - circumsolar) * shading.sky_view_factor + circumsolar * (1.0 - beam_shaded), 0.0, None)
-    frame = pd.DataFrame(
-        {
-            "poa_global": shaded_direct + shaded_sky + ground,
-            "poa_direct": shaded_direct,
-            "poa_diffuse": shaded_sky + ground,
-            "poa_sky_diffuse": shaded_sky,
-            "poa_ground_diffuse": ground,
-        },
-        index=poa.index,
-    )
-    return frame, (direct, circumsolar, sky - circumsolar, ground)
 
 
 def _get_cec_params(pv_params: PVModuleParams):
@@ -667,23 +727,25 @@ def _age_degradation_percent(
     degradation_rate: float = 0.0,
     current_year: Optional[int] = None,
     start_year: Optional[int] = None,
+    age_years: float = 0.0,
 ) -> float:
     """Return the age-based PVWatts degradation percentage for ``current_year``.
 
     Age is counted at the start of the simulated year: the modules are
-    ``current_year - start_year`` full years old, so the installation year has
-    no age loss and year ``n`` of operation is degraded by ``n - 1`` years.
-    Degradation compounds, so the DC output after static losses is scaled by
-    ``(1 - degradation_rate) ** (current_year - start_year)``. App, Monte Carlo,
+    ``current_year - start_year + age_years`` years old, so without
+    ``age_years`` the installation year has no age loss and year ``n`` of
+    operation is degraded by ``n - 1`` years. Degradation compounds, so the DC
+    output after static losses is scaled by ``(1 - degradation_rate) ** age``. App, Monte Carlo,
     the optimizer and the economics projection use the same convention.
-    Without both years there is no age loss.
+    Without both years there is no age loss. ``age_years`` is the modules'
+    age at ``start_year`` and adds to it.
     """
-    if current_year is None or start_year is None:
-        return 0.0
-    years_operating = current_year - start_year
+    years_operating = 0 if current_year is None or start_year is None else current_year - start_year
     if years_operating < 0:
         raise ValueError(f"current_year ({current_year}) must not be earlier than start_year ({start_year})")
-    return float(100 * (1 - (1 - degradation_rate) ** years_operating))
+    if years_operating + age_years == 0:
+        return 0.0
+    return float(100 * (1 - (1 - degradation_rate) ** (years_operating + age_years)))
 
 
 def _module_dc_before_losses(
@@ -756,6 +818,15 @@ def _apply_pvwatts_loss_series(
             "age_degradation_pct": float(age_degradation_percent),
         },
     )
+
+
+def _losses_beside_table(loss_overrides: Optional[Dict[str, float]]) -> Dict[str, float]:
+    """The loss overrides of an array with a near-shading table: no flat ``shading`` loss unless stated.
+
+    The table models the near shading. A stated flat loss stays, on top of
+    it, for whatever it leaves out.
+    """
+    return {"shading": 0.0, **(loss_overrides or {})}
 
 
 def _scale_reference_dc(
@@ -837,6 +908,31 @@ class _PVArray:
         return surface_tilt, surface_azimuth
 
 
+def _recorded_inputs(detail: _IrradianceModelResult, times: pd.DatetimeIndex, stc_power_kw: float) -> Dict[str, Any]:
+    """One array's ``weather_in``, ``stc_weighted`` and ``stc_power_kw`` of :class:`PVProductionBreakdown`."""
+    weather = {
+        "DNI": detail.dni,
+        "DHI": detail.dhi,
+        "Air_Temperature": detail.temp_air,
+        "Wind_Speed": detail.wind_speed,
+    }
+    array = {
+        "POA_Beam": detail.poa_beam,
+        "POA_Sky_Diffuse": detail.poa_sky_diffuse,
+        "POA_Ground_Diffuse": detail.poa_ground_diffuse,
+        "POA_Global": detail.poa_global if detail.poa_global_unshaded is None else detail.poa_global_unshaded,
+        "POA_Global_Shaded": detail.poa_global,
+        "POA_Effective": detail.effective_irradiance,
+        "Cell_Temperature": detail.temp_cell,
+    }
+    return {
+        "weather_in": pd.DataFrame(weather, index=times),
+        # The transposition's parts can be NaN, as its total, which is cleaned before use.
+        "stc_weighted": pd.DataFrame(array, index=times).fillna(0.0) * stc_power_kw,
+        "stc_power_kw": stc_power_kw,
+    }
+
+
 def _array_breakdown(
     grid: _SolarGrid,
     array: _PVArray,
@@ -844,26 +940,26 @@ def _array_breakdown(
     degradation_rate: float = 0.0,
     current_year: Optional[int] = None,
     start_year: Optional[int] = None,
+    age_years: float = 0.0,
     loss_overrides: Optional[Dict[str, float]] = None,
+    record_inputs: bool = False,
 ) -> PVProductionBreakdown:
     """The PV model: one array's production on ``grid``, with every loss stage.
 
     Every public PV production function, the App and the optimizer compute
-    through this. Module age is counted at the start of ``current_year``.
+    through this. Module age is counted at the start of ``current_year``,
+    plus ``age_years``, the modules' age at ``start_year``.
+    ``record_inputs`` keeps the per-step weather, irradiance and cell temperature too.
     """
     times, solarpos, weather_aligned = grid
     pv_params = array.pv_params
     surface_tilt, surface_azimuth = array.orientation(solarpos)
     model_options = resolve_pv_model_options(bifaciality=pv_params.bifaciality, **array.model_kwargs)
-    detail = _compute_irradiance_and_cell_temp_detail(
-        weather_aligned,
-        solarpos,
-        surface_tilt=surface_tilt,
-        surface_azimuth=surface_azimuth,
-        pv_params=pv_params,
-        model_options=model_options,
-        shading=as_shading_table(array.shading),
+    shading = as_shading_table(array.shading)  # a malformed table is reported before any problem with the weather
+    oriented = _oriented_irradiance(
+        weather_aligned, solarpos, surface_tilt, surface_azimuth, pv_params=pv_params, model_options=model_options
     )
+    detail = _irradiance_at_panel(oriented, shading)
     n_modules = array.n_modules
     module_dc, module_operating = _module_dc_before_losses(
         detail.effective_irradiance,
@@ -918,7 +1014,10 @@ def _array_breakdown(
         degradation_rate=degradation_rate,
         current_year=current_year,
         start_year=start_year,
+        age_years=age_years,
     )
+    if array.shading is not None:
+        loss_overrides = _losses_beside_table(loss_overrides)
     dc_after_static, dc_after_losses, component_losses, loss_info = _apply_pvwatts_loss_series(
         module_dc,
         loss_overrides,
@@ -949,6 +1048,7 @@ def _array_breakdown(
             index=times,
             name="poa_global_stc_dc_W",
         ),
+        **(_recorded_inputs(detail, times, n_modules * pv_params.Mpp / 1000.0) if record_inputs else {}),
     )
 
 
@@ -981,68 +1081,6 @@ def _one_array_breakdown(
         current_year=current_year,
         start_year=start_year,
         loss_overrides=loss_overrides,
-    )
-
-
-def calculate_pv_production_breakdown(
-    weather_data: pd.DataFrame,
-    location: Location,
-    tilt: float,
-    surface_azimuth: float,
-    n_modules: int,
-    pv_params: Optional[PVModuleParams] = None,
-    freq: str = "h",
-    degradation_rate: float = 0.0,
-    current_year: Optional[int] = None,
-    start_year: Optional[int] = None,
-    loss_overrides: Optional[Dict[str, float]] = None,
-    transposition_model: str = DEFAULT_TRANSPOSITION_MODEL,
-    albedo: Optional[float] = None,
-    surface_type: Optional[str] = None,
-    model_perez: str = DEFAULT_PEREZ_MODEL,
-    solar_position: str = DEFAULT_SOLAR_POSITION,
-    iam_model: str = DEFAULT_IAM_MODEL,
-    diffuse_iam: str = DEFAULT_DIFFUSE_IAM,
-    temperature_model: str = DEFAULT_TEMPERATURE_MODEL,
-    bifacial_model: str = DEFAULT_BIFACIAL_MODEL,
-    gcr: float = 0.35,
-    pvrow_height: Optional[float] = None,
-    pvrow_pitch: Optional[float] = None,
-    shading: Optional[ShadingTable | Dict[str, Any]] = None,
-) -> PVProductionBreakdown:
-    """Calculate fixed-tilt PV production with intermediate loss stages.
-
-    Module age is counted at the start of ``current_year``: ``current_year -
-    start_year`` full years of compound ``degradation_rate``, and none in the
-    installation year. See :func:`calculate_pv_production_dc` for the
-    parameters. ``shading`` is the array's near-shading table, a
-    :class:`breos.pv.shading.ShadingTable` or its mapping; it reduces the
-    front plane-of-array irradiance before the incidence-angle modifier.
-
-    .. deprecated:: 0.8.0
-       Use :func:`calculate_array_breakdowns` with one array; this function
-       will be removed in 0.9.0.
-    """
-    warnings.warn(
-        "breos.solar.calculate_pv_production_breakdown is deprecated and will be removed in BREOS 0.9.0; "
-        "use calculate_array_breakdowns with one array",
-        DeprecationWarning,
-        stacklevel=2,
-    )
-    return _one_array_breakdown(
-        weather_data,
-        location,
-        freq,
-        _model_option_kwargs(locals()),
-        n_modules=n_modules,
-        pv_params=pv_params,
-        degradation_rate=degradation_rate,
-        current_year=current_year,
-        start_year=start_year,
-        loss_overrides=loss_overrides,
-        tilt=tilt,
-        azimuth=surface_azimuth,
-        shading=shading,
     )
 
 
@@ -1105,7 +1143,7 @@ def calculate_pv_production_dc(
             loss. ``None`` means no age loss.
         loss_overrides: Per-component PVWatts loss overrides (percent)
         transposition_model: Sky-diffusion model for POA transposition
-            (one of ``TRANSPOSITION_MODELS``); defaults to ``"isotropic"``.
+            (one of ``TRANSPOSITION_MODELS``); defaults to ``"perez"``.
         albedo: Ground reflectance (0-1) for the ground-diffuse component;
             ``None`` uses pvlib's 0.25 default. Mutually exclusive with
             ``surface_type``.
@@ -1122,10 +1160,10 @@ def calculate_pv_production_dc(
             irradiance; ``"interval-start"`` reproduces the results of
             BREOS before 0.8.0 bit-for-bit.
         diffuse_iam: Whether IAM is also applied to the diffuse POA
-            components (one of ``DIFFUSE_IAM_METHODS``). ``"marion"``
-            weighs sky- and ground-diffuse with the view-factor-integrated
-            ashrae IAM; the default ``"none"`` (beam-only IAM) reproduces
-            prior behaviour bit-for-bit.
+            components (one of ``DIFFUSE_IAM_METHODS``). ``"marion"``, the
+            default, weighs sky- and ground-diffuse with the
+            view-factor-integrated IAM; ``"none"`` (beam-only IAM)
+            reproduces releases before 0.9.0.
         temperature_model: Cell-temperature model / mounting preset (one of
             ``TEMPERATURE_MODELS``). The ``pvsyst-*`` presets use pvlib's
             PVsyst cell model with its documented mounting coefficients;
@@ -1218,7 +1256,7 @@ def calculate_pv_production_dc_tracking(
             loss. ``None`` means no age loss.
         loss_overrides: Per-component PVWatts loss overrides (percent).
         transposition_model: Sky-diffusion model for POA transposition
-            (one of ``TRANSPOSITION_MODELS``); defaults to ``"isotropic"``.
+            (one of ``TRANSPOSITION_MODELS``); defaults to ``"perez"``.
         albedo: Ground reflectance (0-1) for the ground-diffuse component;
             ``None`` uses pvlib's 0.25 default. Mutually exclusive with
             ``surface_type``.
@@ -1230,8 +1268,8 @@ def calculate_pv_production_dc_tracking(
             evaluated (one of ``SOLAR_POSITION_METHODS``); also drives the
             tracker rotation angles.
         diffuse_iam: Whether IAM is also applied to the diffuse POA
-            components (one of ``DIFFUSE_IAM_METHODS``); the default
-            ``"none"`` reproduces prior behaviour bit-for-bit.
+            components (one of ``DIFFUSE_IAM_METHODS``); the default is
+            ``"marion"``, and ``"none"`` reproduces releases before 0.9.0.
         temperature_model: Cell-temperature model / mounting preset (one of
             ``TEMPERATURE_MODELS``); the default ``"faiman"`` (open rack)
             reproduces prior behaviour bit-for-bit.
@@ -1386,7 +1424,10 @@ def _extract_irradiance(weather_df: pd.DataFrame):
     for component in ("dni", "ghi", "dhi"):
         column = find_irradiance_column(weather_df.columns, component)
         if column is None:
-            raise KeyError(f"Could not find column. Tried: {list(IRRADIANCE_COLUMN_ALIASES[component])}")
+            raise KeyError(
+                f"Could not find column. Tried: {list(IRRADIANCE_COLUMN_ALIASES[component])}"
+                + ghi_only_hint(weather_df.columns)
+            )
         irradiance[column] = pd.to_numeric(weather_df[column], errors="coerce").to_numpy(dtype=float, na_value=np.nan)
     validate_weather_irradiance(weather_df, irradiance)
     return tuple(irradiance.values())
@@ -1462,6 +1503,21 @@ def default_azimuth(latitude: float) -> float:
     return 180.0 if latitude >= 0 else 0.0
 
 
+def _combined_age_pct(breakdowns: List[PVProductionBreakdown]) -> float:
+    """The arrays' age loss as a share of their DC after static losses, in %, and 0 without production.
+
+    Arrays of one age keep their percentage exactly.
+    """
+    static = sum(float(b.dc_after_static_losses.sum()) for b in breakdowns)
+    if static <= 0:
+        return 0.0
+    pcts = {b.age_degradation_pct for b in breakdowns}
+    if len(pcts) == 1:
+        return pcts.pop()
+    lost = sum(float(b.age_degradation_loss.sum()) for b in breakdowns)
+    return 100.0 * lost / static
+
+
 def _sum_pv_breakdowns(breakdowns: list[PVProductionBreakdown]) -> PVProductionBreakdown:
     """Sum per-array PVProductionBreakdown objects into one system total."""
     if not breakdowns:
@@ -1472,6 +1528,12 @@ def _sum_pv_breakdowns(breakdowns: list[PVProductionBreakdown]) -> PVProductionB
         for other in series[1:]:
             total = total.add(other, fill_value=0.0)
         total.name = series[0].name
+        return total
+
+    def _sum_frames(frames: list[pd.DataFrame]) -> pd.DataFrame:
+        total = frames[0].copy()
+        for other in frames[1:]:
+            total = total.add(other, fill_value=0.0)
         return total
 
     def _sum_attr(name: str) -> pd.Series:
@@ -1494,13 +1556,19 @@ def _sum_pv_breakdowns(breakdowns: list[PVProductionBreakdown]) -> PVProductionB
         pvwatts_component_losses=component_losses,
         pvwatts_components_pct=breakdowns[0].pvwatts_components_pct,
         pvwatts_combined_pct=breakdowns[0].pvwatts_combined_pct,
-        age_degradation_pct=breakdowns[0].age_degradation_pct,
+        age_degradation_pct=_combined_age_pct(breakdowns),
         age_degradation_loss=_sum_attr("age_degradation_loss"),
         poa_shaded_dc=(_sum_attr("poa_shaded_dc") if all(b.poa_shaded_dc is not None for b in breakdowns) else None),
         ghi=breakdowns[0].ghi,
         poa_global_stc_dc=(
             _sum_attr("poa_global_stc_dc") if all(b.poa_global_stc_dc is not None for b in breakdowns) else None
         ),
+        # The arrays of one system share their weather, and all or none recorded it.
+        weather_in=breakdowns[0].weather_in,
+        stc_weighted=None
+        if breakdowns[0].weather_in is None
+        else _sum_frames([b.stc_weighted for b in breakdowns if b.stc_weighted is not None]),
+        stc_power_kw=None if breakdowns[0].weather_in is None else sum(b.stc_power_kw or 0.0 for b in breakdowns),
     )
 
 

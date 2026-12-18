@@ -17,6 +17,8 @@ from breos.projection import ProjectionYear, run_projection
 from breos.runners.app import run_app_simulation
 from breos.smart_charging import SmartChargingSpec, resolve_instructions
 from breos.tariffs import ScheduleDefinition
+from tests.backend_parity import BACKENDS
+from tests.controller_cases import run_app_through_controller
 from tests.offline_app import result_fields, revalue_offline, simulate_offline
 
 BASE = {"location": "porto", "n_modules": 8, "annual_consumption_kwh": 4000, "battery_kwh": 5.0, "projection_years": 3}
@@ -268,22 +270,28 @@ SMART = {
 
 @pytest.mark.usefixtures("_patch_weather")
 @pytest.mark.parametrize("resolution", ["h", "15min"])
-@pytest.mark.parametrize("backend", ["python", "numba"])
-def test_app_fixed_target_runs_through_the_daily_controller_unchanged(resolution, backend):
-    # ADR 0002 A11: App's configured fixed target runs through the civil-day
-    # controller seam; a replayed schedule stays on the static path. The two
-    # must give the same ledger, year rows and carried state bit for bit.
-    if backend == "numba":
-        pytest.importorskip("numba", reason="the compiled backend needs the breos[fast] extra")
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_app_fixed_target_runs_static_as_the_daily_controller_would(resolution, backend, monkeypatch):
+    # App runs its configured fixed target on the static path. Run through
+    # the civil-day controller seam (ADR 0002 A11) instead, it must give the
+    # same ledger, year rows and carried state bit for bit.
+    from breos._controller import concatenate_instructions
+
     app = App({**BASE, "resolution": resolution, "execution_backend": backend, "tariff": TOU, "smart_charging": SMART})
     deps = app._runtime_dependencies()
+    static = run_app_simulation(app._resolved, deps)
+    assert static.projection.carry.controller_carry is None
+
+    run_app_through_controller(monkeypatch)
     controlled = run_app_simulation(app._resolved, deps)
-    static = run_app_simulation(app._resolved, deps, instructions=controlled.instructions)
 
     pd.testing.assert_frame_equal(controlled.first_year_results_df, static.first_year_results_df, check_exact=True)
     pd.testing.assert_frame_equal(controlled.yearly_df, static.yearly_df, check_exact=True)
     assert dataclasses.replace(controlled.projection.carry, controller_carry=None) == static.projection.carry
-    assert controlled.smart_charging["instruction_hash"] == controlled.instructions.instruction_hash()
+    assert controlled.smart_charging == static.smart_charging
+    # The controller executed the static instructions in every project year.
+    assert controlled.projection.controller_instructions == concatenate_instructions([static.instructions] * 3)
+    assert static.smart_charging["instruction_hash"] == static.instructions.instruction_hash()
     assert controlled.first_year_results_df["Grid_AC_To_Battery"].sum() > 0
     carry = controlled.projection.carry.controller_carry
     assert carry.next_project_step_ordinal == 3 * len(controlled.first_year_results_df)
@@ -538,3 +546,57 @@ def test_revalue_replaces_a_custom_schedule_whole():
     recorded = revalued["provenance"]["resolved_config"]["tariff"]["custom_schedule"]
     assert "holidays" not in recorded
     assert result_fields(revalued) == result_fields(simulate_offline({**config, "tariff": without_holidays}).result())
+
+
+def test_custom_schedule_can_name_the_portuguese_holiday_calendar():
+    tariff = deepcopy(CUSTOM_TARIFF)
+    schedule = tariff["custom_schedule"]
+    for key in ("effective_from", "effective_to"):
+        schedule.pop(key)
+    schedule["holidays"] = {"day_type": "sunday", "calendar": "pt_national"}
+    resolved = resolve_app_config({**BASE, "tariff": tariff})
+    index = pd.date_range("2026-06-08", periods=7 * 24, freq="h", tz="Europe/Lisbon")
+    labels = resolved.tariff.resolve(index, "Europe/Lisbon").period_labels
+    # Wednesday 10 June is a national holiday; Thursday 11 June is not.
+    assert labels[index.get_loc(pd.Timestamp("2026-06-10 09:00", tz="Europe/Lisbon"))] == "off_peak"
+    assert labels[index.get_loc(pd.Timestamp("2026-06-11 09:00", tz="Europe/Lisbon"))] == "peak"
+
+
+@pytest.mark.parametrize(
+    ("holidays", "message"),
+    [
+        ({"day_type": "sunday", "calendar": "es_national"}, r"holidays\.calendar"),
+        ({"day_type": "sunday", "calendar": "pt_national", "dates": {"2023": [date(2023, 1, 2)]}}, "not both"),
+        ({"day_type": "sunday"}, "must name a 'calendar' or give 'dates'"),
+    ],
+)
+def test_custom_schedule_holidays_need_one_calendar_or_dates(holidays, message):
+    tariff = deepcopy(CUSTOM_TARIFF)
+    tariff["custom_schedule"]["holidays"] = holidays
+    with pytest.raises((TypeError, ValueError), match=message):
+        resolve_app_config({**BASE, "tariff": tariff})
+
+
+def test_four_period_schedule_with_equal_vazio_prices_matches_the_tri_hourly_tariff():
+    index = pd.date_range("2026-01-01", "2027-01-01", freq="15min", tz="Europe/Lisbon", inclusive="left")
+    tri = {
+        **TOU,
+        "schedule": "pt_mainland_2026_weekly_tri",
+        "import_prices": {"peak": 0.3, "mid_peak": 0.2, "off_peak": 0.1},
+    }
+    four = {
+        **tri,
+        "schedule": "pt_mainland_2026_weekly_four",
+        "import_prices": {**tri["import_prices"], "super_off_peak": 0.1},
+    }
+    tri_prices = (
+        resolve_app_config({**BASE, "resolution": "15min", "tariff": tri})
+        .tariff.resolve(index, "Europe/Lisbon")
+        .import_price_per_kwh
+    )
+    four_prices = (
+        resolve_app_config({**BASE, "resolution": "15min", "tariff": four})
+        .tariff.resolve(index, "Europe/Lisbon")
+        .import_price_per_kwh
+    )
+    np.testing.assert_array_equal(four_prices, tri_prices)

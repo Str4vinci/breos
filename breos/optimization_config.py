@@ -8,7 +8,7 @@ checks it once, before any candidate is scored: every table allows a fixed set
 of keys, so a misspelt or unsupported key raises instead of being ignored,
 and every default the optimizer applies is filled in here, by name, rather
 than inside the code that reads it. The values a key shares with the App
-(the tariff, reference-tariff and smart-charging tables, the cost keys, the indoor model, the
+(the tariff, reference-tariff, export and smart-charging tables, the cost keys, the indoor model, the
 projection horizon, PV degradation, inverter efficiency and the default
 module) are checked and defaulted the way the App does.
 """
@@ -16,7 +16,6 @@ module) are checked and defaulted the way the App does.
 from __future__ import annotations
 
 import math
-import warnings
 from copy import deepcopy
 from dataclasses import fields
 from typing import Any, Mapping
@@ -25,6 +24,7 @@ from breos.app_config import (
     APP_CONFIG_FIELDS,
     COSTS_TABLE,
     DEFAULTS,
+    EXPORT_TABLE,
     INDOOR_MODEL_TABLE,
     REFERENCE_TARIFF_TABLE,
     SMART_CHARGING_TABLE,
@@ -46,9 +46,16 @@ from breos.config_schema import (
     table,
     text,
 )
-from breos.constants import BATTERY_COUPLINGS, DEGRADATION_ENGINES, RESOLUTIONS, SKIPPED_REPLACEMENT_ACTIONS
+from breos.constants import (
+    BATTERY_COUPLINGS,
+    DEGRADATION_ENGINES,
+    REPLACEMENT_DECISIONS,
+    RESOLUTIONS,
+    SKIPPED_REPLACEMENT_ACTIONS,
+)
 from breos.economics import DEFAULT_DISCOUNT_RATE, DEFAULT_INFLATION_RATE, PANEL_WP_REMOVED
 from breos.emissions import EmissionsParams
+from breos.pv.decomposition import DECOMPOSITION_MODELS
 from breos.pv.model_options import PV_MODEL_CONFIG_KEYS
 from breos.smart_charging import PLANNER_MODES
 from breos.tariffs import DEFAULT_CURRENCY, check_currency, run_currency
@@ -81,12 +88,30 @@ DEFAULT_EAST_WEST_TILT_DEG = 10.0
 # the [optimization] key, else this.
 DEFAULT_RUN_SETTINGS: Mapping[str, Any] = {"pop_size": 40, "n_gen": 100, "n_offsprings": None, "seed": 1}
 
+# Which designs the Pareto table is taken from: the non-dominated part of
+# NSGA-II's last population, or of every design the search scored.
+PARETO_FRONT_SOURCES = ("final_population", "all_evaluated")
+DEFAULT_PARETO_FRONT = "final_population"
+
+# Grid-neighbour polish of the front after NSGA-II: score the unscored designs
+# one battery step, or one step in any gene, from the front until it stops changing.
+POLISH_GENES = ("off", "battery", "all")
+DEFAULT_POLISH = "off"
+
+# What early stopping watches: pymoo's objective-space tolerance on the
+# population, or the hypervolume of the front of every design scored.
+EARLY_STOP_METRICS = ("objective_space", "front_hypervolume")
+
 # A removed key raises with its replacement rather than as unknown.
 _REMOVED_KEYS = {
     ("constraints", "budget_eur"): (
         "constraints.budget_eur was renamed to constraints.budget in 0.7.0; the budget is in the run's currency."
     ),
     ("costs", "panel_wp"): PANEL_WP_REMOVED,
+    ("optimization", "objective_basis"): (
+        "optimization.objective_basis was removed in 0.9.0: candidates are always scored over "
+        "the projected lifetime. Remove the key."
+    ),
 }
 
 
@@ -152,29 +177,22 @@ def _ac_output_scale(value: Any, where: str) -> float:
     return scale
 
 
+def _max_battery_kwh(value: Any, where: str) -> Any:
+    """A bound for the search, which steps in whole kWh, so one below 1 kWh leaves only no battery."""
+    bound = number(minimum=0)(value, where)
+    if bound is not None and 0 < bound < 1:
+        raise ValueError(
+            f"'{where}' is {value!r}; the search steps in whole kWh, so give 0 for no battery or at least 1"
+        )
+    return bound
+
+
 def _max_tilt(value: Any, where: str) -> Any:
     if isinstance(value, str):
         if value.strip().lower() == "adjust":
             return "adjust"
         raise ValueError(f"Unsupported {where} value: {value!r}. Use a number or 'adjust'.")
     return number(minimum=0, maximum=90)(value, where)
-
-
-def _objective_basis(value: Any, where: str) -> str:
-    if isinstance(value, str) and value.strip().lower() == "steady_state":
-        raise ValueError(
-            "optimization.objective_basis = 'steady_state' was removed in 0.7.0: candidates are "
-            "scored over the projected lifetime only. Use 'projected' or omit the key."
-        )
-    if not (isinstance(value, str) and value.strip().lower() == DEFAULT_OBJECTIVE_BASIS):
-        raise ValueError("optimization.objective_basis must be 'projected'")
-    warnings.warn(
-        "optimization.objective_basis is deprecated and will be refused in BREOS 0.9.0: "
-        "'projected' is the only basis, so remove the key",
-        DeprecationWarning,
-        stacklevel=2,
-    )
-    return DEFAULT_OBJECTIVE_BASIS
 
 
 def _early_stop(value: Any, where: str) -> Any:
@@ -258,6 +276,9 @@ BATTERY_TABLE = TableSpec(
         "replacement_min_remaining_years": number(minimum=0),
         # What a swap the two rules above skip does with the old pack.
         "skipped_replacement_action": choice(SKIPPED_REPLACEMENT_ACTIONS),
+        # "economic" decides each swap on the candidate's projected NPV
+        # (ADR 0003 E14); unset is "threshold".
+        "replacement_decision": choice(REPLACEMENT_DECISIONS),
         "initial_soh": number(minimum=0, maximum=100, min_exclusive=True),
         # The battery's topology, fixed for a study (ADR 0004 C2, C13), and
         # an AC-coupled battery's own inverter.
@@ -265,10 +286,16 @@ BATTERY_TABLE = TableSpec(
         "inverter_ac_rating_kw": _optional(number(minimum=0, min_exclusive=True)),
         "inverter_kw_per_kwh": _optional(number(minimum=0, min_exclusive=True)),
         "inverter_efficiency": _optional(number(minimum=0, maximum=1, min_exclusive=True)),
+        "inverter_lifetime_years": _app_check("battery_inverter_lifetime_years"),
     },
 )
 # The [battery] keys that describe an AC-coupled battery's own inverter.
-BATTERY_INVERTER_KEYS = ("inverter_ac_rating_kw", "inverter_kw_per_kwh", "inverter_efficiency")
+BATTERY_INVERTER_KEYS = (
+    "inverter_ac_rating_kw",
+    "inverter_kw_per_kwh",
+    "inverter_efficiency",
+    "inverter_lifetime_years",
+)
 FINANCIALS_TABLE = TableSpec(
     "financials",
     keys={
@@ -279,6 +306,7 @@ FINANCIALS_TABLE = TableSpec(
         },
         "replacement_cost_learning": _optional(_app_check("replacement_cost_learning")),
         "discount_rate": _app_check("discount_rate"),
+        "inverter_lifetime_years": _app_check("inverter_lifetime_years"),
         "project_lifespan": _integer(1),
         "pv_degradation_rate": number(minimum=0, maximum=1, max_exclusive=True),
         # Flat prices, used when [costs] does not set them.
@@ -301,7 +329,7 @@ CONSTRAINTS_TABLE = TableSpec(
         "max_area_m2": number(minimum=0, min_exclusive=True),
         # A bound, not a count: the repair snaps candidates inside it.
         "max_modules": _real(1, float("inf")),
-        "max_battery_kwh": number(minimum=0),
+        "max_battery_kwh": _max_battery_kwh,
         "min_tilt_deg": number(minimum=0, maximum=90),
         "max_tilt_deg": _max_tilt,
         "tilt_margin_deg": number(minimum=0),
@@ -325,18 +353,23 @@ MODE_TABLE = TableSpec(
     },
 )
 # The early stop's settings when [optimization.early_stop] leaves them out;
-# min_gen defaults to the smaller of 20 and the generation cap.
+# min_gen defaults to the smaller of 20 and the generation cap, and ftol to
+# EARLY_STOP_FTOL of the metric.
 EARLY_STOP_DEFAULTS: Mapping[str, Any] = {
     "enabled": True,
-    "ftol": 0.0025,
+    "metric": "objective_space",
     "period": 10,
     "n_skip": 0,
     "only_feasible": True,
 }
+# pymoo's tolerance on the population, or the front's growth over ``period``
+# generations as a share of its hypervolume.
+EARLY_STOP_FTOL: Mapping[str, float] = {"objective_space": 0.0025, "front_hypervolume": 0.001}
 EARLY_STOP_TABLE = TableSpec(
     "optimization.early_stop",
     keys={
         "enabled": boolean,
+        "metric": choice(EARLY_STOP_METRICS),
         "ftol": number(minimum=0, min_exclusive=True),
         "period": _integer(1),
         "n_skip": _integer(0),
@@ -347,8 +380,9 @@ EARLY_STOP_TABLE = TableSpec(
 OPTIMIZATION_TABLE = TableSpec(
     "optimization",
     keys={
-        "objective_basis": _objective_basis,
         "early_stop": _early_stop,
+        "pareto_front": choice(PARETO_FRONT_SOURCES),
+        "polish": choice(POLISH_GENES),
         "pop_size": _integer(1),
         "n_gen": _integer(1),
         "n_offsprings": _optional(_integer(1)),
@@ -361,13 +395,14 @@ SIMULATION_TABLE = TableSpec(
         "resolution": choice(RESOLUTIONS),
         "years_projection": _integer(1),
         "irradiance_resampling": choice(IRRADIANCE_RESAMPLING_POLICIES),
+        "irradiance_decomposition": _optional(choice(DECOMPOSITION_MODELS)),
     },
 )
 INVERTER_TABLE = TableSpec("inverter", keys={"efficiency": number(minimum=0, maximum=1, min_exclusive=True)})
 EMISSIONS_TABLE = TableSpec("emissions", keys={field.name: anything for field in fields(EmissionsParams)})
 
 # Every table the optimizer reads, by its top-level key. [tariff],
-# [reference_tariff] and [smart_charging] are the App's own tables.
+# [reference_tariff], [smart_charging] and [export] are the App's own tables.
 OPTIMIZATION_TABLES: Mapping[str, TableSpec] = {
     "location": LOCATION_TABLE,
     "pv": PV_TABLE,
@@ -385,6 +420,7 @@ OPTIMIZATION_TABLES: Mapping[str, TableSpec] = {
     # Accepted for shared study configs; projected objectives ignore this sensitivity.
     "terminal_value": TERMINAL_VALUE_TABLE,
     "smart_charging": SMART_CHARGING_TABLE,
+    "export": EXPORT_TABLE,
 }
 # Top-level scalars: the App keys the optimizer reads under the same name.
 OPTIMIZATION_SCALARS: Mapping[str, Any] = {
@@ -414,6 +450,15 @@ def _check_blast_model(battery: Mapping[str, Any]) -> None:
             raise ValueError(f"Unknown battery.blast_model {blast_model!r}. Available: {available}")
     elif blast_model is not None:
         raise ValueError("battery.blast_model requires battery.degradation_engine = 'blast'")
+
+
+def _check_replacement_decision(battery: Mapping[str, Any]) -> None:
+    """An economic decision needs a threshold a fresh pack is above (ADR 0003 E14)."""
+    if battery.get("replacement_decision", "threshold") != "economic":
+        return
+    eol = battery.get("eol_percentage")
+    if isinstance(eol, (int, float)) and not isinstance(eol, bool) and eol >= 1.0:
+        raise ValueError("battery.replacement_decision = 'economic' needs battery.eol_percentage below 1")
 
 
 def _currency(resolved: Mapping[str, Any], *, battery_kwh: float | None = None) -> str:
@@ -543,9 +588,8 @@ def resolve_optimization_config(config: Mapping[str, Any], *, battery_kwh: float
             for name in value:
                 if (key, name) in _REMOVED_KEYS:
                     raise ValueError(_REMOVED_KEYS[(key, name)])
-        # Validation normalises values; the tariff, reference-tariff and
-        # smart-charging tables are kept as given and resolved by the shared
-        # App resolvers.
+        # Validation normalises values. The shared App tables are kept as
+        # given and resolved by the shared App resolvers.
         if key == "smart_charging":
             # The battery's coupling decides whether grid_charge_efficiency is
             # needed or refused (ADR 0004 C7); [battery] checks the value.
@@ -562,7 +606,9 @@ def resolve_optimization_config(config: Mapping[str, Any], *, battery_kwh: float
                 "optimizer shares one set of static instructions across candidate designs. Use "
                 "mode = 'fixed_target' or 'discharge_only'."
             )
-        resolved[key] = deepcopy(dict(value)) if key in ("tariff", "reference_tariff", "smart_charging") else checked
+        resolved[key] = (
+            deepcopy(dict(value)) if key in ("tariff", "reference_tariff", "smart_charging", "export") else checked
+        )
 
     location = resolved["location"]
     location.setdefault("timezone", DEFAULT_TIMEZONE)
@@ -576,12 +622,14 @@ def resolve_optimization_config(config: Mapping[str, Any], *, battery_kwh: float
     financials.setdefault("inflation_rate", DEFAULT_INFLATION_RATE)
     financials.setdefault("sell_price_inflation", 0.0)
     financials.setdefault("discount_rate", DEFAULT_DISCOUNT_RATE)
+    financials.setdefault("inverter_lifetime_years", DEFAULTS["inverter_lifetime_years"])
     simulation = resolved.setdefault("simulation", {}) or {}
     resolved["simulation"] = simulation
     inverter = resolved.pop("inverter", None) or {}
 
     simulation.setdefault("resolution", DEFAULT_RESOLUTION)
     simulation.setdefault("irradiance_resampling", DEFAULTS["irradiance_resampling"])
+    simulation.setdefault("irradiance_decomposition", DEFAULTS["irradiance_decomposition"])
     # simulation.years_projection, else financials.project_lifespan.
     simulation["years_projection"] = _first_set(
         simulation.get("years_projection"), financials.get("project_lifespan"), default=DEFAULTS["projection_years"]
@@ -610,6 +658,7 @@ def resolve_optimization_config(config: Mapping[str, Any], *, battery_kwh: float
     battery.setdefault("degradation_engine", "native")
     battery.setdefault("blast_model", None)
     _check_blast_model(battery)
+    _check_replacement_decision(battery)
     battery.setdefault("replacement_cost", None)
     battery.setdefault("enable_replacement", True)
     battery.setdefault("allow_terminal_replacement", True)
@@ -675,11 +724,20 @@ def resolve_optimization_config(config: Mapping[str, Any], *, battery_kwh: float
 
     optimization = resolved.setdefault("optimization", {}) or {}
     resolved["optimization"] = optimization
-    # The key is deprecated: drop it once validated, so that resolving the
-    # resolved config again (as worker processes do) does not warn again.
-    optimization.pop("objective_basis", None)
     optimization.setdefault("early_stop", None)
-    for key in ("emissions", "tariff", "reference_tariff", "smart_charging"):
+    early_stop = optimization["early_stop"]
+    if isinstance(early_stop, Mapping) and early_stop.get("metric") == "front_hypervolume":
+        for key in ("n_skip", "only_feasible"):
+            if key in early_stop:
+                raise ValueError(f"optimization.early_stop.{key} applies to metric = 'objective_space' only")
+    optimization.setdefault("pareto_front", DEFAULT_PARETO_FRONT)
+    optimization.setdefault("polish", DEFAULT_POLISH)
+    if optimization["polish"] != "off" and optimization["pareto_front"] != "all_evaluated":
+        raise ValueError(
+            "optimization.polish refines the front of every design scored; set "
+            "optimization.pareto_front = 'all_evaluated' or optimization.polish = 'off'"
+        )
+    for key in ("emissions", "tariff", "reference_tariff", "smart_charging", "export"):
         resolved.setdefault(key, None)
     return resolved
 

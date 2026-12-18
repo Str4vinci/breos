@@ -19,10 +19,8 @@ discharge period and hold its charge on every other step. The grid never
 charges it, so it takes no grid-charging settings; PV may still charge the
 battery on every step. Discharging in every period is greedy dispatch.
 
-App runs ``fixed_target`` and ``discharge_only`` through the private
-civil-day controller seam (ADR 0002 A11) with
-:class:`FixedTargetDayController`, which hands each day its slice of the
-resolved instructions.
+App runs ``fixed_target`` and ``discharge_only`` on their resolved
+instructions, which the tariff calendar fixes before the run.
 
 ``daily_persistence`` is experimental and App-only (ADR 0002 A12). It keeps
 the fixed-target layout but chooses each day's target at runtime: a private
@@ -38,17 +36,16 @@ each civil day, held until the next window starts.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, field
 from numbers import Integral
 from typing import Any, Collection
 
 import numpy as np
 
-from breos._controller import ControllerDayDecision, ControllerDayInput
 from breos._daily_targets import DEFAULT_HORIZON_DAYS, DEFAULT_SOC_STATES, DEFAULT_TARGET_LEVELS, check_wear_cost
 from breos.constants import BATTERY_COUPLINGS
 from breos.dispatch_instructions import DispatchInstructions
-from breos.tariffs import ResolvedTariff
+from breos.tariffs import ExportMargin, ResolvedTariff
 
 SMART_CHARGING_MODES = ("disabled", "fixed_target", "daily_persistence", "discharge_only")
 OVERLAP_POLICIES = ("reject", "hold_target")
@@ -116,9 +113,10 @@ _MODE_REQUIRED = {
 # planner settings where there is no planner, and every grid-charging
 # setting where the grid never charges.
 _GRID_CHARGE_KEYS = ("target_usable_fraction", "charge_periods", "grid_charge_efficiency", "grid_import_limit_w")
+_EXPORT_KEYS = ("export_periods", "export_min_soc")
 _MODE_REFUSED = {
     "fixed_target": PLANNER_KEYS,
-    "daily_persistence": ("target_usable_fraction",),
+    "daily_persistence": ("target_usable_fraction", *_EXPORT_KEYS),
     "discharge_only": (*_GRID_CHARGE_KEYS, *PLANNER_KEYS),
 }
 
@@ -177,7 +175,30 @@ def check_mode_settings(mode: str, given: Collection[str], coupling: str = "dc",
 
 
 # The spec's settings that check_mode_settings judges by whether they are set.
-_SPEC_SETTINGS = (*_GRID_CHARGE_KEYS, "discharge_periods", *PLANNER_KEYS)
+_SPEC_SETTINGS = (*_GRID_CHARGE_KEYS, "discharge_periods", *PLANNER_KEYS, *_EXPORT_KEYS)
+
+
+def check_export_periods(
+    export_periods: Collection[str],
+    export_min_soc: float | None,
+    charge_periods: Collection[str],
+    discharge_periods: Collection[str],
+) -> None:
+    """Check the requested battery export periods against the other controls."""
+    if not export_periods and export_min_soc is not None:
+        raise ValueError("'smart_charging.export_min_soc' needs 'smart_charging.export_periods'")
+    both = sorted(set(export_periods) & set(charge_periods))
+    if both:
+        raise ValueError(
+            "'smart_charging.export_periods' and 'smart_charging.charge_periods' must be disjoint; "
+            f"both name {', '.join(both)}"
+        )
+    outside = sorted(set(export_periods) - set(discharge_periods))
+    if outside:
+        raise ValueError(
+            "'smart_charging.export_periods' must lie within 'smart_charging.discharge_periods'; "
+            f"missing from discharge_periods: {', '.join(outside)}"
+        )
 
 
 def check_period_overlap(charge_periods: Collection[str], discharge_periods: Collection[str], policy: str) -> None:
@@ -232,6 +253,9 @@ class SmartChargingSpec:
     forecast: str | None = None
     forecast_weather_files: tuple[str, ...] = ()
     forecast_publication_delay_hours: float | None = None
+    export_periods: tuple[str, ...] = ()
+    export_min_soc: float | None = None
+    export_margins: tuple[ExportMargin, ...] | None = field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
         if self.mode not in SMART_CHARGING_MODES:
@@ -242,6 +266,7 @@ class SmartChargingSpec:
         object.__setattr__(self, "charge_periods", tuple(self.charge_periods))
         object.__setattr__(self, "discharge_periods", tuple(self.discharge_periods))
         object.__setattr__(self, FORECAST_FILES_KEY, tuple(self.forecast_weather_files))
+        object.__setattr__(self, "export_periods", tuple(self.export_periods))
         given = [name for name in _SPEC_SETTINGS if getattr(self, name) not in (None, ())]
         check_mode_settings(self.mode, given, self.battery_coupling, self.forecast)
         if self.mode in PLANNER_MODES:
@@ -260,6 +285,7 @@ class SmartChargingSpec:
             object.__setattr__(self, DECISION_BOUNDARY_KEY, boundary)
             self._check_forecast()
         check_period_overlap(self.charge_periods, self.discharge_periods, self.overlap_policy)
+        check_export_periods(self.export_periods, self.export_min_soc, self.charge_periods, self.discharge_periods)
 
     def _check_forecast(self) -> None:
         """Fill and check the forecast settings of a planner spec (ADR 0002 A20); check_mode_settings pairs them."""
@@ -316,7 +342,7 @@ def check_tariff_periods(spec: SmartChargingSpec, tariff: ResolvedTariff) -> Non
     charge period: a window would then never end.
     """
     periods = set(tariff.schedule.periods)
-    for name in ("charge_periods", "discharge_periods"):
+    for name in ("charge_periods", "discharge_periods", "export_periods"):
         unknown = sorted(set(getattr(spec, name)) - periods)
         if unknown:
             raise ValueError(
@@ -333,6 +359,13 @@ def check_charge_windows(decision_boundary: str | None, charge_periods: Any, per
             f"'smart_charging.{DECISION_BOUNDARY_KEY}' = 'charge_window_start' needs a tariff period outside "
             "charge_periods: with every period a charge period, a charge window never ends"
         )
+
+
+def _export_floors(spec: SmartChargingSpec, labels: np.ndarray) -> np.ndarray | None:
+    if not spec.export_periods:
+        return None
+    assert spec.export_min_soc is not None
+    return np.where(np.isin(labels, spec.export_periods), spec.export_min_soc, np.nan)
 
 
 def period_layout(spec: SmartChargingSpec, period_labels: Any, target_usable_fraction: float) -> DispatchInstructions:
@@ -355,6 +388,7 @@ def period_layout(spec: SmartChargingSpec, period_labels: Any, target_usable_fra
         grid_target_fraction=np.where(charge, target_usable_fraction, np.nan),
         grid_charge_efficiency=spec.grid_charge_efficiency,
         grid_import_limit_w=math.inf if spec.grid_import_limit_w is None else spec.grid_import_limit_w,
+        export_soc_floor=_export_floors(spec, labels),
     )
 
 
@@ -372,29 +406,8 @@ def discharge_layout(spec: SmartChargingSpec, period_labels: Any) -> DispatchIns
         grid_target_fraction=np.full(len(labels), np.nan),
         grid_charge_efficiency=1.0,
         grid_import_limit_w=math.inf,
+        export_soc_floor=_export_floors(spec, labels),
     )
-
-
-@dataclass(frozen=True)
-class FixedTargetDayController:
-    """Static smart-charging instructions as a private daily controller (ADR 0002 A11).
-
-    It runs ``fixed_target`` and ``discharge_only``, whose instructions are
-    fixed by the tariff calendar.
-
-    ``instructions`` are :func:`resolve_instructions`' output on the replayed
-    tariff calendar. Each day's decision is their slice at the day's
-    calendar positions, so a run through this controller dispatches exactly
-    the static instructions. It reads the known tariff calendar only, and
-    keeps no policy state.
-    """
-
-    instructions: DispatchInstructions
-    tariff_horizon_days: int = 1
-
-    def decide_day(self, day: ControllerDayInput, policy_state: object | None) -> ControllerDayDecision:
-        positions = np.asarray(day.tariff.calendar_positions[: day.decision_step_count], dtype=np.intp)
-        return ControllerDayDecision(self.instructions.take(positions), policy_state)
 
 
 def stored_energy_by_origin(energy_wh: float, pv_origin_wh: float, grid_origin_wh: float) -> dict[str, float]:
@@ -431,4 +444,15 @@ def smart_charging_provenance(
         "instruction_hash": instructions.instruction_hash(),
         "schedule_hash": tariff.schedule_hash,
         "terminal_convention": TERMINAL_CONVENTION,
+        **(
+            {
+                "export_periods": list(spec.export_periods),
+                "export_min_soc": spec.export_min_soc,
+                "export_margin_table": None
+                if spec.export_margins is None
+                else [asdict(row) for row in spec.export_margins],
+            }
+            if spec.export_periods
+            else {}
+        ),
     }

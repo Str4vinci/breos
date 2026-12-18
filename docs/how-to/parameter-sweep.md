@@ -62,6 +62,18 @@ preparing each run afresh. To do so it runs the grid grouped by PV design,
 while the CSV keeps the grid order. A warning from the input stage appears
 once, for the run that prepares those inputs.
 
+Runs that differ only in `discount_rate`, `inflation_rate`,
+`import_price_escalation`, `om_escalation`, `sell_price_inflation`,
+`[costs]`, `battery_replacement_cost`, `replacement_cost_learning`,
+`inverter_lifetime_years`, `battery_inverter_lifetime_years` or
+`terminal_value` usually share one simulation. The first of them simulates,
+and {py:meth}`breos.App.revalue` prices the others; it simulates again when
+the new prices can change the dispatch. The CSV is the same as when each run
+simulates. A run simulates on its own when `revalue` cannot reach its
+config, for example a `[terminal_value]` table that leaves out a key the
+first run set, and when it has `battery_replacement_decision = "economic"`,
+because the prices decide its replacements.
+
 ## Sweep one price inside a table
 
 To vary one price instead of the whole tariff, keep one `[tariff]` in the base
@@ -78,7 +90,7 @@ export_prices = { all = 0.0500 }
 "tariff.import_prices.off_peak" = [0.1010, 0.1210, 0.1410]
 ```
 
-Each run simulates again. For price scenarios on a finished run,
+Each run of a tariff price sweep simulates again. For price scenarios on a finished run,
 {py:meth}`breos.App.revalue` re-prices the stored simulation instead, also on
 another tariff schedule when the run has no smart charging; see
 {doc}`../gallery/tariffs/plot_12_price_scenarios`. To compare whole offers,

@@ -10,9 +10,11 @@ import pytest
 from breos import App
 from breos.community.config import HouseholdConfig, parse_community_config
 from breos.community.money import price_community, price_settlement
+from breos.community.results import build_result
 from breos.community.runner import CommunityRun, SiteRun, iter_settlements, run_community
 from breos.community.settlement import MeterBalances, settle_meter_balances
 from breos.projection import CarryState, ProjectionRun
+from tests.community_conservation import assert_settlement_closure
 from tests.offline_app import CREDIT, FLAT_REFERENCE, TOU
 from tests.test_community_runner import offline_deps  # noqa: F401
 from tests.test_multi_inverter import TWO_INVERTERS
@@ -26,6 +28,31 @@ ZERO_PV_COSTS = {
     "other_cost_per_module": 0,
     "maintenance_cost_per_panel": 0,
 }
+
+
+@pytest.fixture
+def limited_case():
+    return {
+        "community": {
+            "location": "porto",
+            "start_date": "2026-01-01",
+            "resolution": "15min",
+            "projection_years": 2,
+            "allocation": "proportional",
+            "pool_participant_export": False,
+            "shared_energy_price": 0.1,
+            "shared_network_charge": 0.02,
+            "surplus_price": 0.04,
+            "import_price_escalation": 0.04,
+        },
+        "participants": [
+            {
+                "id": "home",
+                "annual_consumption_kwh": 4000,
+                "export": {"site_import_limit_kva": 0.25, "site_power_factor": 0.5},
+            }
+        ],
+    }
 
 
 def tiny_run(*, ownership="external", years=1, pool=True, credit=False, scheduled=False, economics=None, hour=0):
@@ -249,6 +276,7 @@ def test_participant_alone_equals_app_exactly(equipment, billing, offline_deps):
             battery_inverter_ac_rating_kw=2.5,
             battery_inverter_efficiency=0.95,
             costs={"battery_inverter_cost_per_kw": 120},
+            inverter_lifetime_years=1,
         )
     if billing != "flat":
         participant["tariff"] = deepcopy(TOU)
@@ -294,6 +322,7 @@ def test_participant_alone_equals_app_exactly(equipment, billing, offline_deps):
         "Savings_Cumulative_NPV",
         "Cost_Replacement",
         "Replacement_Time_Years",
+        "Cost_Inverter_Replacement",
     ):
         np.testing.assert_array_equal(
             account.cashflows[column].to_numpy().view(np.uint64), expected[column].to_numpy(dtype=float).view(np.uint64)
@@ -361,7 +390,156 @@ def test_load_only_uses_apps_no_system_billing_exactly(billing, offline_deps):
     assert_closure(result)
 
 
-def test_retention_lazy_reconstruction_and_reordering(offline_deps):
+@pytest.mark.parametrize("billing", ["flat", "tariff", "reference"])
+def test_binding_site_limits_match_app_exactly(limited_case, billing, offline_deps):
+    site = limited_case["participants"][0]
+    site.update(n_modules=8, battery_kwh=3, battery_temperature=21)
+    site["export"]["site_export_limit_kva"] = 0.25
+    if billing != "flat":
+        site["tariff"] = {**deepcopy(TOU), "annual_network_credit": deepcopy(CREDIT)}
+    if billing == "reference":
+        site["reference_tariff"] = {
+            **deepcopy(FLAT_REFERENCE),
+            "schedule": TOU["schedule"],
+            "annual_network_credit": deepcopy(CREDIT),
+        }
+    config = parse_community_config(limited_case)
+    run = run_community(config, deps=offline_deps)
+    result = price_community(run)
+    app = App({**config.community.shared.app_payload(), **{key: value for key, value in site.items() if key != "id"}})
+    app.simulate()
+    account = result.participants["home"]
+    expected = app._artifacts.cost_projection
+    for column in ("Cost_System_Annual", "Cost_No_Sys_Annual", "Cost_No_Sys_Import", "Savings_Cumulative_NPV"):
+        np.testing.assert_array_equal(account.cashflows[column], expected[column])
+        np.testing.assert_array_equal(account.alone_cashflows[column], expected[column])
+    for name in ("Site_Load_Unserved", "Site_PV_DC_Curtailed"):
+        expected_kwh = app._artifacts.yearly_df[f"{name}_kWh"]
+        assert (expected_kwh > 0).all()
+        np.testing.assert_array_equal(account.energy[f"{name}_Wh"], expected_kwh * 1000)
+        np.testing.assert_array_equal(result.yearly[f"{name}_Wh"], account.energy[f"{name}_Wh"])
+    assert result.totals["community_benefit"] == account.community_benefit == 0
+    public = build_result(run, result)
+    assert public.provenance["sites"]["home"]["site_connection"] == app.result()["provenance"]["site_connection"]
+    assert_closure(result)
+
+
+@pytest.mark.parametrize("billing", ["flat", "tariff"])
+def test_load_only_import_limit_and_baseline(limited_case, billing, offline_deps):
+    site = limited_case["participants"][0]
+    if billing == "tariff":
+        site["tariff"] = deepcopy(TOU)
+    config = parse_community_config(limited_case)
+    run = run_community(config, deps=offline_deps)
+    result = price_community(run)
+    account = result.participants["home"]
+    load_w = run.sites["home"].load_w.to_numpy()
+    expected_wh = np.minimum(load_w, 125) * 0.25
+    frame = result.settlements[1].xs("home", level="site_id")
+    np.testing.assert_array_equal(frame["Metered_Import"], expected_wh)
+    assert expected_wh.max() == 31.25
+    assert load_w.max() > 125
+    np.testing.assert_array_equal(account.energy["Site_Load_Unserved_Wh"], ((load_w * 0.25) - expected_wh).sum())
+    np.testing.assert_array_equal(account.energy["Site_PV_DC_Curtailed_Wh"], 0)
+    np.testing.assert_array_equal(account.cashflows["Cost_System_Annual"], account.cashflows["Cost_No_Sys_Annual"])
+    app = App({**config.community.shared.app_payload(), **{k: v for k, v in site.items() if k != "id"}, "n_modules": 8})
+    app.simulate()
+    np.testing.assert_array_equal(
+        account.cashflows["Cost_No_Sys_Annual"], app._artifacts.cost_projection["Cost_No_Sys_Annual"]
+    )
+    assert build_result(run, result).provenance["sites"]["home"]["site_connection"] == {
+        "import_limit_kva": 0.25,
+        "export_limit_kva": None,
+        "power_factor": 0.5,
+        "import_limit_w": 125.0,
+        "export_limit_w": None,
+    }
+    assert_closure(result)
+
+
+def test_pv_only_asset_with_zero_export_limit(limited_case, offline_deps):
+    # The asset's cap alone enables energy reporting for every site.
+    del limited_case["participants"][0]["export"]
+    limited_case["assets"] = [
+        {
+            "id": "roof",
+            "n_modules": 8,
+            "costs": deepcopy(ZERO_PV_COSTS),
+            "ownership": "external",
+            "export": {"site_export_limit_kva": 0},
+        }
+    ]
+    run = run_community(parse_community_config(limited_case), deps=offline_deps)
+    result = price_community(run)
+    asset = result.assets["roof"]
+    for column in ("Metered_Export", "Pooled_Injection", "Site_Load_Unserved_Wh"):
+        np.testing.assert_array_equal(asset.energy[column], 0)
+    curtailed = asset.energy["Site_PV_DC_Curtailed_Wh"]
+    assert (curtailed > 0).all()
+    np.testing.assert_array_equal(result.yearly["Site_PV_DC_Curtailed_Wh"], curtailed)
+    assert result.totals["site_pv_dc_curtailed_wh"] == curtailed.sum()
+    assert not [name for name in asset.yearly if "Baseline" in str(name)]
+    for column in ("Site_PV_DC_Curtailed_Wh", "Site_Load_Unserved_Wh", "Shared_Used"):
+        np.testing.assert_array_equal(result.participants["home"].energy[column], 0)
+    sites = build_result(run, result).provenance["sites"]
+    assert sites["roof"]["site_connection"]["export_limit_w"] == 0
+    assert "site_connection" not in sites["home"]
+    assert_closure(result)
+
+
+@pytest.mark.parametrize("pool", [False, True])
+@pytest.mark.parametrize("allocation", ["fixed", "proportional"])
+def test_site_limits_preserve_settlement_closure(limited_case, allocation, pool, offline_deps):
+    limited_case["community"].update(allocation=allocation, pool_participant_export=pool)
+    limited_case["participants"].extend(
+        [
+            {
+                "id": "producer",
+                "n_modules": 8,
+                "annual_consumption_kwh": 3000,
+                "export": {"site_import_limit_kva": 0.2, "site_export_limit_kva": 0.3},
+            },
+            {"id": "uncapped", "annual_consumption_kwh": 3000},
+        ]
+    )
+    coefficients = {"home": 0.6, "producer": 0.3, "uncapped": 0.1} if allocation == "fixed" else None
+    if coefficients is not None:
+        for participant in limited_case["participants"]:
+            participant["coefficient"] = coefficients[participant["id"]]
+    limited_case["assets"] = [
+        {
+            "id": "roof",
+            "n_modules": 8,
+            "costs": deepcopy(ZERO_PV_COSTS),
+            "ownership": {"home": 1.0},
+            "export": {"site_export_limit_kva": 0.8},
+        }
+    ]
+    run = run_community(parse_community_config(limited_case), deps=offline_deps)
+    result = price_community(run, retain_year_frames=True)
+    for frame in result.settlements.values():
+        assert_settlement_closure(frame, coefficients=coefficients)
+        home = frame.xs("home", level="site_id")
+        requested_wh = run.sites["home"].load_w.to_numpy() * 0.25
+        assert ((requested_wh > home["Metered_Import"]) & (home["Shared_Used"] > 0)).any()
+        assert (home["Shared_Used"] <= home["Metered_Import"]).all()
+        producer = frame.xs("producer", level="site_id")
+        assert producer["Metered_Export"].max() == 75
+        export_column = "Pooled_Injection" if pool else "Own_Export"
+        np.testing.assert_array_equal(producer[export_column], producer["Metered_Export"])
+    metered = sum(account.energy["Metered_Import"] for account in result.participants.values())
+    np.testing.assert_array_equal(
+        result.yearly["Shared_Coverage_Of_Metered_Import"], result.yearly["Shared_Used_Total_Wh"] / metered
+    )
+    for column in ("Site_Load_Unserved_Wh", "Site_PV_DC_Curtailed_Wh"):
+        expected = sum(account.energy[column] for account in [*result.participants.values(), *result.assets.values()])
+        assert (expected > 0).all()
+        np.testing.assert_array_equal(result.yearly[column], expected)
+        assert result.totals[column.lower()] == expected.sum()
+    assert_closure(result)
+
+
+def test_retention_reordering_and_battery_pooling_without_battery_export_are_bit_identical(offline_deps, trina):
     raw = {
         "community": {
             "location": "porto",
@@ -373,7 +551,10 @@ def test_retention_lazy_reconstruction_and_reordering(offline_deps):
             "shared_network_charge": 0.02,
             "surplus_price": 0.04,
         },
-        "participants": [{"id": "z", "annual_consumption_kwh": 3500}, {"id": "a", "annual_consumption_kwh": 2500}],
+        "participants": [
+            {"id": "z", "annual_consumption_kwh": 3500, "n_modules": 8, "tariff": deepcopy(TOU)},
+            {"id": "a", "annual_consumption_kwh": 2500},
+        ],
         "assets": [{"id": "roof", "n_modules": 8, "ownership": {"a": 0.7, "z": 0.3}, "costs": deepcopy(ZERO_PV_COSTS)}],
     }
     parsed = parse_community_config(raw)
@@ -393,12 +574,33 @@ def test_retention_lazy_reconstruction_and_reordering(offline_deps):
     assert list(full.settlements) == list(full.ledgers) == [1, 2, 3]
     assert list(full.interval_closure) == [1, 2, 3]
     pd.testing.assert_frame_equal(result.yearly, full.yearly, check_exact=True)
+    # The facade settles each later year once, while pricing it.
+    once = price_community(run_community(parsed, deps=offline_deps, settle_later_years=False))
+    pd.testing.assert_frame_equal(once.yearly, result.yearly, check_exact=True)
+    assert once.totals == result.totals
+    assert list(once.settlement_totals) == [1, 2, 3]
+    for year, totals in run.settlement_totals.items():
+        pd.testing.assert_frame_equal(once.settlement_totals[year], totals, check_exact=True)
     raw["participants"].reverse()
     raw["assets"][0]["ownership"] = {"z": 0.3, "a": 0.7}
+    raw["community"]["pool_battery_export"] = True
     reordered = price_community(run_community(parse_community_config(raw), deps=offline_deps))
+    assert result.settlements[1].xs("z", level="site_id")["Pooled_Injection"].sum() > 0
     assert reordered.totals == result.totals
     pd.testing.assert_frame_equal(reordered.yearly, result.yearly, check_exact=True)
+    pd.testing.assert_frame_equal(reordered.settlements[1], result.settlements[1], check_exact=True)
+    pd.testing.assert_frame_equal(reordered.ledgers[1], result.ledgers[1], check_exact=True)
+    for year in result.settlement_totals:
+        pd.testing.assert_frame_equal(
+            reordered.settlement_totals[year], result.settlement_totals[year], check_exact=True
+        )
     for key in result.participants:
+        pd.testing.assert_frame_equal(
+            reordered.participants[key].yearly, result.participants[key].yearly, check_exact=True
+        )
+        pd.testing.assert_frame_equal(
+            reordered.participants[key].cashflows, result.participants[key].cashflows, check_exact=True
+        )
         assert reordered.participants[key].benefit_parts == result.participants[key].benefit_parts
     assert_closure(result, atol=1e-7)
 
@@ -455,6 +657,110 @@ def test_participant_export_sold_once_and_assets_pay_tariff_imports(pool, offlin
     assert_closure(result, atol=1e-7)
 
 
+@pytest.mark.parametrize("pool_pv,pool_battery", [(False, False), (True, False), (True, True)])
+def test_community_battery_export_is_priced_once(pool_pv, pool_battery, limited_case, offline_deps, trina):
+    limited_case["community"].update(pool_participant_export=pool_pv, sell_price_inflation=0.03)
+    if pool_battery:
+        limited_case["community"]["pool_battery_export"] = True
+    exporter = {
+        "id": "exporter",
+        "n_modules": 12,
+        "annual_consumption_kwh": 1000,
+        "battery_kwh": 5,
+        "tariff": {**deepcopy(TOU), "export_prices": {"off_peak": 0.06, "peak": 0.08}},
+        "export": {"prices": {"peak": 0.31}},
+        "smart_charging": {
+            "mode": "fixed_target",
+            "charge_periods": ["off_peak"],
+            "discharge_periods": ["peak"],
+            "export_periods": ["peak"],
+            "target_usable_fraction": 0.6,
+            "grid_charge_efficiency": 0.9,
+        },
+    }
+    limited_case["participants"].append(exporter)
+    parsed = parse_community_config(limited_case)
+    run = run_community(parsed, deps=offline_deps)
+    result = price_community(run, retain_year_frames=True)
+    assert build_result(run, result).provenance["community"]["pool_battery_export"] is pool_battery
+    producer = result.participants["exporter"]
+    app = App(
+        {**parsed.community.shared.app_payload(), **{key: value for key, value in exporter.items() if key != "id"}}
+    )
+    app.simulate()
+    pd.testing.assert_frame_equal(producer.alone_cashflows, app._artifacts.cost_projection, check_exact=True)
+    site = run.sites["exporter"]
+    assert site.tariff is not None
+    for year, settlement in result.settlements.items():
+        assert_settlement_closure(settlement)
+        meter = site.meters[year - 1]
+        export_wh = np.asarray(meter.export_wh)
+        battery_wh = np.asarray(meter.battery_export_wh)
+        pv_wh = export_wh - battery_wh
+        assert np.any((battery_wh > 0) & (pv_wh > 0))
+        own_pv = np.zeros_like(pv_wh) if pool_pv else pv_wh
+        own_battery = np.zeros_like(battery_wh) if pool_battery else battery_wh
+        pooled_wh = export_wh if pool_battery else pv_wh if pool_pv else np.zeros_like(pv_wh)
+        rows = settlement.xs("exporter", level="site_id")
+        np.testing.assert_array_equal(rows["Pooled_Injection"], pooled_wh)
+        np.testing.assert_array_equal(rows["Own_PV_Export"], own_pv)
+        np.testing.assert_array_equal(rows["Own_Battery_Export"], own_battery)
+
+        interval = result.ledgers[year].xs("exporter", level="site_id")
+        pv_revenue = own_pv * site.tariff.export_price_per_kwh / 1000
+        battery_revenue = own_battery * 0.31 / 1000
+        np.testing.assert_allclose(interval["Own_Export_Revenue"], pv_revenue + battery_revenue, rtol=0, atol=1e-12)
+        np.testing.assert_allclose(interval["Shared_Energy_Receipt"], rows["Attributed_Shared_Used"] * 0.10 / 1000)
+        np.testing.assert_allclose(interval["Surplus_Revenue"], rows["Attributed_Surplus"] * 0.04 / 1000)
+        assert bool(interval["Shared_Energy_Receipt"].sum() > 0) is pool_pv
+        assert bool(interval["Surplus_Revenue"].sum() > 0) is pool_pv
+
+        bill = producer.yearly.iloc[year - 1]
+        assert bill["PV_Export_kWh"] == pytest.approx(own_pv.sum() / 1000)
+        assert bill["Battery_Export_kWh"] == pytest.approx(own_battery.sum() / 1000)
+        assert bill["Export_kWh"] == bill["PV_Export_kWh"] + bill["Battery_Export_kWh"]
+        assert bill["PV_Export_Revenue"] == pytest.approx(pv_revenue.sum())
+        assert bill["Battery_Export_Revenue"] == pytest.approx(battery_revenue.sum())
+        assert bill["Export_Revenue"] == bill["PV_Export_Revenue"] + bill["Battery_Export_Revenue"]
+        app_year = app._artifacts.yearly_df.iloc[year - 1]
+        assert bill["PV_Production_kWh"] == app_year["PV_Production_kWh"]
+        app_flows = app._artifacts.projection.priced_flows[year - 1]
+        assert not app_flows["Netted_At_Meter"][app_flows["Battery_AC_Export"] > 0].any()
+        pv_origin = app_year["PV_Origin_Battery_AC_Export_kWh"]
+        grid_origin = app_year["Grid_Origin_Battery_AC_Export_kWh"]
+        assert pv_origin > 0 and grid_origin > 0
+        unattributed = app_year["Battery_Export_kWh"] - (pv_origin + grid_origin)
+        if year == 1:
+            assert unattributed > 0
+        else:
+            assert unattributed == pytest.approx(0, rel=0, abs=1e-10)
+        for source, expected_kwh in (
+            ("PV_Origin", pv_origin),
+            ("Grid_Origin", grid_origin),
+            ("Unattributed", unattributed),
+        ):
+            assert rows[f"Pooled_Battery_{source}"].sum() / 1000 == pytest.approx(
+                expected_kwh if pool_battery else 0, rel=0, abs=1e-10
+            )
+            settled_kwh = rows[f"Own_Battery_{source}"].sum() / 1000
+            assert settled_kwh == pytest.approx(0 if pool_battery else expected_kwh, rel=0, abs=1e-10)
+            if source != "Unattributed":
+                assert bill[f"{source}_Battery_AC_Export_kWh"] == settled_kwh
+        cashflow = producer.cashflows.iloc[year - 1]
+        sell_factor = 1.03 ** (year - 1)
+        assert cashflow["Revenue_Export"] == bill["Export_Revenue"] * sell_factor
+        alone = producer.alone_cashflows.iloc[year - 1]
+        expected_lost_export = (
+            ((pv_wh - own_pv) @ site.tariff.export_price_per_kwh + (battery_wh - own_battery).sum() * 0.31)
+            / 1000
+            * sell_factor
+        )
+        assert cashflow["Revenue_Export"] == pytest.approx(alone["Revenue_Export"] - expected_lost_export, abs=1e-9)
+    if not pool_pv:
+        assert producer.community_benefit == pytest.approx(0.0, abs=1e-9)
+    assert_closure(result, atol=1e-7)
+
+
 def test_network_credit_includes_supplier_fixed_part_but_excludes_shared_network(offline_deps):
     raw = {
         "community": {
@@ -505,3 +811,41 @@ def test_network_credit_includes_supplier_fixed_part_but_excludes_shared_network
         atol=1e-9,
     )
     assert_closure(result)
+
+
+def test_settlement_rows_out_of_site_order_are_refused():
+    run = tiny_run()
+    frame = run.settlements[1]
+    with pytest.raises(ValueError, match="same sites in the same order"):
+        price_settlement(run, 1, frame.iloc[::-1])
+    # Two intervals with one site's rows swapped between them: the site order
+    # repeats, but each interval's rows are no longer together.
+    later = frame.rename(index=lambda stamp: stamp + pd.Timedelta(minutes=15), level="interval")
+    rows = list(pd.concat([frame, later]).index)
+    width = len(frame)
+    rows[1], rows[width + 1] = (rows[width + 1][0], *rows[1][1:]), (rows[1][0], *rows[width + 1][1:])
+    misaligned = pd.concat([frame, later]).set_axis(pd.MultiIndex.from_tuples(rows, names=frame.index.names))
+    with pytest.raises(ValueError, match="same sites in the same order"):
+        price_settlement(run, 1, misaligned)
+    # The asset labelled as a participant in every interval.
+    with pytest.raises(ValueError, match="same sites in the same order"):
+        price_settlement(run, 1, frame.rename(index={"asset": "participant"}, level="site_type"))
+    # A missing site label (code -1) with the level itself intact.
+    codes = np.array(frame.index.codes[frame.index.names.index("site_id")])
+    codes[frame.index.get_level_values("site_id") == "roof"] = -1
+    missing = frame.set_axis(frame.index.set_codes(codes, level="site_id"))
+    with pytest.raises(ValueError, match="same sites in the same order"):
+        price_settlement(run, 1, missing)
+    with pytest.raises(ValueError, match="retain_settlement_frames needs settle_later_years"):
+        run_community(run.config, retain_settlement_frames=True, settle_later_years=False)
+
+
+def test_a_retained_year_on_other_intervals_gets_its_own_prices():
+    run = tiny_run(years=2, scheduled=True, hour=0)
+    evening = tiny_run(years=2, scheduled=True, hour=19).settlements[2]
+    mixed = replace(run, settlements={1: run.settlements[1], 2: evening})
+    priced = price_community(mixed, retain_year_frames=True)
+    own = price_settlement(mixed, 2, evening).ledger
+    pd.testing.assert_frame_equal(priced.ledgers[2], own, check_exact=True)
+    first = priced.ledgers[1]["Shared_Energy_Payment"].sum()
+    assert priced.ledgers[2]["Shared_Energy_Payment"].sum() != first

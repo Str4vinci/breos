@@ -226,25 +226,10 @@ columns. Ledger schema 3.0 then took money out of the ledger, under
 - Live prices, FX, thermal storage, heat pumps, electro-thermal dispatch, V2H,
   and community settlement are outside this decision.
 
-## Implementation gates
+## Implementation notes
 
-Implementation followed a delivery plan that was completed in 0.7.0 and then
-removed; [Tariffs and smart charging](../architecture/tariffs-and-smart-charging.md)
-describes the result. The gates were:
-
-1. tariff resolution and valuation land before dispatch changes;
-2. no-op instruction parity covers native and BLAST degradation;
-3. fixed-target charging lands only with per-step conservation and origin
-   reconciliation tests; and
-4. persistence controllers and perfect-information oracles remain experimental
-   or tooling-only and replay every schedule through production physics.
-
-All four gates were met in 0.7.0.
-
-## Implementation status (0.7.0)
-
-The decision and amendments A1–A14 are implemented, with these exceptions
-and additions:
+The decision and amendments A1–A14 are implemented in 0.7.0, with these
+exceptions and additions:
 
 - **A1, monthly rows.** Monthly rows group by civil month in the configured
   zone only for a `[period]` run. A full-year run groups them on the result
@@ -340,11 +325,10 @@ civil time.
   microsecond indexes, so without `.as_unit("ns")` the hashed integers are
   not nanoseconds.
 
-Follow-up test (with #184): pin the result index timezone for each weather
-source (PVGIS fetch, preset-named local file, naive CSV, timezone-aware CSV,
-injected weather and Monte Carlo), so a change in a source's offset fails a
-test before it moves tariff periods. *(Done in
-`tests/test_result_index_timezone.py`.)*
+`tests/test_result_index_timezone.py` (#184) pins the result index timezone
+of App results from PVGIS and cached CSV weather, and the UTC index of
+Monte Carlo historical weather, so a change in a source's offset fails a
+test before it moves tariff periods.
 
 ### A2. Project years replay the start-year calendar (#180) — Accepted 2026-09-27
 
@@ -969,12 +953,13 @@ oracle.
   of it on either side: 4 h at 15 minutes (the hourly-to-15-minute
   resampling interpolates across neighbouring hours; a test perturbs single
   raw hours under every `irradiance_resampling` policy and pins it), 0 at
-  hourly resolution. Times are the weather's own: every raw hour is carried
+  hourly resolution. For GHI-only DIRINT and DIRINDEX, add one raw time step
+  to the reach of the lead file that needs the neighbouring reading. Times are the weather's own: every raw hour is carried
   through the App's own restamping onto the simulated year (on the
   weather's own clock, dropped and filled days included), so a step's age
   is the latest source label shaping it, less the decision's source time
   (the earliest that the hours around the decision map it to). A step takes
-  lead `ceil(max(source age, calendar age) / 1 day)`, at least 1, where the
+  the shortest lead covering that file's source and calendar ages, where the
   calendar age is the step's end plus the reach and the delay, less the
   decision. A step of the replayed calendar past the year's end (A2) has
   older weather and takes its calendar age. A step that would need a lead
@@ -982,8 +967,13 @@ oracle.
 - **Both decision boundaries.** A civil-day decision is made at its day's
   first step, a window decision (A19) at the window's start; the forecast
   covers the steps the decision plans, from that step.
-- **Warm start and terminal value.** Unchanged (A12, A19): the warm start
-  waits for the observed day that load and temperature persistence need.
+- **Warm start and terminal value.** Persistence and weather forecasts wait
+  for the observed day that load and temperature persistence need (A12, A19).
+  Since a perfect forecast has all three inputs from the start, it plans at
+  the first civil-day decision or first charge-window start. If a run starts
+  inside a charge window, it waits for the next window start. All forecasts
+  use the existing terminal value. Perfect forecasts record controller
+  version `"3"` and warm-start policy `"plan_at_first_decision"`.
 - **Provenance.** Runs with a forecast other than persistence record
   `forecast_policy` (`weather_forecast_pv_by_published_lead_load_temperature_persistence`
   or `perfect_information_reference`) and `planner_forecast`: the forecast,
@@ -999,3 +989,8 @@ oracle.
   layout of `fetch_weather_data`, and refuse a year with missing hours.
 - **Unchanged.** The dispatch kernel, the planner's solve, and every
   configuration accepted before; App goldens are bit-identical.
+
+## Note of 2026-12-18
+
+A6 is unchanged by ADR 0004 C15: with an inverter that does not charge the
+battery, any PV export still blocks grid charging in that step.

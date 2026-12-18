@@ -22,8 +22,8 @@ keywords:
   - solar
   - degradation
 license: BSD-3-Clause
-version: 0.8.1
-date-released: 2026-11-25
+version: 0.9.0
+date-released: 2026-12-18
 references:
   - type: article
     title: "pvlib python: 2023 project update"

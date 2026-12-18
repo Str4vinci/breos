@@ -40,7 +40,8 @@ eol_percentage = 0.70            # replace once usable capacity drops below this
 allow_terminal_replacement = true  # false: no pack bought at the horizon's final degradation period
 replacement_min_remaining_years = 0.0  # no pack bought with less than this many project years left
 skipped_replacement_action = "keep"  # "retire": a skipped swap switches the battery off
-calendar_model = "naumann_lam_field_calibrated"
+# replacement_decision = "economic"  # replace only when it raises the candidate's projected NPV
+calendar_model = "naumann_lam_field_calibrated_v2"
 max_soc = 0.90
 min_soc = 0.10
 charge_efficiency = 0.975
@@ -58,8 +59,15 @@ n_gen = 40
 seed = 1                         # fix this; NSGA-II is stochastic
 # optimize_system_multi_objective reads the four settings above unless you pass
 # them as arguments; an argument that disagrees with its key raises.
+# pareto_front = "all_evaluated"  # front of every design scored, not only the
+                                  # last population; default "final_population"
+# polish = "battery"   # with "all_evaluated": then score the front's unscored
+                       # one-kWh neighbours until it stops changing; "all" steps every gene
 
 [optimization.early_stop]
+# To stop once the front of every design scored grows by at most 0.1 % in
+# `period` generations instead, set metric = "front_hypervolume" and
+# ftol = 0.001, and remove n_skip, which applies to the default metric only.
 ftol = 0.0025
 period = 10
 min_gen = 20

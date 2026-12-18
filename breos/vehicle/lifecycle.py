@@ -14,10 +14,11 @@ from typing import Any, Callable, Mapping
 import numpy as np
 import pandas as pd
 
-from breos.battery import EndOfLifeEvent
+from breos.battery import EndOfLifeEvent, _mean
 from breos.degradation.native import (
     _get_degradation_params,
     _update_battery_soh_from_cycles,
+    check_carried_calendar_model,
     update_battery_soh_calendar,
 )
 from breos.degradation.protocol import (
@@ -50,8 +51,7 @@ def _build_vehicle_lifecycle(
             initial_fec=float(state.get("fec_cum", 0.0)),
             initial_calendar_seconds=float(state.get("cumulative_calendar_seconds", 0.0)),
         )
-    if state and state.get("calendar_model", config.calendar_model) != config.calendar_model:
-        raise ValueError("vehicle calendar model differs from the carried lifecycle")
+    check_carried_calendar_model(state, config.calendar_model, "vehicle")
     if (
         carry is not None
         and "soh_fraction" in state
@@ -140,15 +140,19 @@ class VehicleLifecycle:
         """Age real on-board SOC, then settle departures from service and clip."""
         last = hi - 1
         soc = columns["Vehicle_SOC_Absolute"][lo:hi].copy()
+        day_temperature = temperature[lo:hi]
         day = DegradationDay(
             soc,
             time_ticks[lo:hi],
             ticks_per_second,
-            temperature[lo:hi],
+            day_temperature,
             hours * 3600.0,
             self.start_soc,
             self.start_temperature,
             finalize,
+            # Taken once here: the aging model and the day's record both read them.
+            soc_mean=_mean(soc),
+            temperature_mean_c=_mean(day_temperature),
         )
         step = self.lifecycle.step(day)
         self.soh = step.soh_fraction
@@ -163,6 +167,7 @@ class VehicleLifecycle:
         energy = float(columns["Vehicle_Energy_Onboard"][last])
         pv = float(columns["Vehicle_PV_Origin_Energy_End"][last])
         grid = float(columns["Vehicle_Grid_Origin_Energy_End"][last])
+        away = float(columns["Vehicle_Away_Origin_Energy_End"][last])
         reason = replacement_skip_reason(
             allow_terminal_replacement=allow_terminal_replacement,
             final_period=hi == n_steps,
@@ -193,16 +198,20 @@ class VehicleLifecycle:
         if clipped > 0.0:
             pv_loss = clipped * pv / energy if energy > 0.0 else 0.0
             grid_loss = clipped * grid / energy if energy > 0.0 else 0.0
+            away_loss = clipped * away / energy if energy > 0.0 else 0.0
             columns["Vehicle_Capacity_Window_Loss"][last] = clipped / hours
             columns["PV_Origin_Vehicle_Capacity_Window_Loss"][last] = pv_loss / hours
             columns["Grid_Origin_Vehicle_Capacity_Window_Loss"][last] = grid_loss / hours
+            columns["Away_Origin_Vehicle_Capacity_Window_Loss"][last] = away_loss / hours
             energy -= clipped
             pv -= pv_loss
             grid -= grid_loss
+            away = min(grid, max(0.0, away - away_loss))
         if swap or retire:
             columns["Vehicle_Replacement_Energy_Removed"][last] = energy / hours
             columns["PV_Origin_Vehicle_Replacement_Energy_Removed"][last] = pv / hours
             columns["Grid_Origin_Vehicle_Replacement_Energy_Removed"][last] = grid / hours
+            columns["Away_Origin_Vehicle_Replacement_Energy_Removed"][last] = away / hours
             if swap:
                 # At zero capacity SOC has no denominator. Retain the last
                 # measured SOC within the configured window; all energy of
@@ -223,7 +232,7 @@ class VehicleLifecycle:
                 self.retired = True
                 energy = 0.0
                 self.start_soc = 0.0
-            pv = grid = 0.0
+            pv = grid = away = 0.0
         for event in events:
             self.events.append(event)
             self.history.append(replace(event, step=self.elapsed_steps + last))
@@ -231,6 +240,7 @@ class VehicleLifecycle:
         columns["Vehicle_Energy"][last] = energy if columns["Vehicle_Plugged"][last] else 0.0
         columns["Vehicle_PV_Origin_Energy_End"][last] = pv
         columns["Vehicle_Grid_Origin_Energy_End"][last] = grid
+        columns["Vehicle_Away_Origin_Energy_End"][last] = away
         columns["Vehicle_SOH"][last] = self.soh
         capacity = self.config.battery_kwh * 1000.0 * self.soh
         columns["Vehicle_SOC_Absolute"][last] = energy / capacity if capacity > 0.0 else 0.0
@@ -271,4 +281,5 @@ class VehicleLifecycle:
             fec_all_packs=self.fec_all,
             elapsed_steps=self.elapsed_steps + n_steps,
             end_of_life_events=tuple(self.history),
+            away_origin_energy_wh=float(columns["Vehicle_Away_Origin_Energy_End"][-1]),
         )

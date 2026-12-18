@@ -13,13 +13,16 @@ This page shows that drop twice, by moving the horizon and by adding
 modules, and shows how an estimated battery residual value at the horizon
 smooths it. The runs are the quickstart home
 (:doc:`/gallery/getting_started/plot_01_first_home`) with the estimate
-switched on:
+switched on and without the inverter replacement after 15 years, so that only
+the battery's timing moves the NPV:
 
 .. literalinclude:: /../configs/examples/quickstart.toml
    :language: toml
    :caption: configs/examples/quickstart.toml
 
 .. code-block:: toml
+
+    inverter_lifetime_years = "never"
 
     [terminal_value]
     basis = "battery_health_fraction"
@@ -103,8 +106,9 @@ say(*lines)
 # Adding modules
 # --------------
 # A bigger array charges the battery harder, so it ages slightly faster and
-# its first replacement comes a little earlier. Near the horizon that can
-# move the second replacement from just after the end to just before it.
+# its replacement comes a little earlier. Near the horizon that can move the
+# replacement from just after the end to just before it. This sweep uses a
+# 16-year horizon, where that happens.
 
 counts = modules[modules["terminal_replacement"]].set_index("n_modules")
 fig, ax = plt.subplots(figsize=(9, 4.5))
@@ -156,7 +160,7 @@ if cliff.any():
     before, after = counts.loc[count - 1], counts.loc[count]
     days = (horizon - after["last_replacement_years"]) * 365
     say(
-        f"Going from {count - 1} to {count} modules, the second replacement lands at "
+        f"Going from {count - 1} to {count} modules, the replacement lands at "
         f"{after['last_replacement_years']:.4f} years, about {days:.0f} days before the {horizon}-year horizon. "
         f"NPV savings fall from {money(before['npv_savings'], currency)} to {money(after['npv_savings'], currency)}, "
         f"a drop of {money(before['npv_savings'] - after['npv_savings'], currency)} for one more module. With the "

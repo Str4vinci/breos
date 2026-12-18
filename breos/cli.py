@@ -17,7 +17,8 @@ from pathlib import Path
 from typing import Any, Sequence
 
 from breos._run_summary import format_run_summary
-from breos.app import App
+from breos._weather_cache import CACHE_DIR_VARIABLE, cache_directory, clear_cache
+from breos.app import App, _revalued_config
 from breos.app_config import (
     ALLOWED_CONFIG_KEYS,
     APP_CONFIG_FIELDS,
@@ -29,6 +30,7 @@ from breos.app_config import (
     validate_montecarlo_config,
 )
 from breos.app_inputs import _input_cache_key, reuse_prepared_inputs
+from breos.app_results import _infinity_as_text
 from breos.config_schema import MappingOf, unknown_keys_message
 from breos.constants import _ROUND_TRIP_EFFICIENCY
 from breos.degradation import get_battery_model_profile, list_battery_models
@@ -36,7 +38,7 @@ from breos.execution import EXECUTION_BACKENDS
 from breos.io import nonfinite_to_none
 from breos.load_profiles import PROFILES, resolve_profile_file
 from breos.pv_modules import MODULES
-from breos.resources import load_config_json
+from breos.resources import load_config_json, rlp_resource
 from breos.solar import resolve_pvwatts_losses
 from breos.utils import package_version
 
@@ -50,19 +52,22 @@ def _sha256(path: Path) -> str:
 
 
 def _load_config(path: Path) -> dict[str, Any]:
+    return _parse_config(path, path.read_bytes())
+
+
+def _parse_config(path: Path, raw: bytes) -> dict[str, Any]:
     suffix = path.suffix.lower()
-    with path.open("rb") as f:
-        try:
-            if suffix == ".toml":
-                data = tomllib.load(f)
-            elif suffix == ".json":
-                data = json.load(f)
-            else:
-                raise ValueError("Config file must be TOML or JSON")
-        except json.JSONDecodeError as exc:
-            raise ValueError(f"Invalid JSON in {path}: line {exc.lineno}, column {exc.colno}: {exc.msg}") from exc
-        except tomllib.TOMLDecodeError as exc:
-            raise ValueError(f"Invalid TOML in {path}: {exc}") from exc
+    try:
+        if suffix == ".toml":
+            data = tomllib.loads(raw.decode("utf-8"))
+        elif suffix == ".json":
+            data = json.loads(raw)
+        else:
+            raise ValueError("Config file must be TOML or JSON")
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"Invalid JSON in {path}: line {exc.lineno}, column {exc.colno}: {exc.msg}") from exc
+    except tomllib.TOMLDecodeError as exc:
+        raise ValueError(f"Invalid TOML in {path}: {exc}") from exc
 
     if not isinstance(data, dict):
         raise ValueError("Config file must contain an object at the top level")
@@ -79,10 +84,10 @@ def _build_config(args: argparse.Namespace) -> dict[str, Any]:
         value = getattr(args, key)
         if value is None:
             continue
+        if isinstance(value, str) and not value.strip():
+            raise ValueError(f"'{field.cli_flags[0]}' is empty; give a value or leave the flag out")
         if field.normalizer is not None:
             value = field.normalizer(value)
-        if value is None or value == "":
-            continue
         overrides[key] = value
 
     # Every flag sets one top-level scalar, which replaces the file's value.
@@ -165,8 +170,9 @@ def _config_summary(resolved: ResolvedAppConfig) -> dict[str, Any]:
             section, key = field.summary.split(".")
             summary[section][key] = cfg.get(name)
     # A table can hold values JSON has no type for, such as a TOML date in
-    # [tariff]; they are written as text, as in the result's provenance.
-    summary = json.loads(json.dumps(summary, default=str))
+    # [tariff], or an unbounded limit; they are written as text, as in the
+    # result's provenance.
+    summary = json.loads(json.dumps(_infinity_as_text(summary), default=str))
 
     # A config is valid before its external profile file is in place, so a
     # missing file is reported rather than raised; several matches still raise.
@@ -547,7 +553,8 @@ def _sweep_row(
         # Every money column of the row is in this currency.
         "currency": resolved["economics"]["currency"],
     }
-    row.update({f"param_{key}": value for key, value in varied.items()})
+    # An unbounded value is "inf", which the JSON summary keeps and replays.
+    row.update({f"param_{key}": _infinity_as_text(value) for key, value in varied.items()})
     row.update(
         {
             "resolved_location": resolved["location"]["key"] or "custom",
@@ -559,6 +566,58 @@ def _sweep_row(
     )
     row.update(_scalar_result_items(result))
     return row
+
+
+# Money keys a sweep re-prices with App.revalue instead of simulating again.
+# Re-pricing them gives the same floats as a new simulation. Tariff, export,
+# vehicle, currency and cost-preset changes still simulate: a tariff on its own
+# schedule is summed by period and agrees only to rounding, and a cost preset
+# can change the currency.
+_SWEEP_PRICE_KEYS = frozenset(
+    {
+        "battery_inverter_lifetime_years",
+        "battery_replacement_cost",
+        "costs",
+        "discount_rate",
+        "import_price_escalation",
+        "inflation_rate",
+        "inverter_lifetime_years",
+        "om_escalation",
+        "replacement_cost_learning",
+        "sell_price_inflation",
+        "terminal_value",
+    }
+)
+
+
+def _sweep_price_group_key(run_config: dict[str, Any]) -> str | None:
+    """The run's config without its re-priced money keys, or None if it always simulates.
+
+    Economic replacement decides its replacements on the prices, so each such
+    run simulates.
+    """
+    config = normalize_config_keys(run_config)
+    if config.get("battery_replacement_decision") == "economic":
+        return None
+    return _config_text({key: value for key, value in config.items() if key not in _SWEEP_PRICE_KEYS})
+
+
+def _sweep_price_changes(base: dict[str, Any], run_config: dict[str, Any]) -> dict[str, Any] | None:
+    """The revalue() changes that turn ``base`` into ``run_config``, or None if they cannot."""
+    old, new = normalize_config_keys(base), normalize_config_keys(run_config)
+    if any(key in old and key not in new for key in _SWEEP_PRICE_KEYS):
+        return None
+    changes = {
+        key: new[key]
+        for key in _SWEEP_PRICE_KEYS
+        if key in new and _config_text(new[key]) != _config_text(old.get(key))
+    }
+    return changes if _config_text(_revalued_config(old, changes)) == _config_text(new) else None
+
+
+def _config_text(value: Any) -> str:
+    """Compare configs as text: 0.0 equals -0.0, which a result can still tell apart."""
+    return json.dumps(value, sort_keys=True, default=repr)
 
 
 def _sweep(args: argparse.Namespace) -> int:
@@ -583,17 +642,46 @@ def _sweep(args: argparse.Namespace) -> int:
         resolved = resolve_app_config(run_config)
         runs.append((varied, run_config, _config_summary(resolved)))
         input_keys.append(_input_cache_key(resolved.cfg, resolved))
+    # Runs that differ only in money keys whose re-pricing gives the same
+    # floats as a new simulation share one simulation: the first run of the
+    # group simulates, and App.revalue prices the others.
+    # simulated_by[index] is the run whose simulation prices this one: itself,
+    # or the first run of its price group when revalue() can reach it.
+    simulated_by = list(range(len(runs)))
+    changes_for: dict[int, dict[str, Any]] = {}
+    first_priced: dict[str, int] = {}
+    for index, (_, run_config, _) in enumerate(runs):
+        key = _sweep_price_group_key(run_config)
+        if key is None:
+            continue
+        first = first_priced.setdefault(key, index)
+        if first != index and (changes := _sweep_price_changes(runs[first][1], run_config)) is not None:
+            simulated_by[index] = first
+            changes_for[index] = changes
     first_seen: dict[str | None, int] = {}
     for index, key in enumerate(input_keys):
         first_seen.setdefault(key, index)
-    order = sorted(range(len(runs)), key=lambda index: first_seen[input_keys[index]])
+    # A price group runs whole, where its simulated run prepares inputs: a
+    # price key such as battery_replacement_cost is also in the input key.
+    order = sorted(
+        range(len(runs)), key=lambda index: (first_seen[input_keys[simulated_by[index]]], simulated_by[index])
+    )
     by_index: dict[int, dict[str, Any]] = {}
+    base: tuple[int, App] | None = None
     with reuse_prepared_inputs():
         for index in order:
             varied, run_config, summary = runs[index]
-            app = App(run_config)
-            app.simulate()
-            by_index[index] = _sweep_row(index + 1, varied, summary, app.result())
+            if index in changes_for:
+                assert base is not None and base[0] == simulated_by[index]
+                result = base[1].revalue(changes_for[index])
+            else:
+                # One finished run is kept at a time; the order keeps each group together.
+                base = None
+                app = App(run_config)
+                app.simulate()
+                result = app.result()
+                base = (index, app)
+            by_index[index] = _sweep_row(index + 1, varied, summary, result)
     rows = [by_index[index] for index in range(len(runs))]
 
     _write_sweep_csv(rows, args.output)
@@ -606,15 +694,31 @@ def _sweep(args: argparse.Namespace) -> int:
     return 0
 
 
+def _check_montecarlo_paths(inputs: list[Path], outputs: list[Path]) -> None:
+    """Check all destinations before writing any file, including links to existing files."""
+    protected = [path.resolve() for path in inputs]
+    for output in outputs:
+        path = output.resolve()
+        for other in protected:
+            if path == other or (path.exists() and other.exists() and path.samefile(other)):
+                raise ValueError(f"Monte Carlo output {output} conflicts with an input or another output ({other})")
+        protected.append(path)
+
+
 def _montecarlo(args: argparse.Namespace) -> int:
     from breos.montecarlo import MonteCarloSettings, run_montecarlo
+    from breos.weather import _weather_metadata_sidecar_path
 
-    config = _load_config(args.config)
+    raw_config = args.config.read_bytes()
+    config_digest = hashlib.sha256(raw_config).hexdigest()
+    config = _parse_config(args.config, raw_config)
     _ignore_unused_runner_sections(config, command="montecarlo", used_sections=frozenset({"montecarlo"}))
     if args.rlp_directory is not None:
         config["rlp_directory"] = str(args.rlp_directory)
     if getattr(args, "irradiance_resampling", None) is not None:
         config["irradiance_resampling"] = args.irradiance_resampling
+    if getattr(args, "irradiance_decomposition", None) is not None:
+        config["irradiance_decomposition"] = args.irradiance_decomposition
 
     # Report a typo such as [montecarlo].weather_fille before a missing-file
     # error. The runner validates the full App config before weather access.
@@ -646,27 +750,56 @@ def _montecarlo(args: argparse.Namespace) -> int:
     chosen.update({name: value for name, value in flags.items() if value is not None})
     settings = MonteCarloSettings(weather_file=str(weather_file), **chosen)
 
-    result = run_montecarlo(config, settings)
-
     out_path = args.output or Path("monte_carlo_results.csv")
+    provenance_path = args.provenance_output or out_path.with_name(f"{out_path.stem}.provenance.json")
+    outputs = [out_path, provenance_path]
+    yearly_path = None
+    if settings.collect_yearly:
+        yearly_path = args.yearly_output or out_path.with_name(f"{out_path.stem}_yearly.csv")
+        outputs.append(yearly_path)
+
+    weather_path = Path(settings.weather_file)
+    inputs = [args.config, weather_path]
+    sidecar = _weather_metadata_sidecar_path(weather_path)
+    if sidecar.exists():
+        inputs.append(sidecar)
+    _check_montecarlo_paths(inputs, outputs)
+    if args.plots:
+        # Fail before the run, not after it, when the plots extra is missing.
+        import breos.plotting  # noqa: F401
+
+    result = run_montecarlo(config, settings)
+    # The weather loader records the digest when it reads the source, which
+    # may have changed by the time a long simulation finishes.
+    metadata = result.provenance.get("runtime_weather", {}).get("metadata", {})
+    weather_digest = metadata.get("sha256") or _sha256(weather_path)
+    profile = result.provenance.get("load_profile", {})
+    if profile.get("file"):
+        source = rlp_resource(profile["file"]) if profile.get("packaged") else Path(profile["file"])
+        if isinstance(source, Path):
+            inputs.append(source)
+    resolved = result.provenance.get("resolved_config", config)
+    for section in (resolved, resolved.get("vehicle") or {}):
+        temperature = section.get("battery_temperature")
+        if isinstance(temperature, str) and temperature.lower() != "weather":
+            inputs.append(Path(temperature))
+    _check_montecarlo_paths(inputs, outputs)
+
     out_path.parent.mkdir(parents=True, exist_ok=True)
     # A CSV keeps no attrs, so each row names the currency of its money.
     currency = result.provenance["currency"]
     result.runs.assign(currency=currency).to_csv(out_path, index=False)
-    yearly_path = None
-    if result.yearly is not None:
-        yearly_path = args.yearly_output or out_path.with_name(f"{out_path.stem}_yearly.csv")
+    if yearly_path is not None and result.yearly is not None:
         yearly_path.parent.mkdir(parents=True, exist_ok=True)
         result.yearly.assign(currency=currency).to_csv(yearly_path, index=False)
 
-    provenance_path = args.provenance_output or out_path.with_name(f"{out_path.stem}.provenance.json")
     provenance = {
         **result.provenance,
         "command": shlex.join([sys.executable, *sys.argv]),
         "config_file": str(args.config.resolve()),
-        "config_file_sha256": _sha256(args.config),
+        "config_file_sha256": config_digest,
         "weather_file": str(Path(settings.weather_file).resolve()),
-        "weather_file_sha256": _sha256(Path(settings.weather_file)),
+        "weather_file_sha256": weather_digest,
         "runs_csv": str(out_path),
         "runs_csv_sha256": _sha256(out_path),
         "yearly_csv": str(yearly_path) if yearly_path is not None else None,
@@ -679,18 +812,32 @@ def _montecarlo(args: argparse.Namespace) -> int:
     # The load profile's file and hash come from the run's provenance
     # (load_profile.file, load_profile.sha256); these keys repeat them for an
     # external file.
-    profile = result.provenance.get("load_profile", {})
     external = profile.get("file") if profile.get("packaged") is False else None
     provenance["external_rlp_file"] = external
     provenance["external_rlp_file_sha256"] = profile.get("sha256") if external is not None else None
     provenance_path.parent.mkdir(parents=True, exist_ok=True)
     provenance_path.write_text(_json_text(provenance, "the Monte Carlo provenance", indent=2, default=str) + "\n")
+
     plots_dir = None
     if args.plots:
-        from breos.plotting import plot_montecarlo_simulation
+        from contextlib import ExitStack
 
-        plot_montecarlo_simulation(result.runs, str(out_path.parent), verbose=not args.json)
+        from matplotlib import pyplot as plt
+
+        from breos.plotting import _finish, plot_montecarlo_simulation
+
+        # The available metrics determine which plots exist. Check their
+        # actual filenames before saving any plot.
         plots_dir = out_path.parent / "plots"
+        figures = plot_montecarlo_simulation(result.runs, verbose=False)
+        with ExitStack() as stack:
+            for figure in figures.values():
+                stack.callback(plt.close, figure)
+            _check_montecarlo_paths(inputs + outputs, [plots_dir / f"{name}.png" for name in figures])
+            for name, figure in figures.items():
+                _finish(figure, str(plots_dir), f"{name}.png")
+        if not args.json:
+            print(f"Monte Carlo plots saved to: {plots_dir}")
 
     if args.json:
         payload = {
@@ -797,6 +944,17 @@ def _add_run_config_arguments(parser: argparse.ArgumentParser) -> None:
         groups[title].add_argument(*field.cli_flags, **kwargs)
 
 
+def _cache_command(args: argparse.Namespace) -> int:
+    folder = cache_directory()
+    if folder is None:
+        print(f"The cache is off ({CACHE_DIR_VARIABLE}=off).")
+    elif args.action == "path":
+        print(folder)
+    else:
+        print(f"Deleted {clear_cache()} stored PVGIS download(s) from {folder}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="breos", description="Run BREOS simulations from the command line.")
     parser.add_argument("--version", action="version", version=f"breos {package_version()}")
@@ -838,6 +996,10 @@ def build_parser() -> argparse.ArgumentParser:
     validate.add_argument("--json", action="store_true", help="Write machine-readable JSON.")
     validate.set_defaults(func=_validate_config)
 
+    cache = subparsers.add_parser("cache", help="Find or clear the PVGIS weather kept between runs.")
+    cache.add_argument("action", choices=("path", "clear"), help="Print the cache folder, or delete what it holds.")
+    cache.set_defaults(func=_cache_command)
+
     sweep = subparsers.add_parser("sweep", help="Run a parameter-grid sweep from a config [sweep] section.")
     sweep.add_argument("--config", type=Path, required=True, help="TOML or JSON config file with a [sweep] section.")
     sweep.add_argument("--output", type=Path, default=Path("sweep_results.csv"), help="Combined results CSV path.")
@@ -852,6 +1014,10 @@ def build_parser() -> argparse.ArgumentParser:
     mc.add_argument("--weather-file", help="Multi-year historical weather CSV (overrides [montecarlo].weather_file).")
     policy_field = APP_CONFIG_FIELDS["irradiance_resampling"]
     mc.add_argument(*policy_field.cli_flags, choices=policy_field.cli_choices, help=policy_field.cli_help)
+    decomposition_field = APP_CONFIG_FIELDS["irradiance_decomposition"]
+    mc.add_argument(
+        *decomposition_field.cli_flags, choices=decomposition_field.cli_choices, help=decomposition_field.cli_help
+    )
     mc.add_argument("--rlp-directory", type=Path, help="Directory containing a licensed external RLP CSV.")
     mc.add_argument("--runs", type=int, help="Number of Monte Carlo runs (trajectories).")
     mc.add_argument(

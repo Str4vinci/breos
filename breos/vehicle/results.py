@@ -26,6 +26,14 @@ VEHICLE_ENERGY_FIELDS = {
 }
 
 
+VEHICLE_EXPORT_FIELDS = {
+    "export_kwh": "Vehicle_AC_Export",
+    "pv_origin_export_kwh": "PV_Origin_Vehicle_AC_Export",
+    "grid_origin_export_kwh": "Grid_Origin_Vehicle_AC_Export",
+    "away_origin_export_kwh": "Away_Origin_Vehicle_AC_Export",
+}
+
+
 def vehicle_year_fields(
     sums: Mapping[str, float],
     hours: float,
@@ -39,6 +47,8 @@ def vehicle_year_fields(
     fields: dict[str, Any] = {
         f"{column}_kWh": sums[column] * hours / 1000.0 for column in VEHICLE_ENERGY_FIELDS.values()
     }
+    if config.mode == "v2g":
+        fields.update({f"{column}_kWh": sums[column] * hours / 1000.0 for column in VEHICLE_EXPORT_FIELDS.values()})
     swaps = [event for event in events if event.action == "replaced"]
     fields.update(
         Vehicle_Departures_Short=short_departures,
@@ -54,8 +64,20 @@ def vehicle_year_fields(
 
 def vehicle_year_record(row: Mapping[Any, Any]) -> dict[str, Any]:
     """Keep energy and valuation inputs unrounded until result serialization."""
+    export_kwh = row.get("Vehicle_AC_Export_kWh")
+    export = {}
+    if export_kwh is not None:
+        export = {name: float(row[f"{column}_kWh"]) for name, column in VEHICLE_EXPORT_FIELDS.items()}
+        # The ledger's grid origin includes public charging, so subtract that
+        # share here when presenting mutually exclusive origins.
+        export["grid_origin_export_kwh"] -= export["away_origin_export_kwh"]
+        export["unattributed_export_kwh"] = max(
+            0.0, export_kwh - export["pv_origin_export_kwh"] - float(row["Grid_Origin_Vehicle_AC_Export_kWh"])
+        )
+        export["vehicle_export_revenue_year1_prices"] = float(row["Vehicle_Export_Revenue"])
     return {
         "year": int(row["Year"]),
+        **export,
         **{name: float(row[f"{column}_kWh"]) for name, column in VEHICLE_ENERGY_FIELDS.items()},
         "departures_short": int(row["Vehicle_Departures_Short"]),
         "soh_fraction": float(row["Vehicle_SOH"]),

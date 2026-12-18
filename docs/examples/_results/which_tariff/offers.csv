@@ -1,13 +1,13 @@
 offer,battery_kwh,baseline,npv_savings,payback_year,bill_year1,no_system_bill_year1,project_cost,no_system_project_cost,grid_import_kwh
-simple,0.0,same offer,4820.28,9,185.26,889.5,10947.62,15767.9,2007.16
-simple,0.0,today's simple offer,4820.28,9,185.26,889.5,10947.62,15767.9,2007.16
-bi-hourly,0.0,same offer,5976.25,8,146.97,916.64,10272.78,16249.03,2007.16
-bi-hourly,0.0,today's simple offer,5495.12,9,146.97,889.5,10272.78,15767.9,2007.16
-tri-hourly,0.0,same offer,5406.73,9,156.37,893.72,10436.05,15842.78,2007.16
-tri-hourly,0.0,today's simple offer,5331.85,9,156.37,889.5,10436.05,15767.9,2007.16
-simple,5.0,same offer,2130.17,16,22.08,889.5,13637.72,15767.9,831.94
-simple,5.0,today's simple offer,2130.17,16,22.08,889.5,13637.72,15767.9,831.94
-bi-hourly,5.0,same offer,3363.52,15,-14.59,916.64,12885.5,16249.03,831.94
-bi-hourly,5.0,today's simple offer,2882.39,15,-14.59,889.5,12885.5,15767.9,831.94
-tri-hourly,5.0,same offer,3003.61,15,-16.3,893.72,12839.17,15842.78,831.94
-tri-hourly,5.0,today's simple offer,2928.73,15,-16.3,889.5,12839.17,15767.9,831.94
+simple,0.0,same offer,4802.72,9,173.35,889.5,10965.18,15767.9,2017.96
+simple,0.0,today's simple offer,4802.72,9,173.35,889.5,10965.18,15767.9,2017.96
+bi-hourly,0.0,same offer,5961.08,8,134.94,916.64,10287.94,16249.03,2017.96
+bi-hourly,0.0,today's simple offer,5479.95,9,134.94,889.5,10287.94,15767.9,2017.96
+tri-hourly,0.0,same offer,5385.74,9,144.67,893.72,10457.04,15842.78,2017.96
+tri-hourly,0.0,today's simple offer,5310.85,9,144.67,889.5,10457.04,15767.9,2017.96
+simple,5.0,same offer,2085.85,17,7.69,889.5,13682.05,15767.9,825.48
+simple,5.0,today's simple offer,2085.85,17,7.69,889.5,13682.05,15767.9,825.48
+bi-hourly,5.0,same offer,3329.64,11,-29.64,916.64,12919.38,16249.03,825.48
+bi-hourly,5.0,today's simple offer,2848.51,11,-29.64,889.5,12919.38,15767.9,825.48
+tri-hourly,5.0,same offer,2973.25,11,-31.67,893.72,12869.54,15842.78,825.48
+tri-hourly,5.0,today's simple offer,2898.36,11,-31.67,889.5,12869.54,15767.9,825.48

@@ -15,7 +15,6 @@ CI runs this with ``--check`` and fails when the committed page is stale.
 
 from __future__ import annotations
 
-import argparse
 import json
 import sys
 from dataclasses import fields
@@ -47,6 +46,7 @@ from breos.app_config import (  # noqa: E402
 from breos.config_schema import TableSpec  # noqa: E402
 from breos.economics import COST_CONFIG_KEY_TO_PARAM, CostParams  # noqa: E402
 from breos.vehicle.config import AWAY_CHARGING_TABLE, DAY_SCHEDULE_TABLE, VEHICLE_SCHEDULE_TABLE  # noqa: E402
+from tools._generated_page import run  # noqa: E402
 
 OUTPUT_PATH = REPO_ROOT / "docs" / "getting-started" / "config-reference.md"
 
@@ -128,9 +128,9 @@ TABLES: tuple[tuple[str, TableSpec, str], ...] = (
         "reference_tariff",
         REFERENCE_TARIFF_TABLE,
         "What the household would pay without the system, as `[reference_tariff]` in TOML; see "
-        "[No-system reference tariff](configuration.md#no-system-reference-tariff). It prices the whole household "
-        "load and its own fixed charge for the no-system cost, and nothing else: no export, and no effect on the "
-        "dispatch. Without a `schedule` or `custom_schedule` it is one flat price, `import_prices = { all = <price> }`.",
+        "[No-system reference tariff](configuration.md#no-system-reference-tariff). It prices household load up to "
+        "the site import limit and adds its own fixed charge. It has no effect on dispatch. Without a `schedule` or "
+        "`custom_schedule` it is one flat price, `import_prices = { all = <price> }`.",
     ),
     (
         "annual_network_credit",
@@ -140,6 +140,20 @@ TABLES: tuple[tuple[str, TableSpec, str], ...] = (
         "(the no-system household) in TOML; see [Annual network credit](configuration.md#annual-network-credit). "
         "The network prices and fixed amount are parts of the tariff's own prices, given gross; they set the cap "
         "and are never added to the bill.",
+    ),
+    (
+        "export",
+        app_config.EXPORT_TABLE,
+        "Storage export prices (ADR 0010) and site connection limits (ADR 0011), as `[export]` in TOML. `prices` "
+        "needs a `[tariff]` and is required when a store names `export_periods`: the vehicle in "
+        '`mode = "v2g"`, or the stationary battery through `smart_charging.export_periods`. Site limits need '
+        "no tariff. PV exported directly keeps `tariff.export_prices`. `prices` has the shape of "
+        "`tariff.export_prices`, but only the export periods need a price.\n\n"
+        "Storage export and site limits run in `breos.App` and Monte Carlo. The sizing optimizer supports "
+        "stationary battery export and site limits. Energy community participants with PV can export from a "
+        "stationary battery; the community can pool that export. Communities support site limits on participants "
+        "and PV-only assets. A load-only household can set `site_import_limit_kva` and optionally "
+        "`site_power_factor`.",
     ),
     (
         "terminal_value",
@@ -158,7 +172,8 @@ TABLES: tuple[tuple[str, TableSpec, str], ...] = (
         "`target_levels`, `soc_states`, `wear_cost_per_kwh` and `decision_boundary`. `grid_import_limit_w` is "
         "optional in both. "
         '`mode = "discharge_only"` '
-        "takes `discharge_periods` alone and refuses every grid-charging and planner key: it never charges from "
+        "takes `discharge_periods`, optionally with `export_periods` and `export_min_soc`, and refuses every "
+        "grid-charging and planner key: it never charges from "
         'the grid. `mode = "disabled"` takes no other key, except `grid_import_limit_w` when `[vehicle]` is present. '
         '`overlap_policy` defaults to `"reject"`; '
         '`"hold_target"` permits overlapping periods for `fixed_target` and `daily_persistence`, retaining the target '
@@ -214,7 +229,11 @@ TABLES: tuple[tuple[str, TableSpec, str], ...] = (
 # ``required`` would change the error a missing key raises.
 _ALSO_REQUIRED = {"pv_arrays": frozenset({"modules"})}
 _CONDITIONALLY_REQUIRED = {
-    "vehicle": {"charger_cost": '`mode = "v2h"`'},
+    "vehicle": {
+        "charger_cost": '`mode = "v2h"`, `"v2g"`',
+        "export_periods": '`mode = "v2g"`',
+        "v2g_cost": '`mode = "v2g"`',
+    },
     "vehicle.schedule": {"weekday": "unless file is set", "weekend": "unless file is set"},
     "tariff": {
         "schedule": "exactly one of these",
@@ -331,30 +350,14 @@ def generate() -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--check",
-        action="store_true",
-        help="Exit non-zero if the committed page differs from the generated content.",
+    return run(
+        argv,
+        description=__doc__,
+        generate=generate,
+        output_path=OUTPUT_PATH,
+        source="config registry",
+        script="tools/generate_config_docs.py",
     )
-    args = parser.parse_args(argv)
-
-    content = generate()
-    if args.check:
-        committed = OUTPUT_PATH.read_text(encoding="utf-8") if OUTPUT_PATH.exists() else ""
-        if committed != content:
-            print(
-                f"{OUTPUT_PATH.relative_to(REPO_ROOT)} is out of date with the config registry."
-                " Run: uv run python tools/generate_config_docs.py",
-                file=sys.stderr,
-            )
-            return 1
-        print(f"{OUTPUT_PATH.relative_to(REPO_ROOT)} is up to date.")
-        return 0
-
-    OUTPUT_PATH.write_text(content, encoding="utf-8")
-    print(f"Wrote {OUTPUT_PATH.relative_to(REPO_ROOT)}")
-    return 0
 
 
 if __name__ == "__main__":

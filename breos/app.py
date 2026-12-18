@@ -53,6 +53,7 @@ _REPLACED_TABLES = frozenset(
         ("tariff", "custom_schedule"),
         ("reference_tariff", "import_prices"),
         ("reference_tariff", "custom_schedule"),
+        ("export", "prices"),
     }
 )
 
@@ -111,7 +112,8 @@ def _check_currency_change(old: ResolvedAppConfig, currency: str, changes: Mappi
     each non-zero cost under ``[costs]``, a non-zero
     ``battery_replacement_cost``, and each non-zero price list, fixed charge
     and network-credit amount of a ``[tariff]`` or ``[reference_tariff]`` the
-    run keeps. A key set to None, or a table
+    run keeps, non-zero ``[export]`` prices, and each non-zero vehicle price.
+    A key set to None, or a table
     removed, counts as restated. A cost preset carries its own currency and
     is checked when the new configuration resolves. The planner's wear
     weight is not a revaluation key, so a non-zero one cannot be restated.
@@ -134,6 +136,9 @@ def _check_currency_change(old: ResolvedAppConfig, currency: str, changes: Mappi
         credit, credit_change = table.get("annual_network_credit"), change.get("annual_network_credit", {})
         if isinstance(credit, Mapping) and credit_change is not None:
             kept += _kept_amounts(credit, credit_change, _CREDIT_MONEY_KEYS, f"{name}.annual_network_credit")
+    export = old.cfg.get("export")
+    if isinstance(export, Mapping) and not ("export" in changes and changes["export"] is None):
+        kept += _kept_amounts(export, changes.get("export"), ("prices",), "export")
     vehicle = old.cfg.get("vehicle")
     if isinstance(vehicle, Mapping):
         change = changes.get("vehicle") or {}
@@ -218,13 +223,14 @@ class App:
         to ``None`` in it is removed; ``{"tariff": None}`` or
         ``{"costs": None}`` removes the table. A price list
         (``tariff.import_prices``, ``tariff.export_prices``,
-        ``reference_tariff.import_prices``) and a ``custom_schedule`` replace
-        the old one whole. Only
+        ``reference_tariff.import_prices``, ``export.prices``) and a
+        ``custom_schedule`` replace the old one whole. Only
         the economics keys in :data:`REVALUATION_KEYS` may change: ``costs``,
-        ``cost_preset``, ``currency``, ``tariff``, ``reference_tariff``, the
-        discount rate, the escalators, ``battery_replacement_cost`` and
-        ``terminal_value``. The ``vehicle`` table may change only its charger,
-        pack, replacement, away-charging and unserved-driving prices.
+        ``cost_preset``, ``currency``, ``tariff``, ``reference_tariff``,
+        ``export``, the discount rate, the escalators, the inverter lifetimes,
+        ``battery_replacement_cost`` and ``terminal_value``. The ``vehicle``
+        table may change only its charger, V2G, pack, replacement,
+        away-charging and unserved-driving prices.
         Vehicle equipment, schedules, modes and replacement policy stay fixed.
         The estimated battery residual
         value is recomputed from retained final health without simulating again.
@@ -234,7 +240,7 @@ class App:
         old ``costs`` table set, a non-zero ``battery_replacement_cost``, and
         each non-zero price list, fixed charge
         and ``annual_network_credit`` amount of a ``tariff`` or
-        ``reference_tariff`` the run keeps (a key set to None, or a table
+        ``reference_tariff`` the run keeps, and ``export.prices`` (a key set to None, or a table
         removed, counts), and a cost preset in the new currency or none. A
         run whose ``smart_charging.wear_cost_per_kwh`` is not zero cannot
         change currency; build a new App for it.
@@ -251,7 +257,9 @@ class App:
         them) the run is simulated again (``"resimulated"``). A
         ``reference_tariff`` added, changed or removed is always re-priced:
         it prices only the no-system household, which the dispatch never
-        sees. The result records the method in
+        sees. A run with ``battery_replacement_decision = "economic"`` is
+        always simulated again, since its replacements depend on the prices.
+        The result records the method in
         ``provenance["revaluation"]``, with the keys that changed. Flat
         prices and ``"repriced_by_step"`` give the same floats as a new
         simulation; a tariff re-priced on its own schedule sums energy by
@@ -284,6 +292,17 @@ class App:
                 f"revalue() changes prices only, and {', '.join(outside)} is not a price key. "
                 f"Build a new App for it. Keys revalue() accepts: {', '.join(sorted(REVALUATION_KEYS))}."
             )
+        old_export = old.get("export") or {}
+        new_export = config.get("export") or {}
+        if (
+            isinstance(old_export, Mapping)
+            and isinstance(new_export, Mapping)
+            and any(
+                old_export.get(key) != new_export.get(key)
+                for key in ("site_import_limit_kva", "site_export_limit_kva", "site_power_factor")
+            )
+        ):
+            raise ValueError("revalue() needs the same site connection limits. Build a new App to change them")
         resolved = resolve_app_revaluation(self._resolved, config, sorted(changes.keys() & REVALUATION_KEYS))
         if "vehicle" in changed:
 
@@ -339,6 +358,10 @@ class App:
         - ``Battery_SOC_Normalized``: state of charge in the usable window,
           from 0 to 1. ``Battery_SOH``: state of health, in %.
 
+        With ``timeseries_pv_stages = true`` the frame also has the weather,
+        plane-of-array irradiance, cell temperature and DC loss stages on the
+        same steps; see "PV stages per step" in Interpreting results.
+
         The energy-balance ledger schema in the API reference defines the
         other columns. A later release can add columns. The frame is a copy:
         a change to it does not change this App or its results.
@@ -348,7 +371,9 @@ class App:
         """
         if self._artifacts is None:
             raise RuntimeError("Call simulate() before timeseries().")
-        return self._artifacts.first_year_results_df.copy(deep=True)
+        frame = self._artifacts.first_year_results_df.copy(deep=True)
+        stages = self._artifacts.pv_stages
+        return frame if stages is None else pd.concat([frame, stages.copy(deep=True)], axis=1)
 
     @staticmethod
     def _runtime_dependencies() -> AppRuntimeDependencies:

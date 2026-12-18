@@ -31,14 +31,14 @@ class _NativeRainflowCounter:
 
     A run's first day starts from an anchor at the starting SOC, sample 0;
     sample k is k steps later. Ranges are compared on percent SOC, as
-    ``_detect_cycles_rainflow_arrays`` counts them, and cycles shallower than
-    1 % are dropped. The final half cycles remain pending until the caller
+    ``_detect_cycles_rainflow_arrays`` counts them, with swings that differ only
+    by rounding taken as equal, and cycles shallower than 1 % are dropped. The final half cycles remain pending until the caller
     closes the whole simulation, and the open count round-trips through
     :meth:`snapshot`, so daily stepping does not rescan the run history.
     """
 
     def __init__(self, state: Mapping[str, Any] | None = None) -> None:
-        self._counter = RainflowCounter(scale=100.0)
+        self._counter = RainflowCounter(scale=100.0, tolerance=_rk.SWING_TOLERANCE_PERCENT)
         self._step_seconds: float | None = None
         if state:
             self._restore(state)
@@ -472,6 +472,7 @@ class NativeDegradationAdapter:
     def snapshot(self, *, day_start_soc: float, day_start_temperature_c: float) -> dict[str, Any]:
         return {
             "degradation_engine": "native",
+            "calendar_model": self.model_key,
             "soh_fraction": self._soh,
             "fec_cum": self._fec,
             "cumulative_calendar_seconds": self._calendar_seconds,
@@ -533,7 +534,7 @@ class BlastDegradationAdapter:
             start_soc=day.start_soc,
             start_temperature_c=day.start_temperature_c,
         )
-        self._soh = _health_fraction(self._engine.step(t_secs, soc, temperature_c))
+        self._soh = _health_fraction(self._engine.step_normalized(t_secs, soc, temperature_c))
         self._fec = float(self._engine.model.stressors["efc"][-1])
         self._calendar_seconds += len(day.soc) * day.step_seconds
         return DegradationStep(
