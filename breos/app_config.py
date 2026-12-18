@@ -3827,16 +3827,6 @@ def resolve_app_config(config: dict[str, Any]) -> ResolvedAppConfig:
                 "An inverter's own 'ac_cable' with several inverters needs electrical_fidelity = 'string', which "
                 "converts each inverter on its own"
             )
-    if (
-        electrical is not None
-        and not all(inverter.charges_battery for inverter in electrical.inverters)
-        and config_has_battery(cfg)
-        and specs.export is not None
-        and math.isfinite(specs.export.site_limits_w[1])
-    ):
-        # The curtailment under the limit is spread over every inverter, not
-        # kept off the PV that charges the battery.
-        raise ValueError("An inverter with charges_battery = false does not run with a site export limit")
     return ResolvedAppConfig(
         cfg=cfg,
         lat=lat,

@@ -166,6 +166,8 @@ them slightly. The result format stays `"1"`.
   = false` keeps that inverter's PV out of an AC-coupled battery. Its PV
   serves the house first and is exported; the battery charges only from the
   other inverters' PV and still serves the whole house (ADR 0004 C15).
+  Under a site export limit, the PV that charged the battery is never cut,
+  and the per-inverter report splits the curtailment the same way.
 
 ### Changed
 

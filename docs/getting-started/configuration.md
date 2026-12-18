@@ -982,11 +982,16 @@ at most what is left of the hybrid inverter's PV, and the rest is exported.
 The battery still serves the whole house. Grid charging stays blocked in a
 step that exports any PV, as without the key.
 
+Under a site export limit, the PV that charged the battery is never cut.
+Each group of inverters gives up the same share of its AC that did not go
+into the battery. Without battery charge, as with a full or retired battery,
+that is the same share of every inverter's AC, as without the key.
+
 A run is refused when:
 
 - the battery is DC-coupled, or the inverters differ in the key without
   string-level energy;
-- `smart_charging.mode = "daily_persistence"`, or a site export limit is set;
+- `smart_charging.mode = "daily_persistence"`;
 - the battery is active and no inverter with strings has
   `charges_battery = true`, unless `smart_charging.mode = "fixed_target"`
   charges it from the grid toward a positive target.

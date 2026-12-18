@@ -604,7 +604,10 @@ evaluated (`offset_minutes`); see
 The `pvwatts` block contains fixed-loss percentages and attributed kWh. The
 `inverter` block reports AC rating plus separate direct-PV and
 battery-discharge conversion losses. With several inverters, each row
-reports AC output and conversion loss after any site export limit. The row's
+reports AC output, past its own cable, and conversion loss after any site
+export limit. An inverter with `charges_battery = false` has
+`"charges_battery": false` in its row, and under a site export limit the
+battery's charge stays on the other inverters' rows. The row's
 `site_curtailment_kwh` is DC withheld by a site limit, separate from physical
 `clipping_kwh`. Add shared cable loss to the sum of the individual conversion
 losses to recover the site total, subject to rounding. A hybrid inverter's
