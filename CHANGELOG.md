@@ -2,7 +2,7 @@
 
 All notable changes to BREOS are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
-## [0.9.0] - 2026-12-17
+## [0.9.0] - 2026-12-18
 
 BREOS 0.9.0 lets the home battery and the vehicle export to the grid, limits
 the site's grid connection in kVA, replaces inverters at the end of their
