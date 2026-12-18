@@ -989,3 +989,8 @@ oracle.
   layout of `fetch_weather_data`, and refuse a year with missing hours.
 - **Unchanged.** The dispatch kernel, the planner's solve, and every
   configuration accepted before; App goldens are bit-identical.
+
+## Note of 2026-12-18
+
+A6 is unchanged by ADR 0004 C15: with an inverter that does not charge the
+battery, any PV export still blocks grid charging in that step.

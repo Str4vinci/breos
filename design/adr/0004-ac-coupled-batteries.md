@@ -946,6 +946,33 @@ differ from the sections above, they apply. Line references above stay at
   from grid import in the house-load balance. This amends M3 for several
   inverters and ADR 0007 D9/D10.
 
+## Amendment of 2026-12-18
+
+- **C15. An inverter that does not charge the battery.** A home that already
+  has PV keeps its older inverter when a hybrid inverter and a battery are
+  added. The hybrid meters the whole site and discharges for the whole house,
+  but charges only from its own PV. `inverters[i].charges_battery = false`
+  marks the older inverter; BREOS keeps modelling the battery as AC-coupled.
+  - *Rule.* In the AC step, after the house load and the idle inverters'
+    draw, PV charges the battery with at most `min(surplus, eligible AC)`.
+    The other inverters' PV serves the house first, so this is exactly the
+    charging inverters' share of the surplus.
+  - *Eligible AC.* The delivered system AC times the charging inverters'
+    own AC over all inverters' own AC, 0 when that sum is 0. The shared
+    cable's loss and the output scaling are thus shared in proportion.
+  - *Unchanged.* With every inverter `true` the step runs the old
+    arithmetic: the cap is infinite. The PV inverters still convert as
+    without the battery (C3). Grid charge stays blocked while any PV is
+    exported (ADR 0002 A6): an exception would record grid charge that the
+    single meter never imports.
+  - *Support.* Mixed flags need string-level energy with an AC-coupled
+    battery. A DC-coupled battery, the daily-target planner and, until the
+    curtailment under it keeps the battery's PV, a site export limit are
+    refused. With an active battery and no connected inverter (one with
+    strings) set to `true`, only grid charging toward a positive
+    `fixed_target` may charge it; otherwise the run is refused. A zero
+    battery runs. `App.revalue` refuses a change, as for any inverter key.
+
 ## Decisions on the open questions
 
 Decided by the maintainer on 2026-10-04. The proposal's eight open questions

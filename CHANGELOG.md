@@ -162,6 +162,10 @@ them slightly. The result format stays `"1"`.
   model its old array beside a new one. The PV loss waterfall gains an
   `initial_age` stage, and `pv_degradation_rate` now invalidates cached
   inputs.
+- An inverter that does not charge the battery: `inverters[i].charges_battery
+  = false` keeps that inverter's PV out of an AC-coupled battery. Its PV
+  serves the house first and is exported; the battery charges only from the
+  other inverters' PV and still serves the whole house (ADR 0004 C15).
 
 ### Changed
 

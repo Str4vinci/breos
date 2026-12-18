@@ -179,8 +179,10 @@ class InverterSpec:
     :class:`~breos.inverter.AcCable` and held as their sorted
     ``(field, value)`` pairs. ``lifetime_years`` is the whole years after
     which App replaces it, or ``"never"``; unset, App's
-    ``inverter_lifetime_years`` applies. No prices, product identities, certifications or sizing
-    presets live here.
+    ``inverter_lifetime_years`` applies. ``charges_battery`` False keeps the
+    inverter's PV out of an AC-coupled battery, as an older inverter beside a
+    hybrid one does; its PV still serves the house and is exported. No prices,
+    product identities, certifications or sizing presets live here.
     """
 
     nominal_power_w: float
@@ -201,6 +203,7 @@ class InverterSpec:
     night_consumption_w: float | None = None
     ac_cable: tuple[tuple[str, Any], ...] | None = None
     lifetime_years: int | str | None = None
+    charges_battery: bool = True
 
     def __post_init__(self) -> None:
         _positive("nominal_power_w", self.nominal_power_w)
@@ -245,6 +248,8 @@ class InverterSpec:
             raise ValueError("isc_comparison_factor must be at least 1")
         if self.is_hybrid is not None and not isinstance(self.is_hybrid, bool):
             raise ValueError("is_hybrid must be a boolean when supplied")
+        if not isinstance(self.charges_battery, bool):
+            raise ValueError("charges_battery must be true or false")
         if self.mppts is not None:
             if not isinstance(self.mppts, (list, tuple)) or not self.mppts:
                 raise ValueError("mppts must be a non-empty sequence of MpptSpec")

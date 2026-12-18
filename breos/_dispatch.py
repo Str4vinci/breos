@@ -1347,6 +1347,7 @@ def _dispatch_ac_step(
     flat_eff: np.ndarray,
     export_floor: float = math.nan,
     site_export_cap: float = math.inf,
+    pv_charge_ac: float = math.inf,
 ) -> Tuple[
     float,
     float,
@@ -1390,6 +1391,11 @@ def _dispatch_ac_step(
     ``flat_ac`` and ``flat_eff`` are empty curve arrays, which select the
     PVWatts curve for the battery inverter.
 
+    ``pv_charge_ac`` is the PV AC of inverters that may charge the battery
+    (ADR 0004 C15); infinite when every inverter may. The other inverters'
+    PV serves the house first, so the surplus that may charge is
+    ``min(surplus, pv_charge_ac)``.
+
     Returns the house and battery flows of :func:`_dispatch_dc_step`, with
     ``pv_dc_to_battery`` zero and two extra charge flows before the battery
     export. ``battery_charge_input`` is ``pv_dc_charge + grid_dc``.
@@ -1415,11 +1421,12 @@ def _dispatch_ac_step(
 
     # 1. PV surplus charges through the battery inverter.
     room = max(0.0, emax - battery_energy)
-    if not exporting and surplus_ac > 0.0 and room > 0.0 and eff_charge > 0.0:
+    chargeable_ac = min(surplus_ac, pv_charge_ac)
+    if not exporting and chargeable_ac > 0.0 and room > 0.0 and eff_charge > 0.0:
         dc_wanted = min(room / eff_charge, cap_charge_in_wh, cap_stored_wh / eff_charge)
         if dc_wanted > 0.0:
             pv_ac_to_battery = min(
-                surplus_ac,
+                chargeable_ac,
                 _battery_inverter_charge_input(dc_wanted, battery_inverter_wh, battery_inverter_eff, flat_ac, flat_eff),
                 battery_inverter_wh,
             )
@@ -1920,6 +1927,7 @@ def _dispatch_day(
     pv_chain_loss: np.ndarray,
     pv_chain_clip: np.ndarray,
     pv_chain_night: np.ndarray,
+    pv_charge_ac: np.ndarray,
     stationary_active: bool,
     vehicle_enabled: bool,
     vehicle_energy: float,
@@ -2125,6 +2133,7 @@ def _dispatch_day(
                     flat_eff,
                     export_floor,
                     site_export_cap_w * hours_per_step,
+                    pv_charge_ac[i] if pv_charge_ac.size > 0 else math.inf,
                 )
                 pv_charge_conversion_loss = pv_ac_to_battery - pv_dc_charge
             else:
@@ -2490,6 +2499,7 @@ def _dispatch_day_candidates(
     pv_chain_loss: np.ndarray,
     pv_chain_clip: np.ndarray,
     pv_chain_night: np.ndarray,
+    pv_charge_ac: np.ndarray,
     stationary_active: bool,
     vehicle_enabled: bool,
     vehicle_energy: float,
@@ -2596,6 +2606,7 @@ def _dispatch_day_candidates(
             pv_chain_loss,
             pv_chain_clip,
             pv_chain_night,
+            pv_charge_ac,
             stationary_active,
             vehicle_enabled,
             vehicle_energy,
@@ -2662,6 +2673,7 @@ def _day_arguments(
     ac_derate: Optional[np.ndarray] = None,
     curve_rows: Optional[np.ndarray] = None,
     pv_chain: Optional[Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = None,
+    pv_charge_ac: Optional[np.ndarray] = None,
     stationary_active: bool = True,
     vehicle_config: Optional["VehicleConfig"] = None,
     vehicle_schedule: Optional["VehicleSchedule"] = None,
@@ -2791,6 +2803,7 @@ def _day_arguments(
         float(battery_inverter_wh),
         float(battery_inverter_eff),
         *chain,
+        np.empty(0) if pv_charge_ac is None else np.ascontiguousarray(pv_charge_ac, dtype=np.float64),
         stationary_active,
         vehicle_config is not None,
         float(vehicle_energy_wh),
