@@ -957,6 +957,43 @@ keeps treating several inverters as one of their combined nameplate, with
 their nameplate-weighted efficiency, and refuses their curves, derating and
 own cables.
 
+### An inverter that does not charge the battery
+
+A home that already has PV often keeps its old inverter when it adds a
+hybrid inverter and a battery. The hybrid inverter measures the whole house
+at the meter and discharges for it, but charges the battery only from its
+own PV. Set `charges_battery = false` on the old inverter:
+
+```toml
+[[inverters]]
+nominal_power_w = 3000
+charges_battery = false   # the old inverter: serves the house, exports the rest
+# ...
+
+[[inverters]]
+nominal_power_w = 5000     # the hybrid inverter
+# ...
+```
+
+BREOS models the battery as AC-coupled (`battery_coupling = "ac"`), with
+string-level energy so that each inverter has its own output. In each step
+the old inverter's PV serves the house first. The battery then charges with
+at most what is left of the hybrid inverter's PV, and the rest is exported.
+The battery still serves the whole house. Grid charging stays blocked in a
+step that exports any PV, as without the key.
+
+A run is refused when:
+
+- the battery is DC-coupled, or the inverters differ in the key without
+  string-level energy;
+- `smart_charging.mode = "daily_persistence"`, or a site export limit is set;
+- the battery is active and no inverter with strings has
+  `charges_battery = true`, unless `smart_charging.mode = "fixed_target"`
+  charges it from the grid toward a positive target.
+
+A run without a battery is not refused, so a baseline or a sizing sweep at
+0 kWh keeps the same inverters.
+
 ### DC cables
 
 The flat PVWatts `wiring` loss (2 %) stands in for cable resistance. With

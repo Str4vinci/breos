@@ -189,6 +189,7 @@ One entry per specified inverter, as `[[inverters]]` in TOML. `None` or an omitt
 |---|---|---|
 | `nominal_power_w` | yes | AC nameplate (W) |
 | `ac_cable` |  | The inverter's own AC cable, with the keys of [`[ac_cable]`](#ac_cable); with several inverters it needs string-level energy, and `[ac_cable]` is then the run they share. See [Several inverters](configuration.md#several-inverters) |
+| `charges_battery` |  | Whether this inverter's PV may charge an AC-coupled battery; `false` for an older inverter beside a hybrid one. Default `true`. See [An inverter that does not charge the battery](configuration.md#an-inverter-that-does-not-charge-the-battery) |
 | `efficiency_curve` |  | Measured efficiency against AC output, replacing the single efficiency: `output_fraction` (AC output over the nameplate, increasing), `efficiency` (one row per DC voltage) and `voltages_v` (one per row, increasing; optional with one row). See [Inverter efficiency curve](configuration.md#inverter-efficiency-curve) |
 | `inverter_efficiency` |  | Efficiency fraction. When every inverter sets it, their nameplate-weighted mean replaces `inverter_efficiency` |
 | `is_hybrid` |  | Whether the inverter also connects a battery; metadata |

@@ -1821,6 +1821,11 @@ INVERTER_TABLE = TableSpec(
             "`inverter_efficiency`"
         ),
         "is_hybrid": "Whether the inverter also connects a battery; metadata",
+        "charges_battery": (
+            "Whether this inverter's PV may charge an AC-coupled battery; `false` for an older inverter beside a "
+            "hybrid one. Default `true`. See [An inverter that does not charge the battery]"
+            "(configuration.md#an-inverter-that-does-not-charge-the-battery)"
+        ),
         "max_dc_voltage_v": "Maximum DC input voltage (V), or `inf` for none",
         "max_dc_power_w": "Maximum PV generator power the manufacturer permits (W), or `inf` for none",
         "recommended_dc_power_w": "Recommended PV generator power (W), or `inf` for none",
@@ -3063,6 +3068,11 @@ def _validate_pv_and_inverter(cfg: dict[str, Any], has_arrays: bool) -> None:
             for arr in cfg["pv_arrays"]
         ]
         for i, arr in enumerate(cfg["pv_arrays"]):
+            if isinstance(arr, Mapping) and "charges_battery" in arr:
+                raise ValueError(
+                    f"'pv_arrays[{i}].charges_battery' is not a key: an array can feed several inverters. Set "
+                    "'charges_battery' on the inverter, in '[[inverters]]'"
+                )
             PV_ARRAY_TABLE.validate(arr, f"pv_arrays[{i}]")
             if "modules" not in arr:
                 raise ValueError(f"'pv_arrays[{i}].modules' must be >= 1")
@@ -3817,6 +3827,16 @@ def resolve_app_config(config: dict[str, Any]) -> ResolvedAppConfig:
                 "An inverter's own 'ac_cable' with several inverters needs electrical_fidelity = 'string', which "
                 "converts each inverter on its own"
             )
+    if (
+        electrical is not None
+        and not all(inverter.charges_battery for inverter in electrical.inverters)
+        and config_has_battery(cfg)
+        and specs.export is not None
+        and math.isfinite(specs.export.site_limits_w[1])
+    ):
+        # The curtailment under the limit is spread over every inverter, not
+        # kept off the PV that charges the battery.
+        raise ValueError("An inverter with charges_battery = false does not run with a site export limit")
     return ResolvedAppConfig(
         cfg=cfg,
         lat=lat,
@@ -4040,4 +4060,37 @@ def _resolve_electrical(
             )
         if problems:
             raise ValueError("electrical_fidelity = 'string' cannot run: " + "; ".join(problems))
+    _check_charging_inverters(cfg, setup)
     return setup
+
+
+def _check_charging_inverters(cfg: Mapping[str, Any], setup: ElectricalSetup) -> None:
+    """Refuse what an inverter with ``charges_battery = false`` cannot run (ADR 0004 C15)."""
+    flags = [inverter.charges_battery for inverter in setup.inverters]
+    if all(flags) or not config_has_battery(cfg):
+        return
+    if cfg["battery_coupling"] != "ac":
+        raise ValueError(
+            "An inverter with charges_battery = false needs an AC-coupled battery (battery_coupling = 'ac'); a "
+            "DC-coupled battery charges from its hybrid inverter's PV"
+        )
+    if any(flags) and setup.fidelity != "string":
+        raise ValueError(
+            "Inverters that differ in charges_battery need electrical_fidelity = 'string', which converts each "
+            "inverter on its own"
+        )
+    smart_charging = cfg.get("smart_charging") or {}
+    mode = str(smart_charging.get("mode", "greedy")).strip().lower()
+    if mode in PLANNER_MODES:
+        raise ValueError(
+            f"smart_charging.mode = '{smart_charging['mode']}' plans with every inverter's PV; with "
+            "charges_battery = false use mode = 'fixed_target'"
+        )
+    connected = {string.inverter for string in setup.strings}
+    charging = any(flag and i in connected for i, flag in enumerate(flags))
+    target = smart_charging.get("target_usable_fraction")
+    if not charging and not (mode == "fixed_target" and target is not None and target > 0):
+        raise ValueError(
+            "No connected inverter has charges_battery = true. Enable one, or configure grid charging with a "
+            "positive target."
+        )
