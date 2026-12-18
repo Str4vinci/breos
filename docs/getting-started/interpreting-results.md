@@ -572,7 +572,9 @@ built.
 `pv_loss_waterfall` reports the year 1 PV production chain in kWh. Its
 ordered `stages` cover only the linear PV-model chain: horizontal reference,
 transposition, front-side incidence-angle modifier, optional bifacial rear
-gain, cell temperature, and static PVWatts losses, then `dc_wiring` with
+gain, cell temperature, and static PVWatts losses, then `initial_age` when an
+array sets [`age_years`](../api/pv.md#an-array-already-in-service), then
+`dc_wiring` with
 [DC cables](configuration.md#dc-cables), and `parallel_mismatch` and
 `mppt_limits` with [string-level energy](configuration.md#string-level-energy).
 `parallel_mismatch` appears only when an input holds more than one string
@@ -675,6 +677,7 @@ does not change.
 | `Cell_Temperature` | °C | The cell temperature the module model used. |
 | `PV_DC_Stage_Horizontal` … `PV_DC_Stage_Static_Losses` | W | The DC power after each step of the waterfall. |
 | `PV_DC_Loss_PVWatts_<Component>` | W | Each static PVWatts loss, for example `PV_DC_Loss_PVWatts_Soiling`. |
+| `PV_DC_Loss_Initial_Age` | W | The loss from the arrays' initial age; only when an array sets `age_years`. |
 | `PV_DC_Loss_Shading_Mismatch`, `PV_DC_Loss_String_Wiring`, `PV_DC_Loss_Parallel_Mismatch`, `PV_DC_Loss_MPPT_Limit` | W | The electrical losses after the static ones. A loss the run does not model is zero. |
 
 With several arrays, the irradiance and cell temperature columns are means
@@ -686,8 +689,8 @@ The DC stages are, in order, `PV_DC_Stage_Horizontal`, `_POA`
 modifier), `_Rear` (bifacial rear gain), `_Module` (cell temperature and the
 module's efficiency at low irradiance) and `_Static_Losses`. Each one is mean
 power over the step, as `PV_DC` is. `PV_DC_Stage_Module` minus the PVWatts
-losses is `PV_DC_Stage_Static_Losses`, and that minus the four electrical
-losses is `PV_DC`. Summed over the year, each stage is its waterfall stage's
+losses is `PV_DC_Stage_Static_Losses`, and that minus the initial age loss
+and the four electrical losses is `PV_DC`. Summed over the year, each stage is its waterfall stage's
 energy. Without a near-shading table, `PV_DC_Stage_Shaded` equals
 `PV_DC_Stage_POA`. When only some of several arrays have a table, the
 waterfall has no near-shading stage, and their shading is part of

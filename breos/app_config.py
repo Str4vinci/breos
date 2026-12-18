@@ -885,14 +885,14 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         summary="economics.discount_rate",
     ),
     "pv_degradation_rate": AppConfigField(
-        affects_inputs=False,
+        # An array with age_years starts degraded at this rate.
         check=number(minimum=0, maximum=1, max_exclusive=True),
         default=0.005,
         cli_type=float,
-        cli_help="Annual compound PV degradation rate; year 1 has none.",
+        cli_help="Annual compound PV degradation rate; year 1 has none unless an array sets age_years.",
         doc=(
-            "Annual PV degradation rate, compounded and counted from the start of each year, so year 1 has none; see "
-            "[Module aging](../api/pv.md#module-aging)"
+            "Annual PV degradation rate, compounded and counted from the start of each year, so year 1 has none "
+            "unless an array sets `age_years`; see [Module aging](../api/pv.md#module-aging)"
         ),
         summary="pv.degradation_rate",
     ),
@@ -1752,6 +1752,7 @@ _PV_ARRAY_KEYS = frozenset(
         *PER_ARRAY_MODEL_OPTION_KEYS,
         *_PV_ARRAY_MOUNTING_KEYS,
         "shading",
+        "age_years",
     )
 )
 
@@ -1778,11 +1779,16 @@ PV_ARRAY_TABLE = TableSpec(
         "modules": _count,
         "module": optional(_module_key),
         "shading": _shading_table,
+        "age_years": number(minimum=0),
     },
     check=_check_albedo_or_surface,
     docs={
         "modules": "Number of PV modules in this array, at least 1",
         "module": "Module catalogue key for this array; inherits `pv_module`",
+        "age_years": (
+            "Age of this array's modules at the start of the simulation, in years; it starts degraded by "
+            "`pv_degradation_rate` compounded over this age. Default 0"
+        ),
         # Every other key is its top-level namesake, for this array only.
         **{
             key: f"`{key}` for this array; inherits the top-level value"
@@ -3422,6 +3428,8 @@ def normalise_pv_arrays(
                 entry[key] = arr[key]
         if "shading" in arr:
             entry["shading"] = _plain_shading(arr["shading"])
+        if "age_years" in arr:
+            entry["age_years"] = float(arr["age_years"])
         normalized.append(entry)
     return normalized
 
