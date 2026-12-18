@@ -1069,10 +1069,16 @@ def _dispatch_dc_step(
             inv_cap_ac_wh,
         )
         pv_ac_export = max(0.0, direct_ac - load)
-        if remaining_dc <= 0.0 and pv_ac_export <= 1e-9 * load and not math.isnan(grid_target_energy):
+        if (
+            remaining_dc <= 0.0
+            and pv_ac_export <= 1e-12 * max(load, inv_rating_ac_wh)
+            and not math.isnan(grid_target_energy)
+        ):
             # The battery took the whole surplus. Converting the load to DC and
-            # back can leave an ulp of export, which must not block grid charging.
-            # A curve with a jump in output can leave real export, which stays.
+            # back can leave a rounding residue of export, which must not block
+            # grid charging. The residue scales with the inverter, not the load,
+            # and the bound stays below the energy-balance tolerance. A curve
+            # with a jump in output can leave real export, which stays.
             pv_ac_export = 0.0
         dc_export = max(0.0, dc_to_load + remaining_dc - direct_clipping_dc - dc_to_load)
         pv_dc_to_inverter = dc_to_load + dc_export

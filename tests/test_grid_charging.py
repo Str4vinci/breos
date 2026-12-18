@@ -280,6 +280,44 @@ def test_a_jump_in_the_efficiency_curve_keeps_its_export(backend):
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
+def test_grid_charge_runs_under_a_near_zero_load(backend):
+    """The rounding residue scales with the inverter, so a tiny load must not block grid charging."""
+    index = pd.date_range("2025-06-01", periods=1, freq="h", tz="UTC")
+    config = _pack(inverter_ac_capacity_w=3000.0)
+    results = _simulate(
+        pd.Series(4000.0, index=index),
+        pd.DataFrame({"Load": 0.001}, index=index),
+        pd.Series(25.0, index=index),
+        config,
+        _charge_everywhere(1, 1.0, limit_w=500.0),
+        backend=backend,
+        initial_energy_wh=_window(config)[0],
+    )
+    assert results["PV_AC_Export"].iloc[0] == 0.0
+    assert results["Grid_AC_To_Battery"].iloc[0] == pytest.approx(500.0, rel=1e-12)
+    assert_energy_conservation(results, config)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_a_small_jump_in_the_efficiency_curve_keeps_its_export(backend):
+    """Export of a microwatt-hour from a curve jump is real and stays in the energy balance."""
+    index = pd.date_range("2025-06-01", periods=1, freq="h", tz="UTC")
+    curve = EfficiencyCurve((0.25, 1.0), ((0.2, 0.799999),))
+    config = _pack(inverter_ac_capacity_w=3000.0, inverter_conversion=InverterConversion.build(curve))
+    results = _simulate(
+        pd.Series(4000.0, index=index),
+        pd.DataFrame({"Load": 2500.0}, index=index),
+        pd.Series(25.0, index=index),
+        config,
+        _charge_everywhere(1, 1.0, limit_w=500.0),
+        backend=backend,
+        initial_energy_wh=_window(config)[0],
+    )
+    assert results["PV_AC_Export"].iloc[0] > 0.0
+    assert_energy_conservation(results, config)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("coupling", ["dc", "ac"])
 def test_a_battery_filled_to_nominal_can_start_the_next_run(coupling, backend):
     """With max_soc = 1, rounding can end the charge a few ulps above nominal."""
