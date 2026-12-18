@@ -965,9 +965,19 @@ differ from the sections above, they apply. Line references above stay at
     without the battery (C3). Grid charge stays blocked while any PV is
     exported (ADR 0002 A6): an exception would record grid charge that the
     single meter never imports.
+  - *Site export limit.* The cut (ADR 0011) takes only PV export, so the
+    battery's charge stays. When PV charged the battery in the step, the
+    charging and the other inverters each give up the same share of their
+    AC that did not charge it: `cut × (charging AC − PV to battery) /
+    (AC − PV to battery)` and the rest. Each group's cut takes its own DC
+    and loss, from the charging inverters' DC after clipping, a second
+    series beside the eligible AC. With no PV charge, the step keeps the one
+    share for all, so a full or retired pack still equals the PV-only run
+    (P3, P4). The per-inverter report repeats the split. Cutting the hybrid
+    first was rejected: the old inverter must still be cut when the hybrid's
+    own PV is short, and P3 and P4 would break.
   - *Support.* Mixed flags need string-level energy with an AC-coupled
-    battery. A DC-coupled battery, the daily-target planner and, until the
-    curtailment under it keeps the battery's PV, a site export limit are
+    battery. A DC-coupled battery and the daily-target planner are
     refused. With an active battery and no connected inverter (one with
     strings) set to `true`, only grid charging toward a positive
     `fixed_target` may charge it; otherwise the run is refused. A zero
