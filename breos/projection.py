@@ -114,7 +114,7 @@ def build_battery_config(cfg: dict[str, Any], resolved: ResolvedAppConfig, *, in
 def _pv_inverters_charge(cfg: dict[str, Any], resolved: ResolvedAppConfig) -> tuple[bool, ...]:
     """Which PV inverters may charge an AC-coupled battery; empty when all may (ADR 0004 C15)."""
     electrical = resolved.electrical
-    if electrical is None or cfg.get("battery_coupling", "dc") != "ac":
+    if electrical is None or cfg.get("battery_coupling", "dc") != "ac" or not config_has_battery(cfg):
         return ()
     flags = tuple(inverter.charges_battery for inverter in electrical.inverters)
     return () if all(flags) else flags

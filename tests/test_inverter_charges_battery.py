@@ -1,5 +1,6 @@
 """An inverter whose PV does not charge the AC-coupled battery: ``inverters[i].charges_battery`` (ADR 0004 C15)."""
 
+import math
 from copy import deepcopy
 
 import numpy as np
@@ -10,10 +11,12 @@ from breos import App
 from breos.app_config import resolve_app_config
 from breos.battery import BatteryConfig
 from breos.inverter import convert_units
-from tests.backend_parity import BACKENDS
-from tests.energy_conservation import assert_energy_conservation
+from tests.backend_parity import BACKENDS, assert_frames_bit_equal, needs_numba
+from tests.energy_conservation import assert_energy_conservation, assert_origin_reconciliation
 from tests.test_ac_several_inverters import APP_AC, PV_SIDE, TOU, _ac, _inputs, _run
+from tests.test_community_runner import offline_deps  # noqa: F401
 from tests.test_multi_inverter import TWO_INVERTERS, timeseries
+from tests.test_vehicle_config import VEHICLE
 
 FIXED = {
     "mode": "fixed_target",
@@ -239,3 +242,129 @@ def test_an_inverter_with_no_strings_does_not_count_as_charging(trina):
     cfg["inverters"].append({**cfg["inverters"][0], "charges_battery": True})
     with pytest.raises(ValueError, match="No connected inverter"):
         resolve_app_config(cfg)
+
+
+# --- review follow-ups ----------------------------------------------------------
+
+
+def one_step(pv_w, shares, flags, backend, *, target=0.9, energy_wh=1000.0):
+    """One hourly step, no load, a grid target and a pack with room, beside two inverter units."""
+    from breos.battery import simulate_energy_balance
+    from breos.dispatch_instructions import DispatchInstructions
+    from breos.inverter import InverterConversion, InverterUnits
+
+    index = pd.date_range("2025-06-01 12:00", periods=1, freq="h", tz="UTC")
+    units = InverterUnits(
+        ac_capacity_w=(3000.0, 3000.0),
+        efficiency=(0.96, 0.96),
+        conversions=(InverterConversion(), InverterConversion()),
+        shares=pd.DataFrame({0: [shares[0]], 1: [shares[1]]}, index=index),
+        ac_derate=pd.DataFrame(1.0, index=index, columns=[0, 1]),
+        curve_rows=pd.DataFrame(0.0, index=index, columns=[0, 1]),
+    )
+    battery = _ac(nominal_energy_wh=8000.0, pv_inverters_charge=flags)
+    instructions = DispatchInstructions(
+        discharge_allowed=np.full(1, False),
+        reserve_fraction=np.full(1, 0.0),
+        grid_target_fraction=np.full(1, target),
+        grid_charge_efficiency=None,
+        grid_import_limit_w=math.inf,
+    )
+    frame = simulate_energy_balance(
+        pv_dc=pd.Series(pv_w, index=index),
+        houseload=pd.DataFrame({"Load": 0.0}, index=index),
+        battery_config=battery,
+        freq="h",
+        temperature_series=pd.Series(25.0, index=index),
+        inverter_units=units,
+        initial_energy_wh=energy_wh,
+        dispatch_instructions=instructions,
+        execution_backend=backend,
+    )[0]
+    assert_energy_conservation(frame, battery)
+    return frame.iloc[0]
+
+
+@pytest.mark.parametrize("pv_w", [1042.0, 1000.3 / 0.96, 777.7])
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_pv_all_from_the_charging_inverter_does_not_round_into_an_export(backend, pv_w):
+    # Every watt is the charging inverter's, so the step is the all-true step:
+    # a rounded-down cap would leave a tiny export that blocks grid charging.
+    every = one_step(pv_w, (1.0, 0.0), (True, True), backend)
+    mixed_step = one_step(pv_w, (1.0, 0.0), (True, False), backend)
+    assert every["Grid_AC_To_Battery"] > 0.0
+    for column in ("PV_AC_To_Battery", "PV_AC_Export", "Grid_AC_To_Battery", "Battery_Energy_End"):
+        assert mixed_step[column] == every[column], column
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_export_from_the_other_inverter_blocks_grid_charging_and_its_absence_allows_it(backend):
+    exporting = one_step(2000.0, (0.0, 1.0), (True, False), backend)
+    assert exporting["PV_AC_Export"] > 0.0 and exporting["PV_AC_To_Battery"] == 0.0
+    assert exporting["Grid_AC_To_Battery"] == 0.0
+    dark = one_step(0.0, (0.0, 1.0), (True, False), backend)
+    assert dark["PV_AC_Export"] == 0.0 and dark["Grid_AC_To_Battery"] > 0.0
+
+
+@needs_numba
+@pytest.mark.parametrize("rich", [False, True], ids=["plain", "curve-derate-cable-night"])
+@pytest.mark.parametrize("freq", ["h", "15min"])
+@pytest.mark.parametrize("flags", [(True, False), (False, True)], ids=["first-charges", "second-charges"])
+def test_both_backends_agree_bit_for_bit(flags, freq, rich):
+    battery = _ac(pv_inverters_charge=flags)
+    python = _run(battery, "python", freq, rich, initial_energy_wh=0.0)
+    numba = _run(battery, "numba", freq, rich, initial_energy_wh=0.0)
+    assert_frames_bit_equal(python, numba, f"{flags} {freq} {rich}")
+    assert_origin_reconciliation(python, 1.0 if freq == "h" else 0.25)
+
+
+def test_the_battery_config_refuses_a_flag_with_an_export_limit_or_mixed_flags_without_units():
+    with pytest.raises(ValueError, match="site export limit"):
+        _ac(pv_inverters_charge=(True, False), site_export_limit_w=2000.0)
+    pv, load, temperature, _ = _inputs()
+    from breos.battery import simulate_energy_balance
+
+    with pytest.raises(ValueError, match="needs inverter_units"):
+        simulate_energy_balance(
+            pv_dc=pv,
+            houseload=load,
+            battery_config=_ac(pv_inverters_charge=(True, False)),
+            freq="h",
+            temperature_series=temperature,
+        )
+
+
+def test_a_vehicle_charges_from_pv_the_battery_may_not_take(trina, _patch_weather):
+    vehicle = {"vehicle": deepcopy(VEHICLE), "start_date": "2025-01-01", "tariff": TOU, "smart_charging": FIXED}
+    frame, _ = timeseries(no_charging_inverter(**vehicle))
+    assert frame["PV_AC_To_Battery"].sum() == 0.0
+    assert frame["PV_AC_To_Vehicle"].sum() > 0.0 and frame["Grid_AC_To_Battery"].sum() > 0.0
+    assert_origin_reconciliation(frame, 1.0)
+
+
+def test_a_community_participant_with_an_old_inverter_runs_as_alone(trina, offline_deps):  # noqa: F811
+    from breos.community.config import parse_community_config
+    from breos.community.runner import run_community
+    from tests.test_community_runner import assert_same_projection
+
+    participant = {"id": "home", "annual_consumption_kwh": 3500, **mixed()}
+    participant.pop("location")
+    raw = {
+        "community": {
+            "location": "porto",
+            "start_date": "2026-01-01",
+            "resolution": "15min",
+            "projection_years": 2,
+            "allocation": "proportional",
+            "shared_energy_price": 0,
+            "shared_network_charge": 0,
+            "surplus_price": 0,
+        },
+        "participants": [participant],
+    }
+    parsed = parse_community_config(raw)
+    community = run_community(parsed, deps=offline_deps, retain_site_frames=True)
+    app = App({**parsed.community.shared.app_payload(), **{k: v for k, v in participant.items() if k != "id"}})
+    app.simulate()
+    assert_same_projection(community.sites["home"].projection, app._artifacts.projection)
+    assert app.timeseries()["PV_AC_To_Battery"].sum() > 0.0

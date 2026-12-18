@@ -295,6 +295,8 @@ class BatteryConfig:
             raise ValueError("pv_inverters_charge must hold booleans")
         if not all(self.pv_inverters_charge) and self.coupling != "ac":
             raise ValueError("pv_inverters_charge with a False entry needs coupling = 'ac'")
+        if not all(self.pv_inverters_charge) and math.isfinite(self.site_export_limit_w):
+            raise ValueError("pv_inverters_charge with a False entry does not run with a site export limit")
         if math.isnan(self.site_import_limit_w) or self.site_import_limit_w <= 0.0:
             raise ValueError("site_import_limit_w must be positive, or math.inf")
         if math.isnan(self.site_export_limit_w) or self.site_export_limit_w < 0.0:
@@ -1537,7 +1539,9 @@ def _pv_charge_ac(
     if all(charges):
         return None
     if units is None:
-        # One inverter, which does not charge the battery.
+        if any(charges):
+            raise ValueError("pv_inverters_charge with True and False entries needs inverter_units")
+        # One inverter, or several as one, none of which charges the battery.
         return np.zeros_like(ac_wh)
     converted = convert_units(
         pv_dc_wh,
@@ -1551,7 +1555,10 @@ def _pv_charge_ac(
     total = np.sum(unit_ac, axis=0)
     eligible = np.sum([ac for ac, charge in zip(unit_ac, charges, strict=True) if charge], axis=0)
     with np.errstate(divide="ignore", invalid="ignore"):
-        return np.where(total > 0.0, ac_wh * eligible / total, 0.0)
+        share = eligible / total
+    # A step whose PV all comes from charging inverters keeps its AC exactly:
+    # rounding it down would leave an export that blocks grid charging.
+    return np.where(total > 0.0, np.where(eligible == total, ac_wh, ac_wh * share), 0.0)
 
 
 def _dispatch_no_battery_vectorized(
