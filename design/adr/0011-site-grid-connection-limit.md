@@ -41,7 +41,9 @@ the order specified by ADR 0010. Limit each store's discharge before updating
 its energy, origins, losses and wear. Curtail PV only when its own surplus
 exceeds the rating. Attribute the withheld AC and its proportional share of
 that step's inverter losses to curtailed DC. This aggregate calculation applies
-to the single- and multiple-inverter paths. Report the result in
+to the single- and multiple-inverter paths, except that a step in which PV
+charged an AC-coupled battery behind an inverter with `charges_battery = false`
+splits the cut between the two groups of inverters (ADR 0004 C15). Report the result in
 `Site_PV_DC_Curtailed`, a subset of `PV_DC_Curtailed`. The PV energy balance
 counts total DC curtailment once.
 

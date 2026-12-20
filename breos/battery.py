@@ -295,8 +295,6 @@ class BatteryConfig:
             raise ValueError("pv_inverters_charge must hold booleans")
         if not all(self.pv_inverters_charge) and self.coupling != "ac":
             raise ValueError("pv_inverters_charge with a False entry needs coupling = 'ac'")
-        if not all(self.pv_inverters_charge) and math.isfinite(self.site_export_limit_w):
-            raise ValueError("pv_inverters_charge with a False entry does not run with a site export limit")
         if math.isnan(self.site_import_limit_w) or self.site_import_limit_w <= 0.0:
             raise ValueError("site_import_limit_w must be positive, or math.inf")
         if math.isnan(self.site_export_limit_w) or self.site_export_limit_w < 0.0:
@@ -1521,7 +1519,7 @@ def _pv_inverter_conversion(
     return ac_wh, conversion_loss_wh, clipping_loss_dc_wh, night
 
 
-def _pv_charge_ac(
+def _pv_charge_series(
     ac_wh: np.ndarray,
     pv_dc_wh: np.ndarray,
     *,
@@ -1529,11 +1527,13 @@ def _pv_charge_ac(
     hours_per_step: float,
     units: Optional[InverterUnits],
     execution_backend: str,
-) -> Optional[np.ndarray]:
-    """The PV AC each step that may charge an AC-coupled battery, Wh; None when all of it may (ADR 0004 C15).
+) -> Optional[Tuple[np.ndarray, np.ndarray]]:
+    """The delivered AC and the DC into the inverters, Wh per step, of the PV inverters that may charge an AC-coupled
+    battery; None when every inverter may (ADR 0004 C15).
 
     ``ac_wh`` is the system's delivered PV AC. The shared cable's loss and the
-    output scaling are shared in proportion to each inverter's own AC.
+    output scaling are shared in proportion to each inverter's own AC. The DC
+    is after clipping and derating.
     """
     charges = battery_config.pv_inverters_charge
     if all(charges):
@@ -1542,7 +1542,7 @@ def _pv_charge_ac(
         if any(charges):
             raise ValueError("pv_inverters_charge with True and False entries needs inverter_units")
         # One inverter, or several as one, none of which charges the battery.
-        return np.zeros_like(ac_wh)
+        return np.zeros_like(ac_wh), np.zeros_like(ac_wh)
     converted = convert_units(
         pv_dc_wh,
         units,
@@ -1551,14 +1551,7 @@ def _pv_charge_ac(
         hours_per_step=hours_per_step,
         execution_backend=execution_backend,
     )
-    unit_ac = [inverter["ac"] for inverter in converted.inverters]
-    total = np.sum(unit_ac, axis=0)
-    eligible = np.sum([ac for ac, charge in zip(unit_ac, charges, strict=True) if charge], axis=0)
-    with np.errstate(divide="ignore", invalid="ignore"):
-        share = eligible / total
-    # A step whose PV all comes from charging inverters keeps its AC exactly:
-    # rounding it down would leave an export that blocks grid charging.
-    return np.where(total > 0.0, np.where(eligible == total, ac_wh, ac_wh * share), 0.0)
+    return converted.group(charges, ac_wh)
 
 
 def _dispatch_no_battery_vectorized(
@@ -3053,7 +3046,7 @@ def _simulate_core(
     # whatever the battery does, so its conversion is computed once for the
     # span (ADR 0004 C3, M2).
     ac_pv_chain: Optional[Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = None
-    pv_charge_ac: Optional[np.ndarray] = None
+    pv_charge: Optional[Tuple[np.ndarray, np.ndarray]] = None
     if ac_coupled:
         chain_ac, chain_loss, chain_clip, chain_night = _pv_inverter_conversion(
             np.maximum(0.0, _pv_dc_vals * hours_per_step),
@@ -3066,7 +3059,7 @@ def _simulate_core(
             execution_backend=execution_backend,
         )
         ac_pv_chain = (chain_ac, chain_loss, chain_clip, np.zeros(n_steps) if chain_night is None else chain_night)
-        pv_charge_ac = _pv_charge_ac(
+        pv_charge = _pv_charge_series(
             chain_ac,
             np.maximum(0.0, _pv_dc_vals * hours_per_step),
             battery_config=battery_config,
@@ -3101,7 +3094,8 @@ def _simulate_core(
         ac_derate=_full_rating,
         curve_rows=_dispatch_curve_rows,
         pv_chain=ac_pv_chain,
-        pv_charge_ac=pv_charge_ac,
+        pv_charge_ac=None if pv_charge is None else pv_charge[0],
+        pv_charge_dc=None if pv_charge is None else pv_charge[1],
     )
     # Without a vehicle or a daily controller nothing else changes between
     # days either, so the span packs _day_arguments once, on its first day,

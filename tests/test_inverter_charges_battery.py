@@ -199,9 +199,8 @@ def test_an_array_does_not_take_the_key(trina):
         ({"battery_coupling": "dc"}, "AC-coupled battery"),
         ({"electrical_fidelity": "aggregate"}, "electrical_fidelity = 'string'"),
         ({"tariff": TOU, "smart_charging": PLANNER}, "plans with"),
-        ({"export": {"site_export_limit_kva": 2.0}}, "site export limit"),
     ],
-    ids=["dc-coupled", "aggregate", "planner", "export-limit"],
+    ids=["dc-coupled", "aggregate", "planner"],
 )
 def test_unsupported_setups_are_refused(trina, extra, message):
     with pytest.raises(ValueError, match=message):
@@ -307,20 +306,19 @@ def test_export_from_the_other_inverter_blocks_grid_charging_and_its_absence_all
 
 
 @needs_numba
+@pytest.mark.parametrize("limit", [math.inf, 300.0], ids=["no-limit", "export-limit"])
 @pytest.mark.parametrize("rich", [False, True], ids=["plain", "curve-derate-cable-night"])
 @pytest.mark.parametrize("freq", ["h", "15min"])
 @pytest.mark.parametrize("flags", [(True, False), (False, True)], ids=["first-charges", "second-charges"])
-def test_both_backends_agree_bit_for_bit(flags, freq, rich):
-    battery = _ac(pv_inverters_charge=flags)
+def test_both_backends_agree_bit_for_bit(flags, freq, rich, limit):
+    battery = _ac(pv_inverters_charge=flags, site_export_limit_w=limit)
     python = _run(battery, "python", freq, rich, initial_energy_wh=0.0)
     numba = _run(battery, "numba", freq, rich, initial_energy_wh=0.0)
     assert_frames_bit_equal(python, numba, f"{flags} {freq} {rich}")
     assert_origin_reconciliation(python, 1.0 if freq == "h" else 0.25)
 
 
-def test_the_battery_config_refuses_a_flag_with_an_export_limit_or_mixed_flags_without_units():
-    with pytest.raises(ValueError, match="site export limit"):
-        _ac(pv_inverters_charge=(True, False), site_export_limit_w=2000.0)
+def test_the_battery_config_refuses_mixed_flags_without_units():
     pv, load, temperature, _ = _inputs()
     from breos.battery import simulate_energy_balance
 
@@ -342,12 +340,13 @@ def test_a_vehicle_charges_from_pv_the_battery_may_not_take(trina, _patch_weathe
     assert_origin_reconciliation(frame, 1.0)
 
 
-def test_a_community_participant_with_an_old_inverter_runs_as_alone(trina, offline_deps):  # noqa: F811
+@pytest.mark.parametrize("extra", [{}, {"export": {"site_export_limit_kva": 0}}], ids=["no-limit", "export-limit"])
+def test_a_community_participant_with_an_old_inverter_runs_as_alone(trina, offline_deps, extra):  # noqa: F811
     from breos.community.config import parse_community_config
     from breos.community.runner import run_community
     from tests.test_community_runner import assert_same_projection
 
-    participant = {"id": "home", "annual_consumption_kwh": 3500, **mixed()}
+    participant = {"id": "home", "annual_consumption_kwh": 3500, **mixed(**extra)}
     participant.pop("location")
     raw = {
         "community": {
@@ -368,3 +367,228 @@ def test_a_community_participant_with_an_old_inverter_runs_as_alone(trina, offli
     app.simulate()
     assert_same_projection(community.sites["home"].projection, app._artifacts.projection)
     assert app.timeseries()["PV_AC_To_Battery"].sum() > 0.0
+
+
+# --- under a site export limit ------------------------------------------------
+
+
+def charging_dc(flags, freq="h", rich=False):
+    """The DC into the charging inverters after clipping, W."""
+    pv, _, _, units = _inputs(3, freq, rich)
+    hours = 1.0 if freq == "h" else 0.25
+    converted = convert_units(pv.to_numpy() * hours, units, inverter_efficiency=0.96, hours_per_step=hours)
+    members = [unit for unit, charges in zip(converted.inverters, flags, strict=True) if charges]
+    return sum(unit["dc"] - unit["clipping"] for unit in members) / hours
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_every_inverter_charging_under_an_export_limit_moves_no_number(backend):
+    pd.testing.assert_frame_equal(
+        _run(_ac(pv_inverters_charge=(True, True), site_export_limit_w=300.0), backend),
+        _run(_ac(site_export_limit_w=300.0), backend),
+        check_exact=True,
+    )
+
+
+@pytest.mark.parametrize("rich", [False, True], ids=["plain", "curve-derate-cable-night"])
+@pytest.mark.parametrize("freq", ["h", "15min"])
+@pytest.mark.parametrize("flags", [(True, False), (False, True)], ids=["first-charges", "second-charges"])
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_an_export_limit_cuts_each_group_in_proportion_to_its_ac_that_does_not_charge(backend, flags, freq, rich):
+    free = _run(_ac(pv_inverters_charge=flags), backend, freq, rich, initial_energy_wh=0.0)
+    battery = _ac(pv_inverters_charge=flags, site_export_limit_w=300.0)
+    limited = _run(battery, backend, freq, rich, initial_energy_wh=0.0)
+    # The limit takes only PV export: the battery charges as without it.
+    np.testing.assert_array_equal(limited["PV_AC_To_Battery"], free["PV_AC_To_Battery"])
+    pv_dc = free["PV_DC_To_Inverter"].to_numpy()
+    pv_ac = pv_dc - free["PV_Direct_Inverter_Loss"].to_numpy()
+    cut_ac = pv_ac - (limited["PV_DC_To_Inverter"] - limited["PV_Direct_Inverter_Loss"]).to_numpy()
+    np.testing.assert_allclose(cut_ac, np.maximum(0.0, free["PV_AC_Export"] - 300.0), rtol=1e-12, atol=1e-9)
+
+    # Rule 3: each group gives up the same share of its AC that did not charge.
+    to_battery = free["PV_AC_To_Battery"].to_numpy()
+    charge_ac = np.minimum(pv_ac, eligible_ac(flags, freq, rich))
+    charge_dc = np.minimum(pv_dc, charging_dc(flags, freq, rich))
+    free_charge, other = np.maximum(0.0, charge_ac - to_battery), pv_ac - charge_ac
+    cut_charge = np.divide(cut_ac * free_charge, free_charge + other, out=np.zeros_like(cut_ac), where=cut_ac > 0)
+    share_charge = np.divide(cut_charge, charge_ac, out=np.zeros_like(cut_ac), where=charge_ac > 0)
+    share_other = np.divide(cut_ac - cut_charge, other, out=np.zeros_like(cut_ac), where=other > 0)
+    uniform = np.divide(pv_dc * cut_ac, pv_ac, out=np.zeros_like(cut_ac), where=pv_ac > 0)
+    split = (cut_ac > 0) & (to_battery > 0)
+    expected = np.where(split, charge_dc * share_charge + (pv_dc - charge_dc) * share_other, uniform)
+    assert split.any()
+    np.testing.assert_allclose(limited["Site_PV_DC_Curtailed"], expected, rtol=1e-9, atol=1e-9)
+    # The charging inverters keep the AC that charged the battery, and the
+    # unequal efficiencies make this split differ from one share for all.
+    assert ((1.0 - share_charge) * charge_ac >= to_battery - 1e-9)[split].all()
+    assert (np.abs(expected - uniform) > 1e-6)[split].any()
+    assert_energy_conservation(limited, battery)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_a_battery_that_takes_no_pv_keeps_the_one_share_cut(backend):
+    # A full pack that may not discharge: no PV charges it, so the cut is the
+    # PV-only one, whatever the flags (ADR 0004 P3).
+    from breos.dispatch_instructions import DispatchInstructions
+
+    steps = 72
+    held = DispatchInstructions(
+        discharge_allowed=np.full(steps, False),
+        reserve_fraction=np.zeros(steps),
+        grid_target_fraction=np.full(steps, np.nan),
+        grid_charge_efficiency=None,
+        grid_import_limit_w=math.inf,
+    )
+
+    def run(flags):
+        battery = _ac(pv_inverters_charge=flags, site_export_limit_w=300.0, standby_loss_wh=0.0)
+        full = battery.nominal_energy_wh * battery.max_soc
+        return _run(battery, backend, initial_energy_wh=full, dispatch_instructions=held)
+
+    every, mixed_run = run((True, True)), run((True, False))
+    assert every["Site_PV_DC_Curtailed"].sum() > 0.0 and every["PV_AC_To_Battery"].sum() == 0.0
+    pd.testing.assert_frame_equal(mixed_run, every, check_exact=True)
+
+
+@pytest.mark.parametrize(
+    "cut_ac,pv_ac,to_battery,charge_ac,expected",
+    [
+        (2.0, 6.0, 1.0, 3.0, (0.8 / 3.0, 1.2 / 3.0)),
+        (2.0, 5.0, 3.0, 5.0, (0.4, 0.0)),  # every watt from the charging inverters
+        (2.0, 5.0, 3.0, 3.0, (0.0, 1.0)),  # the battery took all of their AC
+        (0.0, 5.0, 3.0, 4.0, (0.0, 0.0)),
+        (2.0, 5.0, 3.0, 5.0 - 4e-15, (0.4, 1.0)),  # femtowatts from the others take the same rate
+    ],
+    ids=["split", "no-other-ac", "no-free-charging-ac", "no-cut", "femtowatt-other-ac"],
+)
+def test_the_cut_shares_stay_within_each_groups_ac(cut_ac, pv_ac, to_battery, charge_ac, expected):
+    from breos._dispatch import _site_cut_shares
+
+    shares = _site_cut_shares(cut_ac, pv_ac, to_battery, charge_ac)
+    assert shares == pytest.approx(expected, rel=2e-15, abs=0.0)
+    assert shares[0] * charge_ac + shares[1] * (pv_ac - charge_ac) == pytest.approx(cut_ac, rel=1e-14)
+
+
+def _near_start_pv():
+    """24 DC steps a few ULPs either side of a 10 kW inverter's start at a 50 % share."""
+    start = min(np.roots([-0.0162, 0.9858, -0.0059])) * 20000.0 / 0.96
+    return start + np.arange(-4, 20) * np.spacing(start)
+
+
+@pytest.mark.parametrize(
+    "pv,capacities,efficiencies,shares,battery_ac_w,limit_w",
+    [
+        (np.arange(20.0, 44.0), (1500.0, 10000.0), (0.97, 0.96), (0.5, 0.5), 1.0, 0.0),
+        (_near_start_pv(), (9990.0, 10000.0), (0.96, 0.96), (0.5, 0.5), 0.01, 0.0),
+        (_near_start_pv(), (1500.0, 10000.0), (0.96, 0.96), (0.5, 0.5), 2.0, 10.0),
+        (_near_start_pv(), (10000.0, 1500.0), (0.96, 0.96), (0.5, 0.5), 2.0, 0.0),
+        (_near_start_pv(), (9990.0, 10000.0), (0.96, 0.96), (0.5, 0.5), 0.1, 0.0),
+        (np.linspace(200000.0, 220000.0, 24), (300000.0, 10000.0), (0.96, 0.96), (0.9997, 0.0003), 0.01, 0.0),
+    ],
+    ids=[
+        "other-below-start",
+        "other-just-above-start",
+        "other-just-above-start-partial-cut",
+        "charging-just-above-start",
+        "other-a-few-ulps-above-start",
+        "300-kw-beside-one-at-its-start",
+    ],
+)
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_an_inverter_near_its_start_takes_no_cut_of_its_dc_as_rounding(
+    backend, pv, capacities, efficiencies, shares, battery_ac_w, limit_w
+):
+    # Low light on one inverter: it delivers no AC, or a few femtowatts, so
+    # nearly all its DC is loss. A rounding difference in its AC must not
+    # decide its cut: the dispatch and the inverter report must agree, and
+    # energy must balance at any size of plant.
+    from breos.battery import simulate_energy_balance
+    from breos.inverter import InverterConversion, InverterUnits
+    from breos.runners.app import _site_cut_by_group
+
+    index = pd.date_range("2025-06-01", periods=24, freq="h", tz="UTC")
+    units = InverterUnits(
+        ac_capacity_w=capacities,
+        efficiency=efficiencies,
+        conversions=(InverterConversion(), InverterConversion()),
+        shares=pd.DataFrame({0: shares[0], 1: shares[1]}, index=index),
+        ac_derate=pd.DataFrame(1.0, index=index, columns=[0, 1]),
+        curve_rows=pd.DataFrame(0.0, index=index, columns=[0, 1]),
+    )
+    battery = BatteryConfig(
+        nominal_energy_wh=10000.0,
+        coupling="ac",
+        battery_inverter_ac_capacity_w=battery_ac_w,
+        battery_inverter_efficiency=1.0,
+        pv_inverters_charge=(True, False),
+        site_export_limit_w=limit_w,
+    )
+    frame = simulate_energy_balance(
+        pv_dc=pd.Series(pv, index=index),
+        houseload=pd.DataFrame({"Load": 0.0}, index=index),
+        battery_config=battery,
+        freq="h",
+        temperature_series=pd.Series(25.0, index=index),
+        inverter_units=units,
+        initial_energy_wh=0.0,
+        execution_backend=backend,
+    )[0]
+    assert_energy_conservation(frame, battery)
+    converted = convert_units(pv, units, execution_backend="python")
+    charging = frame["PV_AC_To_Battery"].to_numpy() > 0.0
+    near_start = (converted.inverters[0]["ac"] < 1e-12) | (converted.inverters[1]["ac"] < 1e-12)
+    assert (charging & near_start).sum() >= 4
+    cut = frame["Site_PV_DC_Curtailed"].to_numpy()
+    before = frame["PV_DC_To_Inverter"].to_numpy() + cut
+    charge_dc = converted.group((True, False))[1]
+    share_charge, share_other = _site_cut_by_group(frame, converted, (True, False), cut / before, 1.0)
+    np.testing.assert_allclose(
+        cut, share_charge * charge_dc + share_other * (before - charge_dc), rtol=1e-12, atol=1e-12
+    )
+    # An inverter that delivers nothing gives up none of its DC, and the cut
+    # never reaches the charging inverters' AC that charged the battery.
+    dead = converted.inverters[1]["ac"] == 0.0
+    assert (share_other[dead & charging] == 0.0).all()
+    assert (cut[dead] <= charge_dc[dead] * (1 + 1e-15)).all()
+    charge_ac = converted.group((True, False))[0]
+    to_battery = frame["PV_AC_To_Battery"].to_numpy()
+    kept = (1.0 - share_charge) * charge_ac
+    assert (kept >= to_battery - 4 * np.spacing(charge_ac))[charging].all()
+
+
+@pytest.mark.parametrize("feeder", [False, True])
+def test_the_inverter_report_reconciles_under_an_export_limit(trina, _patch_weather, feeder):
+    cable = {"length_m": 25, "cross_section_mm2": 4, "phases": 1, "voltage_v": 230}
+    cfg = mixed(projection_years=1, export={"site_export_limit_kva": 0})
+    if feeder:
+        cfg["ac_cable"] = cable
+    frame, result = timeseries(cfg)
+    block = result["pv_loss_waterfall"]["inverter"]
+    rows = block["inverters"]
+    shared = block["ac_cable"]["loss_kwh"] if feeder else 0
+    assert result["site_pv_dc_curtailed_kwh"] > 0 and frame["PV_AC_To_Battery"].sum() > 0
+    assert sum(row["site_curtailment_kwh"] for row in rows) == pytest.approx(
+        result["site_pv_dc_curtailed_kwh"], abs=0.02
+    )
+    assert sum(row["conversion_loss_kwh"] for row in rows) + shared == pytest.approx(
+        block["direct_pv_conversion_loss_kwh"], abs=0.02
+    )
+    delivered = (frame["PV_DC_To_Inverter"] - frame["PV_Direct_Inverter_Loss"]).sum() / 1000.0
+    assert sum(row["ac_output_kwh"] for row in rows) - shared == pytest.approx(delivered, abs=0.02)
+    for row in rows:
+        assert row["dc_input_kwh"] == pytest.approx(
+            row["clipping_kwh"] + row["site_curtailment_kwh"] + row["conversion_loss_kwh"] + row["ac_output_kwh"],
+            abs=0.03,
+        )
+    # The hybrid gives the battery its AC; the old inverter is marked.
+    assert rows[0]["ac_output_kwh"] >= frame["PV_AC_To_Battery"].sum() / 1000.0
+    assert "charges_battery" not in rows[0] and rows[1]["charges_battery"] is False
+
+
+def test_a_vehicle_and_an_export_limit_run_over_degrading_years(trina, _patch_weather):
+    vehicle = {"vehicle": deepcopy(VEHICLE), "start_date": "2025-01-01"}
+    cfg = mixed(**vehicle, projection_years=2, pv_degradation_rate=0.02, export={"site_export_limit_kva": 0})
+    frame, result = timeseries(cfg)
+    assert frame["PV_AC_To_Vehicle"].sum() > 0.0 and frame["PV_AC_To_Battery"].sum() > 0.0
+    assert result["site_pv_dc_curtailed_kwh"] > 0.0 and frame["PV_AC_Export"].max() <= 1e-9
+    assert_origin_reconciliation(frame, 1.0)
