@@ -10,7 +10,6 @@ import numpy as np
 import pandas as pd
 
 from breos._daily_persistence import DailyPersistenceController, daily_persistence_provenance
-from breos._dispatch import _site_cut_shares
 from breos.app_config import ResolvedAppConfig, SimulationPeriod
 from breos.app_inputs import (
     AppRuntimeDependencies,
@@ -489,17 +488,25 @@ def _site_cut_by_group(
 
     The dispatch's own split (:func:`breos._dispatch._site_cut_shares`), on
     the steps in which PV charged the battery; elsewhere every inverter gives
-    the same share ``cut``.
+    the same share ``cut``. Both groups' shares are one rate times a weight
+    the report knows exactly, so the rate is read back from the curtailed DC
+    rather than rebuilt from DC minus loss, which would amplify rounding.
     """
-    charge_ac = converted.group(charges)[0] / hours
+    charge_ac_all, charge_dc_all = converted.group(charges)
+    charge_ac, charge_dc = charge_ac_all / hours, charge_dc_all / hours
     pv_ac = converted.ac / hours
-    after = (frame["PV_DC_To_Inverter"] - frame["PV_Direct_Inverter_Loss"]).to_numpy(dtype=float)
+    curtailed = frame["Site_PV_DC_Curtailed"].to_numpy(dtype=float)
+    before = frame["PV_DC_To_Inverter"].to_numpy(dtype=float) + curtailed
     to_battery = frame["PV_AC_To_Battery"].to_numpy(dtype=float)
     cut_charge, cut_other = cut.copy(), cut.copy()
     for i in np.flatnonzero((cut > 0.0) & (to_battery > 0.0) & (charge_ac > 0.0)):
-        cut_charge[i], cut_other[i] = _site_cut_shares(
-            max(0.0, pv_ac[i] - after[i]), pv_ac[i], to_battery[i], min(pv_ac[i], charge_ac[i])
-        )
+        group_ac = min(pv_ac[i], charge_ac[i])
+        group_dc = min(before[i], charge_dc[i])
+        weight_charge = max(0.0, group_ac - to_battery[i]) / group_ac
+        weight_other = 1.0 if pv_ac[i] - group_ac > 0.0 else 0.0
+        eligible_dc = group_dc * weight_charge + (before[i] - group_dc) * weight_other
+        rate = min(1.0, curtailed[i] / eligible_dc) if eligible_dc > 0.0 else 0.0
+        cut_charge[i], cut_other[i] = min(1.0, rate * weight_charge), rate * weight_other
     return cut_charge, cut_other
 
 

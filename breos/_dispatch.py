@@ -1850,19 +1850,18 @@ def _dispatch_vehicle_away_step(
 def _site_cut_shares(cut_ac: float, pv_ac: float, to_battery: float, charge_ac: float) -> Tuple[float, float]:
     """The shares of the charging and the other inverters' AC that a site export cut takes (ADR 0004 C15).
 
-    The cut is split in proportion to each group's AC that does not charge
+    Both groups give up the same fraction of their AC that does not charge
     the battery: ``charge_ac - to_battery`` and ``pv_ac - charge_ac``. Every
-    argument is in W and ``charge_ac`` is at most ``pv_ac``.
+    argument is in W and ``charge_ac`` is at most ``pv_ac``. The fraction is
+    computed once and nothing is divided by one group's AC alone, so an
+    inverter at its start, with femtowatts of AC, takes no rounding-driven cut.
     """
     free_charge = max(0.0, charge_ac - to_battery)
-    other_ac = pv_ac - charge_ac
+    other_ac = max(0.0, pv_ac - charge_ac)
     free = free_charge + other_ac
-    cut_charge = cut_ac * free_charge / free if free > 0.0 else 0.0
-    # Rounding must not leave the other group a cut larger than its AC.
-    cut_charge = min(cut_ac, max(cut_charge, cut_ac - max(0.0, other_ac)))
-    cut_other = cut_ac - cut_charge
-    share_charge = min(1.0, cut_charge / charge_ac) if charge_ac > 0.0 else 0.0
-    share_other = min(1.0, cut_other / other_ac) if other_ac > 0.0 else 0.0
+    rate = min(1.0, cut_ac / free) if free > 0.0 else 0.0
+    share_charge = min(1.0, rate * (free_charge / charge_ac)) if charge_ac > 0.0 else 0.0
+    share_other = rate if other_ac > 0.0 else 0.0
     return share_charge, share_other
 
 
@@ -1894,12 +1893,15 @@ def _apply_site_limits(
     export_cap_w: float,
     charge_ac_w: float = 0.0,
     charge_dc_w: float = 0.0,
+    delivered_ac_w: float = 0.0,
 ) -> None:
     """Apply the final meter limits after allocating the house and store flows.
 
     ``charge_ac_w`` and ``charge_dc_w`` are the delivered AC and the DC into
     the inverters of the inverters that may charge the battery, 0 when every
-    inverter may (ADR 0004 C15).
+    inverter may (ADR 0004 C15). ``delivered_ac_w`` is every inverter's
+    delivered AC, which ``charge_ac_w`` equals exactly when the other
+    inverters deliver none; the split between the groups uses it.
     """
     matrix[L_SITE_BASELINE_GRID_IMPORT, step] = min(matrix[R_LOAD, step], import_cap_w)
     pv_export = matrix[L_PV_AC_EXPORT, step]
@@ -1912,13 +1914,18 @@ def _apply_site_limits(
     if cut_ac > 0.0 and pv_ac > 0.0 and charge_ac_w > 0.0 and to_battery > 0.0:
         # The PV that charged the battery stays: each group gives up the same
         # share of its AC that did not, with that group's own DC and loss.
-        charge_ac = min(pv_ac, charge_ac_w)
+        # The groups' AC comes from the delivered AC, as in the inverter
+        # report: DC minus loss can differ from it by a rounding residue, which
+        # near an inverter's start would turn a whole group's DC into a cut.
+        delivered = delivered_ac_w if delivered_ac_w > 0.0 else pv_ac
+        charge_ac = min(delivered, charge_ac_w)
+        other_ac = max(0.0, delivered - charge_ac)
         charge_dc = min(pv_dc, charge_dc_w)
-        share_charge, share_other = _site_cut_shares(cut_ac, pv_ac, to_battery, charge_ac)
+        share_charge, share_other = _site_cut_shares(cut_ac, delivered, to_battery, charge_ac)
         other_dc = pv_dc - charge_dc
-        cut_dc = charge_dc * share_charge + other_dc * share_other
-        cut_loss = (
-            max(0.0, charge_dc - charge_ac) * share_charge + max(0.0, other_dc - (pv_ac - charge_ac)) * share_other
+        cut_dc = min(pv_dc, charge_dc * share_charge + other_dc * share_other)
+        cut_loss = min(
+            pv_loss, max(0.0, charge_dc - charge_ac) * share_charge + max(0.0, other_dc - other_ac) * share_other
         )
         _cut_site_pv(matrix, step, pv_export, cut_ac, pv_dc, pv_loss, cut_dc, cut_loss)
     elif cut_ac > 0.0 and pv_ac > 0.0:
@@ -2512,6 +2519,7 @@ def _dispatch_day(
                     site_export_cap_w,
                     pv_charge_ac[i] / hours_per_step,
                     pv_charge_dc[i] / hours_per_step,
+                    pv_chain_ac[i] / hours_per_step,
                 )
             else:
                 _apply_site_limits(matrix, i, site_import_cap_w, site_export_cap_w)
