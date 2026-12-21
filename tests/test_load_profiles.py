@@ -908,7 +908,7 @@ def test_an_offset_stamped_profile_must_cover_one_year_once(tmp_path, periods, m
         )
 
 
-def test_dated_custom_and_other_external_profiles_stay_positional(tmp_path):
+def test_dated_custom_and_other_external_profiles_ignore_weekdays(tmp_path):
     day = np.arange(8760) // 24
     _write_custom(tmp_path / "measured.csv", 100.0 + day)
     frame = pd.DataFrame(
@@ -970,6 +970,23 @@ def test_a_dated_file_is_placed_by_its_own_dates(tmp_path, start, study_year, en
     np.testing.assert_allclose(load / load.iloc[0], expected / expected[0], rtol=1e-12)
 
 
+def test_a_blank_timestamp_names_its_row(tmp_path):
+    stamps = pd.date_range("2025-01-01", periods=8760, freq="h").strftime("%d.%m.%Y %H:%M").tolist()
+    stamps[20] = ""
+    lines = ["DateTime,Power [W]", *(f"{t},100" for t in stamps)]
+    (tmp_path / "measured.csv").write_text("\n".join(lines) + "\n")
+
+    with pytest.raises(ValueError, match="1 timestamps that do not parse.*data row 20"):
+        _load_measured(tmp_path)
+
+
+def test_labels_with_a_month_like_word_stay_labels(tmp_path):
+    lines = ["Label,Power [W]", *(f"Marseille 2025 h{i:04},100" for i in range(8760))]
+    (tmp_path / "measured.csv").write_text("\n".join(lines) + "\n")
+
+    assert len(_load_measured(tmp_path)) == 8760
+
+
 def test_an_offset_stamped_year_whose_last_end_label_is_on_29_february_loads(tmp_path):
     stamps = pd.date_range("2023-03-01 01:00", periods=8760, freq="h", tz="UTC")
     assert str(stamps[-1]) == "2024-02-29 00:00:00+00:00"
@@ -1022,7 +1039,18 @@ def test_offset_stamped_files_from_any_month_keep_their_dates_and_hours(tmp_path
     np.testing.assert_allclose(ratio[~clock_change], 1.0, rtol=1e-12)
 
 
-@pytest.mark.parametrize("stamp_format", ["%d/%m/%Y %H:%M:%S", "%d.%m.%Y %H:%M", "%m/%d/%Y %I:%M %p", "%d-%b-%Y %H:%M"])
+@pytest.mark.parametrize(
+    "stamp_format",
+    [
+        "%d/%m/%Y %H:%M:%S",
+        "%d.%m.%Y %H:%M",
+        "%d %m %Y %H:%M",
+        "%m/%d/%Y %I:%M %p",
+        "%d-%b-%Y %H:%M",
+        "%b %d %y %H:%M",
+        "%a, %d %B %Y %H:%M",
+    ],
+)
 def test_every_date_format_gets_the_gap_check_and_its_own_dates(tmp_path, stamp_format):
     # These formats were taken for text labels, so a file on the local clock
     # loaded with its summer one hour early (#623).
@@ -1038,11 +1066,11 @@ def test_every_date_format_gets_the_gap_check_and_its_own_dates(tmp_path, stamp_
 
 
 @pytest.mark.parametrize("zone", ["Europe/Berlin", "America/New_York"])
-@pytest.mark.parametrize("clock", ["%H:%M", "%H:%M:%S"])
-def test_day_first_stamps_with_utc_offsets_are_instants(tmp_path, zone, clock):
+@pytest.mark.parametrize("stamp_format", ["%d/%m/%Y %H:%M", "%d/%m/%Y %H:%M:%S", "%Y.%m.%d %H:%M", "%d-%b-%Y %H:%M"])
+def test_stamps_with_utc_offsets_are_instants_in_every_format(tmp_path, zone, stamp_format):
     # New York's "-05:00" is an offset, not the end of a range label.
     stamps = pd.date_range("2025-01-01", "2026-01-01", freq="h", inclusive="left", tz=zone)
-    lines = [f"{t.strftime(f'%d/%m/%Y {clock}')}{t.isoformat()[-6:]},{1000 if t.hour == 19 else 100}" for t in stamps]
+    lines = [f"{t.strftime(stamp_format)}{t.isoformat()[-6:]},{1000 if t.hour == 19 else 100}" for t in stamps]
     (tmp_path / "measured.csv").write_text("\n".join(["DateTime,Power [W]", *lines]) + "\n")
 
     local = _load_measured(tmp_path, timezone=zone).tz_convert(zone)
@@ -1051,7 +1079,13 @@ def test_day_first_stamps_with_utc_offsets_are_instants(tmp_path, zone, clock):
 
 @pytest.mark.parametrize(
     ("stamp_format", "message"),
-    [("%Y.%d.%m %H.%M", "looks like dates"), ("%d/%m/%Y %H.%M", "looks like dates")],
+    [
+        ("%d/%m/%Y %H.%M", "looks like dates"),
+        ("%d%m%Y %H:%M", "looks like dates"),
+        ("%d.%m.%Y 00:00 - %d.%m.%Y 01:00", "looks like dates"),
+        ("%d Mai %Y %H:%M", "looks like dates"),
+        ("%Y/%d/%m %H:%M", "do not parse"),
+    ],
 )
 def test_a_column_of_unreadable_dates_is_not_taken_for_labels(tmp_path, stamp_format, message):
     stamps = pd.date_range("2025-01-01", periods=8760, freq="h")

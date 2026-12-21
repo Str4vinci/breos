@@ -528,8 +528,8 @@ def _check_profile_length(rows: int, steps_per_hour: int, source) -> None:
         resolution = "hourly" if steps_per_hour == 1 else "15-minute"
         raise ValueError(
             f"Load profile {source} has {rows} data rows; a {resolution} profile must "
-            f"have {common} (common year) or {leap} (leap year). Rows are placed on the "
-            "calendar by position, so a shorter or longer file would shift the seasons."
+            f"have {common} (common year) or {leap} (leap year), one row for each step of "
+            "one year."
         )
 
 
@@ -726,7 +726,7 @@ def _load_profile_csv(
         if native_freq is None:
             raise ValueError(
                 f"Load profile {csv_file} has {len(raw)} data rows; one year is 8760 or 8784 hourly rows, "
-                "or 35040 or 35136 15-minute rows. Rows are placed on the calendar by position."
+                "or 35040 or 35136 15-minute rows."
             )
 
     df = raw[[column]].rename(columns={column: LOAD_COLUMN})
@@ -805,7 +805,7 @@ def _validate_profile_rows(
 # or +01:00. The match counts only on a row that pandas also parses as ISO
 # 8601, so it flags exactly the rows read as offset-aware, and range labels
 # such as "01/01/2026 00:00-01:00" or "00:00-00:15" are not offsets.
-_UTC_OFFSET = re.compile(r"^\d{4}[-/\d]*[Tt ]\s*[\d:.,]+?\s*(?P<offset>[Zz]|[+-][\d:]+)$")
+_UTC_OFFSET = re.compile(r"^\d{4}[-/.\\ \d]*[Tt ]\s*[\d:.,]+?\s*(?P<offset>[Zz]|[+-][\d:]+)$")
 
 # The explicit pandas format also accepts some whitespace, Unicode digits,
 # and leap seconds that the ISO parser rejects. Limit the fast path to the
@@ -830,7 +830,7 @@ def _are_range_labels(timestamps: pd.Series) -> bool:
     The end of ``00:00-01:00`` looks like a UTC offset, but an interval keeps
     its length from row to row and an offset does not follow the clock.
     """
-    clocks = [_RANGE_CLOCKS.search(value) for value in timestamps.astype(str).str.strip()]
+    clocks = [_RANGE_CLOCKS.search(value) for value in timestamps.dropna().astype(str).str.strip()]
     lengths = {(60 * (int(m[3]) - int(m[1])) + int(m[4]) - int(m[2])) % 1440 for m in clocks if m is not None}
     return None not in clocks and len(lengths) == 1 and lengths != {0}
 

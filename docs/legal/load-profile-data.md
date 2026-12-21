@@ -95,7 +95,7 @@ if it does, they must step evenly, so a file on a local clock with DST gaps is
 refused. So is a column that looks like dates but cannot be read, because its
 gaps could not be checked. A naive file whose first timestamp is one step after
 midnight has interval-end labels, and its first row is read as the interval
-that starts at midnight. Labels that name both ends of an interval
+that starts at midnight. Day-first labels that name both ends of an interval
 (`01/01/2025 00:00-01:00`) are not timestamps: BREOS places such a file by
 position and does not check its spacing. A demandlib H0 file needs a dated first row at
 1 January 00:00 for weekday alignment; an undated one is refused. A dated

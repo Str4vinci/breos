@@ -614,10 +614,10 @@ def _read_weather_frame(filepath: str | os.PathLike[str]) -> pd.DataFrame:
     df = pd.read_csv(filepath)
     try:
         return _index_on_timestamps(df, df.columns[0])
-    except TimestampFormatError as exc:
-        raise ValueError(f"Weather file {filepath}: {exc}") from exc
-    except (ValueError, TypeError, IndexError):
+    except (ValueError, TypeError, IndexError) as exc:
         date_col = _find_date_column(df.columns)
+        if isinstance(exc, TimestampFormatError) and date_col in (None, df.columns[0]):
+            raise ValueError(f"Weather file {filepath}: {exc}") from exc
         if date_col is None:
             raise ValueError(
                 f"Weather file {filepath} has no timestamps: its first column, or a column named "
@@ -1801,7 +1801,9 @@ def read_epw_file(
     metadata), so it resamples as one contiguous year.
 
     A value the file marks as missing (9999 for irradiance, 99.9 for air
-    temperature, 999 for wind speed) is NaN, which the PV model refuses.
+    temperature, 999 for wind speed) is NaN, which the PV model refuses. With
+    ``freq="15min"`` the resampling refuses it here, so read the file hourly to
+    fill the gap yourself.
 
     Returns:
         DataFrame with standardized column names (ghi, dni, dhi, temp_air, wind_speed)

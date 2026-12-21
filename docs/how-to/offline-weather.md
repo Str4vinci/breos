@@ -123,14 +123,16 @@ BREOS writes. BREOS also reads:
 |---|---|
 | Day, month, year | `13/01/2025 14:00`, `13.01.2025 14:00`, `13-01-25 2:00 PM` |
 | Month, day, year | `01/13/2025 14:00`, `1/13/2025 2:00 PM` |
-| Year first | `2025/01/13 14:00` |
-| Month by name | `13-Jan-2025 14:00` |
+| Year, month, day | `2025/01/13 14:00`, `20250113 1400` |
+| Month by its English name | `13-Jan-2025 14:00`, `Jan 13, 2025 14:00` |
 
-The first two hold the same numbers, so BREOS reads the whole column in one
-order: the one that gives real dates which never go back in time. It refuses a
-file that mixes formats, that is out of order, or that fits both orders, such
-as one that covers only 1 to 12 January. Battery-temperature files and load
-files follow the same rule.
+One format holds for the whole file. The first two hold the same numbers, so
+BREOS reads the column in the order that gives real dates which never go back
+in time. It refuses a file that mixes formats or that fits both orders, such as
+one that covers only 1 to 12 January. It also refuses dates that go back in
+time, unless the year comes first: those cannot be misread, and a typical year
+can hold months from different years. Battery-temperature files and load files
+follow the same rules.
 
 ### Years and labels
 

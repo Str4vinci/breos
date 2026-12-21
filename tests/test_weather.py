@@ -1005,7 +1005,10 @@ def test_read_weather_csv_reads_day_first_timestamps(tmp_path, stamp_format):
         "%m/%d/%Y %I:%M:%S %p",
         "%m-%d-%y %H:%M",
         "%Y/%m/%d %H:%M",
+        "%Y%m%d %H%M",
         "%d-%b-%Y %H:%M",
+        "%b %d %y %H:%M",
+        "%a, %d %b %Y %H:%M:%S",
     ],
 )
 def test_read_weather_csv_reads_one_date_format_for_the_whole_column(tmp_path, stamp_format):
@@ -1016,6 +1019,22 @@ def test_read_weather_csv_reads_one_date_format_for_the_whole_column(tmp_path, s
 
     read = read_weather_csv(path).index
     pd.testing.assert_index_equal(read, index.as_unit(read.unit), check_names=False)
+
+
+def test_month_names_with_changing_utc_offsets_are_instants(tmp_path):
+    local = pd.date_range("2023-01-01", "2023-12-31 23:00", freq="h", tz="Europe/Berlin")
+    path = _hourly_year_csv(tmp_path / "berlin.csv", [f"{t:%d-%b-%Y %H:%M}{t.isoformat()[-6:]}" for t in local])
+
+    assert read_weather_csv(path).index.equals(local.tz_convert("UTC"))
+
+
+@pytest.mark.parametrize("label", ["2023-01-01-A", "Export 01/01/2023", "01.02.2023"])
+def test_a_named_date_column_is_read_when_the_first_column_is_no_timestamp(tmp_path, label):
+    path = tmp_path / "weather.csv"
+    index = pd.date_range("2023-01-01", periods=48, freq="h")
+    pd.DataFrame({"export": label, "date": index.strftime("%Y-%m-%d %H:%M"), "ghi": 0.0}).to_csv(path, index=False)
+
+    assert (read_weather_csv(path).index == index).all()
 
 
 def test_month_first_dates_without_a_time_at_midnight_are_read(tmp_path):
@@ -1038,10 +1057,21 @@ def test_day_first_dates_keep_their_utc_offset(tmp_path):
     [
         (pd.date_range("2023-03-01", "2023-03-05", freq="h").strftime("%d/%m/%Y %H:%M"), "both as day/month and as"),
         (pd.date_range("2023-01-01", "2023-01-31", freq="h").strftime("%d.%m.%Y %H:%M")[::-1], "not in time order"),
+        (["13-Jan-2023 00:00", "12-Jan-2023 00:00"], "not in time order"),
         (["13.01.2023 00:00", "13/01/2023 01:00", "13/01/2023 02:00"], "more than one date format"),
         (["13.01.2023 00:00", "13.01.2023 24:00", "14.01.2023 01:00"], "do not parse.*data row 1: '13.01.2023 24:00'"),
+        (["2023-01-31 23:00", "2023-01-31 23:30", "01.02.2023 00:00"], "more than one date format"),
+        (["2023/01/02 00:00", "2023/13/02 00:00"], "do not parse.*data row 1"),
     ],
-    ids=["ambiguous", "out of order", "two formats", "bad hour"],
+    ids=[
+        "ambiguous",
+        "out of order",
+        "month name out of order",
+        "two formats",
+        "bad hour",
+        "ISO and day first",
+        "day before month",
+    ],
 )
 def test_weather_dates_that_cannot_be_read_one_way_are_refused(tmp_path, stamps, message):
     path = _hourly_year_csv(tmp_path / "weather.csv", stamps)
