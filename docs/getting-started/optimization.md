@@ -25,14 +25,14 @@ dictionary of keys such as `n_modules` and `cost_preset`. The optimizer takes a
 nested dictionary grouped into tables: `location` (required), `pv`,
 `battery`, `costs`, `financials`, `constraints`, `mode`, `optimization`,
 `simulation`, `inverter` and `emissions`, plus the App's `tariff`,
-`reference_tariff`, `smart_charging` and `terminal_value`. The two shapes are
+`reference_tariff`, `smart_charging`, `export` and `terminal_value`. The two shapes are
 not interchangeable. Every table takes a fixed set of keys, so a
 flat `App` config passed to the optimizer, or a misspelt key, raises before
 any design is scored; the [API reference](../api/optimization.md#configuration-keys)
 lists the keys and their defaults. The `financials` section takes the App's rate keys:
 `inflation_rate`, `sell_price_inflation`, `discount_rate` and the separate
 escalators `import_price_escalation`, `om_escalation` and
-`replacement_cost_learning`
+`replacement_cost_learning`. It also takes `inverter_lifetime_years`
 ([Economic conventions](interpreting-results.md#economic-conventions)).
 
 A ready-to-edit nested config ships as
@@ -142,6 +142,46 @@ same search and the same front. `details["evaluation_counts"]` gives
 simulations it ran, and `distinct_designs`. Within one search every
 distinct design is simulated once, so the last two are equal.
 
+### A front from every evaluated design
+
+By default the front is the non-dominated part of NSGA-II's last population,
+so it has at most `pop_size` rows. To take it from every design in
+`details["evaluated"]` instead, set:
+
+```toml
+[optimization]
+pareto_front = "all_evaluated"
+```
+
+The search and its cost are unchanged. The front is at least as good and often
+has more designs; see
+[Which designs the front holds](../api/optimization.md#which-designs-the-front-holds).
+
+The shipped settings, a population of 40 for 40 generations, find a front
+close to the exact one for a typical household. Some fronts are denser or
+patchier: a wide range of battery sizes, a larger load against a tight budget,
+or a `hold_target` grid-charging policy. For those, search with a population of
+100 and let the search stop once the front of every evaluated design stops
+growing. Set `n_gen` high, as a cap:
+
+```toml
+[optimization]
+pareto_front = "all_evaluated"
+pop_size = 100
+n_offsprings = 50
+n_gen = 200
+
+[optimization.early_stop]
+metric = "front_hypervolume"   # stop when the front's hypervolume grew
+period = 10                    # by at most 0.1 % in 10 generations
+```
+
+This search runs about twice as many simulations as the shipped one; see
+[When the search stops](../api/optimization.md#when-the-search-stops).
+`[optimization] polish = "battery"` then also scores the battery sizes next to
+the front until it stops improving; see
+[Polishing the front](../api/optimization.md#polishing-the-front).
+
 ### Search East–West layouts too
 
 By default every candidate is one array whose tilt and azimuth are searched.
@@ -174,6 +214,12 @@ objectives are lifetime grid independence and lifetime NPV. BREOS computes
 both values from the simulated annual ledgers rather than applying a
 degradation factor after the simulation. ZEB is a diagnostic. To keep ZEB as a
 feasibility constraint, set `enforce_zeb = true` under `[constraints]`.
+
+In our tests, a design sized to just meet a grid-independence target in a
+typical meteorological year met it in only about three real years out of four.
+A margin of 2.5 percentage points above the target made it hold in 9 of 10
+years in 93 % of our European test cases. The median cost of that margin was
+about €360 in net present value over 20 years.
 
 Projected scoring simulates `years_projection` years for every candidate. Start
 with a small `pop_size` and `n_gen` in `[optimization]` while you check that
@@ -219,6 +265,21 @@ per search; a candidate without a battery ignores them. Results record them
 in `provenance["smart_charging"]`. The experimental `daily_persistence` mode
 plans each day while a single run goes, so the optimizer refuses it before
 any candidate runs. See [Smart charging](configuration.md#smart-charging).
+
+With either supported smart-charging mode, set `export_periods` in
+`[smart_charging]` and give each period a storage export price in
+`[export].prices`. The battery serves the load
+first and can export down to `export_min_soc`, which defaults to `battery.min_soc`.
+Direct PV export keeps the tariff's export price.
+
+Set `site_import_limit_kva` or `site_export_limit_kva` in `[export]` to apply
+the same connection limits to every candidate, including PV-only designs.
+Site limits work without a tariff. Grid independence counts unserved load
+as not independent, like imported energy. When `[export]` is configured, the design metrics
+report year-one PV exports, battery exports and battery export revenue. With
+a site limit, they also report year-one unserved load and site PV curtailment.
+Results then record the kVA ratings, the power factor and the resolved limits in
+`provenance["site_connection"]`.
 
 Fixed-design results record the schedule, prices, calendar and hashes in
 `result.provenance["tariff"]`. Search results record the same fields in

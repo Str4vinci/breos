@@ -9,12 +9,12 @@ R_GAS = 8.31446261815324  # J/(mol*K)
 # Reference temperature for calendar aging (25°C)
 T_REF_K = 25.0 + 273.15
 
-# === Naumann 2020 parameters (Table 6) ===
+# === Naumann parameters: calendar 2018 (Table 7), cycle 2020 (Table 6) ===
 # Capacity fade
 NAUMANN_K0_PERCENT = 0.0012571  # % per sqrt(second) at 25°C, SOC=1.0
 NAUMANN_EA_J_MOL = 17126.0  # Activation Energy in J/mol
 NAUMANN_EXPONENT_B = 0.5  # Time exponent (Square-root time)
-NAUMANN_SOC_EXPONENT_N = 0.75  # SOC exponent
+NAUMANN_SOC_EXPONENT_N = 0.75  # SOC exponent; assumed, Naumann 2018 (Table 7) fits a cubic
 
 # Cycle aging parameters (Naumann Eq. 5-10)
 A_Q = 0.0630
@@ -29,11 +29,16 @@ C_DOC_R = 6.8477
 D_DOC_R = 0.91882
 Z_R = 1.0
 
-# Calendar resistance fade parameters (Naumann 2020 Table 6)
+# Calendar resistance fade parameters. Their source is not recorded: they are
+# not the fit of Naumann 2018 (Table 7), which is linear in time with an
+# activation energy of 71.8 kJ/mol.
 NAUMANN_K0_R_PERCENT = 0.0010483  # % per sqrt(second) at 25°C, SOC=1.0
 NAUMANN_EA_R_J_MOL = 14406.0  # Activation Energy for resistance (J/mol)
 NAUMANN_EXPONENT_B_R = 0.5  # Time exponent (same sqrt-time as capacity)
 NAUMANN_SOC_EXPONENT_N_R = 0.75  # SOC exponent for resistance
+
+# Lowest one-way efficiency resistance fade can give; the dispatch divides by it.
+RESISTANCE_FADE_MIN_EFFICIENCY = 0.01
 
 # === Lam 2025 Parameters (Derived for LFP, lab conditions) ===
 # k0 derived from Lam Fig 3A (0.135% loss per week^0.75) and converted to seconds.
@@ -41,11 +46,12 @@ NAUMANN_SOC_EXPONENT_N_R = 0.75  # SOC exponent for resistance
 LAM_K0_FRAC = 6.17e-8  # Fraction loss per second^0.75 at 25°C, SOC=1.0
 LAM_EA_J_MOL = 38500.0  # Activation Energy (0.4 eV converted to J/mol)
 LAM_EXPONENT_B = 0.75  # Time exponent (Based on Lam Fig 5A LFP cluster)
-LAM_SOC_EXPONENT_N = 0.75  # Assume same SOC exponent as Naumann/general LFP
+LAM_SOC_EXPONENT_N = 0.75  # Assumed, the same as NAUMANN_SOC_EXPONENT_N
 
-# === Naumann + Lam field-calibrated parameters v1 (default, 15-min) ===
-# Selected by "naumann_lam_field_calibrated" and its explicit alias
-# "naumann_lam_field_calibrated_v1".
+# === Naumann + Lam field-calibrated parameters v1 (15-min) ===
+# Selected by "naumann_lam_field_calibrated_v1" and the unversioned
+# "naumann_lam_field_calibrated", which stays v1 so that older configs give
+# the same results. The default until 0.9.0.
 # Re-run on 2026-04-12 against the effective 5-system Zenodo LFP field set
 # (systems 14, 15, 17, 20, 21) using the finalized validation pipeline.
 # Mean RMSE = 4.40pp on the full calibration fit; LOO mean CV RMSE = 6.0pp.
@@ -54,11 +60,12 @@ NAUMANN_LAM_FIELD_CALIBRATED_EA_J_MOL = 11876.09
 NAUMANN_LAM_FIELD_CALIBRATED_EXPONENT_B = 0.7701374
 NAUMANN_LAM_FIELD_CALIBRATED_SOC_EXPONENT_N = 0.1010299
 
-# === Naumann + Lam field-calibrated parameters v2 (15-min) ===
+# === Naumann + Lam field-calibrated parameters v2 (default, 15-min) ===
 # Revalidation on 2026-06-12, Variant C2: Ea and n fixed to Lam lab defaults,
 # fitting only k0_frac and cal_b against the Zenodo LFP field set.
 # Full-fit RMSE = 4.65pp; LOO mean CV RMSE = 5.49pp; pooled LOO RMSE = 5.61pp.
-# Retained as a v2 sensitivity; v1 remains the default.
+# The default from 0.9.0: v1's fitted Ea and n made ageing almost insensitive
+# to temperature and state of charge.
 NAUMANN_LAM_FIELD_CALIBRATED_V2_K0_FRAC = 3.6244128958919006e-07
 NAUMANN_LAM_FIELD_CALIBRATED_V2_EA_J_MOL = LAM_EA_J_MOL
 NAUMANN_LAM_FIELD_CALIBRATED_V2_EXPONENT_B = 0.7108636007561147
@@ -105,6 +112,9 @@ DEFAULT_INDOOR_CEILING_C = 35.0  # Max indoor temp — summer heat buildup
 # What a battery whose end-of-life replacement is skipped does next (ADR 0003
 # E12): stays in service below its threshold, or is switched off.
 SKIPPED_REPLACEMENT_ACTIONS = ("keep", "retire")
+# How an end-of-life replacement is decided: on the health threshold alone,
+# or on the NPV of replacing, keeping and retiring (ADR 0003 E14).
+REPLACEMENT_DECISIONS = ("threshold", "economic")
 
 # Simulation time steps, and the battery degradation engines.
 RESOLUTIONS = ("h", "15min")
@@ -113,3 +123,25 @@ DEGRADATION_ENGINES = ("native", "blast")
 # Battery topologies (ADR 0004): a hybrid inverter on the DC bus, or a battery
 # inverter of its own on the AC bus.
 BATTERY_COUPLINGS = ("dc", "ac")
+
+# The C-rate limit of a DC-coupled battery with no power limit set: the
+# continuous rating of most home batteries, which their power electronics,
+# cooling and warranty set rather than the cells.
+DEFAULT_POWER_LIMIT_C_RATE = 0.5
+
+
+def default_power_limit_c_rate(
+    power_limit_c_rate: float | None,
+    coupling: str,
+    max_charge_power_w: float | None,
+    max_discharge_power_w: float | None,
+) -> float | None:
+    """The C-rate limit a battery runs with: the default replaces an unset one on a DC-coupled battery.
+
+    An absolute limit replaces the default, and an AC-coupled battery is
+    limited by its own inverter's rating, so both keep None. A set rate,
+    ``math.inf`` included, is returned as it is.
+    """
+    if power_limit_c_rate is None and coupling == "dc" and max_charge_power_w is None and max_discharge_power_w is None:
+        return DEFAULT_POWER_LIMIT_C_RATE
+    return power_limit_c_rate

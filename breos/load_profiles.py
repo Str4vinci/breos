@@ -6,22 +6,22 @@ including loading from CSV files, scaling to annual consumption,
 and resampling between hourly and 15-minute intervals.
 """
 
+import functools
 import hashlib
 import math
 import os
 import re
 from contextlib import nullcontext
 from dataclasses import dataclass
-from datetime import date, timedelta
-from functools import lru_cache
 from importlib.resources import as_file
 from pathlib import Path
-from typing import Any, Callable, Mapping, Optional
+from typing import Any, Callable, Mapping, Optional, cast
 
 import numpy as np
 import pandas as pd
 from scipy.interpolate import Akima1DInterpolator
 
+from breos.holidays import _PORTUGAL_CALENDAR_FIRST_YEAR, _portugal_national_holidays
 from breos.resources import rlp_resource
 from breos.utils import _datetime_index_seconds, get_hours_per_step, normalise_frequency
 
@@ -347,7 +347,8 @@ def load_profile(
     source = resolve_profile_file(profile_type, freq, rlp_directory, profile_file)
     spec = PROFILES[source.key]
     if source.key == CUSTOM_PROFILE:
-        columns = ((profile_column, profile_unit),) if profile_column else ()
+        # validate_profile_options requires a unit for a custom profile.
+        columns: tuple[tuple[str, str], ...] = ((profile_column, cast(str, profile_unit)),) if profile_column else ()
         default_unit = str(profile_unit)
     else:
         columns, default_unit = spec.columns, spec.unit
@@ -356,13 +357,15 @@ def load_profile(
     # A dated E-REDES file is aligned by civil date, so its timestamps must be
     # on the civil clock, without UTC offsets.
     is_eredes = day_type is _btn_day_type
-    path_context = as_file(source.source) if source.packaged else nullcontext(source.source)
-    with path_context as csv_file:
-        csv_path = Path(csv_file)
-        df, native_freq, column, unit, source_start, instants = _load_profile_csv(
-            csv_path, columns, default_unit, source.native_freq, naive_timestamps=is_eredes
+    if source.packaged:
+        df, native_freq, column, unit, source_start, instants, sha256 = _packaged_profile_csv(
+            source.source.name, columns, default_unit, source.native_freq, is_eredes
         )
-        sha256 = hashlib.sha256(csv_path.read_bytes()).hexdigest()
+        df = df.copy()
+    else:
+        df, native_freq, column, unit, source_start, instants, sha256 = _read_profile_csv(
+            source.source, False, columns, default_unit, source.native_freq, is_eredes
+        )
 
     # Create a naive wall-clock index for one real calendar year; rows describe
     # household behavior at local clock time and are pinned to the timezone
@@ -384,7 +387,8 @@ def load_profile(
             raise ValueError(
                 f"The {spec.name} file {source.label} starts at {source_start.strftime('%Y-%m-%d %H:%M')}; "
                 "a dated E-REDES file needs its first row at 1 January 00:00, the start of the first "
-                "interval. Convert the E-REDES publication with tools/convert_eredes_profiles.py."
+                "interval. Convert the E-REDES publication with tools/convert_eredes_profiles.py from the BREOS "
+                "source tree; pip does not install it."
             )
         # Both calendars are checked, even when the years are equal and the
         # rows load unchanged.
@@ -436,6 +440,11 @@ def load_profile(
     return df
 
 
+def _step_timedelta(freq: str) -> pd.Timedelta:
+    """The fixed step of the pandas frequency ``freq``."""
+    return pd.Timedelta(cast(pd.offsets.Tick, pd.tseries.frequencies.to_offset(freq)))
+
+
 def _localize_wall_clock_index(df: pd.DataFrame, timezone: Optional[str], freq: str) -> pd.DataFrame:
     """Pin naive wall-clock profile rows to a timezone's legal time.
 
@@ -447,7 +456,7 @@ def _localize_wall_clock_index(df: pd.DataFrame, timezone: Optional[str], freq: 
     """
     if timezone is None or timezone == "UTC":
         localized = df.copy()
-        localized.index = localized.index.tz_localize("UTC")
+        localized.index = cast(pd.DatetimeIndex, localized.index).tz_localize("UTC")
         return localized
 
     # A clock change that is not a whole number of steps (Lord Howe moves its
@@ -455,14 +464,14 @@ def _localize_wall_clock_index(df: pd.DataFrame, timezone: Optional[str], freq: 
     # the absolute steps of the other. The rows are then split into the
     # largest sub-step that divides both, pinned at that resolution, and
     # averaged back onto absolute steps from the first instant.
-    step = pd.Timedelta(pd.tseries.frequencies.to_offset(freq))
-    instants = df.index.tz_localize(timezone, nonexistent="shift_forward", ambiguous=False)
+    step = _step_timedelta(freq)
+    instants = cast(pd.DatetimeIndex, df.index).tz_localize(timezone, nonexistent="shift_forward", ambiguous=False)
     offsets = (instants.tz_localize(None) - instants.tz_convert("UTC").tz_localize(None)).unique()
     sub_seconds = math.gcd(
         int(step.total_seconds()), *(int((offset - offsets[0]).total_seconds()) for offset in offsets)
     )
     if sub_seconds == int(step.total_seconds()):
-        return _localize_rows(df, timezone, freq)
+        return _localize_rows(df, timezone, freq, instants)
     parts = int(step.total_seconds()) // sub_seconds
     sub_freq = pd.Timedelta(seconds=sub_seconds)
     split = pd.DataFrame(
@@ -476,12 +485,21 @@ def _localize_wall_clock_index(df: pd.DataFrame, timezone: Optional[str], freq: 
     return localized
 
 
-def _localize_rows(df: pd.DataFrame, timezone: str, freq: Any) -> pd.DataFrame:
-    """Pin evenly spaced wall-clock rows to ``timezone`` at their own step."""
+def _localize_rows(
+    df: pd.DataFrame, timezone: str, freq: Any, instants: Optional[pd.DatetimeIndex] = None
+) -> pd.DataFrame:
+    """Pin evenly spaced wall-clock rows to ``timezone`` at their own step.
+
+    ``instants`` are the rows' index already localized this way, when the
+    caller has them.
+    """
     localized = df.copy()
     target_totals = localized.sum()
-    idx = localized.index.tz_localize(timezone, nonexistent="shift_forward", ambiguous=False)
-    localized.index = idx
+    if instants is None:
+        instants = cast(pd.DatetimeIndex, localized.index).tz_localize(
+            timezone, nonexistent="shift_forward", ambiguous=False
+        )
+    localized.index = instants
     localized = localized[~localized.index.duplicated(keep="last")]
     full = pd.date_range(localized.index[0], localized.index[-1], freq=freq)
     synthesized = ~full.isin(localized.index)
@@ -538,73 +556,6 @@ def _fit_profile_to_calendar(
 def _h0_day_type(day: pd.Timestamp) -> int:
     """H0 distinguishes weekdays, Saturdays and Sundays, not individual weekdays."""
     return 0 if day.weekday() < 5 else day.weekday() - 4
-
-
-def _easter_sunday(year: int) -> date:
-    """Gregorian Easter Sunday (the anonymous Gregorian computus)."""
-    a, b, c = year % 19, year // 100, year % 100
-    d, e = b // 4, b % 4
-    g = (8 * b + 13) // 25
-    h = (19 * a + b - d - g + 15) % 30
-    i, k = c // 4, c % 4
-    l = (32 + 2 * e + 2 * i - h - k) % 7
-    m = (a + 11 * h + 19 * l) // 433
-    month = (h + l - 7 * m + 90) // 25
-    return date(year, month, (h + l - 7 * m + 33 * month + 19) % 32)
-
-
-# The first year of the Portuguese holiday calendar. The 2003 Labour Code
-# (Article 208), in force from December 2003, is the earliest source for the
-# full list below.
-_PORTUGAL_CALENDAR_FIRST_YEAR = 2004
-
-
-@lru_cache(maxsize=None)
-def _portugal_national_holidays(year: int) -> frozenset[date]:
-    """Portugal's nationwide statutory holidays in ``year``.
-
-    These are the mandatory holidays of the Labour Code (Article 234): 1
-    January, Good Friday, Easter Sunday, 25 April, 1 May, Corpus Christi
-    (Easter + 60 days), 10 June, 15 August, 5 October, 1 November and 1, 8
-    and 25 December. Law 23/2012 suspended Corpus Christi, 5 October,
-    1 November and 1 December from 1 January 2013; Law 8/2016 restored them
-    from 2 April 2016, before any of the four fell that year. They are
-    therefore absent in 2013, 2014 and 2015 only.
-
-    The calendar starts in 2004. The 2003 Labour Code (Article 208), in
-    force from December 2003, gives the same list, and the 2009 Code kept
-    it; this helper has no source for earlier years. Years after the
-    current one are assumed to keep the current list.
-
-    The optional holidays of Article 235 (Carnival Tuesday and the municipal
-    holiday), local Good Friday substitutions, bridge days and government
-    tolerances are not included: they vary by locality or employer. This
-    calendar types the days of dated E-REDES BTN profiles; tariff schedules
-    carry their own holiday lists.
-
-    Raises:
-        ValueError: If ``year`` is before 2004.
-    """
-    if year < _PORTUGAL_CALENDAR_FIRST_YEAR:
-        raise ValueError(
-            f"BREOS's Portuguese national-holiday calendar starts in {_PORTUGAL_CALENDAR_FIRST_YEAR}; "
-            f"it has no holiday list for {year}."
-        )
-    easter = _easter_sunday(year)
-    days = {
-        date(year, 1, 1),
-        easter - timedelta(days=2),
-        easter,
-        date(year, 4, 25),
-        date(year, 5, 1),
-        date(year, 6, 10),
-        date(year, 8, 15),
-        date(year, 12, 8),
-        date(year, 12, 25),
-    }
-    if not 2013 <= year <= 2015:
-        days |= {easter + timedelta(days=60), date(year, 10, 5), date(year, 11, 1), date(year, 12, 1)}
-    return frozenset(days)
 
 
 def _btn_day_type(day: pd.Timestamp) -> int:
@@ -684,6 +635,39 @@ def _align_day_types(
 _ROWS_PER_YEAR = {8760: "h", 8784: "h", 35040: "15min", 35136: "15min"}
 
 
+_ProfileRead = tuple[pd.DataFrame, str, str, str, Optional[pd.Timestamp], Optional[pd.DatetimeIndex], str]
+
+
+def _read_profile_csv(
+    source: Any,
+    packaged: bool,
+    columns: tuple[tuple[str, str], ...],
+    default_unit: str,
+    native_freq: Optional[str],
+    naive_timestamps: bool,
+) -> _ProfileRead:
+    """Read and hash a profile file; see :func:`_load_profile_csv`."""
+    with as_file(source) if packaged else nullcontext(source) as csv_file:
+        csv_path = Path(csv_file)
+        loaded = _load_profile_csv(csv_path, columns, default_unit, native_freq, naive_timestamps=naive_timestamps)
+        return (*loaded, hashlib.sha256(csv_path.read_bytes()).hexdigest())
+
+
+@functools.lru_cache(maxsize=8)
+def _packaged_profile_csv(
+    name: str,
+    columns: tuple[tuple[str, str], ...],
+    default_unit: str,
+    native_freq: Optional[str],
+    naive_timestamps: bool,
+) -> _ProfileRead:
+    """The packaged profile ``name``, read once per session.
+
+    Callers copy the frame, since they relabel its index.
+    """
+    return _read_profile_csv(rlp_resource(name), True, columns, default_unit, native_freq, naive_timestamps)
+
+
 def _load_profile_csv(
     csv_file: Path,
     columns: tuple[tuple[str, str], ...],
@@ -741,14 +725,20 @@ def _load_profile_csv(
             )
 
     df = raw[[column]].rename(columns={column: LOAD_COLUMN})
-    stamps = _validate_profile_rows(df, timestamps, native_freq, csv_file, naive_timestamps=naive_timestamps)
+    stamps, fixed_naive = _validate_profile_rows(
+        df, timestamps, native_freq, csv_file, naive_timestamps=naive_timestamps
+    )
     if unit in _ENERGY_UNIT_TO_WH:
         df[LOAD_COLUMN] *= _ENERGY_UNIT_TO_WH[unit] / get_hours_per_step(native_freq)
     else:
         df[LOAD_COLUMN] *= _UNIT_TO_W[unit]
     if stamps is None:
         return df, native_freq, column, unit, None, None
-    instants = pd.DatetimeIndex(stamps) if _has_utc_offsets(timestamps) else None
+    instants = (
+        pd.DatetimeIndex(stamps)
+        if not fixed_naive and timestamps is not None and _has_utc_offsets(timestamps)
+        else None
+    )
     return df, native_freq, column, unit, stamps.iloc[0], instants
 
 
@@ -772,10 +762,11 @@ def _validate_profile_rows(
     csv_file: Path,
     *,
     naive_timestamps: bool = False,
-) -> pd.Series | None:
+) -> tuple[pd.Series | None, bool]:
     """Refuse non-numeric, non-finite, negative, or irregularly stamped rows.
 
-    Returns the parsed timestamps as UTC, or None for an undated file.
+    Returns the parsed timestamps as UTC, or None for an undated file,
+    and whether all timestamps matched the fixed naive format.
     """
     values = pd.to_numeric(df[LOAD_COLUMN], errors="coerce").to_numpy(dtype=float)
     bad = ~np.isfinite(values)
@@ -796,11 +787,11 @@ def _validate_profile_rows(
     # When the file has one, it must step evenly at the profile's resolution;
     # a DST gap or a missing row would otherwise move later rows by one step.
     if timestamps is None or pd.api.types.is_numeric_dtype(timestamps):
-        return None
-    stamps = _parse_profile_timestamps(timestamps, csv_file, naive_timestamps=naive_timestamps)
+        return None, False
+    stamps, fixed_naive = _parse_profile_timestamps(timestamps, csv_file, naive_timestamps=naive_timestamps)
     if stamps is None:
-        return None
-    step = pd.Timedelta(pd.tseries.frequencies.to_offset(native_freq))
+        return None, False
+    step = _step_timedelta(native_freq)
     irregular = np.flatnonzero(stamps.diff().iloc[1:].to_numpy() != step.to_timedelta64())
     if irregular.size:
         row = int(irregular[0]) + 1
@@ -808,7 +799,7 @@ def _validate_profile_rows(
             f"Load profile {csv_file} is not evenly spaced at {native_freq}: data row {row} "
             f"({timestamps.iloc[row]}) follows {timestamps.iloc[row - 1]}."
         )
-    return stamps
+    return stamps, fixed_naive
 
 
 # An ISO 8601 date and clock time with a trailing UTC offset: Z, +01, +0100
@@ -816,6 +807,11 @@ def _validate_profile_rows(
 # 8601, so it flags exactly the rows read as offset-aware, and range labels
 # such as "01/01/2026 00:00-01:00" or "00:00-00:15" are not offsets.
 _UTC_OFFSET = re.compile(r"^\d{4}[-/\d]*[Tt ]\s*[\d:.,]+?\s*(?P<offset>[Zz]|[+-][\d:]+)$")
+
+# The explicit pandas format also accepts some whitespace, Unicode digits,
+# and leap seconds that the ISO parser rejects. Limit the fast path to the
+# literal layout used by H0, with ASCII digits and seconds from 00 to 59.
+_FIXED_TIMESTAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-5][0-9]")
 
 
 def _utc_offsets(timestamps: pd.Series) -> pd.Series:
@@ -856,31 +852,56 @@ def _instants_to_wall_clock(
     rows it adds; the second occurrence keeps its quarters.
     """
     tz = timezone or "UTC"
-    step = pd.Timedelta(pd.tseries.frequencies.to_offset(freq))
-    # One-minute pieces weight a reading by its overlap with each local row,
-    # whatever minute it is stamped on.
+    step = _step_timedelta(freq)
+    # Stamp pieces on whole minutes so partial minutes at either end can
+    # contribute in proportion to their overlap.
     sub = pd.Timedelta(minutes=1)
     parts = max(1, step // sub)
-    utc = instants.tz_convert("UTC").tz_localize(None).to_numpy()
-    fine = (utc[:, None] + np.arange(parts)[None, :] * sub.to_timedelta64()).ravel()
+    utc_index = instants.tz_convert("UTC").tz_localize(None)
+    # Readings are evenly spaced at a whole number of minutes, so they share
+    # one sub-minute remainder.
+    remainder = utc_index[0] - utc_index[0].floor("min")
+    utc = utc_index.to_numpy()
+    piece_count = parts
+    if remainder:
+        utc = utc - remainder.to_timedelta64()
+        piece_count += 1
+    fine = (utc[:, None] + np.arange(piece_count)[None, :] * sub.to_timedelta64()).ravel()
     wall = pd.DatetimeIndex(fine).tz_localize("UTC").tz_convert(tz).tz_localize(None)
     start = pd.Timestamp(year=wall[len(wall) // 2].year, month=1, day=1)
     end = start + pd.DateOffset(years=1)
     year = pd.DateOffset(years=1)
     wrapped = pd.DatetimeIndex(np.where(wall >= end, wall - year, np.where(wall < start, wall + year, wall)))
-    repeated_times = wrapped[wrapped.duplicated(keep=False)]
-    clash = repeated_times[~repeated_times.tz_localize(tz, ambiguous="NaT", nonexistent="NaT").isna()]
+    # Adjacent readings share a minute, including across the wrapped year
+    # boundary. Check each shared stamp once and keep both pieces for weighting.
+    stamps = wrapped
+    if remainder:
+        check = np.r_[True, fine[1:] != fine[:-1]]
+        check[-1] = wrapped[-1] != wrapped[0]
+        stamps = wrapped[check]
+    repeated_times = stamps[stamps.duplicated(keep=False)]
+    clash = repeated_times[~np.asarray(repeated_times.tz_localize(tz, ambiguous="NaT", nonexistent="NaT").isna())]
     if len(clash):
         raise ValueError(
             f"Load profile {source} has two readings for {clash[0]} on the {tz} clock, which is not a "
             "repeated DST time. Its rows must cover one calendar year once."
         )
-    values = pd.Series(np.repeat(df[LOAD_COLUMN].to_numpy(dtype=float), parts), index=wrapped.floor(freq))
-    grouped = values.groupby(level=0)
+    values = np.repeat(df[LOAD_COLUMN].to_numpy(dtype=float), piece_count)
+    row_labels = wrapped.floor(freq)
     grid = pd.date_range(start=start, end=end, freq=freq, inclusive="left")
-    means = grouped.mean().reindex(grid)
-    counts = grouped.size().reindex(grid, fill_value=0).to_numpy()
-    skipped = grid.tz_localize(tz, nonexistent="NaT", ambiguous=True).isna()
+    if remainder:
+        piece_weights = np.ones(piece_count)
+        piece_weights[0], piece_weights[-1] = (sub - remainder) / sub, remainder / sub
+        weights = np.tile(piece_weights, len(utc))
+        totals = pd.DataFrame({"load": values * weights, "weight": weights}, index=row_labels).groupby(level=0).sum()
+        means = (totals["load"] / totals["weight"]).reindex(grid)
+        counts = totals["weight"].reindex(grid, fill_value=0).to_numpy()
+    else:
+        # Preserve the unweighted mean, including its overflow behavior.
+        grouped = pd.Series(values, index=row_labels).groupby(level=0)
+        means = grouped.mean().reindex(grid)
+        counts = grouped.size().reindex(grid, fill_value=0).to_numpy()
+    skipped = np.asarray(grid.tz_localize(tz, nonexistent="NaT", ambiguous=True).isna())
     missing = np.flatnonzero((counts == 0) & ~skipped)
     if missing.size:
         raise ValueError(
@@ -888,7 +909,8 @@ def _instants_to_wall_clock(
             f"{f' or {missing.size - 1} other rows' if missing.size > 1 else ''}. Its rows must cover one "
             "calendar year; BREOS does not invent missing readings."
         )
-    gaps, repeated = np.flatnonzero(counts == 0), np.flatnonzero(counts > parts)
+    # Allow rounding in the fractional sum (one nanosecond is ~1.7e-11 minutes).
+    gaps, repeated = np.flatnonzero(counts == 0), np.flatnonzero(counts > parts + np.spacing(float(parts)))
     if gaps.size and gaps.size == repeated.size:
         means.iloc[gaps] = means.iloc[repeated].to_numpy()
     means = means.ffill().bfill()
@@ -897,8 +919,11 @@ def _instants_to_wall_clock(
 
 def _parse_profile_timestamps(
     timestamps: pd.Series, csv_file: Path, *, naive_timestamps: bool = False
-) -> Optional[pd.Series]:
+) -> tuple[pd.Series | None, bool]:
     """Parse ISO or day-first (E-REDES) timestamps.
+
+    Also return whether every timestamp matched the fixed naive format,
+    which rules out UTC offsets in the original strings.
 
     Returns None when no row parses as a timestamp in either format: the first
     column is then a label, not a time column. Raises when some rows parse and
@@ -908,6 +933,15 @@ def _parse_profile_timestamps(
     reads every stamp as a UTC instant, which would move an offset-stamped
     row off its civil date and hour.
     """
+    if (
+        not timestamps.empty
+        and pd.api.types.infer_dtype(timestamps, skipna=True) == "string"
+        and timestamps.str.fullmatch(_FIXED_TIMESTAMP, na=False).all()
+    ):
+        fixed = pd.to_datetime(timestamps, errors="coerce", utc=True, format="%Y-%m-%d %H:%M:%S")
+        if fixed.notna().all():
+            return fixed, True
+
     # utc=True compares offset-aware stamps as instants, so a file whose
     # offsets change at DST is evenly spaced; naive stamps are unchanged.
     iso = pd.to_datetime(timestamps, errors="coerce", utc=True, format="ISO8601")
@@ -923,12 +957,12 @@ def _parse_profile_timestamps(
                 f"({', '.join(distinct)}; first at data row {row}: {timestamps.iloc[row]!r}). A dated E-REDES "
                 "file needs naive civil timestamps, the local wall-clock start of each interval, so each "
                 "row keeps its civil date. Remove the offsets, or convert the E-REDES publication with "
-                "tools/convert_eredes_profiles.py."
+                "tools/convert_eredes_profiles.py from the BREOS source tree; pip does not install it."
             )
     day_first = pd.to_datetime(timestamps, errors="coerce", utc=True, format="%d/%m/%Y %H:%M")
     best = day_first if day_first.notna().sum() > iso.notna().sum() else iso
     if not best.notna().any():
-        return None
+        return None, False
     malformed = np.flatnonzero(best.isna().to_numpy())
     if malformed.size:
         row = int(malformed[0])
@@ -936,7 +970,7 @@ def _parse_profile_timestamps(
             f"Load profile {csv_file} has {malformed.size} timestamps that do not parse "
             f"(first at data row {row}: {timestamps.iloc[row]!r})."
         )
-    return best
+    return best, False
 
 
 def scale_to_annual_consumption(
@@ -988,7 +1022,7 @@ def _resample_load_to_15min(df: pd.DataFrame) -> pd.DataFrame:
     if len(df.index) > 1 and not np.all(df.index[1:] - df.index[:-1] == pd.Timedelta(hours=1)):
         raise ValueError("Hourly load must have a regular hourly index to resample to 15 minutes")
     target_index = pd.date_range(start=df.index[0], periods=4 * len(df.index), freq="15min", name=df.index.name)
-    x_source = _datetime_index_seconds(df.index) + 1800.0
+    x_source = _datetime_index_seconds(cast(pd.DatetimeIndex, df.index)) + 1800.0
     x_target = _datetime_index_seconds(target_index) + 450.0
     # Makima does not extrapolate: the first and last quarter-hours outside
     # the span of hour midpoints hold the edge hour's value.

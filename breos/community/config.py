@@ -26,6 +26,7 @@ from breos.app_config import (
     _normalise_config_values,
     _validate_battery_and_degradation,
     _validate_economics,
+    _validate_export,
     _validate_load_profile,
     _validate_time_and_weather,
     check_cost_currency,
@@ -39,7 +40,7 @@ from breos.app_config import (
 )
 from breos.config_schema import boolean, choice, number
 from breos.economics import CostParams
-from breos.tariffs import PriceList, ReferenceTariffSpec, ScheduleDefinition, TariffSpec, run_currency
+from breos.tariffs import ExportSpec, PriceList, ReferenceTariffSpec, ScheduleDefinition, TariffSpec, run_currency
 
 # The keys every site must share are set once in [community] and refused in a
 # site (ADR 0006 K3): location includes the timezone; weather is selected once. Equipment's
@@ -64,7 +65,16 @@ SHARED_APP_KEYS = frozenset(
 )
 _PRICE_KEYS = ("shared_energy_price", "shared_network_charge", "surplus_price")
 _SCHEDULE_KEYS = frozenset({"schedule", "custom_schedule", "boundary_policy", "study_date"})
-_COMMUNITY_KEYS = SHARED_APP_KEYS | _SCHEDULE_KEYS | {*_PRICE_KEYS, "allocation", "pool_participant_export"}
+_COMMUNITY_KEYS = (
+    SHARED_APP_KEYS
+    | _SCHEDULE_KEYS
+    | {
+        *_PRICE_KEYS,
+        "allocation",
+        "pool_participant_export",
+        "pool_battery_export",
+    }
+)
 _LOAD_KEYS = frozenset(
     {
         "annual_consumption_kwh",
@@ -83,7 +93,8 @@ _BATTERY_KEYS = frozenset(key for key in ALLOWED_CONFIG_KEYS if key.startswith("
     "enable_resistance_fade",
     "terminal_value",
 }
-_HOUSEHOLD_KEYS = _LOAD_KEYS | {"costs", "cost_preset", "tariff", "reference_tariff"}
+_HOUSEHOLD_KEYS = _LOAD_KEYS | {"costs", "cost_preset", "tariff", "reference_tariff", "export"}
+_HOUSEHOLD_EXPORT_KEYS = frozenset({"site_import_limit_kva", "site_power_factor"})
 
 
 def _freeze(value: Any) -> Any:
@@ -159,14 +170,15 @@ class CommunitySettings:
     schedule: ScheduleDefinition | None
     boundary_policy: str
     study_date: date | None
+    pool_battery_export: bool = False
 
 
 @dataclass(frozen=True)
 class HouseholdConfig:
     """A load-only site, with no synthetic PV system or battery dispatch.
 
-    ``cfg`` contains shared and load/billing keys only. The runner builds the
-    15-minute load from it, and uses that load as import with zero export.
+    The runner builds the 15-minute load from ``cfg`` and applies the optional
+    import limit. The site has zero export.
     """
 
     cfg: Mapping[str, Any]
@@ -174,6 +186,7 @@ class HouseholdConfig:
     reference_tariff: ReferenceTariffSpec | None
     cost_params: CostParams
     timezone: str
+    export: ExportSpec | None
 
 
 @dataclass(frozen=True)
@@ -298,6 +311,9 @@ def _site_payload(row: dict[str, Any], *, asset: bool) -> dict[str, Any]:
             raise ValueError(
                 f"PV-only assets refuse battery, load, smart-charging and reference keys: {', '.join(forbidden)}"
             )
+        export = payload.get("export")
+        if isinstance(export, Mapping) and "prices" in export:
+            raise ValueError("PV-only assets refuse [export].prices for storage export")
         tariff = payload.get("tariff")
         if tariff is not None:
             if not isinstance(tariff, Mapping) or not {"import_prices", "fixed_charge_per_day"} <= set(tariff):
@@ -314,6 +330,14 @@ def _household(payload: dict[str, Any], shared: SharedSettings) -> HouseholdConf
     _unknown(payload, _HOUSEHOLD_KEYS, "load-only household (no PV)")
     if "annual_consumption_kwh" not in payload:
         raise ValueError("load-only household needs annual_consumption_kwh")
+    if "export" in payload:
+        table = _table(payload["export"], "load-only household [export]")
+        forbidden = sorted(set(table) - _HOUSEHOLD_EXPORT_KEYS)
+        if forbidden:
+            raise ValueError(
+                f"load-only household [export] does not support {', '.join(forbidden)}. "
+                "Set site_import_limit_kva and optionally site_power_factor."
+            )
     cfg = _normalise_config_values(merge_defaults({**shared.app_payload(), **payload}))
     _check_fields(cfg)
     _validate_load_profile(cfg)
@@ -345,6 +369,7 @@ def _household(payload: dict[str, Any], shared: SharedSettings) -> HouseholdConf
         reference,
         resolve_costs(cfg),
         timezone,
+        _validate_export(cfg, tariff, None, None),
     )
 
 
@@ -381,6 +406,9 @@ def parse_community_config(config: Mapping[str, Any]) -> CommunityConfig:
     shared = _shared_settings(raw)
     prices, price_spec = _prices(raw, shared)
     pool = boolean(raw.get("pool_participant_export", True), "community.pool_participant_export")
+    pool_battery = boolean(raw.get("pool_battery_export", False), "community.pool_battery_export")
+    if pool_battery and not pool:
+        raise ValueError("community.pool_battery_export requires pool_participant_export = true")
     seen: set[str] = set()
     participant_rows = _sites(root.get("participants"), "participants", seen)
     if not participant_rows:
@@ -403,7 +431,8 @@ def parse_community_config(config: Mapping[str, Any]) -> CommunityConfig:
             payload = _site_payload(row, asset=False)
             site: ResolvedAppConfig | HouseholdConfig
             if "n_modules" in payload or "pv_arrays" in payload:
-                site = resolve_app_config({**shared.app_payload(), **payload})
+                site = _participant_app_config({**shared.app_payload(), **payload}, pool_battery)
+                _refuse_economic_replacement(site)
             else:
                 site = _household(payload, shared)
             participants.append(ParticipantConfig(site_id, coefficient, site))
@@ -419,6 +448,7 @@ def parse_community_config(config: Mapping[str, Any]) -> CommunityConfig:
             payload = _site_payload(row, asset=True)
             site = resolve_app_config({**shared.app_payload(), **payload, "annual_consumption_kwh": 1.0})
             site = replace(site, cfg={**site.cfg, "annual_consumption_kwh": 0.0, "load_profile": None})
+            _refuse_economic_replacement(site)
             if site.tariff is not None and site.tariff.prices.annual_network_credit is not None:
                 warnings.warn(
                     f"asset '{site_id}': a producer-only connection rarely qualifies for an annual network credit; "
@@ -442,5 +472,26 @@ def parse_community_config(config: Mapping[str, Any]) -> CommunityConfig:
         schedule,
         price_spec.boundary_policy,
         price_spec.study_date,
+        pool_battery_export=pool_battery,
     )
     return CommunityConfig(community, tuple(participants), tuple(assets))
+
+
+def _participant_app_config(payload: dict[str, Any], pool_battery: bool) -> ResolvedAppConfig:
+    if not pool_battery:
+        return resolve_app_config(payload)
+    # Pooled battery export is paid at the community's prices, not at
+    # [export].prices, so App's margin screen against those prices does not apply.
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", message="No pair of smart_charging.export_periods", category=UserWarning)
+        site = resolve_app_config(payload)
+    if site.smart_charging is not None and site.smart_charging.export_margins is not None:
+        site = replace(site, smart_charging=replace(site.smart_charging, export_margins=None))
+    return site
+
+
+def _refuse_economic_replacement(site: ResolvedAppConfig) -> None:
+    # A site's swaps would be decided on its standalone NPV, not the
+    # community's money (ADR 0003 E14).
+    if site.cfg.get("battery_replacement_decision") == "economic":
+        raise ValueError("'battery_replacement_decision' = 'economic' is not supported in a community yet")

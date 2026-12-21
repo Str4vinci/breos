@@ -1,5 +1,41 @@
 # Run offline with cached weather
 
+## Run the same place again
+
+BREOS keeps each PVGIS download, so a second run of the same place needs no
+network and skips the download. There is nothing to set up. The copy is
+used for the same request only: other coordinates, another calendar year or
+UTC offset, or a different terrain-horizon setting downloads again, and so
+does a new pvlib version.
+
+```bash
+breos cache path    # where the downloads are
+breos cache clear   # delete them
+```
+
+| Platform | Folder |
+|---|---|
+| Linux | `$XDG_CACHE_HOME/breos`, or `~/.cache/breos` |
+| macOS | `~/Library/Caches/breos` |
+| Windows | `%LOCALAPPDATA%\breos\Cache` |
+
+Set the environment variable `BREOS_CACHE_DIR` to use another folder, or to
+`off` to keep nothing.
+
+A copy is used for 90 days, because PVGIS updates its typical years from time
+to time. After that BREOS downloads again, and if that fails it uses the old
+copy and warns. `provenance.weather.retrieval` in the results records whether
+the weather came from `"cache"` or `"download"`, and when PVGIS sent it.
+
+For a study, do not rely on this cache: results would change when PVGIS updates
+its data. Keep the weather file with the study, as the next sections show. A
+`weather_file` or a matching file in `weather/` always comes first.
+
+Open-Meteo responses have their own cache, `.cache.sqlite` in the working
+directory, for 30 days.
+
+## Keep a weather file with the project
+
 When the config uses a location *preset key*, BREOS scans a `weather/`
 directory in the current working directory before fetching from PVGIS, and
 silently reuses a file named `<location>_tmy_<year0>_<year1>_<source>.csv`, or
@@ -27,7 +63,7 @@ to a location preset.
 
 Subsequent runs from the same working directory work without network access
 (the log line `Found local weather file` confirms the cache hit). Custom
-coordinate-dict locations always fetch; delete or rename the file to force a
+coordinate-dict locations do not read this folder; delete or rename the file to force a
 fresh fetch. The filename's year part only needs to match the pattern; it is
 metadata, not a lookup key.
 
@@ -87,3 +123,43 @@ and a `--weather-file` flag replaces a config file's `weather_source`. The
 file's absolute path and SHA-256 digest are recorded as
 `provenance.weather.path` and `provenance.weather.sha256`, and the path as
 given as `provenance.resolved_config.weather_file`.
+
+## Weather with GHI only
+
+BREOS's PV model needs all three irradiance components: GHI, DNI and DHI.
+Many measured series have only GHI, for example a pyranometer, an inverter
+logger or some weather APIs. Set `irradiance_decomposition` to estimate DNI
+and DHI from GHI with one of pvlib's decomposition models:
+
+```toml
+weather_file = "inputs/site_ghi.csv"   # columns: time, ghi, temp_air, wind_speed
+irradiance_decomposition = "erbs_driesse"
+```
+
+or `breos run --config config.toml --irradiance-decomposition erbs_driesse`.
+The models are `erbs_driesse` (recommended), `erbs`, `dirint`, `disc`,
+`dirindex`, `boland`, `orgill_hollands` and `louche`. BREOS keeps each
+model's DNI and takes DHI from closure, `GHI = DNI·cos(zenith) + DHI`, so the
+split always adds up and DHI never exceeds GHI. DNI is zero with the sun
+below the horizon and never exceeds the irradiance at the top of the
+atmosphere, so GHI recorded near or below the horizon counts as diffuse. A
+negative GHI reading, a sensor offset, is set to zero. The sun is placed where the PV model places it, so set
+`solar_position` to match the file's timestamps as you would for any
+weather. `disc`, `dirint` and `dirindex` take the air pressure from the site
+altitude.
+
+The key only fills a gap. Weather that already has DNI and DHI is used as
+supplied, whatever the key says, and weather with GHI and only one of the
+other two is refused. Without the key, GHI-only weather stops the run with
+an error that names the key. Decomposition runs on the restamped weather at
+its own resolution, before 15-minute resampling (any
+`irradiance_resampling`, including `"quadrature"`) and any
+`horizon_profile`, so both see a complete split.
+`provenance.weather.irradiance_decomposition` records the model, the GHI
+column it read and the sun-position method. Monte Carlo reads the same key,
+and the optimizer reads `[simulation].irradiance_decomposition`. For a frame
+in Python, call `breos.decompose_ghi(weather, location, "erbs_driesse")`.
+
+A modelled split is an estimate. On the repository's PVGIS-SARAH3 TMY for
+Porto, Erbs-Driesse's split of the same GHI changes annual yield by well
+under 1 %; other models and other climates can differ by a few percent.

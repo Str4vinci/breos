@@ -2,6 +2,470 @@
 
 All notable changes to BREOS are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.9.0] - 2026-12-21
+
+BREOS 0.9.0 lets the home battery and the vehicle export to the grid, limits
+the site's grid connection in kVA, replaces inverters at the end of their
+life, and changes five defaults, so most results change.
+
+**Upgrading from 0.8.1.** Results of a config that worked in 0.8.1 change
+because of these defaults. Each has a key that keeps the old behaviour:
+
+| Default | 0.8.1 | 0.9.0 | To keep 0.8.1 in App and Monte Carlo | In the optimizer |
+|---|---|---|---|---|
+| Sky transposition | `isotropic` | `perez` | `transposition_model = "isotropic"` | the same key |
+| Diffuse incidence-angle loss | `none` | `marion` | `diffuse_iam = "none"` | the same key |
+| Battery calendar ageing | v1 field fit | v2 field fit | `calendar_model = "naumann_lam_field_calibrated_v1"` | the same key under `[battery]` |
+| Power limit of a DC-coupled battery | none | 0.5 C | `battery_power_limit_c_rate = inf` | `power_limit_c_rate = inf` under `[battery]` |
+| PV or hybrid inverter replacement | never | every 15 years | `inverter_lifetime_years = "never"` | the same key under `[financials]` |
+
+A vehicle has its own `calendar_model` under `[vehicle]`. In an energy
+community, set the PV and inverter keys on each site with PV, and the battery
+keys on each participant with a battery. Replacing an
+AC-coupled battery now also pays for its inverter; set
+`battery_inverter_lifetime_years = "never"` (`inverter_lifetime_years` under
+the optimizer's `[battery]`) to leave that out, as 0.8.1 did. These keys
+restore the defaults only: the fixes below can still change a result, most of
+them slightly. The result format stays `"1"`.
+
+### Added
+
+- Vehicle-to-grid (`vehicle.mode = "v2g"`) in App and Monte Carlo. The vehicle
+  can export in named tariff periods, after serving the remaining house load
+  and while respecting its departure reserve. `[export].prices` values its
+  exports separately from direct PV. The results report export by source,
+  the vehicle's energy origins, and the extra investment and wear in the
+  comparison with V2H (#465, ADR 0010).
+- Stationary battery export in `fixed_target` and `discharge_only` modes,
+  after serving the remaining load and subject to its export SOC floor.
+  `[export].prices` applies to both storage sources, while direct PV keeps
+  its tariff price (#465).
+- Independent site import and export limits in kVA under `[export]`. Optional
+  `site_power_factor` converts the ratings to W. PV, the stationary battery
+  and the vehicle share the export rating. Results report curtailed PV and
+  unserved household demand under a binding rating (#520). The Monte Carlo
+  summary reports both across runs (`mean_site_load_unserved_kwh`,
+  `mean_site_pv_dc_curtailed_kwh`).
+- Export reporting for battery and vehicle export (#563). Each annual
+  `battery_export` block adds `unattributed_kwh` when part of the export has
+  no tracked origin, so its origins sum to `battery_export_kwh`. The V2G
+  waterfall's `ac_delivery` adds `pv_origin_vehicle_export_kwh` and
+  `vehicle_export_all_origins_kwh`. `breos run` shows the PV, battery and
+  vehicle shares of the grid export. The yearly and monthly energy plots
+  draw battery and vehicle export as their own series, and their y-axis
+  says the bars are gross flows before meter netting. V2G Monte Carlo runs
+  report `vehicle_benefit_vehicle_export_revenue_npv` and
+  `vehicle_benefit_wear_npv_per_kwh_exported` per trajectory, as App does,
+  NaN where App gives none. The configuration guide documents battery
+  export, and the results guide has a Grid export results section.
+- Energy community participants with PV and a battery can export from
+  their battery. By default, battery export is sold to the participant's
+  supplier at the site's `[export].prices`. Set
+  `[community].pool_battery_export = true` to pool it alongside PV export.
+  Settlement schema `1.1` splits own export, pooled injection, attributed
+  shared use and attributed surplus into direct PV, PV-charged battery,
+  grid-charged battery and unattributed battery energy.
+- Energy communities support site connection limits for participants and
+  PV-only assets. Load-only households can set an import limit. Sharing
+  settles on metered energy. Annual results report unserved load and
+  curtailed PV, and the no-system bill uses the same import limit.
+- Sizing optimization supports stationary battery export and site connection
+  limits. It prices storage export separately from direct PV export, applies
+  the limits to every candidate, and counts unserved load against grid
+  independence in its objective. With `[export]` set, design results include
+  first-year export metrics, and with a site limit, first-year unserved load
+  and site PV curtailment.
+- `[optimization] pareto_front = "all_evaluated"` takes the optimizer's
+  Pareto table from every design the search scored, not only from NSGA-II's
+  last population. The front is never worse, can have more rows than
+  `pop_size`, and costs no extra simulation. The default,
+  `"final_population"`, gives the same results as before.
+- `[optimization.early_stop] metric = "front_hypervolume"` stops the
+  optimizer once the front of every design scored has stopped growing: when
+  its hypervolume grew by at most `ftol` (0.001) over the last `period`
+  generations. The default, `"objective_space"`, stops as before.
+- `[optimization] polish = "battery"` or `"all"` scores the designs next to the
+  front after NSGA-II, one battery step or one step in any gene away, until
+  the front stops changing. It needs `pareto_front = "all_evaluated"`.
+  The default is `"off"`.
+- `battery_replacement_decision = "economic"` (App, Monte Carlo, and
+  `[battery] replacement_decision` in the projected optimizer) decides each
+  end-of-life replacement on NPV: at every crossing of
+  `battery_eol_percentage` it compares replacing the battery with keeping or
+  retiring it over the rest of the horizon, with perfect foresight, and
+  takes the best. Each decided crossing reports the NPV of every
+  alternative, and the result gains `battery_replacement_decision`. A run
+  that would replace `n` times simulates `2n` more projections, each from the
+  year of the replacement it decides. The default
+  `"threshold"` is unchanged, and results are bit-identical (#403, ADR 0003
+  E14).
+- `breos.prepare_site` evaluates many panels that share one orientation, for
+  example to rank the module positions of a roof. It computes the sun angles,
+  sky model and reflection losses once, and then each panel's near shading.
+  `site.orientation(...)` takes the App's model options, and
+  `orientation.evaluate(shading)` returns each panel's DC power after losses
+  at every step, bit-identical to `calculate_array_breakdowns` for that panel
+  alone. 100 shaded panels over an hourly year take 0.28 s instead of 1.26 s.
+  Trackers and `module_shading` are not supported.
+- `timeseries_pv_stages = true` adds the PV model's inputs and loss stages
+  to `App.timeseries()`, one column per quantity on the steps of `PV_DC`:
+  the weather it read (`GHI`, `DNI`, `DHI`, `Air_Temperature`,
+  `Wind_Speed`), plane-of-array irradiance (`POA_Beam`, `POA_Sky_Diffuse`,
+  `POA_Ground_Diffuse`, `POA_Global`, `POA_Global_Shaded`,
+  `POA_Effective`), `Cell_Temperature`, the DC power after each loss step
+  (`PV_DC_Stage_Horizontal` to `PV_DC_Stage_Static_Losses`), each static
+  PVWatts loss (`PV_DC_Loss_PVWatts_<Component>`) and the electrical losses
+  (`PV_DC_Loss_Shading_Mismatch`, `PV_DC_Loss_String_Wiring`,
+  `PV_DC_Loss_Parallel_Mismatch`, `PV_DC_Loss_MPPT_Limit`). The stages add
+  up to `PV_DC` at every step, and over the year each is its loss waterfall
+  stage. Off by default; `result()` is unchanged either way.
+- GHI-only weather can be run. `irradiance_decomposition` names a pvlib
+  model (`erbs_driesse`, recommended, `erbs`, `dirint`, `disc`, `dirindex`,
+  `boland`, `orgill_hollands` or `louche`) that estimates DNI and DHI from GHI
+  when the weather has GHI alone; DHI is taken from closure so the split
+  always adds up. DNI never exceeds the irradiance at the top of the
+  atmosphere, and a negative GHI reading is set to zero. It only fills the gap: weather with DNI and DHI is used as
+  supplied, and weather with only one of them is refused. It runs on the
+  restamped weather at its own resolution, with the run's `solar_position`,
+  before 15-minute resampling (any `irradiance_resampling`, including
+  `"quadrature"`) and `horizon_profile`, and the irradiance checks see the
+  full split. `breos run` and `breos montecarlo` take
+  `--irradiance-decomposition`, the optimizer reads
+  `[simulation].irradiance_decomposition`, and
+  `provenance.weather.irradiance_decomposition` records the model.
+  `breos.decompose_ghi` does the same for a DataFrame. Without the key,
+  GHI-only weather now fails with an error that names it. Unset, every
+  result value is unchanged; `provenance.resolved_config` records the key as
+  `null`, like other unset keys.
+- PVGIS weather is kept between runs, so a second run at the same place
+  needs no network and skips the download (#577). Downloads stay for 90 days
+  in the user's cache folder, `~/.cache/breos` on Linux. `breos cache path`
+  and `breos cache clear` find and delete them, and the environment variable
+  `BREOS_CACHE_DIR` moves the folder or, set to `off`, keeps nothing. The
+  results record the source and the download date in
+  `provenance.weather.retrieval`. A `weather_file` or a file in `weather/`
+  still comes first.
+- Four-period Portuguese schedules for commercial and industrial supplies:
+  `pt_mainland_2026_daily_four`, `pt_mainland_2026_weekly_four`,
+  `pt_mainland_2026_weekly_four_mt` and their 2027 counterparts. They keep
+  super vazio as its own `super_off_peak` period, which the bi- and
+  tri-hourly schedules merge into `off_peak`. The `_four_mt` schedules are
+  for MAT, AT and MT on the weekly cycle and bill national holidays as
+  Sundays. Source: Diretiva ERSE n.º 1/2026, Art. 45.º, and n.º 3/2026,
+  Art. 2.º.
+- A schedule's holidays may name a built-in calendar instead of listing
+  dates: `calendar = "pt_national"` gives Portugal's mandatory national
+  holidays for any year from 2004, in bundled and custom schedules.
+- An array that is already in service: `pv_arrays[i].age_years` starts that
+  array degraded by `pv_degradation_rate` compounded over its age, before the
+  string limits, DC cables and inverters. A home that already has PV can
+  model its old array beside a new one. The PV loss waterfall gains an
+  `initial_age` stage, and `pv_degradation_rate` now invalidates cached
+  inputs.
+- An inverter that does not charge the battery: `inverters[i].charges_battery
+  = false` keeps that inverter's PV out of an AC-coupled battery. Its PV
+  serves the house first and is exported; the battery charges only from the
+  other inverters' PV and still serves the whole house (ADR 0004 C15).
+  Under a site export limit, the PV that charged the battery is never cut,
+  and the per-inverter report splits the curtailment the same way.
+
+### Changed
+
+- PV runs now default to Perez sky transposition (`transposition_model =
+  "perez"`, was `"isotropic"`) with Marion's diffuse incidence-angle loss
+  (`diffuse_iam = "marion"`, was `"none"`). Perez is what PVWatts, SAM and
+  PVsyst use, and the isotropic model underestimates tilted irradiance on
+  clear days. On the same weather, the new defaults are within 0.45 % of
+  PySAM PVWatts v8 annual AC at the seven validation sites; the old defaults
+  differed by up to 3.9 % (see the validation page). Annual AC yield of the 4 kWp south-facing reference system in
+  the validation suite changes by:
+
+  | Site | Before (kWh) | After (kWh) | Change |
+  |---|---:|---:|---:|
+  | Porto | 6043 | 6243 | +3.3 % |
+  | Berlin | 4045 | 4215 | +4.2 % |
+  | Golden, Colorado | 6940 | 7162 | +3.2 % |
+  | Nairobi | 6199 | 6092 | −1.7 % |
+  | New Delhi | 6350 | 6486 | +2.1 % |
+  | Melbourne | 5768 | 5974 | +3.6 % |
+  | São Paulo | 5463 | 5483 | +0.4 % |
+
+  Every result that depends on PV production moves with it: self-consumption,
+  grid import and export, battery cycling, NPV and emissions. To reproduce a
+  result from an earlier release, set `transposition_model = "isotropic"` and
+  `diffuse_iam = "none"`. The validation suite states both keys in every
+  configuration, so its stored baselines are unchanged.
+- The default battery calendar model is now the v2 field fit,
+  `naumann_lam_field_calibrated_v2`, for the home battery and the vehicle.
+  The v1 fit's activation energy (11.9 kJ/mol) and state-of-charge exponent
+  (0.10) made calendar ageing almost insensitive to temperature and to the
+  state of charge the battery is held at. V2 fixes them at the values of the
+  `naumann_lam` model (Lam's laboratory activation energy, 38.5 kJ/mol, and
+  an assumed SOC exponent of 0.75) and fits the same field data almost as
+  well. The exponent may overstate the ageing from holding a medium rather
+  than a low state of charge, so do not choose a charging target with v2
+  alone.
+  Results of a run that does not set `calendar_model` change. In the residential cases checked, the
+  battery lasts longer under v2, by less in a hot place or at a high state of
+  charge: for one Porto household with a 10 kWh battery, first end of life
+  moved from 10.2 to 14.4 years, and for an outdoor battery in Seville from
+  10.4 to 13.6 years. A Porto battery held at 35 °C with a 50 % reserve ages
+  faster under v2 (end of life after 4.5 instead of 8.0 years); at a low
+  state of charge v2 still ages it more slowly.
+  **Migration:** to keep earlier results, set
+  `calendar_model = "naumann_lam_field_calibrated_v1"` at the top level, and
+  also in `[vehicle]` for a run with a vehicle (it does not follow the
+  top-level key), in `[battery]` for the optimizer, and in each battery
+  participant's `[[participants]]` entry of a community site. The unversioned
+  `"naumann_lam_field_calibrated"` still selects v1. A native degradation
+  state now records its calendar model, and resuming it under a model with
+  other parameters is refused. A home-battery state saved before 0.9.0 has
+  no record, so resume it with the model it was saved with; a vehicle carry
+  already recorded its model. The optimizer's provenance now records
+  `battery_degradation_model`. The documentation now asks users to repeat a
+  study with a laboratory or BLAST model, which often predict no replacement
+  where the field fits predict one.
+- A DC-coupled battery without a power limit is now limited to 0.5 C
+  (`battery_power_limit_c_rate = 0.5`), the continuous rating of most home
+  batteries. It was unlimited, so a small battery could absorb a whole PV
+  surplus in one step and discharge up to the inverter rating, which made
+  small batteries look better than they are in a capacity sweep. Battery
+  results change, most for small batteries beside large PV arrays.
+  `battery_max_charge_power_w` or `battery_max_discharge_power_w` replaces
+  the default instead of conflicting with it; an AC-coupled battery keeps no
+  default, as its battery inverter rating limits it. `inf` (`math.inf` in
+  `BatteryConfig`) removes the limit and reproduces earlier runs; a saved
+  config or result provenance with `battery_power_limit_c_rate = null` now
+  runs at 0.5 C, so set `inf` to replay it unchanged. The resolved config and
+  the optimizer's provenance record the limit each battery ran with;
+  `BatteryConfig.power_limit_c_rate` keeps what was set, and
+  `effective_power_limit_c_rate` gives the rate the battery runs with.
+- A study longer than 15 years now pays for a new PV or hybrid inverter.
+  `inverter_lifetime_years`, 15 by default, buys the inverter again at its
+  year-0 price with inflation while at least one project year is left. NPV
+  goes down, the levelised cost goes up and energy results stay the same: in
+  `configs/examples/quickstart.toml`, on the stored Porto weather of the example
+  gallery, the 20-year NPV falls from 5035 to 4646 EUR. Set `"never"` to leave inverter replacements out, as before. App,
+  Monte Carlo, sweeps, energy communities and the optimizer
+  (`[financials] inverter_lifetime_years`) all apply it, and so do direct
+  calls to `cost_analysis_projection` and `value_year_rows` whose `costs` has
+  an `inverter_cost`. Results gain `inverter_replacements`,
+  `inverter_replacement_cost_t0_prices` and a `cost_inverter_replacement` in
+  each `financial` row. Each of several `[[inverters]]` can set its own
+  `lifetime_years`, and `battery_inverter_lifetime_years` replaces an
+  AC-coupled battery's inverter on its own schedule.
+- Replacing an AC-coupled battery now pays for its inverter too, at its
+  year-0 price with inflation, unless `battery_inverter_lifetime_years` is
+  set. Before, only the pack was paid for, so such a
+  system looked cheaper than it is after the first replacement: in
+  `configs/examples/ac-coupled-battery.toml`, the 20-year NPV falls by
+  322 EUR. Set `battery_replacement_cost` (the optimizer's
+  `[battery] replacement_cost`) to give the whole price yourself; nothing is
+  added to it. `replacement_cost_learning` lowers the pack's price only, and
+  the terminal health credit still values the pack alone. DC-coupled
+  batteries are unchanged. `costs` gains `replacement_inverter_cost_each`.
+- Inputs that ran while being ignored or cut are now refused (#525):
+  - `n_modules` that differs from the module count of `pv_arrays`. The
+    arrays set the count; drop `n_modules` or make it match.
+  - `export_emissions_factor_gco2_kwh` without `emissions_country`, which
+    left emissions off. Set the country or drop the factor.
+  - An empty CLI value such as `--location ""`, which kept the config
+    file's value. Leave the flag out instead.
+  - `constraints.max_battery_kwh` above 0 and below 1. The search steps in
+    whole kWh, so such a bound searched no battery. A bound of 1 or more is
+    still searched up to its whole kWh (13.5 searches up to 13), as now
+    documented.
+- The ledger schema is now "3.2" (`ledger_schema_version`). It adds columns
+  and renames or removes none: the vehicle's export to the grid with its
+  origins, the vehicle's away origin, the stationary battery's export with
+  its two origin shares, `Netted_At_Meter`, and the site-limit columns
+  `Site_Load_Unserved`, `Site_PV_DC_Curtailed` and
+  `Site_Baseline_Grid_Import` (#465, #520, ADR 0010).
+- Faster runs. Times on one machine with the Numba backend, after a first
+  run, except for the sweep, which includes process start-up:
+
+  | Run | 0.8.1 | 0.9.0 | Speed-up |
+  |---|---:|---:|---:|
+  | `breos sweep`, 50 prices and discount rates, 20 years at 15 minutes | 13.6 s | 1.9 s | 7.2× |
+  | `fixed_target`, 20 years at 15 minutes | 1.05 s | 0.30 s | 3.5× |
+  | `daily_persistence`, 2 years at 15 minutes, 101 states and 21 targets | 18.9 s | 5.8 s | 3.3× |
+  | `daily_persistence`, 2 years at 15 minutes, default grid | 2.6 s | 2.0 s | 1.3× |
+  | Energy community, 30 sites, 20 years at 15 minutes | 26 s | 15 s | 1.7× |
+  | PV only, 20 years at 15 minutes | 0.16 s | 0.11 s | 1.5× |
+  | Battery, 20 years at 15 minutes | 0.35 s | 0.30 s | 1.2× |
+  | Battery Monte Carlo, 40 runs of 20 hourly years | 4.8 s | 4.8 s | 1.0× |
+
+  `breos sweep` simulates once for each group of runs that differ only in
+  the discount rate, the escalators, `[costs]`, `battery_replacement_cost`,
+  `replacement_cost_learning`, the inverter lifetimes or `terminal_value`, and
+  prices the others with
+  `App.revalue`. Runs with `battery_replacement_decision = "economic"`, and
+  sweeps of the tariff, export, vehicle, currency or cost preset, still
+  simulate every run. `fixed_target` and `discharge_only` runs pass their
+  instructions to the dispatch core once instead of day by day. The
+  `daily_persistence` planner prices tomorrow only from the battery energies
+  today can end at. `Community.simulate()` settles years 2 onward once
+  instead of twice; `run_community` gains `settle_later_years=False` for
+  callers that let `price_community` settle them. Measured efficiency curves,
+  AC cables and temperature derating no longer convert DC to AC in a Python
+  loop, and optimizer workers (`n_procs` above 1) receive the study once.
+  Setup is also faster for time-of-use tariffs, bundled and fixed-format load
+  profiles, the Marion diffuse multipliers of fixed tilts and trackers, and
+  BLAST runs. None of these changes a result (#527, #543).
+
+### Removed
+
+- The names deprecated in 0.8.0 are gone:
+  - `breos.battery.update_battery_soh_cyclewise`. The simulation ages the
+    battery through its own incremental rainflow counter.
+  - `breos.battery.lfp_capacity_factor`. Import it from `breos._dispatch`.
+  - `breos.battery.apply_indoor_temperature_model`. Import it from
+    `breos.weather` or `breos`.
+  - `breos.utils.format_years_months`, which nothing in BREOS used.
+  - `breos.solar.calculate_pv_production_breakdown`. Call
+    `calculate_array_breakdowns` with one array.
+  - `OptimizationResult.optimal_value` and `objective_value`. Read the front
+    in `details["pareto"]`.
+- `fetch_weather_data` no longer takes `tilt` and `azimuth`. They only set
+  the plane of Open-Meteo's `global_tilted_irradiance`, which BREOS never
+  read, and that field is no longer requested or saved. Drop the two
+  arguments from calls; saved files lose the unused column (#515).
+- An optimizer config that sets `optimization.objective_basis` is now
+  refused, whatever its value. `"projected"` is the only basis, so remove
+  the key.
+- `breos.export_summary` (`breos.io.export_summary`), with no deprecation
+  period. Nothing in BREOS called it. Write a summary DataFrame with
+  `DataFrame.to_csv`.
+- `tools/add_location.py`. It needed geopy, which BREOS no longer installs,
+  so it failed on import. Give App a `location` table with `latitude`,
+  `longitude` and `timezone`. In a source checkout, a new preset can also be
+  added as an entry in `breos/data/configs/locations.json`; an installed
+  wheel reads its own packaged copy.
+
+### Fixed
+
+- Grid charging no longer skips a step at random when the battery takes the
+  whole PV surplus. Converting the load to DC and back could leave about
+  1e-12 Wh of export, and grid charging waits while PV is exported. Only runs
+  that charge a DC-coupled battery from the grid change, and by little: in 27
+  Porto time-of-use cases, first-year import by at most 0.11 kWh and the NPV
+  by at most EUR 0.07.
+- A battery that may empty to 0 % (`battery_min_soc = 0`) no longer stops a
+  multi-year run with "initial_energy_wh must be between 0 and
+  nominal_energy_wh". Rounding could leave it at about -1e-13 Wh at the end
+  of a year, which the next year refused. Runs with a higher minimum are
+  bit-identical. A battery with `max_soc = 1` that ends a run slightly
+  above its nominal capacity through rounding can start the next one too, and
+  so can a vehicle that ends slightly outside its SOC window.
+- Rounding no longer decides when a repeated charge swing ages the battery
+  under the native model. A battery that fills every day repeats the same
+  swing, and its last digit decided whether two such swings were equal and so
+  on which day they counted. Swings within 1e-9 of SOC now count as equal.
+  Scaling PV by (1 + 1e-14) moved a year's import by up to 0.0077 kWh and
+  now moves it by 5e-12 kWh. Results change once, slightly: in 20-year runs
+  for Porto, total import by at most 0.04 kWh, final health by at most
+  0.001 percentage points and NPV by EUR 0.01. BLAST results are unchanged
+  (#583).
+- Resistance fade (`enable_resistance_fade`, off by default) now grows each
+  one-way loss in proportion to the resistance:
+  `efficiency = 1 - (1 - base) × (1 + growth)`. It divided each efficiency by
+  `sqrt(1 + growth)`, which overstated the loss several times over: at 18 %
+  growth a 95 % round trip fell to 80.5 % instead of about 94.1 %. The extra
+  loss also heated the cells, which sped up calendar ageing. Runs with
+  resistance fade on now keep a higher efficiency, age more slowly and
+  report a higher NPV. Each direction has a 1 % floor, capped at its own starting efficiency
+  so resistance growth cannot improve a pack configured below 1 % (#524).
+- When a step has grid import and export at the same time, billing prices
+  the net exchange at the meter. `Netted_At_Meter` records the offset and
+  the remaining billed exports keep their source proportions. Dispatch and
+  energy reporting still show the gross flows (#465, ADR 0010).
+- Grid purchases for inverter night draw now reduce avoided emissions. The two-inverter shading example reports
+  526.25 kg of avoided CO₂ in year one, down from 528.67 kg.
+- Fixed charges fall back to simulated duration for each row missing
+  billed days. Cached PV conversion keeps its own copy of inverter inputs.
+- Community settlement no longer lets float residue decide who shares.
+  Where a battery took the whole PV surplus or served the whole load, a
+  site ledger could keep 1e-14 to 1e-11 Wh of export or import. Residue
+  export excluded the participant from the fixed-allocation split, and
+  residue import gave a site with no demand a proportional weight. A flow
+  at or below 1 µWh per interval now counts as none for these two
+  decisions; metered and pooled energies are unchanged. In a two-household
+  example this moved about 775 kWh a year of `Shared_Allocated` between
+  them, and which intervals carried residue changed with the NumPy
+  version.
+- A direct `breos.solar` call with a near-shading table no longer also
+  applies the default 3 % flat shading loss, which counted the shading
+  twice. The App already set it to 0. A `"shading"` entry in
+  `loss_overrides` still applies on top of the table (#526).
+- An annual run now cuts its monthly table on the clock its weather covers
+  the year on. It used the weather index's own clock, which can differ: local
+  weather saved with two UTC offsets (across DST) is read as UTC but covers
+  the local civil year, and a UTC year can be spelled in a local zone. Both
+  gave 13 monthly rows, the last holding the first hours of the next year,
+  with every month edge shifted by the UTC offset. Annual totals, the yearly
+  table and the timeseries are unchanged. Rerun monthly results of annual
+  runs on local-time weather in a zone with DST, or on weather given in a
+  zone other than the one its year is cut on (#514, #180).
+- Load profiles with UTC offsets now split each reading across local clock
+  rows by its exact overlap. A 3600 W reading from 00:00:30 to 01:00:30 on
+  the UTC clock now contributes 3570 W to the first hour and 30 W to the
+  second hour (#542).
+- A multi-year household load record keeps its own dates when a requested
+  meter reading is missing. The simulation reports the gap. Previously it
+  could silently substitute a different year for the entire window.
+- A right-labelled weather year (Open-Meteo preceding-hour means) without
+  29 February now runs: the App fills the day from 28 February, as it does
+  for a TMY. It used to stop with "right-labeled interval weather requires a
+  regular index". Any other gap in right-labelled weather is still refused,
+  and the message now names the rows around it and how many steps are
+  missing (#516).
+- Open-Meteo requests now time out after 120 s without a response, as the
+  PVGIS request does. A server that accepted the connection and never
+  answered used to hang `fetch_weather_data`, `fetch_forecast_archive` and
+  `fetch_satellite_weather` forever (#515).
+- Smart charging with `forecast = "perfect"` plans from its first decision,
+  including on the first simulated day. Grid charging and battery dispatch
+  can change from that day onward (#527). A standalone period uses the tariff
+  immediately before its start to identify an opening charge window.
+- In the lower-level battery simulation, configuring an AC cable with an
+  unrated inverter now accounts for its loss on PV output and battery
+  discharge. A full battery could previously leave the entire load to the grid.
+  The cable delivers the most power at a gross AC output of `1 / (2 k)`, where
+  `k` is the cable's loss coefficient. PV beyond that output is now reported as
+  curtailed, because more DC would only heat the cable.
+- When two efficiency curve points round to the same AC power, the
+  inverter now holds that output over the corresponding DC input range.
+  Python could overstate AC output and Numba could stop battery dispatch
+  with a division by zero. Rerun studies that used such a curve.
+- Inverter curves whose distinct AC outputs require nearly identical DC inputs
+  now produce the interpolated output on both Python and Numba.
+- Three rare edge cases (#528). `read_epw_file` at 15 minutes passes the
+  EPW header's elevation to the clear-sky resampler when the file's own
+  coordinates are used; it used pvlib's elevation lookup. A Monte Carlo
+  `year_cache` built for one timezone is refused for a custom location
+  with the same coordinates in another. An unbounded inverter at a derate
+  of 0 now has an AC cap of 0. This avoids a RuntimeWarning from `inf * 0`
+  (NaN). It also blocks grid charging through a DC-coupled inverter as a
+  bounded inverter already did. PV output was already 0.
+- Perez transposition no longer emits a NumPy `RuntimeWarning: divide by zero`
+  on steps with beam but no diffuse irradiance. pvlib's clearness index
+  divides by DHI; the result on those steps was already correct.
+- Projected designs reject fractional module counts and weather years
+  on a different time zone from the first year. Grid independence is zero
+  at zero demand, consistent with the annual figure.
+- Monte Carlo refuses output paths that overwrite inputs or other outputs
+  and records the input hashes from the run. A study with no PV yield
+  returns its runs with no exceedance estimate.
+- `plot_pv_loss_waterfall` no longer crashes on Matplotlib's SVG and PDF
+  backends; it measured its labels with an Agg-only renderer call.
+- Errors about E-REDES load profiles and multi-year weather files now say
+  that `tools/convert_eredes_profiles.py` and `tools/fetch_weather.py` are in
+  the BREOS source tree. pip does not install them.
+
+### Documentation
+
+- The optimization guide explains how a sizing margin helps meet a grid-independence target across weather years.
+
 ## [0.8.1] - 2026-11-25
 
 BREOS 0.8.1 fixes wrong results and crashes found after 0.8.0, mostly in

@@ -10,11 +10,9 @@ documented names stay importable from ``breos.battery``.
 from __future__ import annotations
 
 import math
-import warnings
-from typing import Dict, List, Mapping, Sequence, Tuple, cast
+from typing import Any, Dict, List, Mapping, Sequence, Tuple
 
 import numpy as np
-import pandas as pd
 
 from breos._rainflow import extract_cycles as _extract_rainflow_cycles
 from breos.constants import (
@@ -47,11 +45,12 @@ from breos.constants import (
     NAUMANN_SOC_EXPONENT_N,
     NAUMANN_SOC_EXPONENT_N_R,
     R_GAS,
+    RESISTANCE_FADE_MIN_EFFICIENCY,
     T_REF_K,
     Z_Q,
     Z_R,
 )
-from breos.utils import _datetime_index_ticks
+from breos.degradation._rainflow_kernel import SWING_TOLERANCE_PERCENT
 
 _FIELD_CALIBRATED_V1 = (
     NAUMANN_LAM_FIELD_CALIBRATED_K0_FRAC,
@@ -63,14 +62,15 @@ _FIELD_CALIBRATED_V1 = (
 # b, SOC exponent n). Every model shares Naumann's cycle aging. The keys are
 # the configurable names (breos.app_config.CALENDAR_MODELS).
 CALENDAR_PARAMETERS: Mapping[str, Tuple[float, float, float, float]] = {
-    # Naumann 2020 calendar + cycle (NMC/LFP lab).
+    # Naumann's laboratory calendar fit, with an assumed SOC power law for the
+    # published cubic, and Naumann's cycle aging.
     "naumann": (NAUMANN_K0_PERCENT / 100.0, NAUMANN_EA_J_MOL, NAUMANN_EXPONENT_B, NAUMANN_SOC_EXPONENT_N),
     # Naumann cycle + Lam 2025 lab-derived calendar.
     "naumann_lam": (LAM_K0_FRAC, LAM_EA_J_MOL, LAM_EXPONENT_B, LAM_SOC_EXPONENT_N),
-    # The v1 field-calibrated fit, under its default alias and its own name.
+    # The v1 field-calibrated fit, under its own name and the unversioned one.
     "naumann_lam_field_calibrated": _FIELD_CALIBRATED_V1,
     "naumann_lam_field_calibrated_v1": _FIELD_CALIBRATED_V1,
-    # The v2 field-calibrated fit: Lam's Ea and n fixed, k0 and b fitted.
+    # The v2 field-calibrated fit, the default: Lam's Ea and n fixed, k0 and b fitted.
     "naumann_lam_field_calibrated_v2": (
         NAUMANN_LAM_FIELD_CALIBRATED_V2_K0_FRAC,
         NAUMANN_LAM_FIELD_CALIBRATED_V2_EA_J_MOL,
@@ -82,7 +82,7 @@ CALENDAR_PARAMETERS: Mapping[str, Tuple[float, float, float, float]] = {
 # Naumann's cycle coefficients (A, B, C_DOC, D_DOC, Z) for capacity and for resistance.
 _CAPACITY_CYCLE_COEFFICIENTS = (A_Q, B_Q, C_DOC_Q, D_DOC_Q, Z_Q)
 _RESISTANCE_CYCLE_COEFFICIENTS = (A_R, B_R, C_DOC_R, D_DOC_R, Z_R)
-# Naumann's resistance calendar parameters (Table 6), in CALENDAR_PARAMETERS' order.
+# The resistance calendar parameters, in CALENDAR_PARAMETERS' order.
 _RESISTANCE_CALENDAR_PARAMETERS = (
     NAUMANN_K0_R_PERCENT / 100.0,
     NAUMANN_EA_R_J_MOL,
@@ -104,8 +104,22 @@ def _get_degradation_params(model: str) -> Tuple[float, float, float, float]:
     return params
 
 
+def check_carried_calendar_model(state: Mapping[str, Any], calendar_model: str, owner: str) -> None:
+    """Refuse a carried native state whose calendar model has other parameters than ``calendar_model``.
+
+    Names are compared by parameters, so the unversioned field-calibrated name
+    and ``_v1`` match. A state without the key (saved before 0.9.0) is accepted.
+    """
+    carried = state.get("calendar_model")
+    if carried is not None and _get_degradation_params(str(carried)) != _get_degradation_params(calendar_model):
+        raise ValueError(
+            f"{owner} calendar model {calendar_model!r} differs from the carried state's {carried!r}; "
+            f"set calendar_model to the one the state was saved with"
+        )
+
+
 def _cycle_fade(
-    cycles: Sequence[Dict],
+    cycles: Sequence[Mapping[str, Any]],
     fec_cum: float,
     min_doc_fraction: float,
     coefficients: Tuple[float, float, float, float, float],
@@ -166,7 +180,7 @@ def _detect_cycles_rainflow_arrays(
     soc_pct = soc_values * 100.0
 
     cycles = []
-    for rng, mean, count, i_start, i_end in _extract_rainflow_cycles(soc_pct):
+    for rng, mean, count, i_start, i_end in _extract_rainflow_cycles(soc_pct, tolerance=SWING_TOLERANCE_PERCENT):
         doc = rng / 100.0  # convert back to fraction
         if doc < min_doc_fraction:
             continue
@@ -196,7 +210,7 @@ def _detect_cycles_rainflow_arrays(
 
 
 def update_battery_resistance_cyclewise(
-    resistance_growth: float, cycles: List[Dict], fec_cum: float, min_DoD_fraction: float = 0.01
+    resistance_growth: float, cycles: Sequence[Mapping[str, Any]], fec_cum: float, min_DoD_fraction: float = 0.01
 ) -> Tuple[float, float]:
     """
     Calculate cycle-induced resistance growth using Naumann's model.
@@ -230,7 +244,7 @@ def update_battery_resistance_calendar(
     Calculate calendar-induced resistance growth using Naumann's model.
 
     Same Arrhenius + power-law structure as calendar capacity fade,
-    but with resistance-specific parameters from Naumann Table 6.
+    but with resistance-specific parameters (see ``breos.constants``).
 
     Args:
         resistance_growth: Current cumulative resistance growth (fraction)
@@ -259,11 +273,15 @@ def resistance_to_efficiency(
     """
     Convert resistance growth to effective charge/discharge efficiencies.
 
-    Internal resistance growth increases ohmic losses proportionally. Both
-    baseline efficiencies receive the same ``sqrt(1 + growth)`` derating,
-    preserving their original ratio.
+    Ohmic loss is proportional to internal resistance, so each one-way loss
+    grows with it:
 
-    RTE_new = RTE_base / (1 + resistance_growth)
+    eff_new = 1 - (1 - eff_base) * (1 + resistance_growth)
+
+    The whole baseline loss is treated as ohmic. Part of it is conversion
+    loss that does not grow with the cell's resistance, so this is an upper
+    bound on the efficiency loss. The positive floor for each direction is
+    the smaller of its baseline efficiency and ``RESISTANCE_FADE_MIN_EFFICIENCY``.
 
     Args:
         resistance_growth: Relative resistance growth (fraction, 0=new cell)
@@ -276,8 +294,11 @@ def resistance_to_efficiency(
     if resistance_growth <= 0:
         return base_charge_eff, base_discharge_eff
 
-    derate = math.sqrt(1.0 + resistance_growth)
-    return base_charge_eff / derate, base_discharge_eff / derate
+    scale = 1.0 + resistance_growth
+    return (
+        min(base_charge_eff, max(RESISTANCE_FADE_MIN_EFFICIENCY, 1.0 - (1.0 - base_charge_eff) * scale)),
+        min(base_discharge_eff, max(RESISTANCE_FADE_MIN_EFFICIENCY, 1.0 - (1.0 - base_discharge_eff) * scale)),
+    )
 
 
 def _update_battery_soh_from_cycles(
@@ -289,78 +310,6 @@ def _update_battery_soh_from_cycles(
 ) -> Tuple[float, float, float]:
     qloss_cycle_fraction, fec_cum = _cycle_fade(cycles, fec_cum, min_DoD_fraction, _CAPACITY_CYCLE_COEFFICIENTS)
     return max(0.0, soh_start_fraction - qloss_cycle_fraction), qloss_cycle_fraction, fec_cum
-
-
-def _update_battery_soh_cyclewise_arrays(
-    soh_start_fraction: float,
-    soc_values: np.ndarray,
-    time_ticks: np.ndarray,
-    ticks_per_second: float,
-    *,
-    fec_cum: float = 0.0,
-    min_DoD_fraction: float = 0.01,
-) -> Tuple[float, float, float]:
-    """Run native rainflow degradation without constructing pandas objects."""
-    if len(soc_values) < 2:
-        return soh_start_fraction, 0.0, fec_cum
-    cycles = _detect_cycles_rainflow_arrays(
-        soc_values,
-        time_ticks,
-        ticks_per_second,
-        min_doc_fraction=min_DoD_fraction,
-    )
-    return _update_battery_soh_from_cycles(
-        soh_start_fraction,
-        cycles,
-        fec_cum=fec_cum,
-        min_DoD_fraction=min_DoD_fraction,
-    )
-
-
-def update_battery_soh_cyclewise(
-    soh_start_fraction: float,
-    soc_series_absolute: pd.Series,
-    *,
-    fec_cum: float = 0.0,
-    min_DoD_fraction: float = 0.01,
-) -> Tuple[float, float, float]:
-    """
-    Calculate cycle-induced degradation using Naumann's semi-empirical model.
-
-    Implements Equation 5-6 from Naumann 2020 paper with the LFP cycle aging
-    coefficients. Cycles are counted with rainflow (ASTM E1049) over the
-    whole series, and the series' own ends close them.
-
-    Args:
-        soh_start_fraction: Starting SOH as fraction (0-1)
-        soc_series_absolute: SOC time series
-        fec_cum: Cumulative full equivalent cycles
-        min_DoD_fraction: Minimum DoD to count as cycle
-
-    Returns:
-        Tuple of (soh_after, qloss_cycle_fraction, fec_cum)
-
-    .. deprecated:: 0.8.0
-       The simulation ages the battery through its own incremental rainflow
-       counter and never calls this function; it will be removed in 0.9.0.
-    """
-    warnings.warn(
-        "breos.battery.update_battery_soh_cyclewise is deprecated and will be removed in BREOS 0.9.0",
-        DeprecationWarning,
-        stacklevel=2,
-    )
-    if len(soc_series_absolute) < 2:
-        return soh_start_fraction, 0.0, fec_cum
-
-    time_ticks, ticks_per_second = _datetime_index_ticks(cast(pd.DatetimeIndex, soc_series_absolute.index))
-    return _update_battery_soh_cyclewise_arrays(
-        soh_start_fraction,
-        soc_series_absolute.to_numpy(),
-        time_ticks,
-        ticks_per_second,
-        fec_cum=fec_cum,
-        min_DoD_fraction=min_DoD_fraction,
-    )
 
 
 def update_battery_soh_calendar(

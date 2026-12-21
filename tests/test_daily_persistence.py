@@ -3,9 +3,8 @@
 The controller re-plans every configured-zone civil day through the private
 seam of ADR 0002 A11. These tests cover what the mode adds on top of that
 seam: its configuration, its causal forecast, the rolling solve it executes,
-its refusal outside App, and its provenance. The seam's own dispatch, aging
-and year-carry rules are covered in ``tests/test_controller_seam.py``, whose
-scenarios these tests reuse.
+its refusal outside App, and its provenance. The seam scenarios come from
+``tests/controller_cases.py``.
 """
 
 from __future__ import annotations
@@ -42,10 +41,8 @@ from breos.montecarlo import MonteCarloSettings, build_year_cache, run_montecarl
 from breos.optimization_config import resolve_optimization_config
 from breos.smart_charging import SmartChargingSpec, resolve_instructions, stored_energy_by_origin
 from breos.utils import get_hours_per_step
-from tests.offline_app import TOU, offline, simulate_offline
-from tests.project_year_runs import record_project_years
-from tests.test_controller_seam import (
-    BACKENDS,
+from tests.backend_parity import BACKENDS
+from tests.controller_cases import (
     FREQS,
     _battery,
     _core,
@@ -55,6 +52,8 @@ from tests.test_controller_seam import (
     _scenario,
     _steps_per_day,
 )
+from tests.offline_app import TOU, offline, simulate_offline
+from tests.project_year_runs import record_project_years
 
 # A coarse planner grid keeps the rolling solves cheap; the policy is the same.
 SPEC = SmartChargingSpec(
@@ -491,7 +490,6 @@ def _check_rolling_solves(scenario, recording, calls, run, spec=SPEC):
 @pytest.mark.parametrize("freq", FREQS)
 @pytest.mark.parametrize("backend", BACKENDS)
 def test_an_interior_boundary_replans_from_the_carried_energy(monkeypatch, freq, backend):
-    _require(backend)
     steps_per_day = _steps_per_day(freq)
     # Berlin summer on a UTC index: every civil day starts two hours before
     # a positional window closes.
@@ -512,7 +510,6 @@ def test_an_interior_boundary_replans_from_the_carried_energy(monkeypatch, freq,
 @pytest.mark.parametrize("freq", FREQS)
 @pytest.mark.parametrize("backend", BACKENDS)
 def test_a_shared_boundary_replans_on_the_replaced_pack(monkeypatch, freq, backend):
-    _require(backend)
     steps_per_day = _steps_per_day(freq)
     # UTC days coincide with the positional windows, and the first close
     # replaces a pack this near its end of life.
@@ -545,7 +542,7 @@ def test_python_and_numba_plan_and_dispatch_alike(freq):
     ):
         scenario = _scenario(start, 5 * steps_per_day + 7 * steps_per_day // 24, freq, zone)
         runs = {}
-        for backend in BACKENDS:
+        for backend in ("python", "numba"):
             recording = _Recording(_controller(freq, backend))
             battery = _battery(initial_soh=soh)
             run = _core(scenario, backend, controller=recording, battery=battery, initial_energy_wh=600.0)
@@ -617,7 +614,7 @@ def test_the_year_seam_plans_alike_on_both_backends(freq):
     # A winter load large enough that the planner buys off-peak energy.
     scenario = dataclasses.replace(scenario, load=scenario.load + 1500.0)
     runs = {}
-    for backend in BACKENDS:
+    for backend in ("python", "numba"):
         recording = _Recording(_small_grid(freq, backend))
         run, years = _project(scenario, backend, 2, controller=recording)
         runs[backend] = (run, years, recording)

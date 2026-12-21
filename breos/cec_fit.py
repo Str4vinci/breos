@@ -88,7 +88,6 @@ _PARAM_BOUNDS = {
     "Adjust": (-100.0, 100.0),
 }
 
-_IRRAD_REF = 1000.0
 _TEMP_REF = 25.0
 _T_REF_K = _TEMP_REF + 273.15
 

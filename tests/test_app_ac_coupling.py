@@ -134,7 +134,7 @@ def test_ac_prices_a_simple_pv_inverter_and_the_battery_inverter():
     assert ac_costs["inverter_cost"] == params.inverter_cost_per_kw_nobatt * ac.inverter_ac_capacity_w / 1000
     assert ac_costs["battery_inverter_cost"] == pytest.approx(120.0 * 3.0, rel=1e-15)
     assert ac_costs["battery_cost"] == dc_costs["battery_cost"]
-    assert ac_costs["replacement_cost_each"] == dc_costs["replacement_cost_each"]
+    assert ac_costs["replacement_cost_each"] == dc_costs["replacement_cost_each"] + ac_costs["battery_inverter_cost"]
 
 
 @pytest.mark.parametrize(
@@ -162,11 +162,11 @@ def test_the_capex_components_sum_to_the_initial_cost(config):
     assert sum(costs[key] for key in components) == pytest.approx(costs["total_initial_cost"], rel=1e-12)
 
 
-@pytest.mark.parametrize("coupling", [{}, AC], ids=["dc", "ac"])
-def test_battery_replacement_cost_prices_one_replacement(coupling):
+@pytest.mark.parametrize("coupling, inverter", [({}, 0.0), (AC, 360.0)], ids=["dc", "ac"])
+def test_battery_replacement_cost_prices_one_replacement(coupling, inverter):
     resolved = _resolve(battery_kwh=5, **coupling)
     pack = replacement_event_cost(5, resolved.cost_params.battery_cost_per_kwh)
-    assert build_costs_dict(resolved.cfg, resolved)["replacement_cost_each"] == pack
+    assert build_costs_dict(resolved.cfg, resolved)["replacement_cost_each"] == pack + inverter
     priced = _resolve(battery_kwh=5, battery_replacement_cost=4321.0, **coupling)
     assert build_costs_dict(priced.cfg, priced)["replacement_cost_each"] == 4321.0
 
@@ -180,21 +180,11 @@ def test_battery_replacement_cost_must_be_a_finite_non_negative_number(value):
 # --- results -----------------------------------------------------------------
 
 
-def _without_coupling(result):
-    """``result`` without the fields that name the coupling, which P2 lets differ."""
-    resolved = {
-        key: value
-        for key, value in result["provenance"]["resolved_config"].items()
-        if key not in ("battery_coupling", "costs")
-    }
-    return {**result, "provenance": {**result["provenance"], "resolved_config": resolved}}
-
-
 def test_p2_an_ac_pv_only_app_run_is_the_dc_pv_only_run():
     dc = _result({"battery_kwh": 0})
     ac = _result({"battery_kwh": 0, **AC})
     for key in ("npv_savings", "pv_loss_waterfall", "yearly", "financial", "monthly"):
-        assert _without_coupling(ac)[key] == _without_coupling(dc)[key], key
+        assert ac[key] == dc[key], key
     assert ac["provenance"]["resolved_config"]["battery_coupling"] == "ac"
 
 

@@ -34,6 +34,13 @@ from __future__ import annotations
 
 import numpy as np
 
+# Two swings this close, in percent SOC, are equal: 1e-9 of SOC, 5 uWh in a 5 kWh
+# battery. A battery that fills every day repeats the same swing, and "full" is
+# 0.9 or 0.9000000000000001 depending on rounding. Compared exactly, that last
+# digit decides on which day the swing ages the battery. Both native counters
+# use this value.
+SWING_TOLERANCE_PERCENT = 1e-7
+
 # fstate positions
 _F_CURRENT_SOC = 0
 _F_CURRENT_TIME = 1
@@ -108,7 +115,7 @@ def _push_reversal(
         x3 = points_f[n_points - 1, 0] * 100.0
         x_range = abs(x3 - x2)
         y_range = abs(x2 - x1)
-        if x_range < y_range:
+        if x_range < y_range - SWING_TOLERANCE_PERCENT:
             break
         if n_points == 3:
             n_cycles = _emit_cycle(points_f, points_i, 0, 1, 0.5, out_f, out_i, n_cycles, min_doc_fraction)

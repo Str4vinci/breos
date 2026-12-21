@@ -1,6 +1,6 @@
 {
-  "breos_version": "0.8.1",
-  "generated": "2026-11-25",
+  "breos_version": "0.9.0",
+  "generated": "2026-12-17",
   "system": {
     "module": "Generic_400W",
     "n_modules": 10,

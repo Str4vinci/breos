@@ -13,7 +13,6 @@ CI runs this with ``--check`` and fails when the committed page is stale.
 
 from __future__ import annotations
 
-import argparse
 import sys
 from pathlib import Path
 from typing import Any
@@ -22,6 +21,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 
 from breos.cli import _load_options  # noqa: E402
+from tools._generated_page import run  # noqa: E402
 
 OUTPUT_PATH = REPO_ROOT / "docs" / "getting-started" / "options.md"
 
@@ -142,30 +142,14 @@ def generate() -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--check",
-        action="store_true",
-        help="Exit non-zero if the committed page differs from the generated content.",
+    return run(
+        argv,
+        description=__doc__,
+        generate=generate,
+        output_path=OUTPUT_PATH,
+        source="packaged data",
+        script="tools/generate_option_docs.py",
     )
-    args = parser.parse_args(argv)
-
-    content = generate()
-    if args.check:
-        committed = OUTPUT_PATH.read_text(encoding="utf-8") if OUTPUT_PATH.exists() else ""
-        if committed != content:
-            print(
-                f"{OUTPUT_PATH.relative_to(REPO_ROOT)} is out of date with the packaged data."
-                " Run: uv run python tools/generate_option_docs.py",
-                file=sys.stderr,
-            )
-            return 1
-        print(f"{OUTPUT_PATH.relative_to(REPO_ROOT)} is up to date.")
-        return 0
-
-    OUTPUT_PATH.write_text(content, encoding="utf-8")
-    print(f"Wrote {OUTPUT_PATH.relative_to(REPO_ROOT)}")
-    return 0
 
 
 if __name__ == "__main__":

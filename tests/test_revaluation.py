@@ -48,8 +48,8 @@ WEEKLY_TRI = {**TOU, "schedule": "pt_mainland_2026_weekly_tri", "import_prices":
 TRI_CREDIT = {**CREDIT, "network_import_prices": {"peak": 0.0888, "mid_peak": 0.0520, "off_peak": 0.0311}}
 # Native and BLAST aging, each with a pack replacement inside the three years.
 GREEDY_15MIN = {
-    "native": {**SCENARIOS["native_15min_replacement"], "execution_backend": "python"},
-    "blast": {**SCENARIOS["blast_15min_replacement"], "execution_backend": "python"},
+    "native": {**SCENARIOS["native_15min_replacement"], "execution_backend": "auto"},
+    "blast": {**SCENARIOS["blast_15min_replacement"], "execution_backend": "auto"},
 }
 # From the stored run's prices to the new ones: a first schedule, another
 # schedule, a Module 3-style custom schedule with month seasons, and a
@@ -249,13 +249,16 @@ def test_keys_that_change_the_simulation_are_refused(flat_app, changes):
 
 def test_revaluation_keys_are_the_prices():
     assert REVALUATION_KEYS == {
+        "battery_inverter_lifetime_years",
         "battery_replacement_cost",
         "cost_preset",
         "costs",
         "currency",
         "discount_rate",
+        "export",
         "import_price_escalation",
         "inflation_rate",
+        "inverter_lifetime_years",
         "om_escalation",
         "reference_tariff",
         "terminal_value",
@@ -355,3 +358,24 @@ def test_revalue_that_resimulates_uses_the_original_array_modules(monkeypatch):
 
     assert revalued["provenance"]["revaluation"]["method"] == "resimulated"
     assert_fields_close(result_fields(revalued), result_fields(fresh))
+
+
+@pytest.mark.parametrize(
+    ("smart_charging", "method"),
+    [(SMART, "resimulated"), ({"mode": "disabled"}, "repriced_by_step")],
+    ids=["fixed_target", "disabled"],
+)
+def test_a_site_limited_run_is_revalued_on_a_new_schedule(smart_charging, method):
+    # A site limit keeps step flows for billing. Fixed-target charging uses
+    # the tariff schedule for dispatch and needs a fresh simulation.
+    config = {
+        **BASE,
+        "resolution": "15min",
+        "tariff": TOU,
+        "smart_charging": smart_charging,
+        # Below the load's 1.08 kW peak, so the limit binds on some steps.
+        "export": {"site_import_limit_kva": 0.75},
+    }
+    revalued = revalue_offline(simulate_offline(config), {"tariff": WEEKLY_BI})
+    assert revalued["provenance"]["revaluation"]["method"] == method
+    assert result_fields(revalued) == result_fields(simulate_offline({**config, "tariff": WEEKLY_BI}).result())

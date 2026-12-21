@@ -18,8 +18,9 @@ import breos.projection as projection_module
 from breos.app_config import resolve_app_config
 from breos.app_inputs import PreparedSimulationInputs
 from breos.battery import BatteryConfig, simulate_energy_balance
+from breos.degradation.validation import BlastAgingHorizonWarning, BlastExperimentalRangeWarning
 from breos.runners import app as app_runner
-from breos.solar import PVProductionBreakdown
+from tests.conftest import lossless_pv_breakdown
 from tests.energy_conservation import assert_energy_conservation
 from tests.project_year_runs import keep_every_frame, record_project_years
 
@@ -42,7 +43,8 @@ def test_blast_15min_resolution_two_days():
     config = BatteryConfig(nominal_energy_wh=5000, standby_loss_wh=0.0, enable_replacement=False)
 
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
+        warnings.simplefilter("ignore", BlastExperimentalRangeWarning)
+        warnings.simplefilter("ignore", BlastAgingHorizonWarning)
         results_df, _total_pv, summary_df, _n_rep, degradation_df, degradation_state = simulate_energy_balance(
             pv_dc=pv_dc,
             houseload=houseload,
@@ -87,25 +89,6 @@ def test_blast_15min_resolution_two_days():
 # ---------------------------------------------------------------------------
 
 
-def _pv_breakdown(pv: pd.Series) -> PVProductionBreakdown:
-    zeros = pd.Series(0.0, index=pv.index)
-    return PVProductionBreakdown(
-        horizontal_reference_dc=pv,
-        poa_global_dc=pv,
-        front_effective_irradiance_dc=pv,
-        rear_gain_dc=zeros,
-        effective_irradiance_dc=pv,
-        module_dc=pv,
-        dc_after_static_losses=pv,
-        dc_after_losses=pv,
-        pvwatts_component_losses={},
-        pvwatts_components_pct={},
-        pvwatts_combined_pct=0.0,
-        age_degradation_pct=0.0,
-        age_degradation_loss=zeros,
-    )
-
-
 def test_blast_multiple_replacements_through_runner(monkeypatch):
     """A 20-year projection with the real LG MJ1 model triggers several replacements."""
     idx = pd.date_range("2025-01-01 00:00", periods=8760, freq="h", tz="UTC")
@@ -120,7 +103,7 @@ def test_blast_multiple_replacements_through_runner(monkeypatch):
         dc_system_base=pv,
         load_data=load,
         temperature_series=temperature,
-        pv_breakdown=_pv_breakdown(pv),
+        pv_breakdown=lossless_pv_breakdown(pv),
     )
 
     costs = {
@@ -151,6 +134,7 @@ def test_blast_multiple_replacements_through_runner(monkeypatch):
             "sell_price_inflation": 0.0,
             "discount_rate": 0.04,
             "degradation_engine": "blast",
+            "solar_position": "interval-start",
             "blast_model": "nmc811_grsi_lgmj1_4ah",
         }
     )
@@ -159,7 +143,8 @@ def test_blast_multiple_replacements_through_runner(monkeypatch):
     def run(*, every_frame: bool):
         # Wrap (do not mock) the real year runs to retain each year's run.
         with warnings.catch_warnings(), monkeypatch.context() as patch:
-            warnings.simplefilter("ignore")
+            warnings.simplefilter("ignore", BlastExperimentalRangeWarning)
+            warnings.simplefilter("ignore", BlastAgingHorizonWarning)
             if every_frame:
                 keep_every_frame(patch)
             years = record_project_years(patch)
@@ -296,7 +281,8 @@ def test_blast_split_matches_continuous_at_mid_swing_boundary(blast_model):
     )
 
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
+        warnings.simplefilter("ignore", BlastExperimentalRangeWarning)
+        warnings.simplefilter("ignore", BlastAgingHorizonWarning)
         continuous_results, *_, continuous_degradation, continuous_state = simulate_energy_balance(
             pv_dc=pv,
             houseload=load,
@@ -399,7 +385,8 @@ def test_blast_continued_from_its_state_counts_on_from_the_carried_counters():
         )
 
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
+        warnings.simplefilter("ignore", BlastExperimentalRangeWarning)
+        warnings.simplefilter("ignore", BlastAgingHorizonWarning)
         *_, continuous = run(0, 48)
         first_results, *_, first_degradation, first = run(0, 24)
         *_, second_degradation, second = run(
@@ -439,7 +426,7 @@ def test_blast_capacity_gain_above_nameplate_carries_into_the_next_year(monkeypa
         dc_system_base=pv,
         load_data=load,
         temperature_series=pd.Series(22.0, index=idx),
-        pv_breakdown=_pv_breakdown(pv),
+        pv_breakdown=lossless_pv_breakdown(pv),
     )
     monkeypatch.setattr("breos.app_inputs.prepare_simulation_inputs", lambda cfg, resolved, deps: inputs)
     resolved = resolve_app_config(
@@ -450,12 +437,14 @@ def test_blast_capacity_gain_above_nameplate_carries_into_the_next_year(monkeypa
             "battery_kwh": 1.5,
             "projection_years": 3,
             "degradation_engine": "blast",
+            "solar_position": "interval-start",
             "blast_model": "nmc_lto_10ah",
         }
     )
 
     with warnings.catch_warnings(), monkeypatch.context() as patch:
-        warnings.simplefilter("ignore")
+        warnings.simplefilter("ignore", BlastExperimentalRangeWarning)
+        warnings.simplefilter("ignore", BlastAgingHorizonWarning)
         keep_every_frame(patch)
         years = record_project_years(patch)
         artifacts = app_runner.run_app_simulation(resolved, deps=SimpleNamespace())
@@ -472,7 +461,8 @@ def test_blast_continued_above_nameplate_starts_at_nameplate():
     from breos.degradation.protocol import BlastDegradationAdapter
 
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
+        warnings.simplefilter("ignore", BlastExperimentalRangeWarning)
+        warnings.simplefilter("ignore", BlastAgingHorizonWarning)
         state = BlastDegradationAdapter("nmc_lto_10ah").snapshot(day_start_soc=0.5, day_start_temperature_c=25.0)
         state["blast_engine"]["outputs"]["q"][-1] = 1.002
         continued = BlastDegradationAdapter("nmc_lto_10ah", initial_state=state)

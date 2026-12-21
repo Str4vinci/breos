@@ -9,7 +9,7 @@ import pvlib
 import pytest
 
 from breos import solar
-from breos.pv.iam import calculate_front_effective_irradiance
+from breos.pv.iam import front_iam
 from breos.pv.model_options import (
     PER_ARRAY_MODEL_OPTION_KEYS,
     PV_MODEL_CONFIG_KEYS,
@@ -21,7 +21,6 @@ from breos.pv.temperature import DEFAULT_MODULE_EFFICIENCY, calculate_cell_tempe
 
 # Every public entry point that accepts the shared PV model-option block.
 MODEL_OPTION_ENTRY_POINTS = (
-    solar.calculate_pv_production_breakdown,
     solar.calculate_pv_production_dc,
     solar.calculate_pv_production_dc_tracking,
     solar.calculate_pv_production_ac,
@@ -57,6 +56,12 @@ def test_model_options_are_normalised_validated_and_immutable():
         options.temperature_model = "faiman"
 
 
+def _front(poa, aoi, *iam):
+    parts = {name: np.nan_to_num(poa[f"poa_{name}"].to_numpy(), nan=0.0) for name in ("direct", "diffuse")}
+    sky, ground = poa["poa_sky_diffuse"].to_numpy(), poa["poa_ground_diffuse"].to_numpy()
+    return front_iam(aoi, 30.0, *iam).effective_irradiance(parts["direct"], sky, ground, diffuse=parts["diffuse"])
+
+
 def test_front_irradiance_kernel_preserves_beam_only_ashrae_path():
     poa = pd.DataFrame(
         {
@@ -72,7 +77,7 @@ def test_front_irradiance_kernel_preserves_beam_only_ashrae_path():
         + poa["poa_diffuse"].to_numpy()
     )
 
-    actual = calculate_front_effective_irradiance(poa, aoi, 30.0, "none")
+    actual = _front(poa, aoi, "none")
 
     np.testing.assert_allclose(actual, expected)
 
@@ -95,9 +100,57 @@ def test_front_irradiance_kernel_dispatches_selected_beam_and_marion_models(iam_
         + poa["poa_ground_diffuse"].to_numpy() * marion["ground"]
     )
 
-    actual = calculate_front_effective_irradiance(poa, aoi, 30.0, "marion", iam_model)
+    actual = _front(poa, aoi, "marion", iam_model)
 
     np.testing.assert_allclose(actual, expected)
+
+
+@pytest.mark.parametrize("iam_model", ("ashrae", "physical", "martin_ruiz"))
+def test_marion_sky_and_ground_are_pvlibs_bit_for_bit(iam_model):
+    # BREOS skips pvlib's horizon integration and caches each tilt; the sky
+    # and ground multipliers must stay pvlib's own floats.
+    from breos.pv.iam import _marion_diffuse, _marion_diffuse_grid_cache
+
+    def bits(value):
+        return np.asarray(value, dtype=float).view(np.uint64)
+
+    for tilt in (30, 30.0, np.float64(12.5)):
+        got, want = _marion_diffuse(tilt, iam_model), pvlib.iam.marion_diffuse(iam_model, float(tilt))
+        for region in ("sky", "ground"):
+            np.testing.assert_array_equal(bits(got[region]), bits(want[region]))
+    few = np.array([0.0, 17.3, 44.9])
+    got, want = _marion_diffuse(few, iam_model), pvlib.iam.marion_diffuse(iam_model, few)
+    for region in ("sky", "ground"):
+        np.testing.assert_array_equal(bits(got[region]), bits(want[region]))
+    # A tracker's many tilts read a 0.5 degree grid of pvlib's scalar values.
+    tracker = np.linspace(-0.2, 2.2, 40)
+    _marion_diffuse(tracker, iam_model)
+    grid, values = _marion_diffuse_grid_cache[(iam_model, -0.5, 2.5, 0.5)]
+    for tilt, sky, ground in zip(grid, values["sky"], values["ground"], strict=True):
+        exact = pvlib.iam.marion_diffuse(iam_model, float(tilt))
+        assert bits(sky) == bits(exact["sky"]) and bits(ground) == bits(exact["ground"])
+
+
+def test_marion_skips_the_horizon_and_shares_tilts(monkeypatch):
+    # The horizon multiplier is never read, so it is never integrated, and a
+    # fixed tilt on the tracker grid reuses the grid's value.
+    from breos.pv import iam
+
+    regions = []
+    integrate = pvlib.iam.marion_integrate
+
+    def spy(function, surface_tilt, region, *args, **kwargs):
+        regions.append((float(surface_tilt), region))
+        return integrate(function, surface_tilt, region, *args, **kwargs)
+
+    monkeypatch.setattr(pvlib.iam, "marion_integrate", spy)
+    iam._marion_sky_ground_at.cache_clear()
+    monkeypatch.setattr(iam, "_marion_diffuse_grid_cache", {})
+    iam._marion_diffuse(np.linspace(30.0, 40.0, 50), "ashrae")
+    assert {region for _, region in regions} == {"sky", "ground"}
+    assert len(regions) == 2 * 21  # 30 to 40 degrees in 0.5 degree steps
+    iam._marion_diffuse(35.0, "ashrae")
+    assert len(regions) == 2 * 21
 
 
 # Shared cell-temperature kernel inputs: night, part load and full sun.

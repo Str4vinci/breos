@@ -61,31 +61,52 @@ whose state of health reaches 0 is now retired.
 
 See [CHANGELOG.md](CHANGELOG.md) for the complete list.
 
+## 0.8.0
+
+0.8.0 adds vehicles, AC-coupled batteries and shared PV, and brings the
+electrical side of the PV array into the model.
+
+- Vehicle-to-home (V2H) beside the home battery, in App and paired Monte
+  Carlo ([ADR 0005](design/adr/0005-vehicle-to-home.md)).
+- AC-coupled batteries with their own inverter
+  ([ADR 0004](design/adr/0004-ac-coupled-batteries.md)).
+- Collective self-consumption: `breos.Community` settles several households
+  that share generation
+  ([ADR 0006](design/adr/0006-collective-self-consumption.md)).
+- String-level electrical checks, shading and mismatch, and several inverters.
+- `solar_position = "auto"` as the default, quadrature reconstruction of
+  15-minute irradiance, and an optimizer cache that returns every design it
+  scored.
+
+0.8.1 is a bug-fix release.
+
+## 0.9.0
+
+0.9.0 exports stored energy to the grid, limits the grid connection, and
+changes five defaults. The changelog's upgrade table gives the key that keeps
+each earlier default.
+
+- Export to the grid in tariff periods from the vehicle (V2G) and from the
+  home battery, at one export price list
+  ([ADR 0010](design/adr/0010-vehicle-to-grid.md)).
+- Site import and export limits in kVA, shared by PV, the home battery and
+  the vehicle.
+- Inverter replacement after 15 years, and opt-in battery replacement decided
+  on NPV.
+- New defaults: Perez transposition, Marion diffuse incidence-angle loss, the
+  v2 calendar ageing model and a 0.5 C battery power limit.
+- GHI-only weather, the PV loss stages as a time series, and
+  `breos.prepare_site` for many panels that share one orientation.
+- Optimizer fronts from every design scored, with a stop on the front's
+  hypervolume and a polish step.
+
 ## Next releases
 
-- **0.8** — the 0.8.0 milestone on GitHub.
-  - 15-minute irradiance from hourly data by quadrature reconstruction, with
-    GHI derived from DNI and DHI, as an option (#417).
-  - The `solar_position` default changes from `"interval-start"` to
-    `"auto"`, which reads the representative time of each step from the
-    weather metadata when it states one, and otherwise keeps
-    `"interval-start"` with a warning (#418). This changes results for
-    weather files that state their time basis, and ships with an upgrade
-    note.
-  - AC-coupled batteries as accepted in ADR 0004 (#419).
-  - Vehicle-to-home (V2H), on top of the AC-coupled model (#420), implemented
-    for App and paired Monte Carlo. ADR 0005 was accepted on 2026-10-24.
-  - Collective self-consumption (ACC): several households sharing generation,
-    implemented for 0.8.0 as `breos.Community` beside App (#421): fixed and
-    proportional PV sharing, settlement and participant/asset accounts.
-    ADR 0006 accepted 2026-10-24.
-  - An optimizer cache of scored designs that returns every evaluated
-    candidate (#416), and refetched PVWatts references so the PVWatts band
-    test runs again (#422).
-- **0.9** — candidate: battery replacement decided on economics, not only on
-  a fixed state-of-health threshold (#403).
-- **1.0** — flip to the recommended model defaults with a documented upgrade
-  note.
+- **0.10** — prices per time step: dynamic tariffs, demand response signals,
+  and export decided from prices by the planner, for the home battery and the
+  vehicle.
+- **1.0** — the rest of the recommended model defaults, with a documented
+  upgrade note.
 
 Not yet scheduled: switching the system's tariff from a given project year
 (#402), and BLAST degradation under Monte Carlo.
@@ -96,13 +117,14 @@ Not yet scheduled: switching the system's tariff from a given project year
   [external validation](docs/modeling/validation.md) page into the standing
   drift suite, so per-dataset deltas are tracked in CI alongside PVGIS and
   PVWatts.
-- A documented "recommended" model profile (haydavies/perez transposition,
-  diffuse IAM, mount-appropriate thermal coefficients) to become the default
-  at 1.0.
+- The rest of the documented "recommended" model profile (physical beam IAM,
+  mount-appropriate thermal coefficients) to become the default at 1.0. Perez
+  transposition and Marion diffuse IAM became the defaults in 0.9.0.
 - More pvlib physics behind the self-contained PV stage: extended
   cell-temperature and IAM options, and optional DC-side loss models
   (soiling, snow). DC cable losses are modelled from the string topology.
-- String-aware inverter validation and modeling. See
+- The later phases of string-inverter modelling; the electrical checks are in
+  0.8.0. See
   [design/architecture/string-inverter-sizing.md](design/architecture/string-inverter-sizing.md).
 
 ## Economics
@@ -114,16 +136,19 @@ Not yet scheduled: switching the system's tariff from a given project year
 - Price-aware dispatch strategies beyond the 0.7 fixed-target and daily
   persistence modes.
 - A tariff switch from a given project year (#402).
+- Export prices by energy origin: a separate price for stored PV, such as the
+  German market premium under §19(3b)–(3c) EEG, once the Bundesnetzagentur's
+  formulas for the eligible share are read.
+- A credit for network charges and levies on grid energy that a store feeds
+  back, where a jurisdiction relieves them, once its application to
+  households is confirmed.
+- An annual cost for exporting from storage, such as a second meter's fee,
+  and an annual limit on exported energy, such as a vehicle warranty's.
 
 ## Battery
 
 - Per-chemistry aging for NMC and NCA in the native model, alongside LFP.
 - BLAST under Monte Carlo (not scheduled).
-- AC-coupled batteries: a battery with its own inverter on the AC bus,
-  beside the DC-coupled hybrid model, planned for 0.8 (#419). See
-  [design/adr/0004-ac-coupled-batteries.md](design/adr/0004-ac-coupled-batteries.md).
-- Replacement decided on economics, not only on a fixed threshold (#403,
-  candidate for 0.9).
 
 ## Performance and portability
 
@@ -164,6 +189,25 @@ on it.
   weather resampling and annual demand multipliers say nothing about
   uncertainty in tariffs, degradation models, load timing, or future climate.
 
+## Feature backlog
+
+Features suggested by a comparison with the
+[PV-BESS-Analysis-Tool](https://github.com/ARa2of/PV-BESS-Analysis-Tool)
+(December 2026). They have priorities but are not scheduled for a release.
+
+| Feature | Priority |
+|---|---|
+| Xu degradation model as an additional, independent aging engine, beside the native model and BLAST | High |
+| Optimization of seasonal overnight charging targets | High |
+| Independent sizing of each replacement battery | High |
+| Financial scenarios based on the warranty compared with scenarios based on degradation | Medium |
+| The minimum subsidy that makes a system economically viable | Medium |
+
+Replacement sizing would extend the lifetime optimization. Today a 10 kWh
+battery is replaced with another 10 kWh battery. With falling storage
+prices, the optimizer could size each successive battery as a separate
+investment.
+
 ## Under consideration
 
 Suggestions borrowed from the islanded-HRES literature, recorded so they are
@@ -175,8 +219,8 @@ for and against, not designs.
   `PV_AC_Export` plus `PV_DC_Curtailed`. Both are already in the ledger, so
   the diagnostic is nearly free. As an optimization objective it is close to
   degenerate under flat feed-in pricing, where NPV already values exported
-  energy, so it earns its place only alongside an export cap. Open question:
-  does BREOS want to model export-capped markets at all?
+  energy, so it earns its place only alongside an export cap, which 0.9.0
+  added.
 
 - **Pareto-front quality diagnostics.** Hypervolume, spacing, and maximum
   spread over repeated seeds, to say whether an NSGA-II front converged and
@@ -205,12 +249,9 @@ for and against, not designs.
   no dispatch change. Collective self-consumption (#421) is implemented for
   0.8, and this metric would help say for which buildings it is worth running.
 
-- **Export-limited and islanded operation.** Every dispatch path assumes an
-  unconstrained bidirectional connection: surplus sold, deficit imported
-  without limit. An export cap is the small half, routing blocked surplus to
-  the existing curtailment column with economics unchanged. Unserved load is
-  the large half: LPSP requires dispatch to be allowed to fail, a ledger
-  column for the shortfall, and an economics path that does not assume every
-  deficit is a billable import. Open question: "simulator for PV and storage
-  for buildings" currently means grid-connected buildings throughout the code,
-  and declining this is a legitimate answer.
+- **Islanded operation.** Since 0.9.0 a site limit can curtail export and
+  leave load unserved, and results report both. Operation without a grid
+  connection would add a loss-of-power-supply index and an economics path
+  that does not assume a grid bill. Open question: "simulator for PV and
+  storage for buildings" currently means grid-connected buildings throughout
+  the code, and declining this is a legitimate answer.

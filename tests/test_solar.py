@@ -48,6 +48,20 @@ def _edit_in_place(params, **edits):
     return params
 
 
+def _south_35_dc(weather, loc, pv_params, **kw):
+    """Hourly DC power of one module at 35 degrees tilt, facing south."""
+    return calculate_pv_production_dc(
+        weather_data=weather,
+        location=loc,
+        tilt=35,
+        surface_azimuth=180,
+        n_modules=1,
+        pv_params=pv_params,
+        freq="h",
+        **kw,
+    )
+
+
 def _module_params(**overrides):
     """Generic_400W-style datasheet values for PVModuleParams tests."""
     params = dict(
@@ -372,6 +386,9 @@ class TestPVProduction:
         _, solarpos, weather_aligned = solar._prepare_solarpos_and_weather(weather, location, "h")
         return weather_aligned, solarpos
 
+    def _detail(self, weather_aligned, solarpos, **orientation):
+        return solar._irradiance_at_panel(solar._oriented_irradiance(weather_aligned, solarpos, **orientation))
+
     def test_cell_temperature_excludes_rear_when_bifacial_disabled(
         self, synthetic_weather, porto_location, monkeypatch
     ):
@@ -380,7 +397,7 @@ class TestPVProduction:
         thermal_inputs = _spy_on_faiman(monkeypatch)
         weather_aligned, solarpos = self._detail_inputs(synthetic_weather.iloc[: 24 * 7], porto_location)
 
-        detail = solar._compute_irradiance_and_cell_temp_detail(
+        detail = self._detail(
             weather_aligned,
             solarpos,
             surface_tilt=35,
@@ -400,13 +417,13 @@ class TestPVProduction:
         weather_aligned, solarpos = self._detail_inputs(synthetic_weather.iloc[: 24 * 7], porto_location)
         geometry = dict(surface_tilt=35, surface_azimuth=180, pv_params=_module_params())
 
-        front_only = solar._compute_irradiance_and_cell_temp_detail(
+        front_only = self._detail(
             weather_aligned,
             solarpos,
             model_options=resolve_pv_model_options(albedo=0.25),
             **geometry,
         )
-        bifacial = solar._compute_irradiance_and_cell_temp_detail(
+        bifacial = self._detail(
             weather_aligned,
             solarpos,
             model_options=resolve_pv_model_options(
@@ -607,7 +624,7 @@ class TestTracking:
         "option",
         [
             {"solar_position": "mid-interval"},
-            {"diffuse_iam": "marion"},
+            {"diffuse_iam": "none"},
             {"temperature_model": "pvsyst-semi-integrated"},
         ],
         ids=lambda option: next(iter(option)),
@@ -721,28 +738,16 @@ class TestMultiArrayTracking:
 
 
 class TestTranspositionModel:
-    def _dc(self, weather, loc, pv_params, **kw):
-        return calculate_pv_production_dc(
-            weather_data=weather,
-            location=loc,
-            tilt=35,
-            surface_azimuth=180,
-            n_modules=1,
-            pv_params=pv_params,
-            freq="h",
-            **kw,
-        )
-
     def test_all_models_run_and_are_non_negative(self, synthetic_weather, porto_location, pv_params):
         for model in TRANSPOSITION_MODELS:
-            dc = self._dc(synthetic_weather, porto_location, pv_params, transposition_model=model)
+            dc = _south_35_dc(synthetic_weather, porto_location, pv_params, transposition_model=model)
             assert (dc >= -0.01).all(), model
             assert dc.sum() > 0, model
 
     def test_anisotropic_differs_from_isotropic(self, synthetic_weather, porto_location, pv_params):
         # Anisotropic models raise clear-day POA, so annual energy should exceed isotropic.
-        isotropic = self._dc(synthetic_weather, porto_location, pv_params, transposition_model="isotropic").sum()
-        perez = self._dc(synthetic_weather, porto_location, pv_params, transposition_model="perez").sum()
+        isotropic = _south_35_dc(synthetic_weather, porto_location, pv_params, transposition_model="isotropic").sum()
+        perez = _south_35_dc(synthetic_weather, porto_location, pv_params, transposition_model="perez").sum()
         assert perez > isotropic
 
     def test_per_array_override(self, synthetic_weather, porto_location):
@@ -766,18 +771,6 @@ class TestTranspositionModel:
 
 
 class TestSolarPosition:
-    def _dc(self, weather, loc, pv_params, **kw):
-        return calculate_pv_production_dc(
-            weather_data=weather,
-            location=loc,
-            tilt=35,
-            surface_azimuth=180,
-            n_modules=1,
-            pv_params=pv_params,
-            freq="h",
-            **kw,
-        )
-
     def test_mid_interval_moves_energy_toward_morning_for_east_array(
         self, synthetic_weather, porto_location, pv_params
     ):
@@ -795,6 +788,7 @@ class TestSolarPosition:
                 pv_params=pv_params,
                 freq="h",
                 solar_position=sp,
+                transposition_model="isotropic",
             )
 
         def morning_share(series):
@@ -810,40 +804,19 @@ class TestSolarPosition:
 
 
 class TestDiffuseIAM:
-    def _dc(self, weather, loc, pv_params, **kw):
-        return calculate_pv_production_dc(
-            weather_data=weather,
-            location=loc,
-            tilt=35,
-            surface_azimuth=180,
-            n_modules=1,
-            pv_params=pv_params,
-            freq="h",
-            **kw,
-        )
-
     def test_marion_reduces_annual_yield(self, synthetic_weather, porto_location, pv_params):
         # Diffuse IAM multipliers are < 1, so applying them can only remove
         # energy; the size of the removal is bounded by the diffuse fraction
         # (roughly 0.2-3% annually for a 35-degree fixed tilt).
-        none = self._dc(synthetic_weather, porto_location, pv_params, diffuse_iam="none").sum()
-        marion = self._dc(synthetic_weather, porto_location, pv_params, diffuse_iam="marion").sum()
+        none = _south_35_dc(synthetic_weather, porto_location, pv_params, diffuse_iam="none").sum()
+        marion = _south_35_dc(synthetic_weather, porto_location, pv_params, diffuse_iam="marion").sum()
         assert marion < none
         assert 0.002 < 1 - marion / none < 0.03
 
 
 class TestTemperatureModel:
     def _annual(self, weather, loc, pv_params, **kw):
-        return calculate_pv_production_dc(
-            weather_data=weather,
-            location=loc,
-            tilt=35,
-            surface_azimuth=180,
-            n_modules=1,
-            pv_params=pv_params,
-            freq="h",
-            **kw,
-        ).sum()
+        return _south_35_dc(weather, loc, pv_params, **kw).sum()
 
     def test_worse_ventilation_lowers_yield(self, synthetic_weather, porto_location, pv_params):
         # Lower heat-loss coefficients mean hotter cells and less energy:
@@ -887,40 +860,28 @@ class TestPerArrayTemperatureModel:
 
 
 class TestGroundReflectance:
-    def _dc(self, weather, loc, pv_params, **kw):
-        return calculate_pv_production_dc(
-            weather_data=weather,
-            location=loc,
-            tilt=35,
-            surface_azimuth=180,
-            n_modules=1,
-            pv_params=pv_params,
-            freq="h",
-            **kw,
-        )
-
     def test_higher_albedo_raises_yield(self, synthetic_weather, porto_location, pv_params):
-        base = self._dc(synthetic_weather, porto_location, pv_params).sum()
-        snowy = self._dc(synthetic_weather, porto_location, pv_params, albedo=0.65).sum()
+        base = _south_35_dc(synthetic_weather, porto_location, pv_params).sum()
+        snowy = _south_35_dc(synthetic_weather, porto_location, pv_params, albedo=0.65).sum()
         assert snowy > base
 
     def test_surface_type_matches_equivalent_albedo(self, synthetic_weather, porto_location, pv_params):
         # pvlib maps surface_type="snow" to albedo 0.65.
-        by_type = self._dc(synthetic_weather, porto_location, pv_params, surface_type="snow")
-        by_value = self._dc(synthetic_weather, porto_location, pv_params, albedo=0.65)
+        by_type = _south_35_dc(synthetic_weather, porto_location, pv_params, surface_type="snow")
+        by_value = _south_35_dc(synthetic_weather, porto_location, pv_params, albedo=0.65)
         pd.testing.assert_series_equal(by_type, by_value)
 
     def test_albedo_and_surface_type_conflict(self, synthetic_weather, porto_location, pv_params):
         with pytest.raises(ValueError, match="either 'albedo' or 'surface_type'"):
-            self._dc(synthetic_weather, porto_location, pv_params, albedo=0.3, surface_type="snow")
+            _south_35_dc(synthetic_weather, porto_location, pv_params, albedo=0.3, surface_type="snow")
 
     def test_invalid_surface_type(self, synthetic_weather, porto_location, pv_params):
         with pytest.raises(ValueError, match="Unknown surface_type"):
-            self._dc(synthetic_weather, porto_location, pv_params, surface_type="lava")
+            _south_35_dc(synthetic_weather, porto_location, pv_params, surface_type="lava")
 
     def test_albedo_out_of_range(self, synthetic_weather, porto_location, pv_params):
         with pytest.raises(ValueError, match="albedo must be between 0 and 1"):
-            self._dc(synthetic_weather, porto_location, pv_params, albedo=1.5)
+            _south_35_dc(synthetic_weather, porto_location, pv_params, albedo=1.5)
 
 
 class TestPerezCoefficients:
@@ -953,9 +914,9 @@ class TestPerezCoefficients:
 @pytest.mark.parametrize(
     ("option_name", "value"),
     [
-        ("transposition_model", "isotropic"),
+        ("transposition_model", "perez"),
         ("solar_position", "interval-start"),
-        ("diffuse_iam", "none"),
+        ("diffuse_iam", "marion"),
         ("iam_model", "ashrae"),
         ("temperature_model", "faiman"),
         # pvlib's own ground albedo default.
@@ -980,6 +941,29 @@ def test_each_default_is_its_named_value(synthetic_weather, porto_location, pv_p
     pd.testing.assert_series_equal(dc(), dc(**{option_name: value}))
 
 
+def test_perez_is_silent_on_beam_without_diffuse(synthetic_weather, porto_location, pv_params):
+    # pvlib's Perez clearness divides by DHI; a sunlit step with no diffuse
+    # must not warn on every default run.
+    weather = synthetic_weather.copy()
+    noon = weather.index[weather.index.hour == 12][:30]
+    weather.loc[noon, "dhi"] = 0.0
+    weather.loc[noon, "ghi"] = weather.loc[noon, "dni"]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        dc = calculate_pv_production_dc(
+            weather_data=weather,
+            location=porto_location,
+            tilt=35,
+            surface_azimuth=180,
+            n_modules=1,
+            pv_params=pv_params,
+            freq="h",
+            transposition_model="perez",
+        )
+    assert np.isfinite(dc.to_numpy()).all()
+    assert (dc.loc[noon] > 0).all()
+
+
 class TestModelOptionNames:
     """Every named PV model option is normalised the same way and rejects unknown names.
 
@@ -999,7 +983,7 @@ class TestModelOptionNames:
             pytest.param(
                 "solar_position", "mid-interval", "midpoint", "Unknown solar position method", {}, id="solar_position"
             ),
-            pytest.param("diffuse_iam", "marion", "martin", "Unknown diffuse IAM method", {}, id="diffuse_iam"),
+            pytest.param("diffuse_iam", "none", "martin", "Unknown diffuse IAM method", {}, id="diffuse_iam"),
             pytest.param("iam_model", "physical", "not-an-iam", "Unknown IAM model", {}, id="iam_model"),
             pytest.param("iam_model", "martin_ruiz", "not-an-iam", "Unknown IAM model", {}, id="iam_model-martin_ruiz"),
             pytest.param(

@@ -30,7 +30,7 @@ from breos.app_inputs import (
     reuse_prepared_inputs,
     unknown_source_metadata,
 )
-from breos.battery import align_simulation_inputs
+from breos.battery import _METER_EXPORT_FLOWS, _net_billing_columns, align_simulation_inputs
 from breos.community.config import CommunityConfig, HouseholdConfig, _thaw
 from breos.community.settlement import SETTLEMENT_SCHEMA_VERSION, MeterBalances, settle_meter_balances
 from breos.degradation.results import DegradationEngineName, build_degradation_summary_from_state
@@ -41,7 +41,6 @@ from breos.pv.model_options import solar_position_record, solar_position_warning
 from breos.runners.app import _bifacial_summary, _series_energy_kwh
 from breos.smart_charging import (
     PLANNER_MODES,
-    FixedTargetDayController,
     resolve_instructions,
     smart_charging_provenance,
     stored_energy_by_origin,
@@ -61,10 +60,10 @@ from breos.weather import (
 class SiteRun:
     """A site's standalone physics and the unrounded inputs PR 4 will price.
 
-    ``projection`` is absent for a load-only household; its ``load_w`` and
-    ``meters`` then hold all physical flows. PV sites retain full-horizon
-    priced flows in W, year rows, carry and event records. Their large first
-    dispatch frame is discarded unless ``retain_site_frames=True`` was asked.
+    ``projection`` is absent for a load-only household. Its ``load_w`` and
+    ``meters`` hold step flows and its unserved load repeats each year.
+    PV sites retain full-horizon priced flows in W, year rows, carry and
+    event records. The first dispatch frame is kept with ``retain_site_frames=True``.
     ``meters`` are Wh and own their arrays, separate from projection powers.
     """
 
@@ -78,6 +77,7 @@ class SiteRun:
     provenance: Mapping[str, Any]
     # Recovered single-diode solves in the site's PV preparation; None without PV.
     solver_diagnostics: dict[str, Any] | None = None
+    household_unserved_kwh: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -87,6 +87,11 @@ class CommunityRun:
     settlements: Mapping[int, pd.DataFrame]
     settlement_totals: Mapping[int, pd.DataFrame]
     provenance: Mapping[str, Any]
+
+
+def settlement_totals_of(frame: pd.DataFrame) -> pd.DataFrame:
+    """One settlement's energy totals per site, without the allocation coefficient."""
+    return frame.drop(columns="Coefficient").groupby(level=["site_type", "site_id"], sort=True).sum()
 
 
 def iter_settlements(run: CommunityRun) -> Iterator[tuple[int, pd.DataFrame]]:
@@ -108,6 +113,7 @@ def iter_settlements(run: CommunityRun) -> Iterator[tuple[int, pd.DataFrame]]:
             allocation=config.community.allocation,
             coefficients=config.community.coefficients,
             pool_participant_export=config.community.pool_participant_export,
+            pool_battery_export=config.community.pool_battery_export,
         )
         frame.attrs["project_year"] = year
         yield year, frame
@@ -146,10 +152,41 @@ def _config_hash(site: ResolvedAppConfig | HouseholdConfig) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
-def _meter_balances(import_w: np.ndarray, export_w: np.ndarray) -> MeterBalances:
+def _meter_balances(
+    import_w: np.ndarray,
+    export_w: np.ndarray,
+    battery_export_w: np.ndarray | None = None,
+    battery_pv_origin_export_w: np.ndarray | None = None,
+    battery_grid_origin_export_w: np.ndarray | None = None,
+) -> MeterBalances:
     # ADR 0006 A4: dispatch powers become interval energies exactly once. Do
     # not net imports/exports or remove inverter draw or grid charging here.
-    return MeterBalances(import_w * 0.25, export_w * 0.25)
+    return MeterBalances(
+        import_w * 0.25,
+        export_w * 0.25,
+        battery_export_wh=battery_export_w * 0.25 if battery_export_w is not None else None,
+        battery_pv_origin_export_wh=(
+            battery_pv_origin_export_w * 0.25 if battery_pv_origin_export_w is not None else None
+        ),
+        battery_grid_origin_export_wh=(
+            battery_grid_origin_export_w * 0.25 if battery_grid_origin_export_w is not None else None
+        ),
+    )
+
+
+def _site_meter(flows: Mapping[str, np.ndarray]) -> MeterBalances:
+    """One year's meter: every export, with simultaneous import and export offset as the bill offsets them."""
+    billed = {**flows, **_net_billing_columns(flows)}
+    exports = sum(
+        (billed[name] for name in _METER_EXPORT_FLOWS if name in billed), np.zeros_like(billed["PV_AC_Export"])
+    )
+    return _meter_balances(
+        billed["Import_From_Grid"],
+        exports,
+        billed.get("Battery_AC_Export"),
+        billed.get("PV_Origin_Battery_AC_Export"),
+        billed.get("Grid_Origin_Battery_AC_Export"),
+    )
 
 
 def _check_calendar(index: pd.DatetimeIndex, expected: pd.DatetimeIndex) -> None:
@@ -173,7 +210,12 @@ def _run_household(site: HouseholdConfig, deps: AppRuntimeDependencies, index: p
     reference = site.reference_tariff.resolve(index, site.timezone) if site.reference_tariff else None
     # The same calendar and load replay every year, so equal arrays are kept
     # once, like ProjectionRun.priced_flows. No equipment carry is invented.
-    meters = _meter_balances(values, np.zeros_like(values))
+    import_w = values
+    unserved_kwh = 0.0
+    if site.export is not None:
+        import_w = np.minimum(values, site.export.site_limits_w[0])
+        unserved_kwh = float(np.sum(values - import_w)) * 0.25 / 1000.0
+    meters = _meter_balances(import_w, np.zeros_like(values))
     return SiteRun(
         site,
         index,
@@ -189,6 +231,7 @@ def _run_household(site: HouseholdConfig, deps: AppRuntimeDependencies, index: p
             ),
             "execution": {"effective": "load_only"},
         },
+        household_unserved_kwh=unserved_kwh,
     )
 
 
@@ -207,7 +250,7 @@ def _run_pv_site(site: ResolvedAppConfig, deps: AppRuntimeDependencies, *, retai
     reference = site.reference_tariff.resolve(index, site.timezone) if site.reference_tariff else None
     spec = site.smart_charging
     instructions = None
-    controller: DailyPersistenceController | FixedTargetDayController | None = None
+    controller: DailyPersistenceController | None = None
     if spec is not None and spec.mode in PLANNER_MODES and has_battery:
         assert tariff is not None
         forecast = prepare_planner_forecast(cfg, site, deps, inputs, index)
@@ -216,8 +259,6 @@ def _run_pv_site(site: ResolvedAppConfig, deps: AppRuntimeDependencies, *, retai
         )
     elif spec is not None and has_battery:
         instructions = resolve_instructions(spec, tariff)
-        if instructions is not None:
-            controller = FixedTargetDayController(instructions)
 
     def year_inputs(year_idx: int) -> ProjectionYear:
         factor = (1 - cfg["pv_degradation_rate"]) ** year_idx
@@ -241,6 +282,7 @@ def _run_pv_site(site: ResolvedAppConfig, deps: AppRuntimeDependencies, *, retai
         observe_jit_per_year=True,
         tariff=tariff,
         reference_tariff=reference,
+        instructions=instructions,
         day_controller=controller,
         record_period_energy=True,
         record_priced_flows=True,
@@ -250,7 +292,7 @@ def _run_pv_site(site: ResolvedAppConfig, deps: AppRuntimeDependencies, *, retai
     _check_calendar(local_datetime_index(first_frame["Datetime"]), index)
     load_w = first_frame["Houseload"].copy()
     load_w.index = index
-    meters = tuple(_meter_balances(year["Import_From_Grid"], year["PV_AC_Export"]) for year in projection.priced_flows)
+    meters = tuple(_site_meter(year) for year in projection.priced_flows)
     # Capture the same small provenance blocks as App while preparation and
     # first-year state are available; retain no weather/PV/dispatch arrays.
     extra_provenance: dict[str, Any] = {
@@ -274,8 +316,8 @@ def _run_pv_site(site: ResolvedAppConfig, deps: AppRuntimeDependencies, *, retai
             state=projection.carry.degradation_state,
         ),
     }
-    if spec is not None and tariff is not None and controller is not None:
-        if isinstance(controller, DailyPersistenceController):
+    if spec is not None and tariff is not None and (controller is not None or instructions is not None):
+        if controller is not None:
             executed = projection.controller_instructions
             assert executed is not None
             first, carry = first_frame.iloc[0], projection.carry
@@ -330,6 +372,7 @@ def run_community(
     deps: AppRuntimeDependencies | None = None,
     retain_site_frames: bool = False,
     retain_settlement_frames: bool = False,
+    settle_later_years: bool = True,
 ) -> CommunityRun:
     """Run standalone sites for the whole horizon, then settle each year.
 
@@ -354,8 +397,13 @@ def run_community(
     frame attrs identifies its position in the horizon. The full first-year
     settlement and every year's energy totals are retained by default; set
     ``retain_settlement_frames`` to retain every frame. Later frames can be
-    rebuilt lazily with ``iter_settlements`` from the meter arrays.
+    rebuilt lazily with ``iter_settlements`` from the meter arrays. With
+    ``settle_later_years=False`` only the first year is settled, and its
+    totals are the only ones kept; ``price_community`` settles the later
+    years once while it prices them.
     """
+    if retain_settlement_frames and not settle_later_years:
+        raise ValueError("retain_settlement_frames needs settle_later_years")
     deps = deps or _dependencies()
     asset_deps = replace(deps, load_profile=_zero_load_profile)
     definitions: dict[str, ResolvedAppConfig | HouseholdConfig] = {
@@ -401,7 +449,7 @@ def run_community(
             raise ValueError(f"site '{site_id}': {exc}") from exc
     settlements = {}
     settlement_totals = {}
-    for year_idx in range(shared.projection_years):
+    for year_idx in range(shared.projection_years if settle_later_years else 1):
         frame = settle_meter_balances(
             {site.id: sites[site.id].meters[year_idx] for site in config.participants},
             {asset.id: sites[asset.id].meters[year_idx] for asset in config.assets},
@@ -409,11 +457,10 @@ def run_community(
             allocation=config.community.allocation,
             coefficients=config.community.coefficients,
             pool_participant_export=config.community.pool_participant_export,
+            pool_battery_export=config.community.pool_battery_export,
         )
         frame.attrs["project_year"] = year_idx + 1
-        settlement_totals[year_idx + 1] = (
-            frame.drop(columns="Coefficient").groupby(level=["site_type", "site_id"], sort=True).sum()
-        )
+        settlement_totals[year_idx + 1] = settlement_totals_of(frame)
         if year_idx == 0 or retain_settlement_frames:
             settlements[year_idx + 1] = frame
         del frame

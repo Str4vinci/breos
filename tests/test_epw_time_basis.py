@@ -134,3 +134,24 @@ def test_a_mixed_year_epw_is_put_on_one_year_and_resamples(tmp_path):
     assert metadata["source_years"] == [2001, 2002] and metadata["coerced_year"] == 2002
     assert len(quarter) == 35040
     assert quarter["ghi"].sum() / 4 == pytest.approx(hourly["ghi"].sum())
+
+
+@pytest.mark.parametrize(
+    ("override", "altitude"), [({}, 73.0), ({"latitude": 40.0}, None)], ids=["file-site", "overridden-site"]
+)
+def test_15min_epw_passes_the_file_elevation_for_its_own_site(tmp_path, monkeypatch, override, altitude):
+    """The EPW header's elevation reaches the clear-sky resampler, unless the coordinates are overridden (#528)."""
+    import breos.weather as weather_module
+
+    path = tmp_path / "porto.epw"
+    _write_epw(path, days=1)
+    received = {}
+    original = weather_module.resample_to_15min
+
+    def recording(frame, **kwargs):
+        received.update(kwargs)
+        return original(frame, **kwargs)
+
+    monkeypatch.setattr(weather_module, "resample_to_15min", recording)
+    read_epw_file(str(path), freq="15min", **override)
+    assert received["altitude"] == altitude

@@ -303,7 +303,7 @@ def test_two_project_years_carry_the_battery_and_discharge_only_runs(
     assert second["initial_grid_origin_energy_wh"] == first["Battery_Grid_Origin_Energy_End"]
     # The battery discharges in peak steps and nowhere else.
     for run in runs:
-        allowed = run.controller_instructions.discharge_allowed
+        allowed = run.kwargs["dispatch_instructions"].discharge_allowed
         assert 0.3 < allowed.mean() < 0.8, "peak is part of each day"
         discharge = run.results_df["Battery_AC_To_Load"].to_numpy()
         assert (discharge[~allowed] == 0.0).all()

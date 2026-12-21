@@ -163,7 +163,6 @@ def _load_cached_tmy(tmp_path, frame, freq, *, name, latitude, longitude, timezo
     return load_weather_for_simulation(resolved, freq, 2028, deps, weather_dir=tmp_path)
 
 
-@pytest.mark.filterwarnings("ignore")
 @pytest.mark.parametrize("freq", ["h", "15min"])
 @pytest.mark.parametrize(
     ("name", "latitude", "longitude", "hours", "timezone_name"),
@@ -186,7 +185,6 @@ def test_cached_fixed_offset_tmy_gets_29_february(tmp_path, freq, name, latitude
     _assert_leap_day_copied(weather, freq)
 
 
-@pytest.mark.filterwarnings("ignore")
 def test_cached_utc_tmy_is_shifted_as_before(tmp_path):
     """A UTC-stamped TMY is still shifted in UTC and filled there, unchanged by #313."""
     source = _clear_sky_tmy(41.15, -8.61, "UTC")
@@ -503,7 +501,6 @@ def test_remap_tmy_year_of_a_fixed_clock_is_a_shift_on_that_clock(tz, freq, sour
     pd.testing.assert_frame_equal(remapped, expected, check_freq=False)
 
 
-@pytest.mark.filterwarnings("ignore")
 @pytest.mark.parametrize("freq", ["h", "15min"])
 @pytest.mark.parametrize(
     ("latitude", "longitude", "zone"), [(52.52, 13.40, "Europe/Berlin"), (-33.87, 151.21, "Australia/Sydney")]

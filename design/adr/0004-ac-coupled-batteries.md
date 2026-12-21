@@ -551,7 +551,9 @@ gains `pv_to_battery_kwh` (`breos/runners/app.py:314-335`).
   inverter together is replaced at the unit's price by setting the key to
   it, without a separate inverter lifetime. The key is accepted in both
   topologies, as the optimizer's is. Booking time, inflation, learning and
-  discounting are unchanged (E3, E4, E11).
+  discounting are unchanged (E3, E4, E11). *(Amended 2026-12-17 for 0.9.0 by
+  ADR 0003 E4: omitted, the price of an AC-coupled battery's replacement is
+  the pack plus its inverter.)*
 - **Terminal credit.** ADR 0003 E10 credits only the pack; both inverters are
   excluded, as the inverter is now. The credit's `C0` stays the pack price
   that `replacement_event_cost` computes from `battery_cost_per_kwh`; it is
@@ -622,9 +624,7 @@ outlays and every cash flow are unchanged.
   `controller_instructions`. The controller therefore gets its own unbound
   marker, distinct from the AC `None`, and compares `None` with `None` as
   equal. `period_layout` asserts a float efficiency
-  (`breos/smart_charging.py:269`) and accepts `None` for AC coupling. This is
-  PR 4's work; until then a day controller with an AC-coupled battery is
-  refused (see the rollout gates).
+  (`breos/smart_charging.py:269`) and accepts `None` for AC coupling.
 
 ### C12. Retirement and replacement
 
@@ -874,57 +874,6 @@ Python and Numba:
   search for a question two studies answer, and the battery inverter keys
   only exist for one value.
 
-## Implementation plan and effort
-
-Five PRs, about 13 working days for one developer, plus review and the
-platform CI runs each kernel change needs. The proposal said 11 days; the
-decisions of 2026-10-04 add about 2 for the App replacement price and its
-pack-only credit basis, the `None` hash, the controller's unbound marker,
-the rollout gates and AC7. A sixth,
-optional PR adds the performance steps. Once the work ships, this section is
-replaced by an implementation status, as in ADR 0002.
-
-**Rollout gates.** No merged state runs a half-built topology or prices one
-without its inverter:
-
-- PR 1 adds the coupling field but refuses to run `"ac"`: a simulation with
-  an AC-coupled `BatteryConfig` stops with a message that AC coupling is not
-  implemented yet, so the DC step never runs an AC config.
-- PR 2 lifts that refusal for a direct `BatteryConfig`, for the reference
-  cases and the parity tests, but still refuses a day controller with an
-  AC-coupled battery (C11). No App, Monte Carlo or optimizer key selects AC
-  coupling yet.
-- PR 3 adds the battery inverter price, and `calculate_costs` refuses an
-  AC-coupled battery without it.
-- PR 4 is the first PR that exposes AC runs to App, Monte Carlo and the
-  optimizer, and it refuses a missing price at configuration resolution. It
-  merges only after PR 3, so no App, Monte Carlo or optimizer run is
-  AC-coupled without a required, validated price.
-- AC coupling ships in 0.8.0 only after the C10 gates and the reference
-  cases AC1–AC7 pass (decision 8).
-
-| PR | Scope | Effort | Main risk |
-|---|---|---|---|
-| 1 | `BatteryConfig.coupling` and the battery inverter fields with validation (DC refuses AC fields; AC requires the efficiency); `"ac"` refused at run time; the two ledger columns written as zeros; ledger schema 3.1; conservation helper with the new identities. No behaviour change. | 1.5 days | Golden or schema tests that list columns. |
-| 2 | `_dispatch_ac_step` with C7's reachability test, the day-loop branch, `P_wh` and the PV chain arrays in `_day_arguments` and `_simulate_core`, Numba registration, the PV origin input; `None` grid-charge efficiency in the instructions, its hash and its NaN at the kernel boundary; the PR 1 refusal lifted for a direct `BatteryConfig`, a day controller with AC coupling still refused; reference cases AC1–AC7, invariants P1–P6 at hourly and 15-minute steps, parity harness scenarios. | 4.5 days | DC bit identity, and Numba cold-compile time with a second step function. |
-| 3 | Costs: `battery_inverter_cost_per_kw` with no default, PV inverter at the simple rate, `battery_inverter_cost`, the refusal of an AC-coupled battery without the price in `calculate_costs`. | 1.5 days | A missing price must fail, not price zero. |
-| 4 | App, Monte Carlo and optimizer keys, with the missing price refused at configuration resolution; rating resolution against nominal capacity; smart-charging rules for `grid_charge_efficiency`; the controller's unbound marker and `period_layout` for `None`, lifting PR 2's controller refusal; planner evaluator and refill price; App `battery_replacement_cost` with the pack-only terminal credit; optimizer CAPEX per candidate; retirement test; provenance; regenerated config docs and golden provenance. | 4 days | Planner and controller paths that build `BatteryConfig` from a dict; a config path that reaches economics before the price check. |
-| 5 | Docs: energy-balance and battery pages, configuration guide (with the omissions in C9), results guide (waterfall block, year-row diagnostics), CHANGELOG; ADR implementation status. | 1.5 days | None significant. |
-| 6 (optional) | PV chain memo for AC-coupled battery runs in Monte Carlo; PV chain hoisted across battery capacities in the optimizer. | 1 day | Memo key must include everything the PV inverter depends on. |
-
-Risks across the work:
-
-- **DC bit identity.** The day loop's signature and the origin input change.
-  `_dispatch_dc_step` stays untouched and every gate in C10 is run on PR 2.
-- **Performance.** The Python backend gains one branch and a few arguments
-  per step; the Numba kernel compiles both steps. Measure with
-  `tools/benchmark_montecarlo.py` and the cold-compile time before and after
-  PR 2.
-- **Model validity.** The part-load curve in the charging direction is not
-  validated against measured battery inverters. The docs must say so.
-- **Cost data.** BREOS has no sourced battery inverter price, so every
-  AC-coupled study supplies its own (C9).
-
 ## Amendments of 2026-10-13
 
 The record was written against `2e06c99`. Since then the electrical work
@@ -977,8 +926,8 @@ differ from the sections above, they apply. Line references above stay at
   full rating and with no night draw, as D9 states for a hybrid inverter.
   Its choice of target is the only thing that can differ; dispatch runs
   every step on the per-step row and derating.
-- **M8. Order of the work.** The PR plan below stands, with M6 as a step of
-  its own after PR 4. #419 asked to build after #417 and #418; the
+- **M8. Order of the work.** M6 was built as a step of its own after the
+  App exposure. #419 asked to build after #417 and #418; the
   maintainer kept AC coupling first. AC1–AC7 take PV DC directly, so the PV
   defaults do not change them; App-level results computed for the invariants
   are regenerated with those changes.
@@ -996,6 +945,43 @@ differ from the sections above, they apply. Line references above stay at
   output and whole-system balances, and subtract only the imported share
   from grid import in the house-load balance. This amends M3 for several
   inverters and ADR 0007 D9/D10.
+
+## Amendment of 2026-12-18
+
+- **C15. An inverter that does not charge the battery.** A home that already
+  has PV keeps its older inverter when a hybrid inverter and a battery are
+  added. The hybrid meters the whole site and discharges for the whole house,
+  but charges only from its own PV. `inverters[i].charges_battery = false`
+  marks the older inverter; BREOS keeps modelling the battery as AC-coupled.
+  - *Rule.* In the AC step, after the house load and the idle inverters'
+    draw, PV charges the battery with at most `min(surplus, eligible AC)`.
+    The other inverters' PV serves the house first, so this is exactly the
+    charging inverters' share of the surplus.
+  - *Eligible AC.* The delivered system AC times the charging inverters'
+    own AC over all inverters' own AC, 0 when that sum is 0. The shared
+    cable's loss and the output scaling are thus shared in proportion.
+  - *Unchanged.* With every inverter `true` the step runs the old
+    arithmetic: the cap is infinite. The PV inverters still convert as
+    without the battery (C3). Grid charge stays blocked while any PV is
+    exported (ADR 0002 A6): an exception would record grid charge that the
+    single meter never imports.
+  - *Site export limit.* The cut (ADR 0011) takes only PV export, so the
+    battery's charge stays. When PV charged the battery in the step, the
+    charging and the other inverters each give up the same share of their
+    AC that did not charge it: `cut × (charging AC − PV to battery) /
+    (AC − PV to battery)` and the rest. Each group's cut takes its own DC
+    and loss, from the charging inverters' DC after clipping, a second
+    series beside the eligible AC. With no PV charge, the step keeps the one
+    share for all, so a full or retired pack still equals the PV-only run
+    (P3, P4). The per-inverter report repeats the split. Cutting the hybrid
+    first was rejected: the old inverter must still be cut when the hybrid's
+    own PV is short, and P3 and P4 would break.
+  - *Support.* Mixed flags need string-level energy with an AC-coupled
+    battery. A DC-coupled battery and the daily-target planner are
+    refused. With an active battery and no connected inverter (one with
+    strings) set to `true`, only grid charging toward a positive
+    `fixed_target` may charge it; otherwise the run is refused. A zero
+    battery runs. `App.revalue` refuses a change, as for any inverter key.
 
 ## Decisions on the open questions
 
@@ -1030,13 +1016,15 @@ are answered here, and the body sections above follow the answers.
 6. **Bundled units: an explicitly priced bundled replacement**, through a new
    App and Monte Carlo replacement price, `battery_replacement_cost`, as the
    optimizer's `[battery] replacement_cost` (C9). Omitted, the replacement
-   keeps today's pack-only price. The ADR 0003 E10 terminal credit stays
+   keeps today's pack-only price (amended for 0.9.0: pack plus battery
+   inverter, ADR 0003 E4). The ADR 0003 E10 terminal credit stays
    pack-only, which amends E10 (C9).
 7. **Inverter replacement and standby consumption: out of scope** for this
-   work, for both topologies, and documented as omissions (C9).
+   work, for both topologies, and documented as omissions (C9). *(Amended
+   for 0.9.0: ADR 0003 E4 and E15 price inverter replacements. The battery
+   inverter's standby consumption is still an omission.)*
 8. **Target release: 0.8.0**, after the gates in C10 and the reference cases
-   pass (see the rollout gates in
-   [Implementation plan and effort](#implementation-plan-and-effort)).
+   pass.
 
 The maintainer also asked whether a step can charge from PV and the grid at
 once. It can, and BREOS keeps it: an AC-coupled battery inverter draws from
@@ -1063,8 +1051,8 @@ C7 states the rule and AC7 checks it.
 
 ## Implementation notes
 
-Implemented for 0.8.0 in #419, in the order of the PR plan with M8's
-additions. Where the implementation settled a point the text left open:
+Implemented for 0.8.0 in #419, with M8's additions. Where the implementation
+settled a point the text left open:
 
 - **Several PV inverters (M8).** A battery beside several inverters must be
   AC-coupled; the PV chain is converted per inverter, and a retired pack's

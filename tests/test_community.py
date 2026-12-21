@@ -182,7 +182,7 @@ def test_provenance_matches_app_and_is_sorted_json_safe(config, billing):
     assert provenance["participant_ids"] == ["apt-1", "apt-2", "apt-3"]
     assert list(provenance["sites"]) == provenance["site_ids"]
     assert provenance["allocation"] == provenance["community"]["allocation"] == "fixed"
-    assert provenance["settlement_schema_version"] == "1.0"
+    assert provenance["settlement_schema_version"] == "1.1"
     assert provenance["community"]["coefficients"] == {"apt-1": 0.4, "apt-2": 0.35, "apt-3": 0.25}
     assert provenance["ownership"] == {"shared-roof": {"apt-1": 0.5, "apt-2": 0.3, "apt-3": 0.2}}
     if billing == "tariff":
@@ -361,3 +361,25 @@ def test_azores_missing_midnight_settlement_and_no_sharing_app_parity():
     assert account.community_benefit == 0
     for column in ("Cost_System_Annual", "Cost_No_Sys_Annual", "Savings_Cumulative_NPV"):
         assert_bits(account.cashflows[column], expected[column])
+
+
+def test_simulate_settles_each_year_once_and_resolves_prices_once(config, monkeypatch):
+    from breos.community import money, runner
+
+    config["community"]["projection_years"] = 3
+    calls = {"settle": 0, "prices": 0}
+    settle, prices = runner.settle_meter_balances, money._community_prices
+
+    def counted_settle(*args, **kwargs):
+        calls["settle"] += 1
+        return settle(*args, **kwargs)
+
+    def counted_prices(*args, **kwargs):
+        calls["prices"] += 1
+        return prices(*args, **kwargs)
+
+    monkeypatch.setattr(runner, "settle_meter_balances", counted_settle)
+    monkeypatch.setattr(money, "_community_prices", counted_prices)
+    community = simulate(config)
+    assert calls == {"settle": 3, "prices": 1}
+    assert list(community.result().settlement_totals) == [1, 2, 3]

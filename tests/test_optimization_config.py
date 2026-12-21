@@ -28,6 +28,8 @@ def test_the_example_config_resolves():
     resolved = resolve_optimization_config(config)
     assert resolved["constraints"]["budget"] == 15000.0
     assert resolved["optimization"]["pop_size"] == 40
+    assert resolved["optimization"]["pareto_front"] == "final_population"
+    assert resolved["optimization"]["polish"] == "off"
 
 
 def test_every_default_is_filled_in_by_name():
@@ -48,12 +50,18 @@ def test_every_default_is_filled_in_by_name():
         "resolution": "h",
         "years_projection": DEFAULTS["projection_years"],
         "irradiance_resampling": "auto",
+        "irradiance_decomposition": None,
     }
     assert resolved["pv"] == {"module": default_module_key(), "degradation_rate": DEFAULTS["pv_degradation_rate"]}
     assert resolved["inverter_efficiency"] == DEFAULTS["inverter_efficiency"]
     assert resolved["battery"]["temperature"] == DEFAULTS["battery_temperature"]
     assert resolved["location"] == {**MINIMAL["location"], "timezone": "UTC", "altitude": None, "name": ""}
-    assert resolved["financials"] == {"inflation_rate": 0.02, "sell_price_inflation": 0.0, "discount_rate": 0.03}
+    assert resolved["financials"] == {
+        "inflation_rate": 0.02,
+        "sell_price_inflation": 0.0,
+        "discount_rate": 0.03,
+        "inverter_lifetime_years": 15,
+    }
 
 
 @pytest.mark.parametrize("spelling", ["Naumann-Lam", " naumann_lam "])
@@ -176,6 +184,20 @@ def test_an_inline_module_states_its_rating():
         ("constraints", {"max_tilt_deg": "steep"}, "Use a number or 'adjust'"),
         ("constraints", {"enforce_zeb": "yes"}, "must be true or false"),
         ("optimization", {"early_stop": {"ftol": 0}}, "optimization.early_stop.ftol"),
+        ("optimization", {"pareto_front": "archive"}, "must be one of: final_population, all_evaluated"),
+        ("optimization", {"polish": "tilt"}, "must be one of: off, battery, all"),
+        ("optimization", {"polish": "battery"}, "optimization.polish refines the front of every design scored"),
+        ("optimization", {"early_stop": {"metric": "hv"}}, "must be one of: objective_space, front_hypervolume"),
+        (
+            "optimization",
+            {"early_stop": {"metric": "front_hypervolume", "n_skip": 1}},
+            "early_stop.n_skip applies to metric = 'objective_space' only",
+        ),
+        (
+            "optimization",
+            {"early_stop": {"metric": "front_hypervolume", "only_feasible": False}},
+            "early_stop.only_feasible applies to metric = 'objective_space' only",
+        ),
         ("simulation", {"resolution": "30min"}, "must be one of: h, 15min"),
         ("simulation", {"irradiance_resampling": "invalid"}, "must be one of: auto, clear_sky"),
         ("battery", {"indoor_model": {"setpoint": 22}}, "battery.indoor_model.setpoint"),
@@ -196,7 +218,12 @@ def test_run_settings_come_from_the_argument_or_the_config():
 
 def test_whole_numbers_may_be_written_as_floats():
     resolved = resolve_optimization_config({**MINIMAL, "simulation": {"years_projection": 20.0, "resolution": "H"}})
-    assert resolved["simulation"] == {"years_projection": 20, "resolution": "h", "irradiance_resampling": "auto"}
+    assert resolved["simulation"] == {
+        "years_projection": 20,
+        "resolution": "h",
+        "irradiance_resampling": "auto",
+        "irradiance_decomposition": None,
+    }
     with pytest.raises(ValueError, match="simulation.years_projection' must be a whole number"):
         resolve_optimization_config({**MINIMAL, "simulation": {"years_projection": 20.5}})
 
@@ -211,8 +238,8 @@ def test_whole_numbers_may_be_written_as_floats():
         ),
         ({"constraints": {"min_tilt_deg": 50.0, "max_tilt_deg": 40.0}}, "min_tilt_deg"),
         ({"constraints": {"min_tilt_deg": 80.0, "max_tilt_deg": "adjust"}}, "above the maximum tilt \\(60\\)"),
-        ({"optimization": {"objective_basis": "steady_state"}}, "'steady_state' was removed"),
-        ({"optimization": {"objective_basis": "annual"}}, "must be 'projected'"),
+        ({"optimization": {"objective_basis": "projected"}}, r"objective_basis was removed in 0\.9\.0"),
+        ({"optimization": {"objective_basis": "steady_state"}}, r"objective_basis was removed in 0\.9\.0"),
     ],
 )
 def test_the_resolver_refuses_what_the_search_would(changes, error):
@@ -337,3 +364,41 @@ def test_a_search_without_a_feasible_design_names_the_broken_constraint_and_keep
     total = len(evaluated)
     assert f"constraints.budget by every design ({total} of {total})" in str(raised.value)
     assert "constraints.max_area_m2" not in str(raised.value)
+
+
+@pytest.mark.parametrize("bound", [0.5, 0.001])
+def test_a_battery_bound_below_one_kwh_is_refused(bound):
+    # The search steps in whole kWh, so such a bound searched no battery.
+    with pytest.raises(ValueError, match="steps in whole kWh"):
+        resolve_optimization_config({**MINIMAL, "constraints": {"max_battery_kwh": bound}})
+
+
+@pytest.mark.parametrize("bound", [0, 1, 13.5])
+def test_a_battery_bound_of_zero_or_at_least_one_kwh_is_accepted(bound):
+    resolved = resolve_optimization_config({**MINIMAL, "constraints": {"max_battery_kwh": bound}})
+    assert resolved["constraints"]["max_battery_kwh"] == bound
+
+
+def test_optimizer_keeps_the_app_export_table_and_defaults_to_none():
+    from tests.offline_app import TOU
+
+    export = {"prices": {"peak": 0.30}, "site_import_limit_kva": 2}
+    controls = {
+        "mode": "discharge_only",
+        "discharge_periods": ["peak"],
+        "export_periods": ["peak"],
+        "export_min_soc": 0.30,
+    }
+    resolved = resolve_optimization_config({**MINIMAL, "tariff": TOU, "export": export, "smart_charging": controls})
+    assert resolved["export"] == export
+    assert resolved["export"] is not export
+    assert resolved["smart_charging"] == controls
+    assert resolve_optimization_config(MINIMAL)["export"] is None
+
+
+def test_a_typo_is_not_steered_to_the_removed_objective_basis():
+    with pytest.raises(ValueError, match="Unknown key 'optimization.objective_basi'") as error:
+        resolve_optimization_config(
+            {"location": {"latitude": 41.15, "longitude": -8.61}, "optimization": {"objective_basi": "projected"}}
+        )
+    assert "objective_basis" not in str(error.value).replace("objective_basi'", "")

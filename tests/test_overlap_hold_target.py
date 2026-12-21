@@ -18,9 +18,10 @@ from breos.app import App
 from breos.battery import BatteryConfig, _simulate_detailed_run, simulate_energy_balance
 from breos.dispatch_instructions import DispatchInstructions
 from breos.inverter import NO_CONVERSION
-from breos.smart_charging import FixedTargetDayController, SmartChargingSpec, period_layout, resolve_instructions
+from breos.smart_charging import SmartChargingSpec, period_layout, resolve_instructions
+from tests.backend_parity import BACKENDS
+from tests.controller_cases import SPEC, FixedTargetDayController, _project, _Recording, _scenario, _steps_per_day
 from tests.energy_conservation import assert_energy_conservation, assert_origin_reconciliation
-from tests.test_controller_seam import SPEC, _project, _Recording, _scenario, _steps_per_day
 from tests.test_smart_charging import BASE, FIXED, TOU
 from tools.parity.harness import build_instructed
 
@@ -69,7 +70,7 @@ def test_only_overlap_steps_gain_a_floor_equal_to_the_target(target):
     )
 
 
-@pytest.fixture(scope="module", params=["python", "numba"])
+@pytest.fixture(scope="module", params=BACKENDS)
 def step(request):
     if request.param == "python":
         return _dispatch_dc_step
@@ -87,7 +88,6 @@ def _step(
     pv=0.0,
     load=1e6,
     eff_discharge=0.8611525595091509,
-    emin=604.219051517796,
     emax=6042.190515177959,
     inverter_cap=1e9,
 ):
@@ -95,7 +95,6 @@ def _step(
         pv,
         load,
         energy,
-        emin,
         emax,
         0.95,
         eff_discharge,
@@ -131,23 +130,21 @@ def test_binding_grid_target_has_no_next_step_charge_or_discharge_dust(step):
         emax = rng.uniform(100.0, 10_000.0)
         emin = 0.1 * emax
         floor = emin + rng.uniform(0.1, 0.9) * (emax - emin)
-        charged = _step(step, emin, floor, emin=emin, emax=emax)
+        charged = _step(step, emin, floor, emax=emax)
         assert charged[0] == floor and charged[-2] > 0.0 and charged[7] == 0.0
-        held = _step(step, charged[0], floor, emin=emin, emax=emax)
+        held = _step(step, charged[0], floor, emax=emax)
         assert held[0] == floor and held[7] == held[-2] == 0.0
 
 
 def test_pv_surplus_can_charge_above_the_overlap_target_and_export(step):
-    result = _step(step, 3000.0, 2500.0, pv=10_000.0, load=500.0, emin=500.0, emax=5000.0, inverter_cap=10_000.0)
+    result = _step(step, 3000.0, 2500.0, pv=10_000.0, load=500.0, emax=5000.0, inverter_cap=10_000.0)
     assert result[0] == 5000.0 and result[1] > 0.0 and result[5] > 0.0
     assert result[7] == result[-2] == 0.0
 
 
 @pytest.mark.parametrize("freq", ["h", "15min"])
-@pytest.mark.parametrize("backend", ["python", "numba"])
+@pytest.mark.parametrize("backend", BACKENDS)
 def test_floor_and_target_use_exactly_the_same_temperature_and_health_mapping(freq, backend):
-    if backend == "numba":
-        pytest.importorskip("numba")
     index = pd.date_range("2026-01-01", periods=3, freq=freq, tz="UTC")
     temperatures = [10.0, -10.0, 25.0]
     fraction = 0.63
@@ -158,6 +155,7 @@ def test_floor_and_target_use_exactly_the_same_temperature_and_health_mapping(fr
         thermal_resistance_k_per_w=0.0,
         enable_replacement=False,
         inverter_ac_capacity_w=20_000.0,
+        power_limit_c_rate=math.inf,
     )
     instructions = DispatchInstructions(
         discharge_allowed=np.ones(3, dtype=bool),
@@ -265,10 +263,8 @@ def test_overlap_reconciles_with_aging_replacement_dst_and_backend_parity(freq, 
 
 
 @pytest.mark.parametrize("freq", ["h", "15min"])
-@pytest.mark.parametrize("backend", ["python", "numba"])
+@pytest.mark.parametrize("backend", BACKENDS)
 def test_overlap_controller_carries_exact_instructions_across_the_year_seam(freq, backend):
-    if backend == "numba":
-        pytest.importorskip("numba")
     scenario = _overlap_scenario("2023-01-01T00:00Z", freq, days=365)
     recording = _Recording(FixedTargetDayController(scenario.instructions))
     static, static_years = _project(scenario, backend, 2)
@@ -289,12 +285,14 @@ def test_overlap_controller_carries_exact_instructions_across_the_year_seam(freq
 # environments, so its default path is pinned by the App goldens instead.
 # Re-pinned once when calendar resistance growth started running from each
 # period's start (#436); the scenario enables resistance fade. Re-pinned
-# again when the default thermal resistance began to scale with the pack (#492).
+# again when the default thermal resistance began to scale with the pack (#492),
+# when resistance fade began to grow the losses, not divide the efficiency (#524),
+# and when the rainflow count began to take swings within 1e-9 of SOC as equal (#583).
 @pytest.mark.parametrize(
     ("name", "freq", "digest"),
     [
-        ("fixed_target", "h", "413478829b1fea32e872bbb2ede9ce4cead904b11d8d91ac1c09ec24e12401a4"),
-        ("fixed_target", "15min", "b43e483d658b8378ed41287ecd8829a452c3da313206b530f57610501ca8b8f4"),
+        ("fixed_target", "h", "50de0227dace36b36048cc36da8e93474b85fdbf442de31936dea926d22836d5"),
+        ("fixed_target", "15min", "9526c257c4399dd332f780d83a6a03b54af0154ac536a325f66d74a98fe0f024"),
     ],
 )
 def test_default_reject_preserves_the_existing_ledger_bits(name, freq, digest):

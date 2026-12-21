@@ -19,6 +19,7 @@ from breos.app_config import resolve_app_config
 from breos.montecarlo import MonteCarloSettings, run_montecarlo
 from breos.optimization_config import resolve_optimization_config
 from breos.runners.app import run_app_simulation
+from tests.backend_parity import BACKENDS
 from tests.offline_app import (
     BASE,
     CREDIT,
@@ -96,6 +97,8 @@ def test_an_explicit_none_is_the_default(flat_app):
 
 # --- Flat and scheduled references ---------------------------------------------
 
+PRE_090_PV_MODEL = {"transposition_model": "isotropic", "diffuse_iam": "none"}
+
 
 @pytest.mark.parametrize(
     ("reference", "previous_npv"),
@@ -103,9 +106,11 @@ def test_an_explicit_none_is_the_default(flat_app):
     ids=["flat", "bundled", "month"],
 )
 def test_app_accepts_zero_reference_fixed_charge_with_previous_results(reference, previous_npv):
-    app = simulate_offline({**BASE, "reference_tariff": {**reference, "fixed_charge_per_day": 0}})
+    config = {**BASE, **PRE_090_PV_MODEL, "calendar_model": "naumann_lam_field_calibrated_v1"}
+    app = simulate_offline({**config, "reference_tariff": {**reference, "fixed_charge_per_day": 0}})
     result = app.result()
-    # Pin the results from when an omitted reference fixed charge defaulted to zero.
+    # Pin the results from when an omitted reference fixed charge defaulted to
+    # zero, before the 0.9.0 PV and ageing defaults.
     assert result["npv_savings"] == previous_npv
     assert result["no_system_fixed_charge_year1_prices"] == 0
     assert result["fixed_charge_year1_prices"] > 0
@@ -659,10 +664,8 @@ def test_sweep_accepts_a_reference_season_and_period():
     assert MONTH_REFERENCE["import_prices"]["q1"]["peak"] == 0.35
 
 
-@pytest.mark.parametrize("backend", ["python", "numba"])
+@pytest.mark.parametrize("backend", BACKENDS)
 def test_month_reference_never_drives_discharge_only_dispatch(backend):
-    if backend == "numba":
-        pytest.importorskip("numba")
     config = {
         **BASE,
         "execution_backend": backend,

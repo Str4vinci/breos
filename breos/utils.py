@@ -3,7 +3,6 @@ Utility functions for breos library.
 """
 
 import re
-import warnings
 from importlib.metadata import PackageNotFoundError, version
 
 import numpy as np
@@ -282,6 +281,24 @@ def find_irradiance_column(columns, component: str) -> str | None:
     return None
 
 
+def ghi_only_hint(columns) -> str:
+    """The sentence a missing-irradiance error appends for weather with GHI alone, else ``""``.
+
+    Weather that holds GHI but neither DNI nor DHI can be run by estimating
+    the split (:func:`breos.pv.decomposition.decompose_ghi`); the hint names
+    the config key that does it.
+    """
+    columns = list(columns)
+    if find_irradiance_column(columns, "ghi") is None:
+        return ""
+    if find_irradiance_column(columns, "dni") is not None or find_irradiance_column(columns, "dhi") is not None:
+        return ""
+    return (
+        ". The weather has GHI only: set 'irradiance_decomposition' ([simulation].irradiance_decomposition "
+        "for the optimizer), or call breos.decompose_ghi, to estimate DNI and DHI from it"
+    )
+
+
 # Air-temperature and wind-speed column names, in order of preference: pvlib
 # (PVGIS TMY), Open-Meteo, then generic spellings. Matched exactly.
 MET_COLUMN_ALIASES = {
@@ -293,21 +310,3 @@ MET_COLUMN_ALIASES = {
 def find_met_column(columns, quantity: str) -> str | None:
     """Return the column holding ``quantity`` (``"temp_air"`` or ``"wind_speed"``), preferring the earlier aliases."""
     return next((alias for alias in MET_COLUMN_ALIASES[quantity] if alias in columns), None)
-
-
-def format_years_months(years_decimal) -> str:
-    """Format a decimal number of years as ``"4y"`` or ``"4y 2m"``; None is ``"N/A"``.
-
-    .. deprecated:: 0.8.0
-       Nothing in BREOS uses it; it will be removed in 0.9.0.
-    """
-    warnings.warn(
-        "breos.utils.format_years_months is deprecated and will be removed in BREOS 0.9.0",
-        DeprecationWarning,
-        stacklevel=2,
-    )
-    if years_decimal is None:
-        return "N/A"
-    years = int(years_decimal)
-    months = int((years_decimal - years) * 12)
-    return f"{years}y" if months == 0 else f"{years}y {months}m"

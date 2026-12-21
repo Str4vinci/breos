@@ -35,14 +35,15 @@ keys.
 ## Weather download fails
 
 The quickstart simulation loads a matching file from the current working
-directory's `weather/` folder when available; otherwise it fetches PVGIS TMY
-weather. Check internet access and retry before changing model settings.
+directory's `weather/` folder when available; otherwise it uses the PVGIS
+weather it kept from an earlier run of the same place, or fetches it. Check
+internet access and retry before changing model settings.
 
 For repeatable or offline work, seed the weather cache as shown in
 [Run offline with cached weather](../how-to/offline-weather.md).
 To use NSRDB data, download it separately with your own NREL credentials and
 load the saved weather file locally. Custom coordinate-dict locations do not
-use a preset cache key and therefore fetch weather when used through `App`.
+read the `weather/` folder; name their file with `weather_file`.
 
 ## An optional command cannot import a dependency
 

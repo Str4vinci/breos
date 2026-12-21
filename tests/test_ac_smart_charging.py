@@ -104,8 +104,9 @@ def test_an_ac_coupled_app_run_grid_charges_through_its_battery_inverter(table):
     assert frame["Grid_AC_To_Battery"].sum() > 0.0
     assert frame["Grid_Charge_Conversion_Loss"].sum() > 0.0
     assert frame["PV_DC_To_Battery"].sum() == 0.0
-    # The controller keeps what it executed although the efficiency is None.
-    executed = app._artifacts.projection.controller_instructions
+    # The run keeps what it executed although the efficiency is None: the
+    # static instructions, or what the daily controller decided.
+    executed = app._artifacts.instructions if table is FIXED else app._artifacts.projection.controller_instructions
     assert executed is not None and executed.grid_charge_efficiency is None
     assert len(executed) == len(frame)
 

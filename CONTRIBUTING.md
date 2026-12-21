@@ -44,6 +44,7 @@ uv run ruff check breos/ tests/ tools/
 uv run ruff format --check breos/ tests/ tools/
 uv run mypy breos
 uv run pytest tests/ -v -n auto
+uv run pytest tests/ -m python_backend -v -n auto
 uv run pytest tests/ -m slow -v
 uv run python tools/verify_release_artifacts.py
 BREOS_DOCS_OFFLINE=1 uv run --extra docs sphinx-build -W -b html docs docs/_build/html
@@ -109,6 +110,15 @@ To run a specific test file:
 
 ```bash
 uv run pytest tests/test_app.py -v
+```
+
+A test that runs on both dispatch backends takes `BACKENDS` from
+`tests/backend_parity.py`. The default run covers its Numba case and leaves out
+its Python case, which the `no-numba` CI job runs. After a change to the
+dispatch code, run the Python cases too:
+
+```bash
+uv run pytest tests/ -m python_backend -n auto
 ```
 
 ## Pull Request Guidelines

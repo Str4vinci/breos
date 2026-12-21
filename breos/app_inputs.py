@@ -9,7 +9,7 @@ from copy import deepcopy
 from dataclasses import asdict, dataclass, replace
 from datetime import timedelta, timezone
 from pathlib import Path
-from typing import Any, Callable, Iterator, NamedTuple, TypeVar, cast
+from typing import Any, Callable, Iterator, Mapping, NamedTuple, TypeVar, cast
 
 import numpy as np
 import pandas as pd
@@ -25,6 +25,7 @@ from breos.app_config import (
 from breos.electrical import string_cable_loss, string_limited_dc
 from breos.inverter import AcCable, InverterConversion, InverterUnits, ac_derate
 from breos.pv import _solver
+from breos.pv.decomposition import decompose_ghi, needs_decomposition, weather_step
 from breos.pv.horizon import apply_terrain_horizon_profile
 from breos.pv.model_options import DEFAULT_SOLAR_POSITION, configured_pv_model_kwargs, solar_position_warning_scope
 from breos.pv.shading import ModuleMeanShading
@@ -50,6 +51,7 @@ from breos.weather import (
     read_weather_csv,
     relabel_right_labeled_interval_means,
     warn_if_naive_weather_timestamps,
+    weather_metadata,
 )
 
 FrameT = TypeVar("FrameT", pd.DataFrame, pd.Series)
@@ -109,6 +111,29 @@ def _leap_day_clock(tz: Any, year: int) -> timezone:
         tz, ambiguous=True, nonexistent="shift_forward"
     )
     return timezone(cast(timedelta, noon.utcoffset()))
+
+
+def restamped_source_labels(
+    raw_index: pd.DatetimeIndex, metadata: Mapping[str, Any], target_year: int
+) -> tuple[np.ndarray, np.ndarray]:
+    """Each raw weather row's label on the simulated calendar and in the weather's own time, in seconds.
+
+    Rows are restamped as PV preparation restamps the weather, including dropped
+    or filled leap days. Right-labelled interval means move to their interval
+    start first, so a filled 29 February copies the same rows as the PV input.
+    The calendar labels then go back to the interval end.
+    """
+    from breos._planner_forecast import epoch_seconds
+
+    labels = pd.DataFrame({"source_s": epoch_seconds(raw_index)}, index=raw_index)
+    labels.attrs[WEATHER_METADATA_KEY] = dict(metadata)
+    labels = relabel_right_labeled_interval_means(labels)
+    # The shift this call applied, not one a saved file may record from an
+    # earlier conversion: a left-labelled file keeps its labels.
+    label_shift_s = int(epoch_seconds(raw_index)[0] - epoch_seconds(pd.DatetimeIndex(labels.index))[0])
+    restamped = remap_tmy_year(labels, target_year)
+    calendar_s = epoch_seconds(pd.DatetimeIndex(restamped.index)) + label_shift_s
+    return calendar_s, restamped["source_s"].to_numpy(dtype=np.int64)
 
 
 def remap_tmy_year(df: pd.DataFrame, target_year: int) -> pd.DataFrame:
@@ -188,6 +213,41 @@ def _weather_source_label(weather: pd.DataFrame) -> str:
     return "the injected weather provider"
 
 
+def _year_coverage_by_clock(
+    index: pd.DatetimeIndex, year: int, step: pd.Timedelta, timezone: str
+) -> list[tuple[Any, pd.Timedelta, pd.Timedelta, pd.Timedelta, pd.Timestamp, pd.Timestamp]]:
+    """How far ``index`` is from covering ``year`` on each clock it may be read on.
+
+    The clocks are the index's own, UTC and the location's ``timezone``, in
+    that order. Each entry is ``(clock, difference, leading, trailing,
+    year_start, year_end)``; the year is covered on a clock whose
+    ``difference`` is under one ``step``.
+    """
+    first, last = index.min(), index.max()
+    coverage = []
+    clocks = {str(clock): clock for clock in (index.tz, "UTC", timezone)}
+    for clock in clocks.values():
+        # Start each civil year at its first real instant, even if midnight is skipped or repeated.
+        year_start = pd.Timestamp(f"{year}-01-01").tz_localize(clock, nonexistent="shift_forward", ambiguous=True)
+        year_end = pd.Timestamp(f"{year + 1}-01-01").tz_localize(clock, nonexistent="shift_forward", ambiguous=True)
+        leading = first - year_start
+        trailing = year_end - (last + step)
+        coverage.append((clock, max(abs(leading), abs(trailing)), leading, trailing, year_start, year_end))
+    return coverage
+
+
+def full_year_clock(index: pd.DatetimeIndex, year: int, freq: str, timezone: str) -> Any:
+    """The first clock on which ``index`` covers ``year``, as :func:`require_full_year_weather` reads it.
+
+    Returns ``None`` when no clock covers the year.
+    """
+    step = pd.Timedelta(hours=get_hours_per_step(freq))
+    for clock, difference, *_ in _year_coverage_by_clock(index, year, step, timezone):
+        if difference < step:
+            return clock
+    return None
+
+
 def require_full_year_weather(weather: pd.DataFrame, year: int, freq: str, timezone: str) -> None:
     """Raise unless the weather covers the whole calendar year the App simulates.
 
@@ -212,22 +272,12 @@ def require_full_year_weather(weather: pd.DataFrame, year: int, freq: str, timez
         raise ValueError(f"Weather from {_weather_source_label(weather)} has a duplicate timestamp at {duplicate}")
     step = pd.Timedelta(hours=get_hours_per_step(freq))
     first, last = index.min(), index.max()
-
-    differences = []
-    clocks = {str(clock): clock for clock in (index.tz, "UTC", timezone)}
-    for clock in clocks.values():
-        # Start each civil year at its first real instant, even if midnight is skipped or repeated.
-        year_start = pd.Timestamp(f"{year}-01-01").tz_localize(clock, nonexistent="shift_forward", ambiguous=True)
-        year_end = pd.Timestamp(f"{year + 1}-01-01").tz_localize(clock, nonexistent="shift_forward", ambiguous=True)
-        leading = first - year_start
-        trailing = year_end - (last + step)
-        difference = max(abs(leading), abs(trailing))
-        if difference < step:
-            return
-        differences.append((difference, leading, trailing, year_start, year_end))
+    coverage = _year_coverage_by_clock(index, year, step, timezone)
+    if any(difference < step for _, difference, *_ in coverage):
+        return
 
     # Report on the clock the weather comes closest to covering.
-    _, leading, trailing, year_start, year_end = min(differences, key=lambda item: item[0])
+    _, _, leading, trailing, year_start, year_end = min(coverage, key=lambda item: item[1])
     missing = []
     if leading >= step:
         missing.append(
@@ -439,6 +489,7 @@ def load_weather_for_simulation(
     weather_source: str | None = None,
     period: SimulationPeriod | None = None,
     weather_file: str | None = None,
+    irradiance_decomposition: str | None = None,
 ) -> pd.DataFrame:
     """Load TMY weather, falling back to PVGIS fetch.
 
@@ -458,6 +509,12 @@ def load_weather_for_simulation(
     ``weather_source`` (the App ``weather_source`` key) picks one by the
     filename's source part. A requested source with no matching file is also
     an error, so it never silently becomes a PVGIS fetch.
+
+    ``irradiance_decomposition`` names the pvlib model that estimates DNI and
+    DHI for weather with GHI only (see :func:`breos.pv.decomposition.decompose_ghi`).
+    It runs on the restamped weather at its own resolution, before the
+    15-minute resampler and the terrain horizon, which both need the split
+    and validate it.
     """
     weather = None
     weather_path = weather_dir or Path.cwd() / "weather"
@@ -508,6 +565,13 @@ def load_weather_for_simulation(
     weather = relabel_right_labeled_interval_means(weather)
     weather = remap_tmy_year(weather, start_year)
     require_hourly_weather_on_local_hours(weather, freq, resolved.timezone)
+    if irradiance_decomposition is not None:
+        weather = decompose_ghi(
+            weather,
+            Location(resolved.lat, resolved.lon, tz=resolved.timezone),
+            irradiance_decomposition,
+            solar_position=solar_position,
+        )
     # The resampler carries the weather metadata over and adds its own
     # resolution and method fields to it.
     weather = resample_hourly_weather(
@@ -584,7 +648,10 @@ def build_pv_production_breakdown(
 def _build_pv_production_breakdown(
     cfg: dict[str, Any], resolved: ResolvedAppConfig, weather: pd.DataFrame
 ) -> PVProductionBreakdown:
-    """Build undegraded system-level PV production and loss-stage details."""
+    """Build year-1 system-level PV production and loss-stage details.
+
+    Only an array that sets ``age_years`` starts degraded; later years scale this production.
+    """
     location = Location(resolved.lat, resolved.lon, tz=resolved.timezone)
     options = configured_pv_model_kwargs(cfg)
     grid = _prepare_solarpos_and_weather(weather, location, cfg["resolution"], options.pop("solar_position"))
@@ -612,10 +679,20 @@ def _build_pv_production_breakdown(
                 dual_axis_max_tilt=cfg["dual_axis_max_tilt"],
             )
         ]
+    ages = [arr.get("age_years", 0.0) for arr in resolved.pv_arrays or [{}]]
     arrays = []
-    for index, model in enumerate(models):
+    for index, (model, age) in enumerate(zip(models, ages, strict=True)):
         with _solver.solver_scope(array=index):
-            arrays.append(_array_breakdown(grid, model, loss_overrides=cfg["pv_loss_overrides"]))
+            arrays.append(
+                _array_breakdown(
+                    grid,
+                    model,
+                    degradation_rate=cfg["pv_degradation_rate"],
+                    age_years=age,
+                    loss_overrides=cfg["pv_loss_overrides"],
+                    record_inputs=cfg.get("timeseries_pv_stages", False),
+                )
+            )
     total = _sum_pv_breakdowns(arrays) if len(arrays) > 1 else arrays[0]
 
     electrical = resolved.electrical
@@ -671,8 +748,8 @@ def load_consumption_profile(cfg: dict[str, Any], deps: AppRuntimeDependencies, 
     )
 
 
-# Terrain shading and every PV array compute the sun position: one
-# solar_position = "auto" fallback warning for them all.
+# GHI decomposition, terrain shading and every PV array compute the sun
+# position: one solar_position = "auto" fallback warning for them all.
 @solar_position_warning_scope()
 def prepare_simulation_inputs(
     cfg: dict[str, Any], resolved: ResolvedAppConfig, deps: AppRuntimeDependencies
@@ -689,6 +766,7 @@ def prepare_simulation_inputs(
         horizon_profile=cfg["horizon_profile"],
         solar_position=cfg["solar_position"],
         irradiance_resampling=cfg["irradiance_resampling"],
+        irradiance_decomposition=cfg["irradiance_decomposition"],
         weather_source=cfg["weather_source"],
         period=period,
         weather_file=cfg["weather_file"],
@@ -714,7 +792,7 @@ def prepare_simulation_inputs(
         temperature_series=temperature_series,
         inverter_ac_derate=build_inverter_ac_derate(resolved, weather, pd.DatetimeIndex(dc_system_base.index)),
         inverter_curve_row=build_inverter_curve_row(resolved, pv_breakdown),
-        inverter_units=build_inverter_units(cfg, resolved, weather, pv_breakdown),
+        inverter_units=build_inverter_units(resolved, weather, pv_breakdown),
     )
 
 
@@ -774,7 +852,7 @@ def build_inverter_ac_derate(
 
 
 def build_inverter_units(
-    cfg: dict[str, Any], resolved: ResolvedAppConfig, weather: pd.DataFrame, pv_breakdown: PVProductionBreakdown
+    resolved: ResolvedAppConfig, weather: pd.DataFrame, pv_breakdown: PVProductionBreakdown
 ) -> InverterUnits | None:
     """Each inverter's share of the DC and its own conversion, with string-level energy and several inverters.
 
@@ -858,6 +936,7 @@ def prepare_planner_forecast(
     PV, load and temperature are the forecast.
     """
     from breos._planner_forecast import (
+        LeadTiming,
         PlannerForecast,
         epoch_seconds,
         resampling_reach_seconds,
@@ -895,6 +974,8 @@ def prepare_planner_forecast(
     leads: list[np.ndarray] = []
     files: list[dict[str, Any]] = []
     source_year: int | None = None
+    resampling_reach = resampling_reach_seconds(freq)
+    timings = []
     for path in spec.forecast_weather_files:
         raw = read_weather_csv(path)
         years = pd.Series(pd.DatetimeIndex(raw.index).year)
@@ -914,39 +995,44 @@ def prepare_planner_forecast(
             horizon_profile=cfg["horizon_profile"],
             solar_position=cfg["solar_position"],
             irradiance_resampling=cfg["irradiance_resampling"],
+            irradiance_decomposition=cfg["irradiance_decomposition"],
             period=resolved.period,
             weather_file=path,
         )
         leads.append(np.asarray(aligned(build_pv_production_breakdown(cfg, resolved, weather).dc_after_losses).pv_dc_w))
         metadata = weather.attrs.get(WEATHER_METADATA_KEY, {})
-        files.append({"lead_day": len(files) + 1, "path": metadata.get("path"), "sha256": metadata.get("sha256")})
-    assert source_year is not None and spec.forecast_publication_delay_hours is not None
-    # Every raw row's label in the weather's own time, carried through the
-    # App's own restamping onto the simulated year (dropped or filled days
-    # included), so forecast ages count real time.
-    raw_index = pd.DatetimeIndex(read_weather_csv(spec.forecast_weather_files[0]).index)
-    if raw_index.tz is None:
-        raw_index = raw_index.tz_localize("UTC")
-    labels = pd.DataFrame({"source_s": epoch_seconds(raw_index)}, index=raw_index)
-    restamped = remap_tmy_year(labels, start_year)
-    reach_s = resampling_reach_seconds(freq)
-    support, decision = source_times(
-        epoch_seconds(pd.DatetimeIndex(restamped.index)),
-        restamped["source_s"].to_numpy(dtype=np.int64),
-        epoch,
-        step_s,
-        reach_s,
-    )
+        raw_index = pd.DatetimeIndex(raw.index)
+        if raw_index.tz is None:
+            raw_index = raw_index.tz_localize("UTC")
+        reach = resampling_reach
+        if cfg["irradiance_decomposition"] in ("dirint", "dirindex") and needs_decomposition(raw):
+            interval = weather_step(raw_index)
+            if interval is not None:
+                reach += int(interval.total_seconds())
+        # Each lead can use a different split.
+        calendar_s, source_s = restamped_source_labels(raw_index, weather_metadata(raw), start_year)
+        support, decision = source_times(
+            calendar_s,
+            source_s,
+            epoch,
+            step_s,
+            reach,
+        )
+        timings.append(LeadTiming(reach, support, decision))
+        record = {"lead_day": len(files) + 1, "path": metadata.get("path"), "sha256": metadata.get("sha256")}
+        if reach > resampling_reach:
+            record["decomposition_reach_hours"] = (reach - resampling_reach) / 3600
+        files.append(record)
+    assert spec.forecast_publication_delay_hours is not None
     return PlannerForecast(
         "weather",
         epoch,
         step_s,
         pv_degradation_rate=rate,
-        support_source_s=support,
-        decision_source_s=decision,
+        timing_by_lead=tuple(timings),
         pv_dc_by_lead_w=np.vstack(leads),
         publication_delay_s=int(round(spec.forecast_publication_delay_hours * 3600)),
-        resampling_reach_s=reach_s,
+        resampling_reach_s=resampling_reach,
         files=tuple(files),
     )
 

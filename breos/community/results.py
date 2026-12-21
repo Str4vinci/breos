@@ -109,6 +109,8 @@ def _site_provenance(site: SiteRun, account: ParticipantAccount | AssetAccount) 
             calendar_year=year,
             import_price_escalation=record["economics"]["import_price_escalation"],
         )
+    if resolved.export is not None and resolved.export.has_site_limit:
+        record["site_connection"] = resolved.export.site_limit_record()
     if isinstance(resolved, ResolvedAppConfig):
         record["ledger_schema_version"] = LEDGER_SCHEMA_VERSION
         record["weather"].setdefault("latitude", lat)
@@ -128,6 +130,7 @@ def build_result(run: CommunityRun, money: CommunityMoney) -> CommunityResult:
         allocation=settings.allocation,
         coefficients=_thaw(settings.coefficients),
         pool_participant_export=settings.pool_participant_export,
+        pool_battery_export=settings.pool_battery_export,
         shared_energy_price=_thaw(settings.shared_energy_price),
         shared_network_charge=_thaw(settings.shared_network_charge),
         surplus_price=_thaw(settings.surplus_price),

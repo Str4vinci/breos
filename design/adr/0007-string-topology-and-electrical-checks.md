@@ -279,7 +279,9 @@ diagnostic.
 Later years scale the first year's limited DC by module degradation, as the
 aggregate model does. A limit that binds in year 1 is assumed to bind as much
 later, which slightly understates later years when it binds on current. Partial
-shading of single modules and bypass diodes are separate increments.
+shading of single modules and bypass diodes are separate increments. An array
+with `age_years` (0.9.0) enters the first year's solution already aged; later
+years scale that solution the same way.
 
 ### D8. DC cables from the topology
 

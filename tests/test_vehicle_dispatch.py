@@ -186,7 +186,7 @@ def test_q1_q2_q3_q4_stationary_and_unplugged_bit_identity(backend, freq, kind):
         kwargs.update(battery_retired=True, initial_energy_wh=0.0)
     baseline = _simulate_core(**kwargs)
     before = baseline.buffers.to_frame(baseline.rng)
-    assert LEDGER_SCHEMA_VERSION == "3.1"
+    assert LEDGER_SCHEMA_VERSION == "3.2"
     assert (before[list(VEHICLE_COLUMNS)] == 0.0).all().all()
     cfg_v = vehicle()
     resolved = resolve_vehicle_schedule(cfg_v, pv.index, timezone="UTC", reference_year=2025)
@@ -431,6 +431,9 @@ def test_rollout_and_schedule_validation():
         _simulate_core(**kwargs, vehicle_config=vehicle(charge_periods=("off_peak",)), vehicle_schedule=resolved)
     with pytest.raises(ValueError, match="SOC window"):
         _simulate_core(**kwargs, vehicle_config=cfg, vehicle_schedule=resolved, initial_vehicle_energy_wh=40001.0)
+    # A trip down to min_soc can end an ulp below it, and the next year starts there.
+    end = float(np.nextafter(cfg.min_soc * cfg.battery_kwh * 1000.0, 0.0))
+    _simulate_core(**kwargs, vehicle_config=cfg, vehicle_schedule=resolved, initial_vehicle_energy_wh=end)
 
 
 @pytest.mark.parametrize("column", ["Vehicle_Energy_Onboard", "PV_Origin_Vehicle_Charge_Stored", "Vehicle_AC_To_Load"])

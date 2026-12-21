@@ -14,7 +14,7 @@ from breos import App, optimization
 from tools.generate_app_golden import EXCLUDED_PREFIXES, SCENARIOS, _fake_fetch, flatten
 
 # The hourly native-aging golden scenario, with a pack replacement inside its three years.
-BASE = {**SCENARIOS["native_h_replacement"], "execution_backend": "python"}
+BASE = {**SCENARIOS["native_h_replacement"], "execution_backend": "auto"}
 # Portugal's 2026 daily bi-hourly cycle at illustrative prices.
 TOU = {
     "schedule": "pt_mainland_2026_daily_bi",

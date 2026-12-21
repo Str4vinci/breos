@@ -50,9 +50,10 @@ HISTORY_FIELDS = [
 ]
 
 
-# Native v1 on the test home crosses 93 % in year 2.
+# The v1 calendar model ages fast enough to cross 93 % during year 2 on the test home.
 RETIRES_IN_YEAR_2 = {
     "projection_years": 3,
+    "calendar_model": "naumann_lam_field_calibrated_v1",
     "battery_eol_percentage": 0.93,
     "battery_enable_replacement": False,
     "battery_skipped_replacement_action": "retire",
@@ -199,7 +200,8 @@ def test_resistance_fade_reports_growth_and_efficiency():
     growth = app._artifacts.yearly_df["Battery_Resistance_Growth"].to_numpy()
     assert [entry["resistance_growth_pct"] for entry in history] == list(np.round(growth * 100, 2))
     assert 0.0 < history[0]["resistance_growth_pct"] < history[1]["resistance_growth_pct"]
-    assert history[0]["round_trip_efficiency"] == round(0.9 / (1 + growth[0]), 4)
+    one_way_loss = (1 - np.sqrt(0.9)) * (1 + growth[0])
+    assert history[0]["round_trip_efficiency"] == round((1 - one_way_loss) ** 2, 4)
     assert 0.9 > history[0]["round_trip_efficiency"] > history[1]["round_trip_efficiency"]
 
 

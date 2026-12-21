@@ -23,7 +23,7 @@ from breos.degradation.results import DegradationEngineName, build_degradation_s
 from breos.dispatch_instructions import DispatchInstructions
 from breos.economics import TerminalHealthCredit, find_payback_year
 from breos.execution import aggregate_jit_cache_states, backend_provenance, config_has_battery
-from breos.inverter import InverterUnits, convert_units
+from breos.inverter import InverterUnits, UnitsConversion, _cable_loss_from_net, convert_units
 from breos.load_profiles import LOAD_PROFILE_METADATA_KEY
 from breos.projection import (
     BASELINE_NETWORK_CREDIT_COLUMNS,
@@ -32,6 +32,7 @@ from breos.projection import (
     ProjectionValue,
     ProjectionYear,
     YearInstructions,
+    _pv_inverters_charge,
     build_pv_only_battery_config,
     price_reference_year_rows,
     price_tariff_year_rows_by_step,
@@ -50,7 +51,6 @@ from breos.pv.model_options import (
 from breos.pv.shading import CIRCUMSOLAR_MODELS, as_shading_table
 from breos.smart_charging import (
     PLANNER_MODES,
-    FixedTargetDayController,
     resolve_instructions,
     smart_charging_provenance,
     stored_energy_by_origin,
@@ -119,6 +119,75 @@ class SimulationArtifacts:
     # W/m2 and "POA_STC_DC", the arrays' STC power at their unshaded
     # plane-of-array irradiance, in W. None when the PV model gave neither.
     irradiance: pd.DataFrame | None = None
+    # Year 1's (or the window's) weather, plane-of-array irradiance and DC
+    # stages on the results' steps, when timeseries_pv_stages is set
+    # (first_year_pv_stages); None otherwise.
+    pv_stages: pd.DataFrame | None = None
+
+
+# The electrical DC losses after the static PVWatts losses, in the waterfall's
+# order: column name and PVProductionBreakdown attribute.
+_ELECTRICAL_LOSS_COLUMNS = (
+    ("PV_DC_Loss_Shading_Mismatch", "shading_mismatch_loss"),
+    ("PV_DC_Loss_String_Wiring", "dc_wiring_loss"),
+    ("PV_DC_Loss_Parallel_Mismatch", "parallel_mismatch_loss"),
+    ("PV_DC_Loss_MPPT_Limit", "mppt_limit_loss"),
+)
+
+
+def pvwatts_loss_column(component: str) -> str:
+    """The per-step column of one static PVWatts loss component, for example ``PV_DC_Loss_PVWatts_Soiling``."""
+    return "PV_DC_Loss_PVWatts_" + "_".join(
+        part.upper() if part == "lid" else part.capitalize() for part in component.split("_")
+    )
+
+
+def _has_initial_age_loss(pv_breakdown: PVProductionBreakdown) -> bool:
+    """Whether an array with ``age_years`` removes any energy in year 1."""
+    return float(pv_breakdown.age_degradation_loss.sum()) > 0
+
+
+def first_year_pv_stages(pv_breakdown: PVProductionBreakdown, results_df: pd.DataFrame) -> pd.DataFrame:
+    """The weather, plane-of-array irradiance and DC loss stages on the steps of ``results_df``, in its row order.
+
+    Irradiance is in W/m2 and, with several arrays, weighted by array STC
+    power; temperatures are in C and wind speed in m/s. The ``PV_DC_Stage_*``
+    columns are the DC power (mean W over the step) after each step of the
+    loss chain and the ``PV_DC_Loss_*`` columns what a step removes, so that
+    ``PV_DC_Stage_Static_Losses`` minus the initial age loss, when an array
+    sets ``age_years``, and the four electrical losses is ``PV_DC``. Another
+    loss the run does not model is zero.
+    """
+    if pv_breakdown.weather_in is None or pv_breakdown.stc_weighted is None or not pv_breakdown.stc_power_kw:
+        raise ValueError("timeseries_pv_stages needs a PV model that records its weather and irradiance")
+    zero = pd.Series(0.0, index=pv_breakdown.module_dc.index)
+    weighted = pv_breakdown.stc_weighted / float(pv_breakdown.stc_power_kw)
+    columns: dict[str, pd.Series] = {
+        "GHI": pv_breakdown.ghi if pv_breakdown.ghi is not None else zero,
+        **{name: pv_breakdown.weather_in[name] for name in ("DNI", "DHI", "Air_Temperature", "Wind_Speed")},
+        **{name: weighted[name] for name in weighted.columns},
+        "PV_DC_Stage_Horizontal": pv_breakdown.horizontal_reference_dc,
+        "PV_DC_Stage_POA": pv_breakdown.poa_global_dc,
+        "PV_DC_Stage_Shaded": (
+            pv_breakdown.poa_shaded_dc if pv_breakdown.poa_shaded_dc is not None else pv_breakdown.poa_global_dc
+        ),
+        "PV_DC_Stage_Effective": pv_breakdown.front_effective_irradiance_dc,
+        "PV_DC_Stage_Rear": pv_breakdown.effective_irradiance_dc,
+        "PV_DC_Stage_Module": pv_breakdown.module_dc,
+        **{pvwatts_loss_column(name): loss for name, loss in pv_breakdown.pvwatts_component_losses.items()},
+        "PV_DC_Stage_Static_Losses": pv_breakdown.dc_after_static_losses,
+    }
+    if _has_initial_age_loss(pv_breakdown):
+        columns["PV_DC_Loss_Initial_Age"] = pv_breakdown.age_degradation_loss
+    for column, attribute in _ELECTRICAL_LOSS_COLUMNS:
+        loss = getattr(pv_breakdown, attribute)
+        columns[column] = loss if loss is not None else zero
+    frame = pd.DataFrame({name: series.to_numpy(dtype=float) for name, series in columns.items()}, index=zero.index)
+    times = pd.DatetimeIndex(results_df["Datetime"])
+    aligned = frame.reindex(times)
+    if aligned.isna().to_numpy().any():
+        raise ValueError("the PV breakdown does not cover every step of the first-year results")
+    return aligned.set_axis(results_df.index)
 
 
 def first_year_irradiance(pv_breakdown: PVProductionBreakdown, results_df: pd.DataFrame) -> pd.DataFrame | None:
@@ -261,6 +330,7 @@ def _inverter_model_fields(
     first_year_results_df: pd.DataFrame,
     freq: str,
     inverter_ac_derate: pd.Series | None,
+    inverter_units: InverterUnits | None,
 ) -> dict[str, Any]:
     """The inverter block's records of an efficiency curve, an AC cable, temperature derating and night draw.
 
@@ -295,39 +365,29 @@ def _inverter_model_fields(
                 operating_voltage_v=None if mean is None else _rounded(mean, digits=1),
             )
     cable = resolved.ac_cable
-    if cable is not None:
-        k = cable.loss_coefficient_per_w
-        # The cable carries the PV inverter's output: with a hybrid inverter
-        # that includes the battery's discharge; beside an AC-coupled
-        # battery it is PV alone, including the AC it sends the battery.
-        third = "PV_AC_To_Battery" if resolved.cfg["battery_coupling"] == "ac" else "Battery_AC_To_Load"
-        delivered = (
-            first_year_results_df["PV_AC_To_Load"]
-            + first_year_results_df["PV_AC_Export"]
-            + first_year_results_df[third]
-        ).to_numpy(dtype=float)
-        if electrical is not None and len(electrical.inverters) > 1:
-            # The cable also delivered PV AC that served idle units before
-            # battery charging or export (ADR 0004 M9).
-            surplus = (
-                first_year_results_df["PV_DC_To_Inverter"]
-                - first_year_results_df["PV_Direct_Inverter_Loss"]
-                - first_year_results_df["PV_AC_To_Load"]
-            ).clip(lower=0.0)
-            delivered = delivered + np.minimum(
-                surplus.to_numpy(dtype=float), first_year_results_df["Inverter_Night_Consumption"].to_numpy(dtype=float)
-            )
+    if inverter_units is not None:
+        fields["inverters"], cable_loss_kwh = _inverter_units_summary(
+            resolved, pv_breakdown.dc_after_losses, inverter_units, freq, first_year_results_df
+        )
+    elif cable is not None:
+        # A hybrid inverter carries battery discharge to the house and grid.
+        # An AC-coupled battery has its own inverter beside the PV inverter.
+        frame = first_year_results_df
+        delivered = frame["PV_AC_To_Load"] + frame["PV_AC_Export"]
+        if resolved.cfg["battery_coupling"] == "ac":
+            delivered += frame["PV_AC_To_Battery"]
+        else:
+            delivered += frame["Battery_AC_To_Load"] + frame["Battery_AC_Export"]
         if resolved.vehicle is not None:
-            # Not in place: the array to_numpy returned can be read-only.
-            delivered = delivered + first_year_results_df["PV_AC_To_Vehicle"].to_numpy(dtype=float)
-        root = np.sqrt(np.clip(1.0 - 4.0 * k * delivered, 0.0, None))
-        gross = 2.0 * delivered / (1.0 + root)
-        loss = pd.Series(gross - delivered, index=first_year_results_df.index)
+            delivered += frame["PV_AC_To_Vehicle"]
+        loss = _cable_loss_from_net(delivered.to_numpy(dtype=float), cable.loss_coefficient_per_w)
+        cable_loss_kwh = _series_energy_kwh(pd.Series(loss, index=frame.index), freq)
+    if cable is not None:
         fields["ac_cable"] = {
             "conductor_resistance_ohm": _rounded(cable.conductor_resistance_ohm, digits=6),
             "conductor_temp_c": cable.conductor_c,
             "conductor_temp_stated": cable.conductor_temp_c is not None,
-            "loss_kwh": _rounded(_series_energy_kwh(loss, freq)),
+            "loss_kwh": _rounded(cable_loss_kwh),
             "loss_pct_at_nameplate": _rounded(cable.loss_pct_at(resolved.inverter_ac_capacity_w or 0.0), digits=4),
         }
     if electrical is not None and any(i.night_consumption_w is not None for i in electrical.inverters):
@@ -348,15 +408,14 @@ def _inverter_model_fields(
 
 
 def _inverter_units_summary(
-    resolved: ResolvedAppConfig, pv_dc: pd.Series, units: InverterUnits | None, freq: str
-) -> list[dict[str, Any]] | None:
-    """Each inverter's year-1 energy when string-level energy converts several, or None.
+    resolved: ResolvedAppConfig, pv_dc: pd.Series, units: InverterUnits, freq: str, frame: pd.DataFrame
+) -> tuple[list[dict[str, Any]], float]:
+    """Each inverter's year-1 energy and the shared feeder loss in kWh.
 
     The dispatch's own conversion (:func:`breos.inverter.convert_units`),
     repeated on year 1's DC, which no PV degradation has yet reduced.
     """
-    if units is None or resolved.electrical is None:
-        return None
+    assert resolved.electrical is not None
     hours = get_hours_per_step(freq)
     aligned = units.aligned(pd.DatetimeIndex(pv_dc.index))
     battery_config = build_pv_only_battery_config(resolved.cfg, resolved)
@@ -366,29 +425,89 @@ def _inverter_units_summary(
         inverter_efficiency=battery_config.inverter_efficiency,
         ac_output_scale=battery_config.ac_output_scale,
         hours_per_step=hours,
+        execution_backend=resolved.cfg["execution_backend"],
     )
+    # Dispatch removes a proportional share of converted DC, including its
+    # loss, after physical clipping. Apply that same share to every unit.
+    curtailed = frame["Site_PV_DC_Curtailed"].to_numpy(dtype=float)
+    before_limit = frame["PV_DC_To_Inverter"].to_numpy(dtype=float) + curtailed
+    cut = np.divide(curtailed, before_limit, out=np.zeros_like(curtailed), where=before_limit > 0)
+    kept = 1.0 - cut
+    cuts = [cut] * len(converted.inverters)
+    feeder_kept = converted.feeder_cable_loss * kept
+    charges = _pv_inverters_charge(resolved.cfg, resolved)
+    if charges and resolved.export is not None and resolved.export.has_site_limit:
+        # The PV that charged the battery was not cut (ADR 0004 C15).
+        cut_charge, cut_other = _site_cut_by_group(frame, converted, charges, cut, hours)
+        cuts = [cut_charge if charge else cut_other for charge in charges]
+        unit_ac = np.array([flows["ac"] for flows in converted.inverters])
+        total = unit_ac.sum(axis=0)
+        charge_part = np.divide(
+            unit_ac[np.array(charges)].sum(axis=0), total, out=np.zeros_like(total), where=total > 0
+        )
+        feeder_kept = converted.feeder_cable_loss * (
+            charge_part * (1.0 - cut_charge) + (1.0 - charge_part) * (1.0 - cut_other)
+        )
+    # An import cap may also cut the draw of idle units.
+    night = frame["Inverter_Night_Consumption"].to_numpy(dtype=float) * hours
+    night_share = np.divide(night, converted.night, out=np.zeros_like(night), where=converted.night > 0)
     efficiencies = units.efficiencies(battery_config.inverter_efficiency)
     rows = []
     for number, (inverter, flows) in enumerate(zip(resolved.electrical.inverters, converted.inverters, strict=True)):
         derate = aligned.ac_derate.iloc[:, number].to_numpy(dtype=float)
+        unit_cut = cuts[number]
+        kept = 1.0 - unit_cut
         row: dict[str, Any] = {
             "inverter": number,
             "ac_capacity_kw": _rounded(units.ac_capacity_w[number] / 1000.0, digits=3),
             "efficiency_pct": _rounded(efficiencies[number] * 100.0),
             "dc_input_kwh": _rounded(float(flows["dc"].sum()) / 1000.0),
             "clipping_kwh": _rounded(float(flows["clipping"].sum()) / 1000.0),
-            "conversion_loss_kwh": _rounded(float(flows["conversion_loss"].sum()) / 1000.0),
-            "ac_cable_loss_kwh": _rounded(float(flows["cable_loss"].sum()) / 1000.0),
-            "ac_output_kwh": _rounded(float(flows["ac"].sum()) / 1000.0),
-            "night_consumption_kwh": _rounded(float(flows["night"].sum()) / 1000.0),
+            "conversion_loss_kwh": _rounded(float((flows["conversion_loss"] * kept).sum()) / 1000.0),
+            "ac_cable_loss_kwh": _rounded(float((flows["cable_loss"] * kept).sum()) / 1000.0),
+            "ac_output_kwh": _rounded(float((flows["ac"] * kept).sum()) / 1000.0),
+            "night_consumption_kwh": _rounded(float((flows["night"] * night_share).sum()) / 1000.0),
         }
+        if resolved.export is not None and resolved.export.has_site_limit:
+            row["site_curtailment_kwh"] = _rounded(float(((flows["dc"] - flows["clipping"]) * unit_cut).sum()) / 1000.0)
+        if not inverter.charges_battery:
+            row["charges_battery"] = False
         if inverter.temperature_derating is not None:
             row["temperature_derating"] = {
                 "min_output_fraction": _rounded(float(derate.min()), digits=4),
                 "derated_hours": _rounded(float((derate < 1.0).sum()) * hours),
             }
         rows.append(row)
-    return rows
+    return rows, float(feeder_kept.sum()) / 1000.0
+
+
+def _site_cut_by_group(
+    frame: pd.DataFrame, converted: UnitsConversion, charges: tuple[bool, ...], cut: np.ndarray, hours: float
+) -> tuple[np.ndarray, np.ndarray]:
+    """Each step's share of the charging and of the other inverters' AC that the site export limit cut.
+
+    The dispatch's own split (:func:`breos._dispatch._site_cut_shares`), on
+    the steps in which PV charged the battery; elsewhere every inverter gives
+    the same share ``cut``. Both groups' shares are one rate times a weight
+    the report knows exactly, so the rate is read back from the curtailed DC
+    rather than rebuilt from DC minus loss, which would amplify rounding.
+    """
+    charge_ac_all, charge_dc_all = converted.group(charges)
+    charge_ac, charge_dc = charge_ac_all / hours, charge_dc_all / hours
+    pv_ac = converted.ac / hours
+    curtailed = frame["Site_PV_DC_Curtailed"].to_numpy(dtype=float)
+    before = frame["PV_DC_To_Inverter"].to_numpy(dtype=float) + curtailed
+    to_battery = frame["PV_AC_To_Battery"].to_numpy(dtype=float)
+    cut_charge, cut_other = cut.copy(), cut.copy()
+    for i in np.flatnonzero((cut > 0.0) & (to_battery > 0.0) & (charge_ac > 0.0)):
+        group_ac = min(pv_ac[i], charge_ac[i])
+        group_dc = min(before[i], charge_dc[i])
+        weight_charge = max(0.0, group_ac - to_battery[i]) / group_ac
+        weight_other = 1.0 if pv_ac[i] - group_ac > 0.0 else 0.0
+        eligible_dc = group_dc * weight_charge + (before[i] - group_dc) * weight_other
+        rate = min(1.0, curtailed[i] / eligible_dc) if eligible_dc > 0.0 else 0.0
+        cut_charge[i], cut_other[i] = min(1.0, rate * weight_charge), rate * weight_other
+    return cut_charge, cut_other
 
 
 def _near_shading_summary(resolved: ResolvedAppConfig, poa_dc: float, poa_shaded_dc: float) -> dict[str, Any] | None:
@@ -478,8 +597,8 @@ def _build_pv_loss_waterfall(
     effective_dc = _series_energy_kwh(pv_breakdown.effective_irradiance_dc, freq)
     module_dc = _series_energy_kwh(pv_breakdown.module_dc, freq)
     dc_after_static = _series_energy_kwh(pv_breakdown.dc_after_static_losses, freq)
-    # Module age is counted at the start of each year, so year 1 has no PV
-    # degradation and its dispatched PV DC equals the static-loss stage.
+    # Module age is counted at the start of each year, so year 1 is degraded
+    # only by the initial age of the arrays that set age_years.
     pv_dc_generation = _series_energy_kwh(first_year_results_df["PV_DC"], freq)
 
     inverter_ac_capacity_w = resolved.inverter_ac_capacity_w or 0.0
@@ -496,8 +615,24 @@ def _build_pv_loss_waterfall(
     pv_origin_battery_ac = e("PV_Origin_Battery_AC_To_Load")
     pv_origin_vehicle_ac = e("PV_Origin_Vehicle_AC_To_Load") if resolved.vehicle is not None else 0.0
     usable_system_production = direct_pv_ac + pv_origin_battery_ac + export_ac
+    vehicle_exports = {}
     if resolved.vehicle is not None:
         usable_system_production += pv_origin_vehicle_ac
+        if resolved.vehicle.mode == "v2g":
+            pv_origin_vehicle_export = e("PV_Origin_Vehicle_AC_Export")
+            usable_system_production += pv_origin_vehicle_export
+            vehicle_exports = {
+                "pv_origin_vehicle_export_kwh": _rounded(pv_origin_vehicle_export),
+                "vehicle_export_all_origins_kwh": _rounded(e("Vehicle_AC_Export")),
+            }
+    battery_exports = {}
+    if resolved.smart_charging is not None and resolved.smart_charging.export_periods:
+        pv_origin_battery_export = e("PV_Origin_Battery_AC_Export")
+        usable_system_production += pv_origin_battery_export
+        battery_exports = {
+            "pv_origin_battery_export_kwh": _rounded(pv_origin_battery_export),
+            "battery_export_all_origins_kwh": _rounded(e("Battery_AC_Export")),
+        }
     inverter_conversion = e("Inverter_Loss")
     direct_pv_conversion = e("PV_Direct_Inverter_Loss")
     battery_discharge_conversion = e("Battery_Inverter_Loss")
@@ -545,11 +680,16 @@ def _build_pv_loss_waterfall(
         _waterfall_stage("temperature", "Cell temperature", module_dc, effective_dc),
         _waterfall_stage("pvwatts_static", "Static PVWatts losses", dc_after_static, module_dc),
     ]
-    after_mismatch = dc_after_static
+    after_age = dc_after_static
+    if _has_initial_age_loss(pv_breakdown):
+        # Arrays already in service when the simulation starts.
+        after_age = dc_after_static - _series_energy_kwh(pv_breakdown.age_degradation_loss, freq)
+        stages.append(_waterfall_stage("initial_age", "Initial module age", after_age, dc_after_static))
+    after_mismatch = after_age
     if pv_breakdown.shading_mismatch_loss is not None:
         # The electrical effect of uneven shading on the strings' modules.
-        after_mismatch = dc_after_static - _series_energy_kwh(pv_breakdown.shading_mismatch_loss, freq)
-        stages.append(_waterfall_stage("shading_mismatch", "Shading mismatch", after_mismatch, dc_after_static))
+        after_mismatch = after_age - _series_energy_kwh(pv_breakdown.shading_mismatch_loss, freq)
+        stages.append(_waterfall_stage("shading_mismatch", "Shading mismatch", after_mismatch, after_age))
     after_wiring = after_mismatch
     if pv_breakdown.dc_wiring_loss is not None:
         # The strings' cables, when the topology gives them.
@@ -615,13 +755,8 @@ def _build_pv_loss_waterfall(
             "conversion_loss_kwh": _rounded(inverter_conversion),
             "direct_pv_conversion_loss_kwh": _rounded(direct_pv_conversion),
             "battery_discharge_conversion_loss_kwh": _rounded(battery_discharge_conversion),
-            **_inverter_model_fields(resolved, pv_breakdown, first_year_results_df, freq, inverter_ac_derate),
-            **(
-                {}
-                if inverter_units is None
-                else {
-                    "inverters": _inverter_units_summary(resolved, pv_breakdown.dc_after_losses, inverter_units, freq)
-                }
+            **_inverter_model_fields(
+                resolved, pv_breakdown, first_year_results_df, freq, inverter_ac_derate, inverter_units
             ),
         },
         **({} if battery_inverter is None else {"battery_inverter": battery_inverter}),
@@ -640,6 +775,7 @@ def _build_pv_loss_waterfall(
                 "battery_to_load_all_origins_kwh": _rounded(battery_ac),
                 "export_kwh": _rounded(export_ac),
                 "usable_system_production_kwh": _rounded(usable_system_production),
+                **battery_exports,
                 **(
                     {
                         "pv_origin_vehicle_to_load_kwh": _rounded(pv_origin_vehicle_ac),
@@ -648,6 +784,7 @@ def _build_pv_loss_waterfall(
                     if resolved.vehicle is not None
                     else {}
                 ),
+                **vehicle_exports,
                 **({} if battery_inverter is None else {"pv_to_battery_kwh": _rounded(e("PV_AC_To_Battery"))}),
             },
             "battery_stored_energy": {
@@ -699,6 +836,7 @@ def run_app_simulation(
         requested=resolved.requested_execution_backend,
     )
     spec = resolved.smart_charging
+    battery_export = spec is not None and bool(spec.export_periods)
     planned = instructions is None and spec is not None and spec.mode in PLANNER_MODES and has_battery
     if planned and execution_backend == "python" and cfg["resolution"] == "15min":
         # Warned before any input is prepared: the planner solves a dynamic
@@ -782,7 +920,7 @@ def run_app_simulation(
     # The instructions follow the tariff's calendar, so they too are resolved
     # once and replayed every year.
     from_spec = instructions is None
-    day_controller: FixedTargetDayController | DailyPersistenceController | None = None
+    day_controller: DailyPersistenceController | None = None
     if planned:
         # daily_persistence decides each civil day while the run goes (ADR
         # 0002 A12); it has no static instructions to resolve.
@@ -791,14 +929,18 @@ def run_app_simulation(
             cfg, resolved, deps, inputs, pd.DatetimeIndex(inputs.dc_system_base.index)
         )
         day_controller = DailyPersistenceController.for_run(
-            spec, tariff, freq=cfg["resolution"], execution_backend=execution_backend, forecast=planner_forecast
+            spec,
+            tariff,
+            freq=cfg["resolution"],
+            execution_backend=execution_backend,
+            forecast=planner_forecast,
+            standalone_tariff=resolved.tariff if resolved.period is not None else None,
         )
     elif from_spec:
+        # Static instructions run on the static path: slicing them per civil
+        # day through the controller seam (ADR 0002 A11) dispatches the same
+        # steps, only slower.
         instructions = resolve_instructions(spec, tariff) if spec is not None and has_battery else None
-        # The configured table runs through the civil-day controller seam
-        # (ADR 0002 A11); a replayed schedule stays on the static path.
-        if instructions is not None and vehicle is None:
-            day_controller = FixedTargetDayController(instructions)
     projection = run_projection(
         cfg,
         resolved,
@@ -816,7 +958,12 @@ def run_app_simulation(
         # calendar, so a civil day cut by a year's end continues next year.
         replay_seam=period is None,
         reference_tariff=reference_tariff,
-        record_priced_flows=vehicle is not None or _price_blind(instructions, day_controller),
+        record_priced_flows=(
+            battery_export
+            or vehicle is not None
+            or (resolved.export is not None and resolved.export.has_site_limit)
+            or _price_blind(instructions, day_controller)
+        ),
         vehicle_config=vehicle,
         grid_import_limit_w=grid_limit,
     )
@@ -843,6 +990,7 @@ def run_app_simulation(
                 freq=cfg["resolution"],
                 execution_backend=execution_backend,
                 grid_import_limit_w=grid_limit,
+                site_import_limit_w=float("inf") if resolved.export is None else resolved.export.site_limits_w[0],
             ),
             "R2": projection,
         }
@@ -916,6 +1064,11 @@ def run_app_simulation(
         end_of_life_events=projection.end_of_life_events,
         solver_diagnostics=inputs.pv_breakdown.solver_diagnostics,
         irradiance=first_year_irradiance(inputs.pv_breakdown, first_year_results_df),
+        pv_stages=(
+            first_year_pv_stages(inputs.pv_breakdown, first_year_results_df)
+            if resolved.cfg["timeseries_pv_stages"]
+            else None
+        ),
         pv_loss_waterfall=_build_pv_loss_waterfall(
             inputs.pv_breakdown, first_year_results_df, resolved, inputs.inverter_ac_derate, inputs.inverter_units
         ),
@@ -1012,12 +1165,17 @@ def revalue_app_simulation(
     charge alone is re-priced. A reference tariff added, changed or removed
     is always re-priced: it prices only the household load, which no
     dispatch changes. So is an annual network credit, of either household:
-    the dispatch never sees it.
+    the dispatch never sees it. A run whose replacements were decided on
+    economics (``battery_replacement_decision = "economic"``) re-simulates
+    on any change, since the prices decide them.
     """
     cfg = resolved.cfg
     run, old_tariff = artifacts.projection, artifacts.resolved_tariff
     if run is None:
         raise ValueError("these artifacts carry no projection to re-price")
+    if run.replacement_decision is not None:
+        # The prices decide which replacements the run makes (ADR 0003 E14).
+        return run_app_simulation(resolved, deps), "resimulated"
     tariff = (
         resolved.tariff.resolve(old_tariff.index if old_tariff else _simulated_index(artifacts), resolved.timezone)
         if resolved.tariff
@@ -1026,11 +1184,14 @@ def revalue_app_simulation(
     if resolved.vehicle is not None:
         assert artifacts.vehicle_households is not None
         configs = household_configs(resolved.vehicle)
-        period_controls = any(config.charge_periods or config.discharge_periods for config in configs.values())
+        period_controls = any(
+            config.charge_periods or config.discharge_periods or config.export_periods for config in configs.values()
+        )
         if period_controls and (
             tariff is None or old_tariff is None or tariff.schedule_hash != old_tariff.schedule_hash
         ):
             return run_app_simulation(resolved, deps), "resimulated"
+        smart_charging = artifacts.smart_charging
         if artifacts.instructions is not None and resolved.smart_charging is not None:
             new_instructions = resolve_instructions(resolved.smart_charging, tariff)
             if (
@@ -1038,6 +1199,11 @@ def revalue_app_simulation(
                 or new_instructions.instruction_hash() != artifacts.instructions.instruction_hash()
             ):
                 return run_app_simulation(resolved, deps), "resimulated"
+            if smart_charging is not None and tariff is not None:
+                smart_charging = {
+                    **smart_charging,
+                    **smart_charging_provenance(resolved.smart_charging, new_instructions, tariff),
+                }
         reference = (
             resolved.reference_tariff.resolve(_simulated_index(artifacts), resolved.timezone)
             if resolved.reference_tariff
@@ -1047,6 +1213,7 @@ def revalue_app_simulation(
         updated = replace(
             artifacts,
             **_economics_fields(value, resolved.period),
+            smart_charging=smart_charging,
             vehicle=vehicle_result,
             **_tariff_fields(resolved, tariff, reference),
         )
@@ -1055,11 +1222,52 @@ def revalue_app_simulation(
         )
         return updated, "repriced_by_step" if changed_schedule else "repriced"
 
+    if resolved.smart_charging is not None and resolved.smart_charging.export_periods:
+        assert tariff is not None and old_tariff is not None and run.priced_flows is not None
+        if tariff.schedule_hash != old_tariff.schedule_hash:
+            return run_app_simulation(resolved, deps), "resimulated"
+        yearly = price_tariff_year_rows_by_step(
+            run.yearly_df, run.priced_flows, tariff, cfg["resolution"], export=resolved.export
+        )
+        reference = (
+            resolved.reference_tariff.resolve(tariff.index, resolved.timezone)
+            if resolved.reference_tariff is not None
+            else None
+        )
+        if reference is not None:
+            load = artifacts.first_year_results_df[
+                "Site_Baseline_Grid_Import"
+                if resolved.export is not None and resolved.export.has_site_limit
+                else "Houseload"
+            ].to_numpy(dtype=float)
+            yearly = price_reference_year_rows(yearly, load, reference, cfg["resolution"])
+        value = value_projection(cfg, resolved, replace(run, yearly_df=yearly))
+        # A battery too small to dispatch ran without smart charging, so it
+        # has no instructions or smart-charging provenance to update.
+        smart_charging = artifacts.smart_charging
+        if smart_charging is not None and artifacts.instructions is not None:
+            smart_charging = {
+                **smart_charging,
+                **smart_charging_provenance(resolved.smart_charging, artifacts.instructions, tariff),
+            }
+        return replace(
+            artifacts,
+            **_economics_fields(value, resolved.period),
+            smart_charging=smart_charging,
+            **_tariff_fields(resolved, tariff, reference),
+        ), "repriced"
+
     # A new schedule, or a first one, gives the stored energy by period no
     # meaning; only a run whose dispatch never read a tariff can be priced
-    # on it, step by step.
+    # on it, step by step. Battery export and a site limit keep step flows
+    # for billing, so their presence alone does not show the dispatch was
+    # price-blind: any smart charging reads the schedule's periods.
     new_schedule = tariff is not None and (old_tariff is None or tariff.schedule_hash != old_tariff.schedule_hash)
-    if new_schedule and run.priced_flows is None:
+    old_mode = (artifacts.smart_charging or {}).get("mode", "disabled")
+    reads_schedule = (
+        resolved.smart_charging is not None and resolved.smart_charging.mode != "disabled"
+    ) or old_mode != "disabled"
+    if new_schedule and (run.priced_flows is None or reads_schedule):
         return run_app_simulation(resolved, deps), "resimulated"
 
     instructions = None
@@ -1096,7 +1304,11 @@ def revalue_app_simulation(
         else None
     )
     if reference is not None:
-        houseload = artifacts.first_year_results_df["Houseload"].to_numpy(dtype=float)
+        houseload = artifacts.first_year_results_df[
+            "Site_Baseline_Grid_Import"
+            if resolved.export is not None and resolved.export.has_site_limit
+            else "Houseload"
+        ].to_numpy(dtype=float)
         yearly = price_reference_year_rows(yearly, houseload, reference, cfg["resolution"])
     elif artifacts.resolved_reference_tariff is not None and not new_schedule:
         # The reference is gone: the no-system household pays the system's

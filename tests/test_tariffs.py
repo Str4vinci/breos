@@ -1,3 +1,4 @@
+import re
 from dataclasses import FrozenInstanceError
 from datetime import date
 
@@ -69,8 +70,9 @@ def test_resolve_tariff_uses_explicit_all_fallback_and_stable_codes():
         fixed_charge_per_day=0.25,
     )
 
-    resolved = resolve_tariff(index, ("off_peak", "off_peak", "peak", "peak"), schedule, prices, timezone=LISBON)
+    resolved = resolve_tariff(index, (" off_peak ", "off_peak", "peak", "peak"), schedule, prices, timezone=LISBON)
 
+    assert resolved.period_labels == ("off_peak", "off_peak", "peak", "peak")
     assert resolved.period_codes == (0, 0, 1, 1)
     assert resolved.import_price_per_kwh == (0.12, 0.12, 0.30, 0.30)
     assert resolved.export_price_per_kwh == (0.04, 0.04, 0.04, 0.04)
@@ -232,12 +234,12 @@ def test_day_starts_follow_civil_days_across_dst(freq, per_hour):
 
     starts = resolved.day_starts
     lengths = {
-        index[start].tz_convert(LISBON).date(): (end - start) // per_hour for start, end in zip(starts, starts[1:])
+        index[start].tz_convert(LISBON).date(): end - start for start, end in zip(starts[:-1], starts[1:], strict=True)
     }
     assert starts[0] == 0 and starts[-1] == len(index)
-    assert lengths[date(2026, 3, 29)] == 23
-    assert lengths[date(2026, 10, 25)] == 25
-    assert lengths[date(2026, 6, 1)] == 24
+    assert lengths[date(2026, 3, 29)] == 23 * per_hour
+    assert lengths[date(2026, 10, 25)] == 25 * per_hour
+    assert lengths[date(2026, 6, 1)] == 24 * per_hour
     # Every step belongs to exactly one civil day, which starts at local midnight.
     assert sum(end - start for start, end in zip(starts, starts[1:])) == len(index)
     for start in starts[1:-1]:
@@ -332,3 +334,32 @@ def test_flat_tariff_has_a_neutral_identity():
     assert (resolved.prices.identifier, resolved.prices.version) == ("flat", "1")
     assert resolved.import_price_per_kwh == (0.2, 0.2, 0.2)
     assert resolved.n_days == 1
+
+
+@pytest.mark.parametrize(
+    ("labels", "error", "where"),
+    [
+        (("peak", "", "peak"), TypeError, "period_labels[1]"),
+        (("peak", "BAD", " "), ValueError, "period_labels[1]"),
+        (("peak", " ", "BAD"), TypeError, "period_labels[1]"),
+    ],
+)
+def test_period_labels_error_names_the_first_bad_position(labels, error, where):
+    from breos.tariffs import _period_labels
+
+    with pytest.raises(error, match=re.escape(where)):
+        _period_labels(labels)
+
+
+def test_schedule_hash_lock_is_new_after_fork():
+    import breos.tariffs as tariffs
+
+    held = tariffs._SCHEDULE_HASHES_LOCK
+    held.acquire()
+    try:
+        tariffs._new_schedule_hashes_lock_after_fork()
+        assert tariffs._SCHEDULE_HASHES_LOCK is not held
+        assert tariffs._SCHEDULE_HASHES_LOCK.acquire(blocking=False)
+        tariffs._SCHEDULE_HASHES_LOCK.release()
+    finally:
+        held.release()

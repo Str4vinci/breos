@@ -31,8 +31,8 @@ from breos.dispatch_instructions import DispatchInstructions
 from breos.smart_charging import SmartChargingSpec
 from breos.tariffs import resolve_tariff
 from breos.utils import get_hours_per_step
+from tests.controller_cases import FREQS, _core, _project, _require, _scenario, _steps_per_day
 from tests.offline_app import TOU, simulate_offline
-from tests.test_controller_seam import FREQS, _core, _project, _require, _scenario, _steps_per_day
 from tests.test_daily_persistence import ALWAYS, BASE, COARSE, DAILY, WINDOW, _planner_calls
 
 WINDOWED = {"decision_boundary": "charge_window_start"}

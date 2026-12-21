@@ -25,9 +25,9 @@ The scenarios change two keys:
         }
     )
 
-``revalue`` accepts the economics keys only: ``costs``, ``cost_preset``,
-``tariff``, ``reference_tariff``, ``discount_rate``, ``inflation_rate``, the
-escalators and ``terminal_value``. A nested table changes only the keys it
+``revalue`` accepts the economics keys only, such as ``costs``,
+``tariff``, ``discount_rate``, the escalators and ``terminal_value``;
+:meth:`breos.App.revalue` lists them all. A nested table changes only the keys it
 sets, a key set to ``None`` in it is removed, and ``{"tariff": None}``
 removes the tariff. A price list (``tariff.import_prices``,
 ``tariff.export_prices``, ``reference_tariff.import_prices``) replaces the
