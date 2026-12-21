@@ -329,3 +329,16 @@ def test_waterfall_counts_pv_exported_through_the_vehicle_once():
     end_uses = plotting._flow_end_uses(ac)
     assert after_dc[-1][2] == pytest.approx(sum(value for *_, value in end_uses))
     assert ("Grid export via vehicle", "#3a2a9a", 3249.02) in end_uses
+
+
+@pytest.mark.parametrize("nominal", [False, True], ids=["npv", "nominal"])
+def test_the_annual_savings_bars_leave_the_investment_out(nominal):
+    projection = _cost_projection(3)
+    projection["Cost_System_Cumulative_NPV"] = 5000.0 + np.array([400.0, 850.0, 1300.0])
+    projection["Cost_System_Annual_NPV"] = [400.0, 450.0, 450.0]
+    if nominal:
+        projection = projection.rename(columns=lambda name: name.removesuffix("_NPV"))
+    projection.attrs.update(total_investment=5000.0, currency="EUR")
+    figure = plotting.plot_breakeven(projection)["breakeven_annual"]
+    heights = [bar.get_height() for bar in figure.axes[0].patches]
+    assert heights == pytest.approx([600.0, 550.0, 550.0])

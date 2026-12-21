@@ -1371,6 +1371,11 @@ def find_payback_year_interpolated(
     return float(years[index - 1] + fraction * (years[index] - years[index - 1]))
 
 
+# Discounted lifetime production at or below this is none. A battery's discharge leaves a
+# rounding residue of about 1e-16 kWh of PV in a system that produces nothing.
+_NO_PRODUCTION_KWH = 1e-6
+
+
 def calculate_lcoe_from_projection(
     cost_projection: pd.DataFrame,
     total_investment: Optional[float] = None,
@@ -1392,7 +1397,8 @@ def calculate_lcoe_from_projection(
         discount_rate: Discount rate used for production and annual costs.
 
     Returns:
-        LCOE per kWh, in the currency of the inputs.
+        LCOE per kWh, in the currency of the inputs. Infinite for a system
+        that produces nothing.
     """
     if cost_projection.empty:
         return float("inf")
@@ -1440,4 +1446,4 @@ def calculate_lcoe_from_projection(
     )
     npv_production = float((production * discount_factors).sum())
 
-    return npv_costs / npv_production if npv_production > 0 else float("inf")
+    return npv_costs / npv_production if npv_production > _NO_PRODUCTION_KWH else float("inf")
