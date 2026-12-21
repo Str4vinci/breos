@@ -80,16 +80,24 @@ For E-REDES, the same CSV can contain BTN A, BTN B, and BTN C columns; BREOS cho
 
 Dated demandlib H0 and E-REDES files are aligned to the study year by day
 type; the [Load profiles API page](../api/load-profiles.md) gives the rule.
-BREOS places the rows of other external profile families, of undated files
-and of `custom` files on the calendar by position, starting on 1 January.
-Every file must hold exactly one calendar year.
+Other dated files, including `custom`, are placed by their own month, day and
+time, so a meter export from July to June keeps its seasons. An undated file is
+placed by position, starting on 1 January. Every file must hold exactly one
+year, with each date once: a year without 29 February is a common year,
+whatever month it starts in.
 After fully blank rows are dropped, an hourly file needs 8,760 or 8,784 rows
 and a 15-minute file 35,040 or 35,136. A common-year external file on a
 leap-year run repeats 28 February; a leap-year external file on a common-year
 run drops its 29 February. Values must be finite and non-negative. The first
-column may hold timestamps (ISO, or `dd/mm/yyyy HH:MM` as in the E-REDES
-exports); if it does, they must step evenly, so a file on a local clock with
-DST gaps is refused. A demandlib H0 file needs a dated first row at
+column may hold timestamps in one of the
+[date formats that weather files use](../how-to/offline-weather.md#date-formats);
+if it does, they must step evenly, so a file on a local clock with DST gaps is
+refused. So is a column that looks like dates but cannot be read, because its
+gaps could not be checked. A naive file whose first timestamp is one step after
+midnight has interval-end labels, and its first row is read as the interval
+that starts at midnight. Day-first labels that name both ends of an interval
+(`01/01/2025 00:00-01:00`) are not timestamps: BREOS places such a file by
+position and does not check its spacing. A demandlib H0 file needs a dated first row at
 1 January 00:00 for weekday alignment; an undated one is refused. A dated
 E-REDES file must also start at 1 January 00:00. Its timestamps must be naive
 civil times with no UTC offset, and its year and the study year must be 2004

@@ -104,7 +104,7 @@ their rows as instants and places each one at its clock time in the study's
 timezone, so a measured file that follows DST keeps its summer rows at their
 local hour. A reading that overlaps two local rows, such as an hourly UTC
 reading in a half-hour zone, is split between them by its overlap. The file
-must cover one calendar year exactly once. Both occurrences of the repeated
+must cover one year exactly once, starting in any month. Both occurrences of the repeated
 autumn hour hold the mean of its two readings; in a 15-minute profile the
 first occurrence holds that hour's mean in each quarter, and the second keeps
 its quarters. In a zone whose offset changes by half an hour at DST

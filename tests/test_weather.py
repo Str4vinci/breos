@@ -994,6 +994,92 @@ def test_read_weather_csv_reads_day_first_timestamps(tmp_path, stamp_format):
     pd.testing.assert_index_equal(read, index.as_unit(read.unit), check_names=False)
 
 
+@pytest.mark.parametrize(
+    "stamp_format",
+    [
+        "%d.%m.%Y %H:%M",
+        "%d-%m-%Y %H:%M",
+        "%d/%m/%y %H:%M",
+        "%d/%m/%Y %I:%M %p",
+        "%m/%d/%Y %H:%M",
+        "%m/%d/%Y %I:%M:%S %p",
+        "%m-%d-%y %H:%M",
+        "%Y/%m/%d %H:%M",
+        "%Y%m%d %H%M",
+        "%d-%b-%Y %H:%M",
+        "%b %d %y %H:%M",
+        "%a, %d %b %Y %H:%M:%S",
+    ],
+)
+def test_read_weather_csv_reads_one_date_format_for_the_whole_column(tmp_path, stamp_format):
+    # Each row used to be guessed on its own: 13.01 was 13 January but 01.02
+    # was 2 January, so 36 % of the year moved to another date (#621).
+    index = pd.date_range("2023-01-01", "2023-12-31 23:00", freq="h")
+    path = _hourly_year_csv(tmp_path / "weather.csv", index.strftime(stamp_format))
+
+    read = read_weather_csv(path).index
+    pd.testing.assert_index_equal(read, index.as_unit(read.unit), check_names=False)
+
+
+def test_month_names_with_changing_utc_offsets_are_instants(tmp_path):
+    local = pd.date_range("2023-01-01", "2023-12-31 23:00", freq="h", tz="Europe/Berlin")
+    path = _hourly_year_csv(tmp_path / "berlin.csv", [f"{t:%d-%b-%Y %H:%M}{t.isoformat()[-6:]}" for t in local])
+
+    assert read_weather_csv(path).index.equals(local.tz_convert("UTC"))
+
+
+@pytest.mark.parametrize("label", ["2023-01-01-A", "Export 01/01/2023", "01.02.2023"])
+def test_a_named_date_column_is_read_when_the_first_column_is_no_timestamp(tmp_path, label):
+    path = tmp_path / "weather.csv"
+    index = pd.date_range("2023-01-01", periods=48, freq="h")
+    pd.DataFrame({"export": label, "date": index.strftime("%Y-%m-%d %H:%M"), "ghi": 0.0}).to_csv(path, index=False)
+
+    assert (read_weather_csv(path).index == index).all()
+
+
+def test_month_first_dates_without_a_time_at_midnight_are_read(tmp_path):
+    index = pd.date_range("2023-01-01", "2023-12-31 23:00", freq="h")
+    stamps = [f"{t:%m/%d/%Y}" if t.hour == 0 else f"{t:%m/%d/%Y %H:%M}" for t in index]
+
+    read = read_weather_csv(_hourly_year_csv(tmp_path / "weather.csv", stamps)).index
+    pd.testing.assert_index_equal(read, index.as_unit(read.unit), check_names=False)
+
+
+def test_day_first_dates_keep_their_utc_offset(tmp_path):
+    index = pd.date_range("2023-01-01", "2023-12-31 23:00", freq="h", tz="Etc/GMT-1")
+    path = _hourly_year_csv(tmp_path / "weather.csv", index.strftime("%d.%m.%Y %H:%M+01:00"))
+
+    assert (read_weather_csv(path).index == index).all()
+
+
+@pytest.mark.parametrize(
+    ("stamps", "message"),
+    [
+        (pd.date_range("2023-03-01", "2023-03-05", freq="h").strftime("%d/%m/%Y %H:%M"), "both as day/month and as"),
+        (pd.date_range("2023-01-01", "2023-01-31", freq="h").strftime("%d.%m.%Y %H:%M")[::-1], "not in time order"),
+        (["13-Jan-2023 00:00", "12-Jan-2023 00:00"], "not in time order"),
+        (["13.01.2023 00:00", "13/01/2023 01:00", "13/01/2023 02:00"], "more than one date format"),
+        (["13.01.2023 00:00", "13.01.2023 24:00", "14.01.2023 01:00"], "do not parse.*data row 1: '13.01.2023 24:00'"),
+        (["2023-01-31 23:00", "2023-01-31 23:30", "01.02.2023 00:00"], "more than one date format"),
+        (["2023/01/02 00:00", "2023/13/02 00:00"], "do not parse.*data row 1"),
+    ],
+    ids=[
+        "ambiguous",
+        "out of order",
+        "month name out of order",
+        "two formats",
+        "bad hour",
+        "ISO and day first",
+        "day before month",
+    ],
+)
+def test_weather_dates_that_cannot_be_read_one_way_are_refused(tmp_path, stamps, message):
+    path = _hourly_year_csv(tmp_path / "weather.csv", stamps)
+
+    with pytest.raises(ValueError, match=rf"weather\.csv.*{message}"):
+        read_weather_csv(path)
+
+
 def test_read_weather_csv_finds_the_date_column_after_row_numbers(tmp_path):
     index = pd.date_range("2023-01-01", "2023-12-31 23:00", freq="h")
     path = _hourly_year_csv(tmp_path / "numbered.csv", index.strftime("%Y-%m-%d %H:%M"), leading_row_numbers=True)
@@ -1190,3 +1276,37 @@ def test_app_fills_29_february_of_a_right_labelled_year_from_28_february(tmp_pat
     feb29 = series.loc["2024-02-29", "PV_DC"].to_numpy()
     assert feb29.sum() > 0
     assert feb29 == pytest.approx(feb28, rel=0.05)
+
+
+def _right_labelled_years(path, starts):
+    """An hourly weather file stamped at the end of each interval in ``starts``."""
+    weather = pd.DataFrame({"ghi": 0.0, "temperature_2m": 10.0}, index=(starts + pd.Timedelta(hours=1)).rename("date"))
+    weather.attrs["breos_weather_metadata"] = {
+        "radiation_time_basis": "interval_mean",
+        "timestamp_label_basis": "right",
+    }
+    save_weather_csv(weather, path)
+    return path
+
+
+def test_a_gap_in_right_labelled_weather_skips_only_its_year(tmp_path, caplog):
+    # One missing hour used to stop the whole study (#625).
+    starts = pd.date_range("2019-01-01", "2023-01-01", freq="h", tz="UTC", inclusive="left")
+    starts = starts.drop(pd.Timestamp("2021-06-10 12:00", tz="UTC"))
+    path = _right_labelled_years(tmp_path / "porto_historical_2019_2022_openmeteo.csv", starts)
+
+    with caplog.at_level("WARNING", logger="breos.weather"):
+        years = preload_weather_by_year(str(path), target_year=2025)
+
+    assert list(years) == [2019, 2020, 2022]
+    assert "2021 (8759 of 8760 rows)" in caplog.text
+    subset = load_weather("porto", data_type="historical", start_year=2019, end_year=2020, weather_dir=str(tmp_path))
+    assert len(subset) == 8760 + 8784
+
+
+def test_right_labelled_weather_without_any_29_february_keeps_every_year(tmp_path):
+    starts = pd.date_range("2019-01-01", "2025-01-01", freq="h", tz="UTC", inclusive="left")
+    starts = starts[~((starts.month == 2) & (starts.day == 29))]
+    path = _right_labelled_years(tmp_path / "historical.csv", starts)
+
+    assert list(preload_weather_by_year(str(path), target_year=2025)) == [2019, 2020, 2021, 2022, 2023, 2024]
