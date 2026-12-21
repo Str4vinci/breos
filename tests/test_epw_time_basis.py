@@ -155,3 +155,31 @@ def test_15min_epw_passes_the_file_elevation_for_its_own_site(tmp_path, monkeypa
     monkeypatch.setattr(weather_module, "resample_to_15min", recording)
     read_epw_file(str(path), freq="15min", **override)
     assert received["altitude"] == altitude
+
+
+@pytest.mark.parametrize(
+    ("field", "code", "column"),
+    [(13, 9999, "ghi"), (14, 9999, "dni"), (15, 9999, "dhi"), (6, 99.9, "temp_air"), (21, 999, "wind_speed")],
+)
+@pytest.mark.parametrize("freq", ["h", "15min"])
+def test_epw_missing_data_codes_are_refused(tmp_path, field, code, column, freq):
+    # A coded midday hour used to run as a reading of 9999 W/m² (#624).
+    path = tmp_path / "porto.epw"
+    _write_epw(path)
+    lines = path.read_text().splitlines()
+    row = lines[len(_HEADER) + 36].split(",")
+    row[field] = str(code)
+    lines[len(_HEADER) + 36] = ",".join(row)
+    path.write_text("\n".join(lines) + "\n")
+
+    assert read_epw_file(str(path))[column].isna().sum() == 1
+    with pytest.raises(ValueError, match=f"{column}.*not finite numbers.*2025-06-02 12:00"):
+        calculate_pv_production_dc(
+            weather_data=read_epw_file(str(path), freq=freq),
+            location=Location(41.23, -8.68, tz="UTC"),
+            tilt=35,
+            surface_azimuth=180,
+            n_modules=1,
+            pv_params=get_module("Suntech_STP550S_STC"),
+            freq=freq,
+        )
