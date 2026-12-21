@@ -14,71 +14,14 @@ site whose export limit binds. A home battery or vehicle must also have
 `export_periods`, or an AC-coupled battery must sit beside an inverter with
 `charges_battery = false` under a zero export limit.
 
-The fixes for input files (#621 to #625) change results only for the files they
-name. Files with ISO 8601 dates that start at 1 January 00:00 give the same
-results as in 0.9.0, except a dated load file that does not hold each date of
-its year once, which is now refused.
-
 ### Changed
 
-- The optimizer models the PV once for each orientation and scales it by module
-  count, instead of once for each array. Every result is the same bit for bit
-  (#638).
 - The optimizer models the PV once for each orientation and scales it by module
   count, instead of once for each array. Every result is the same bit for bit
   (#638).
 
 ### Fixed
 
-- Weather and battery-temperature files with `dd.mm.yyyy`, `dd-mm-yyyy`,
-  `dd/mm/yy` or `dd/mm/yyyy hh:mm AM` dates had day and month swapped on days 1
-  to 12 of each month, without a message. BREOS now reads the whole column in
-  one date format. A file that mixes formats, or whose dates fit both day/month
-  and month/day, is refused. So is one whose dates go back in time, unless the
-  year comes first (#621).
-- A dated `custom`, `bdew_h0` or `ree_2.0td` load file is placed by its own
-  dates. A July to June file was placed from 1 January, which put its summer in
-  winter, or refused over a missing 29 February when its timestamps had UTC
-  offsets. A dated file that misses a date or holds one twice is refused, such
-  as 8760 hours from 1 January 2024 (#622).
-- Load files read the same date formats as weather files. A format BREOS did
-  not know was taken for a text label, so the file's gaps were not checked. UTC
-  offsets after a date with dots or spaces, such as `2025.01.13 00:00+01:00`,
-  were ignored, which moved the load by the offset. A first column that looks
-  like dates but cannot be read is refused (#623).
-- `read_epw_file` reads the EPW codes for missing irradiance, air temperature
-  and wind speed as missing, so the PV model refuses them. They counted as real
-  readings, such as 9999 W/m² (#624).
-- A gap in a multi-year weather file with right-labelled intervals, as
-  Open-Meteo writes, skips the year it falls in with a warning, as it does for
-  other files. It stopped the Monte Carlo study (#625).
-- In an export period, the home battery and the vehicle store the PV that
-  `site_export_limit_kva` would otherwise curtail. They took none of it, so an
-  empty battery could stand beside curtailed PV. PV still fills the export limit
-  first, and a store that charges does not export (#626, ADR 0010 and 0011).
-- A vehicle no longer starts its charger to export a rounding residue when PV
-  and the home battery already fill the site export limit. Each such step cost
-  the start-up loss, about 12 Wh per 15 minutes with a 7.4 kW charger (#626).
-- PV that a zero site export limit curtails whole no longer blocks grid charging
-  of an AC-coupled battery beside an inverter with `charges_battery = false`
-  (#627).
-- `daily_persistence` charges the battery for load that a site import limit
-  cannot serve. It planned on cost alone, where unserved load looked free, so
-  it charged less than it should. It now minimises unserved load first, then
-  cost. Plans change only when `[export].site_import_limit_kva` leaves load
-  unserved in the forecast (#628).
-- `breos sweep` accepts unquoted TOML dates in a swept value, such as
-  `study_date = 2026-07-01`. It failed after all runs had finished and left a
-  CSV with only its header. The CSV and `--json` now hold the date as ISO text,
-  and a value that cannot be written leaves no partial file (#629).
-- The annual figure of `plot_breakeven` leaves the investment out of the first
-  year's saving, which it drew as a large loss (#630).
-- `Grid_Charge_Cost` of a community participant counts only the grid charge
-  bought from the supplier, not the part that shared energy covers. It could
-  exceed the supplier bill. Bills and benefits do not change (#631).
-- The LCOE of a system that produces nothing is infinite in Monte Carlo and
-  `calculate_lcoe_from_projection`, and `None` in App. A rounding residue in the
-  battery's discharge could give an LCOE near 1e20 (#632).
 - Weather and battery-temperature files with `dd.mm.yyyy`, `dd-mm-yyyy`,
   `dd/mm/yy` or `dd/mm/yyyy hh:mm AM` dates had day and month swapped on days 1
   to 12 of each month, without a message. BREOS now reads the whole column in
