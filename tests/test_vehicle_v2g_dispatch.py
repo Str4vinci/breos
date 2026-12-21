@@ -14,6 +14,7 @@ from breos.tariffs import TariffPrices, TariffSchedule, resolve_tariff
 from breos.vehicle import VehicleCarry, VehicleConfig, VehicleSchedule
 from tests.backend_parity import BACKENDS, assert_frames_bit_equal
 from tests.energy_conservation import assert_energy_conservation, assert_vehicle_conservation
+from tests.test_vehicle_dispatch import stationary
 
 pytestmark = pytest.mark.usefixtures("vehicle_full_health")
 
@@ -190,6 +191,75 @@ def test_vg3_pv_in_an_export_period_is_not_stored(backend):
     v2h = run(VG3_LABELS, [1000.0] * 6, 36000.0, mode="v2h", backend=backend, pv=VG3_PV)
     np.testing.assert_allclose(v2h["PV_AC_To_Vehicle"].iloc[0], 3800.0, rtol=REL)
     assert v2h["Vehicle_AC_Export"].iloc[0] == 0.0
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("freq", ["h", "15min"])
+@pytest.mark.parametrize("limit", [0.0, 2000.0])
+def test_the_vehicle_stores_the_pv_that_the_site_limit_withholds(backend, freq, limit):
+    labels = ["peak"] * 4 + ["standard"] * 2
+    battery = BatteryConfig(nominal_energy_wh=0.0, site_export_limit_w=limit)
+    frame = run(labels, [1000.0] * 6, 33000.0, backend=backend, pv=VG3_PV, freq=freq, battery_config=battery)
+    first = frame.iloc[0]
+    np.testing.assert_allclose(first["PV_AC_Export"], limit, atol=1e-6)
+    np.testing.assert_allclose(first["PV_AC_To_Vehicle"], 3800.0 - limit, rtol=REL)
+    assert first["Site_PV_DC_Curtailed"] == pytest.approx(0.0, abs=1e-6)
+    assert first["Vehicle_AC_Export"] == 0.0 and first["Vehicle_Discharge_DC"] == 0.0
+    # The mandatory charge comes before PV export, and the limit adds nothing to it.
+    due = run(
+        labels,
+        [1000.0] * 6,
+        20000.0,
+        backend=backend,
+        pv=VG3_PV,
+        freq=freq,
+        battery_config=battery,
+        countdown=[1, 0, 0, 0, 0, 0],
+    )
+    np.testing.assert_allclose(due["PV_AC_To_Vehicle"].iloc[0], 3800.0, rtol=REL)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_a_mandatory_charge_below_the_withheld_pv_adds_nothing_to_it(backend):
+    # 1000 Wh is due before departure, about 1050 W of PV; the limit withholds 1800 W.
+    battery = BatteryConfig(nominal_energy_wh=0.0, site_export_limit_w=2000.0)
+    settings = dict(backend=backend, pv=VG3_PV, countdown=[1, 0, 0, 0, 0, 0])
+    labels, load = ["peak"] * 4 + ["standard"] * 2, [1000.0] * 6
+    unlimited = run(labels, load, 31000.0, **settings).iloc[0]
+    assert 1000.0 < unlimited["PV_AC_To_Vehicle"] < 1800.0
+    first = run(labels, load, 31000.0, battery_config=battery, **settings).iloc[0]
+    np.testing.assert_allclose(first["PV_AC_To_Vehicle"], 1800.0, rtol=REL)
+    np.testing.assert_allclose(first["PV_AC_Export"], 2000.0, rtol=REL)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("coupling", ["dc", "ac"])
+def test_a_rounding_residue_of_export_room_does_not_start_the_charger(backend, coupling):
+    # The pack stores the surplus above the limit and the PV export fills it.
+    n = 12
+    battery = replace(stationary(coupling), site_export_limit_w=1234.567)
+    instructions = DispatchInstructions(
+        np.ones(n, dtype=bool),
+        np.zeros(n),
+        np.full(n, np.nan),
+        None if coupling == "ac" else 0.95,
+        np.inf,
+        np.full(n, 0.5),
+    )
+    frame = run(
+        ["peak"] * n,
+        [321.0] * n,
+        36000.0,
+        backend=backend,
+        pv=np.linspace(2100.0, 2900.0, n),
+        freq="15min",
+        countdown=np.zeros(n, dtype=int),
+        battery_config=battery,
+        dispatch_instructions=instructions,
+        initial_energy_wh=battery.nominal_energy_wh * 0.2,
+    )
+    assert (frame["Battery_Charge_Input"] > 0.0).all()
+    assert (frame["Vehicle_Discharge_DC"] == 0.0).all() and (frame["PV_AC_To_Vehicle"] == 0.0).all()
 
 
 @pytest.mark.parametrize("backend", BACKENDS)

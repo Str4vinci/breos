@@ -40,6 +40,10 @@ PVWATTS_CURVE_QUADRATIC = -0.0162
 PVWATTS_CURVE_LINEAR = 0.9858
 PVWATTS_CURVE_CONSTANT = -0.0059
 
+# How close to the site export limit counts as at the limit. Offering a store
+# a rounding residue of room would cost it the converter's start-up loss.
+SITE_LIMIT_TOLERANCE_W = 1e-6
+
 # Empty schedules use the resolved schedule's readonly array types too, so
 # toggling a vehicle does not introduce another Numba signature.
 _EMPTY_EXPORT_FLOORS = np.empty(0, dtype=np.float64)
@@ -995,7 +999,10 @@ def _dispatch_dc_step(
     """Dispatch one DC-coupled timestep; inputs and outputs are Wh.
 
     PV serves AC load first. Surplus DC then charges the battery before any
-    export. PV and battery discharge share the inverter AC nameplate.
+    export. On an export step (a finite ``export_floor``) only the surplus
+    that cannot be exported charges it: what the inverter would clip or
+    ``site_export_cap`` would withhold (ADR 0010 decision 19).
+    PV and battery discharge share the inverter AC nameplate.
     ``inv_cap_ac_wh`` is the step's AC output limit, below the nameplate
     ``inv_rating_ac_wh`` while temperature derating holds it down; the
     conversion reads its efficiency against the nameplate.
@@ -1052,6 +1059,19 @@ def _dispatch_dc_step(
         )
         surplus_dc = max(0.0, pv_dc - dc_to_load)
         chargeable_dc = min(surplus_dc, pv_clipping_dc) if exporting else surplus_dc
+        if exporting and pv_ac_max - load > site_export_cap:
+            dc_at_site_cap = _dc_for_ac(
+                load + site_export_cap,
+                inv_rating_ac_wh,
+                inv_eff,
+                ac_output_scale,
+                curve_ac,
+                curve_eff,
+                curve_row,
+                cable_k,
+                inv_cap_ac_wh,
+            )
+            chargeable_dc = max(chargeable_dc, min(surplus_dc, pv_dc - dc_at_site_cap))
         battery_energy, drawn = _charge(
             chargeable_dc, battery_energy, emax, eff_charge, cap_charge_in_wh, cap_stored_wh
         )
@@ -1396,6 +1416,10 @@ def _dispatch_ac_step(
     PV serves the house first, so the surplus that may charge is
     ``min(surplus, pv_charge_ac)``.
 
+    On an export step (a finite ``export_floor``) only the surplus above
+    ``site_export_cap`` charges the battery (ADR 0010 decision 19), and a
+    battery that charges does not export.
+
     Returns the house and battery flows of :func:`_dispatch_dc_step`, with
     ``pv_dc_to_battery`` zero and two extra charge flows before the battery
     export. ``battery_charge_input`` is ``pv_dc_charge + grid_dc``.
@@ -1421,8 +1445,8 @@ def _dispatch_ac_step(
 
     # 1. PV surplus charges through the battery inverter.
     room = max(0.0, emax - battery_energy)
-    chargeable_ac = min(surplus_ac, pv_charge_ac)
-    if not exporting and chargeable_ac > 0.0 and room > 0.0 and eff_charge > 0.0:
+    chargeable_ac = min(surplus_ac - site_export_cap if exporting else surplus_ac, pv_charge_ac)
+    if chargeable_ac > 0.0 and room > 0.0 and eff_charge > 0.0:
         dc_wanted = min(room / eff_charge, cap_charge_in_wh, cap_stored_wh / eff_charge)
         if dc_wanted > 0.0:
             pv_ac_to_battery = min(
@@ -1465,7 +1489,7 @@ def _dispatch_ac_step(
         battery_discharge_dc = draw
         battery_discharge_loss = draw - battery_dc
         battery_inverter_loss = battery_dc - battery_ac_to_load
-    if exporting and eff_discharge > 0.0:
+    if exporting and pv_ac_to_battery <= 0.0 and eff_discharge > 0.0:
         exportable = min(cap_stored_wh - battery_discharge_dc, battery_energy - export_floor)
         if exportable > 0.0:
             max_draw = battery_discharge_dc + exportable
@@ -1493,8 +1517,14 @@ def _dispatch_ac_step(
         grid_import = grid_import + (night - pv_to_night)
 
     # 3. Grid charge toward the target, with what PV left of every shared
-    # limit, including the battery inverter's AC input (ADR 0004 C7).
-    if not math.isnan(grid_target_energy) and pv_ac_export <= 0.0 and battery_discharge_dc <= 0.0 and eff_charge > 0.0:
+    # limit, including the battery inverter's AC input (ADR 0004 C7). Only PV
+    # that the site limit lets out blocks it (ADR 0004 C15).
+    if (
+        not math.isnan(grid_target_energy)
+        and min(pv_ac_export, site_export_cap) <= 0.0
+        and battery_discharge_dc <= 0.0
+        and eff_charge > 0.0
+    ):
         goal = min(grid_target_energy, emax)
         if goal - battery_energy > 0.0:
             dc_needed = (goal - energy_before_charge) / eff_charge
@@ -1580,6 +1610,7 @@ def _dispatch_vehicle_step(
     flat_ac: np.ndarray,
     flat_eff: np.ndarray,
     export_cap: float = math.inf,
+    withheld_ac: float = 0.0,
 ) -> tuple[float, float, float, float, float, float, float, float, float, float, float]:
     """Home dispatch in Wh, after the stationary store (ADR 0005 V4/V5, ADR 0010 G2).
 
@@ -1590,7 +1621,8 @@ def _dispatch_vehicle_step(
     false), V2H and V2G do not discharge below the departure target.
 
     ``export_step`` is a V2G step in an export period without stationary
-    grid charge. It stores PV only toward the mandatory charge, and a step
+    grid charge. It stores PV toward the mandatory charge, or ``withheld_ac``,
+    the surplus the site export limit would curtail, if that is more. A step
     that does not charge serves the house deficit first, then exports with
     the charger rating left, down to ``max(export_floor, the house bound,
     target - charge_steps * s_max)``. ``charge_steps`` counts the
@@ -1616,7 +1648,7 @@ def _dispatch_vehicle_step(
     total_ac_needed = _battery_inverter_charge_input(desired / eff_c, rating_wh, charger_eff, flat_ac, flat_eff)
     if export_step:
         # The rest of the surplus stays PV export (ADR 0010 G2).
-        pv_ac = min(pv_ac, total_ac_needed)
+        pv_ac = min(pv_ac, max(total_ac_needed, withheld_ac))
     grid_needed = max(0.0, total_ac_needed - pv_ac)
     grid_ac = min(grid_needed, max(0.0, rating_wh - pv_ac), site_room)
     ac_in = pv_ac + grid_ac
@@ -2392,6 +2424,11 @@ def _dispatch_day(
                 site_room = max(0.0, vehicle_import_cap_wh - imported)
                 # No export beside stationary grid charging (ADR 0010 G2).
                 export_step = vehicle_mode == 3 and bool(vehicle_export_period[i]) and stationary_grid <= 0.0
+                # Below the tolerance the site is at its limit: a rounding
+                # residue is neither room to export nor surplus to store.
+                export_room_w = site_export_cap_w - matrix[L_PV_AC_EXPORT, i] - matrix[L_BATTERY_AC_EXPORT, i]
+                if abs(export_room_w) <= SITE_LIMIT_TOLERANCE_W:
+                    export_room_w = 0.0
                 (
                     vehicle_energy,
                     pv_ac,
@@ -2428,8 +2465,8 @@ def _dispatch_day(
                     pow_two,
                     flat_ac,
                     flat_eff,
-                    max(0.0, site_export_cap_w - matrix[L_PV_AC_EXPORT, i] - matrix[L_BATTERY_AC_EXPORT, i])
-                    * hours_per_step,
+                    max(0.0, export_room_w) * hours_per_step,
+                    max(0.0, -export_room_w) * hours_per_step,
                 )
                 grid_stored = dc_in - charge_loss_v - pv_stored
                 pv_draw = draw * pv_fraction
@@ -2619,6 +2656,7 @@ def _dispatch_day_candidates(
     out_import: np.ndarray,
     out_export: np.ndarray,
     out_discharge: np.ndarray,
+    out_unserved: np.ndarray,
     out_end: np.ndarray,
 ) -> None:
     """Run :func:`_dispatch_day` once per candidate of one planner day.
@@ -2629,9 +2667,10 @@ def _dispatch_day_candidates(
     instructions per target level, ``candidate_levels`` naming each
     candidate's row. Every candidate dispatches steps ``[lo, hi)`` of
     *matrix* from scratch, as one call of :func:`_dispatch_day` would, and
-    leaves its grid import, PV export and battery DC discharge rows in row
-    ``c`` of ``out_import``, ``out_export`` and ``out_discharge`` (columns
-    ``[0, hi - lo)``) and its end energy in ``out_end[c]``.
+    leaves its grid import, PV export, battery DC discharge and unserved load
+    rows in row ``c`` of ``out_import``, ``out_export``, ``out_discharge`` and
+    ``out_unserved`` (columns ``[0, hi - lo)``) and its end energy in
+    ``out_end[c]``.
 
     One call per planner day instead of one per candidate is the point: the
     day's inputs are packed and handed over once. The day loop is the same
@@ -2640,6 +2679,9 @@ def _dispatch_day_candidates(
     n = hi - lo
     for c in range(len(start_energies)):
         level = candidate_levels[c]
+        # Written only on a step the site import limit leaves short, so the
+        # last candidate's entries would stay.
+        matrix[L_SITE_LOAD_UNSERVED, lo:hi] = 0.0
         _dispatch_day(
             matrix,
             pv_dc_vals,
@@ -2727,6 +2769,7 @@ def _dispatch_day_candidates(
         out_import[c, :n] = matrix[R_GRID_IMPORT, lo:hi]
         out_export[c, :n] = matrix[L_PV_AC_EXPORT, lo:hi]
         out_discharge[c, :n] = matrix[L_BATTERY_DISCHARGE_DC, lo:hi]
+        out_unserved[c, :n] = matrix[L_SITE_LOAD_UNSERVED, lo:hi]
         out_end[c] = matrix[R_BATTERY_ENERGY, hi - 1]
 
 
@@ -2944,7 +2987,7 @@ def _candidate_arguments(
     reserve_levels: np.ndarray,
     target_levels: np.ndarray,
     candidate_levels: np.ndarray,
-    outputs: Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray],
+    outputs: Tuple[np.ndarray, ...],
 ) -> Tuple[Any, ...]:
     """The arguments of :func:`_dispatch_day_candidates`, from one packing of :func:`_day_arguments`.
 

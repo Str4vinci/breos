@@ -393,8 +393,9 @@ that limit in one step, whichever is smaller:
 export_step = "v2g", in an export period, no stationary grid charge this step
 
 # 1. PV surplus
-#    export_step: only toward the mandatory charge; the rest of the surplus
-#    stays PV_AC_Export, sold at this step's PV export price
+#    export_step: only toward the mandatory charge, or the surplus above the
+#    site export limit if that is more; the rest of the surplus stays
+#    PV_AC_Export, sold at this step's PV export price
 #    otherwise: as V5
 # 2. grid charge: as V5
 # 3. discharge (no charge this step)
@@ -452,7 +453,9 @@ itself have discharged or exported (decision 16).
   `"v2g"` runs with a site import limit.
 - **PV in an export period.** On an export step the vehicle does not store
   PV surplus beyond its mandatory charge; the surplus goes to the grid as
-  `PV_AC_Export`, and the vehicle exports beside it. This is a dispatch
+  `PV_AC_Export`, and the vehicle exports beside it. The exception is PV
+  that a site export limit would curtail, which the vehicle stores
+  (decision 19). This is a dispatch
   policy, chosen for one direction per step and a rule without forecasts.
   It is not always the better choice: a later export period can pay more,
   and stored PV can serve the house later at the import price, often the
@@ -498,7 +501,8 @@ battery_export_step = export_periods set, this step in one of them
 # 1. PV surplus
 #    battery_export_step: DC stores only PV the hybrid inverter would clip
 #    (the inverter is then full, so room below is 0); AC stores no PV;
-#    the unclipped surplus stays PV_AC_Export, sold at the PV export price
+#    both store PV above the site export limit (export room is then 0);
+#    the remaining surplus stays PV_AC_Export, sold at the PV export price
 #    otherwise: as today (store, then PV_AC_Export)
 # 2. grid charge: none (export_periods are disjoint from charge_periods)
 # 3. discharge, only if the battery did not charge this step
@@ -527,7 +531,9 @@ ac_exp  = room - ac_load                            # battery_export_step only
   The one exception is DC coupling: the battery stores PV that the hybrid
   inverter would otherwise clip. On such a step the inverter is full, so
   the export room is zero and the step still has one direction. With AC
-  coupling the battery stores no PV on an export step. Storing PV first
+  coupling the battery stores no PV on an export step. With either
+  coupling, PV above a site export limit is stored rather than curtailed
+  (decision 19, amended). Storing all PV first
   was rejected: a small PV surplus would block a full export on that
   step, the battery would flip between charging and exporting inside one
   period, and PV that would sell at the PV price could be stored and
@@ -1490,6 +1496,13 @@ export for energy community participants with PV.
     PV surplus blocks a full export, the battery flips between charging
     and exporting inside a period, and PV sold at the PV price can be
     stored and resold at the storage price.
+    *Amended for 0.9.1 (#626).* The decision predates the site export limit
+    (ADR 0011), under which part of the surplus cannot be exported. Both
+    stores now keep the PV that the limit would curtail, in the order that
+    ADR 0011 gives. PV then fills the export limit whenever a store takes
+    this PV, so no room is left for storage export, the step keeps one
+    direction, and the reasons above still hold. A step whose PV surplus is
+    within the limit is unchanged.
 20. **Billing on the meter's net per step** (G2, G4). The ledger keeps
     the gross store flows (ADR 0005 V4 holds); the bill prices
     `max(0, import − export)` as import and `max(0, export − import)` as
@@ -1532,7 +1545,8 @@ export for energy community participants with PV.
 - A DC-coupled battery exports only with the inverter rating PV leaves;
   PV DC is never curtailed for it, and PV AC moves only by the shared
   operating point. On an export step neither store keeps PV surplus,
-  except clipped PV in a DC-coupled battery.
+  except clipped PV in a DC-coupled battery, a vehicle's mandatory charge
+  and PV above the site export limit.
 - The bill nets import and export at the meter per step; the ledger keeps
   the gross flows and reports the netted energy.
 - Runs without export from storage keep every existing value bit for bit;
