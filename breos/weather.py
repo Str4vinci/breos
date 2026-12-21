@@ -1496,6 +1496,12 @@ def resample_to_15min(
             reconstructed[clear_sky <= 0.0] = 0.0
             df_15min[col] = np.clip(reconstructed, 0, None)
         else:
+            missing = ~np.isfinite(y_original)
+            if method == "makima" and missing.any():
+                raise ValueError(
+                    f"weather column {str(col)!r} has {int(missing.sum())} values that are not finite numbers "
+                    f"(first at {df_hourly.index[int(np.argmax(missing))]}). Fill them explicitly before resampling."
+                )
             interpolated = _interpolate(x_original, y_original, x_target, method)
             # The interpolant can overshoot below zero, which irradiance and
             # wind cannot; the clear-sky paths clip their own.
@@ -1754,6 +1760,11 @@ def _coerce_epw_year(df: pd.DataFrame) -> pd.DataFrame:
     return result
 
 
+# The EPW code for a missing value, from the format's data dictionary. Real
+# readings stay below it, so a longer run of nines is missing too.
+_EPW_MISSING_FROM = {"ghi": 9999.0, "dni": 9999.0, "dhi": 9999.0, "temp_air": 99.9, "wind_speed": 999.0}
+
+
 def read_epw_file(
     filepath: str, freq: str = "h", latitude: Optional[float] = None, longitude: Optional[float] = None
 ) -> pd.DataFrame:
@@ -1772,6 +1783,9 @@ def read_epw_file(
     calendar year first (see ``source_years`` and ``coerced_year`` in its
     metadata), so it resamples as one contiguous year.
 
+    A value the file marks as missing (9999 for irradiance, 99.9 for air
+    temperature, 999 for wind speed) is NaN, which the PV model refuses.
+
     Returns:
         DataFrame with standardized column names (ghi, dni, dhi, temp_air, wind_speed)
     """
@@ -1779,7 +1793,8 @@ def read_epw_file(
     df, meta = pvlib.iotools.read_epw(filepath)
 
     # pvlib already maps the EPW fields to these names; keep only them.
-    df = df[[column for column in ("ghi", "dni", "dhi", "temp_air", "wind_speed") if column in df.columns]]
+    df = df[[column for column in _EPW_MISSING_FROM if column in df.columns]]
+    df = df.mask(df >= pd.Series(_EPW_MISSING_FROM)[df.columns])
 
     # The file's elevation describes the file's site only; with either
     # coordinate overridden the resampler looks the elevation up (#528).
