@@ -181,8 +181,9 @@ SCENARIOS |= {
         "costs": {"battery_inverter_cost_per_kw": 120.0},
     },
     # Home battery export at peak through a site connection whose import and
-    # export limits both bind. An export period stores no PV, so the
-    # three-period tariff gives the battery mid-peak hours to charge.
+    # export limits both bind. An export period stores only the PV above the
+    # export limit, so the three-period tariff gives the battery mid-peak
+    # hours to charge.
     "battery_export_site_limit_15min": {
         **_COMMON,
         "battery_kwh": 5,

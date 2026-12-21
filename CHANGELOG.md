@@ -2,6 +2,26 @@
 
 All notable changes to BREOS are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased]
+
+These fixes change results only at a site whose export limit binds. A home
+battery or vehicle must also have `export_periods`, or an AC-coupled battery
+must sit beside an inverter with `charges_battery = false` under a zero export
+limit.
+
+### Fixed
+
+- In an export period, the home battery and the vehicle store the PV that
+  `site_export_limit_kva` would otherwise curtail. They took none of it, so an
+  empty battery could stand beside curtailed PV. PV still fills the export limit
+  first, and a store that charges does not export (#626, ADR 0010 and 0011).
+- A vehicle no longer starts its charger to export a rounding residue when PV
+  and the home battery already fill the site export limit. Each such step cost
+  the start-up loss, about 12 Wh per 15 minutes with a 7.4 kW charger (#626).
+- PV that a zero site export limit curtails whole no longer blocks grid charging
+  of an AC-coupled battery beside an inverter with `charges_battery = false`
+  (#627).
+
 ## [0.9.0] - 2026-12-21
 
 BREOS 0.9.0 lets the home battery and the vehicle export to the grid, limits

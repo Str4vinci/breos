@@ -964,7 +964,8 @@ differ from the sections above, they apply. Line references above stay at
     arithmetic: the cap is infinite. The PV inverters still convert as
     without the battery (C3). Grid charge stays blocked while any PV is
     exported (ADR 0002 A6): an exception would record grid charge that the
-    single meter never imports.
+    single meter never imports. PV that a site export limit of zero curtails
+    whole is not exported and does not block it (#627).
   - *Site export limit.* The cut (ADR 0011) takes only PV export, so the
     battery's charge stays. When PV charged the battery in the step, the
     charging and the other inverters each give up the same share of their
