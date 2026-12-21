@@ -424,7 +424,8 @@ def tou_optimizer_case(monkeypatch):
     weather = declare_instant_at_labels(pd.DataFrame({"temp_air": 20.0}, index=index))
     load = pd.DataFrame({"Load": 1000.0}, index=index)
     pv = pd.Series(np.where((index.hour >= 10) & (index.hour < 16), 1800.0, 0.0), index=index)
-    monkeypatch.setattr(optimization, "calculate_pv_production_dc", lambda **kwargs: pv.copy())
+    # The whole array after losses, whatever the module count.
+    monkeypatch.setattr(optimization, "_layout_dc_production", lambda arrays, array_dc: pv.copy())
     config = {
         "location": {"latitude": 41.15, "longitude": -8.61, "timezone": "Europe/Lisbon", "altitude": 100},
         "simulation": {"resolution": "h", "years_projection": 2},
