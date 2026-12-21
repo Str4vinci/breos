@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import copy
 import csv
+import datetime as dt
 import functools
 import hashlib
 import itertools
@@ -512,6 +513,15 @@ def _apply_sweep_values(config: dict[str, Any], varied: dict[str, Any]) -> dict[
     return result
 
 
+def _dates_as_text(value: Any) -> Any:
+    """``value`` with every date, time and datetime as ISO text, inside tables and lists too."""
+    if isinstance(value, dict):
+        return {key: _dates_as_text(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_dates_as_text(item) for item in value]
+    return value.isoformat() if isinstance(value, (dt.date, dt.time)) else value
+
+
 def _csv_cell(value: Any) -> Any:
     """Return a stable scalar representation for CSV output."""
     if isinstance(value, (dict, list, tuple)):
@@ -534,13 +544,14 @@ def _write_sweep_csv(rows: list[dict[str, Any]], output: Path) -> None:
         for key in row:
             if key not in fieldnames:
                 fieldnames.append(key)
+    # Every cell is made before the file is opened: an error leaves no partial file.
+    cells = [{key: _csv_cell(value) for key, value in row.items()} for row in rows]
 
     output.parent.mkdir(parents=True, exist_ok=True)
     with output.open("w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=fieldnames)
         writer.writeheader()
-        for row in rows:
-            writer.writerow({key: _csv_cell(value) for key, value in row.items()})
+        writer.writerows(cells)
 
 
 def _sweep_row(
@@ -553,8 +564,9 @@ def _sweep_row(
         # Every money column of the row is in this currency.
         "currency": resolved["economics"]["currency"],
     }
-    # An unbounded value is "inf", which the JSON summary keeps and replays.
-    row.update({f"param_{key}": _infinity_as_text(value) for key, value in varied.items()})
+    # An unbounded value is "inf", which the JSON summary keeps and replays. A
+    # TOML date is its ISO text, which the config takes as well.
+    row.update({f"param_{key}": _dates_as_text(_infinity_as_text(value)) for key, value in varied.items()})
     row.update(
         {
             "resolved_location": resolved["location"]["key"] or "custom",

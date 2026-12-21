@@ -331,11 +331,18 @@ def _bill_row(
             else np.asarray(site.meters[year - 1].import_wh) * 4.0
         )
     if site.tariff is not None:
+        grid_charge_w = np.zeros(len(site.index))
+        if priced_flows:
+            # Shared energy covers part of the metered import; the battery's
+            # grid charge pays the supplier for the same share of the rest.
+            metered_w = np.asarray(site.meters[year - 1].import_wh) * 4.0
+            supplied = np.divide(supplier_w, metered_w, out=np.ones_like(metered_w), where=metered_w > 0.0)
+            grid_charge_w = priced_flows["Grid_AC_To_Battery"] * supplied
         flows = {
             "Import_From_Grid": supplier_w,
             "PV_AC_Export": own_pv_export_w,
             "Houseload": load_w,
-            "Grid_AC_To_Battery": priced_flows["Grid_AC_To_Battery"] if priced_flows else np.zeros(len(site.index)),
+            "Grid_AC_To_Battery": grid_charge_w,
         }
         if site_limited:
             flows["Site_Baseline_Grid_Import"] = baseline_w

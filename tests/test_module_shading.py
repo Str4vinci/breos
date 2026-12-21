@@ -523,10 +523,10 @@ def test_reusing_the_brightest_substring_matches_solving_each():
     assert curve.mismatched.size == STEPS
     reused = curve._voltage(curve._table_i)
     curve._substrings = [s._replace(own=~s.split) for s in curve._substrings]
-    np.testing.assert_allclose(curve._voltage(curve._table_i), reused, rtol=0, atol=1e-12)
+    np.testing.assert_allclose(curve._voltage(curve._table_i), reused, rtol=1e-12, atol=0)
     # A row subset reads the same rows.
     select = np.array([2, 0])
-    np.testing.assert_allclose(curve._voltage(curve._table_i[select], select), reused[select], atol=1e-12)
+    np.testing.assert_allclose(curve._voltage(curve._table_i[select], select), reused[select], rtol=1e-12, atol=0)
 
 
 def test_the_dc_balances_with_cables_limits_and_module_shading(trina, _patch_weather):

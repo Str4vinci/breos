@@ -1060,6 +1060,50 @@ battery_power_limit_c_rate = [0.5, inf]
     assert [row["param_battery_power_limit_c_rate"] for row in rows] == [0.5, "inf"]
 
 
+def test_sweep_writes_toml_dates_as_iso_text(monkeypatch, tmp_path, capsys):
+    seen_configs = _fake_sweep_app(monkeypatch)
+    config_path = tmp_path / "dates.toml"
+    config_path.write_text(
+        """
+location = "porto"
+n_modules = 8
+annual_consumption_kwh = 3500
+battery_kwh = 0
+
+[sweep]
+start_date = [2025-01-01, 2026-01-01]
+
+[[sweep.tariff]]
+schedule = "pt_mainland_2026_daily_bi"
+study_date = 2026-07-01
+currency = "EUR"
+import_prices = { all = 0.1950 }
+export_prices = { all = 0.0500 }
+""".strip(),
+        encoding="utf-8",
+    )
+    output_path = tmp_path / "dates.csv"
+
+    assert cli.main(["sweep", "--config", str(config_path), "--output", str(output_path), "--json"]) == 0
+
+    # The runs keep the TOML dates; only the reports turn them into text.
+    assert seen_configs[0]["tariff"]["study_date"].isoformat() == "2026-07-01"
+    rows = json.loads(capsys.readouterr().out)["rows"]
+    assert [row["param_start_date"] for row in rows] == ["2025-01-01", "2026-01-01"]
+    assert rows[0]["param_tariff"]["study_date"] == "2026-07-01"
+    with output_path.open(encoding="utf-8") as f:
+        written = list(csv.DictReader(f))
+    assert json.loads(written[1]["param_tariff"])["study_date"] == "2026-07-01"
+    assert written[1]["param_start_date"] == "2026-01-01"
+
+
+def test_a_sweep_row_that_cannot_be_written_leaves_no_csv(tmp_path):
+    output = tmp_path / "sweep.csv"
+    with pytest.raises(TypeError, match="not JSON serializable"):
+        cli._write_sweep_csv([{"run": 1}, {"run": 2, "param_x": {"value": object()}}], output)
+    assert not output.exists()
+
+
 def test_a_flag_is_its_key_with_hyphens_unless_the_field_spells_its_own():
     for key, field in APP_CONFIG_FIELDS.items():
         flag = "--" + key.replace("_", "-")
