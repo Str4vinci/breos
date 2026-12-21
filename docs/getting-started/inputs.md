@@ -64,7 +64,8 @@ load_profile_column = "meter_kw"    # needed only if the file has several value 
 load_profile_unit = "kW"            # W or kW (mean power), Wh or kWh (energy per row)
 ```
 
-See [Load Profile Data](../legal/load-profile-data.md) for expected filenames
+A file whose first column holds dates is placed by those dates, so its year may
+start in any month. See [Load Profile Data](../legal/load-profile-data.md) for expected filenames
 and the redistribution policy.
 
 ## Repairing measured data

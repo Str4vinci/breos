@@ -33,7 +33,7 @@ Real calendar-year load profiles follow `start_date`: leap years contain
 8,784 hourly (35,136 quarter-hourly) intervals and preserve exact annual
 energy. An 8,760-hour TMY restamped onto a leap year gets the same treatment:
 29 February is a copy of 28 February for the weather, and 1 March onwards
-keeps its own data. External load profiles placed by position likewise copy
+keeps its own data. Other external load profiles likewise copy
 28 February. The bundled demandlib H0 instead uses the nearest source day of
 the leap day's weekday, Saturday or Sunday type, and a dated E-REDES file the
 nearest of its working-day, Saturday or Sunday/holiday class. The result's weather
@@ -153,7 +153,9 @@ above `ceiling_c`.
 
 A CSV `battery_temperature` needs a timestamp column (`date`, `datetime`, or
 `time`) and a temperature column (`temp`, `temperature`, `t_cell`, or `t_amb`)
-that cover the simulated year. Naive timestamps are read as UTC. Each step
+that cover the simulated year, in one of the
+[date formats of weather files](../how-to/offline-weather.md#date-formats).
+Naive timestamps are read as UTC. Each step
 takes the latest reading within the file's own sampling interval, so hourly
 readings can drive a 15-minute run. A file that is missing or unreadable, that
 comes from another calendar year, or that has gaps raises an error instead of
