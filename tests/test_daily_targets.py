@@ -647,7 +647,7 @@ def test_the_level_rows_are_the_target_instructions_of_each_level(build, levels)
 
 
 def test_a_day_identical_to_one_already_run_reuses_its_candidates(monkeypatch):
-    problem = _problem(2)
+    problem = _problem(2, config=_pack(site_import_limit_w=700.0))
     repeated = replace(problem, pv_dc_w=np.tile(problem.pv_dc_w[:24], 2))
     levels, grid = target_grid(3), np.linspace(500.0, 4500.0, 5)
     ran = []
@@ -660,11 +660,12 @@ def test_a_day_identical_to_one_already_run_reuses_its_candidates(monkeypatch):
     monkeypatch.setattr(_DayEvaluator, "run_many", counted)
     evaluator = _DayEvaluator(repeated, levels, "python")
     evaluator.run_grid(1, grid, np.array([1, 3]))
-    costs, ends, _ = evaluator.run_grid(0, grid, np.array([0, 1, 3]))
+    costs, ends, unserved = evaluator.run_grid(0, grid, np.array([0, 1, 3]))
     # Day 0 is day 1 again, so only its new state runs.
     assert ran == [(1, [1500.0] * 3 + [3500.0] * 3), (0, [500.0] * 3)]
-    fresh_costs, fresh_ends, _ = _DayEvaluator(repeated, levels, "python").run_grid(0, grid, np.array([0, 1, 3]))
-    assert _bits(costs) == _bits(fresh_costs) and _bits(ends) == _bits(fresh_ends)
+    fresh = _DayEvaluator(repeated, levels, "python").run_grid(0, grid, np.array([0, 1, 3]))
+    assert unserved.any()
+    assert [_bits(values) for values in (costs, ends, unserved)] == [_bits(values) for values in fresh]
 
     # One bit of one input apart, the days are run apart.
     pv = np.tile(problem.pv_dc_w[:24], 2)

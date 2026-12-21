@@ -696,8 +696,9 @@ def solve_daily_targets(
     values = np.full((n_days + 1, len(soc_grid)), np.nan)
     values[n_days] = terminal_cost(soc_grid)
     # The unserved load to go, of the schedule each cost to go belongs to. It
-    # is 0 everywhere without a site import limit, where cost alone decides.
-    short_to_go = np.zeros_like(values)
+    # is read only under a site import limit; without one, cost alone decides.
+    short_to_go = np.full_like(values, np.nan)
+    short_to_go[n_days] = 0.0
     for day in range(n_days - 1, 0, -1):
         states, costs, ends, day_short = needed[day - 1]
         totals = costs + np.interp(ends, soc_grid, values[day + 1])
