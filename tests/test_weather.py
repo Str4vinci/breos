@@ -1190,3 +1190,37 @@ def test_app_fills_29_february_of_a_right_labelled_year_from_28_february(tmp_pat
     feb29 = series.loc["2024-02-29", "PV_DC"].to_numpy()
     assert feb29.sum() > 0
     assert feb29 == pytest.approx(feb28, rel=0.05)
+
+
+def _right_labelled_years(path, starts):
+    """An hourly weather file stamped at the end of each interval in ``starts``."""
+    weather = pd.DataFrame({"ghi": 0.0, "temperature_2m": 10.0}, index=(starts + pd.Timedelta(hours=1)).rename("date"))
+    weather.attrs["breos_weather_metadata"] = {
+        "radiation_time_basis": "interval_mean",
+        "timestamp_label_basis": "right",
+    }
+    save_weather_csv(weather, path)
+    return path
+
+
+def test_a_gap_in_right_labelled_weather_skips_only_its_year(tmp_path, caplog):
+    # One missing hour used to stop the whole study (#625).
+    starts = pd.date_range("2019-01-01", "2023-01-01", freq="h", tz="UTC", inclusive="left")
+    starts = starts.drop(pd.Timestamp("2021-06-10 12:00", tz="UTC"))
+    path = _right_labelled_years(tmp_path / "porto_historical_2019_2022_openmeteo.csv", starts)
+
+    with caplog.at_level("WARNING", logger="breos.weather"):
+        years = preload_weather_by_year(str(path), target_year=2025)
+
+    assert list(years) == [2019, 2020, 2022]
+    assert "2021 (8759 of 8760 rows)" in caplog.text
+    subset = load_weather("porto", data_type="historical", start_year=2019, end_year=2020, weather_dir=str(tmp_path))
+    assert len(subset) == 8760 + 8784
+
+
+def test_right_labelled_weather_without_any_29_february_keeps_every_year(tmp_path):
+    starts = pd.date_range("2019-01-01", "2025-01-01", freq="h", tz="UTC", inclusive="left")
+    starts = starts[~((starts.month == 2) & (starts.day == 29))]
+    path = _right_labelled_years(tmp_path / "historical.csv", starts)
+
+    assert list(preload_weather_by_year(str(path), target_year=2025)) == [2019, 2020, 2021, 2022, 2023, 2024]

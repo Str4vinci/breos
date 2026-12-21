@@ -302,6 +302,15 @@ def relabel_right_labeled_interval_means(weather: pd.DataFrame) -> pd.DataFrame:
     from 28 February, as for a TMY. Any other uneven step is refused with the
     rows around it named (#516).
     """
+    return _relabel_right_labeled(weather, check_steps=True)
+
+
+def _relabel_right_labeled(weather: pd.DataFrame, *, check_steps: bool) -> pd.DataFrame:
+    """:func:`relabel_right_labeled_interval_means`, or the same shift without its step check.
+
+    A file of many years is shifted unchecked: its gaps concern only the years
+    they fall in, which are checked once it is split (#625).
+    """
     metadata = weather_metadata(weather)
     if metadata.get("radiation_time_basis") != "interval_mean" or metadata.get("timestamp_label_basis") != "right":
         return weather.copy()
@@ -310,7 +319,7 @@ def relabel_right_labeled_interval_means(weather: pd.DataFrame) -> pd.DataFrame:
     index = weather.index
     intervals = index[1:] - index[:-1]
     step = pd.Series(intervals).mode().iloc[0]
-    uneven = np.flatnonzero(intervals != step)
+    uneven = np.flatnonzero(intervals != step) if check_steps else np.empty(0, dtype=int)
     if len(uneven) and not (len(uneven) == 1 and _is_missing_leap_day(index[uneven[0]], index[uneven[0] + 1], step)):
         position = uneven[0]
         before, after = index[position], index[position + 1]
@@ -503,7 +512,9 @@ def load_weather(
         file_start = int(best["year_start"])
         file_end = int(best["year_end"])
         if file_start < start_year or file_end > end_year:
-            starts = cast(pd.DatetimeIndex, relabel_right_labeled_interval_means(df).index if len(df) > 1 else df.index)
+            starts = cast(
+                pd.DatetimeIndex, _relabel_right_labeled(df, check_steps=False).index if len(df) > 1 else df.index
+            )
             mask = (starts.year >= start_year) & (starts.year <= end_year)
             df = df.loc[mask]
             logger.info("Subset to %s-%s (%d rows)", start_year, end_year, len(df))
@@ -1618,7 +1629,7 @@ def _complete_weather_years(csv_file_path: str) -> Tuple[Dict[int, pd.DataFrame]
     metadata = weather_file_metadata(csv_file_path)
     warn_if_naive_weather_timestamps(cast(pd.DatetimeIndex, df.index), metadata, f"Weather file {csv_file_path}")
     df.attrs[WEATHER_METADATA_KEY] = metadata
-    df = relabel_right_labeled_interval_means(df)
+    df = _relabel_right_labeled(df, check_steps=False)
     metadata = weather_metadata(df)
     calendar = cast(pd.DatetimeIndex, df.index)
     keep = ~((calendar.month == 2) & (calendar.day == 29))
