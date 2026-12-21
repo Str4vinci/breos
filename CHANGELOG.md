@@ -2,6 +2,16 @@
 
 All notable changes to BREOS are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased]
+
+### Fixed
+
+- `daily_persistence` charges the battery for load that a site import limit
+  cannot serve. It planned on cost alone, where unserved load looked free, so
+  it charged less than it should. It now minimises unserved load first, then
+  cost. Plans change only when `[export].site_import_limit_kva` leaves load
+  unserved in the forecast (#628).
+
 ## [0.9.0] - 2026-12-21
 
 BREOS 0.9.0 lets the home battery and the vehicle export to the grid, limits

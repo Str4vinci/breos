@@ -2018,7 +2018,9 @@ At each local midnight in the tariff's timezone the mode:
    spring-forward day skipped is interpolated between its neighbours;
 2. solves a small dynamic program over that forecast and the known tariff
    prices, from the battery's measured stored energy, state of health and
-   efficiencies, choosing one target per day from `target_levels` candidates;
+   efficiencies, choosing one target per day from `target_levels` candidates.
+   The targets minimise cost. With `[export].site_import_limit_kva`, they
+   first minimise the load that the connection cannot serve;
 3. applies the first day's target to that day's charge periods, and plans
    the next day again from what actually happened.
 

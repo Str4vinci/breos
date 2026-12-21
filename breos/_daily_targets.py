@@ -13,7 +13,10 @@ reserve is the day's target too (ADR 0002 A18).
 
 The state is stored energy at a day boundary and the stage cost is the day's
 import cost less its export revenue, plus an optional wear cost on the energy
-the battery discharges. Standing charges are left out: they are the same for
+the battery discharges. Under a site import limit the load it leaves unserved
+comes first: the solve minimises that, then the cost among the schedules that
+serve the same load (ADR 0002 A12, amended for 0.9.1). Unserved load has no
+price, so on cost alone a schedule that serves less would look cheaper. Standing charges are left out: they are the same for
 every schedule and cannot move the argmin. Each transition is one
 day of the production dispatch step, :func:`breos._dispatch._dispatch_day`,
 run on a scratch buffer by the selected backend. There is no second battery
@@ -68,6 +71,7 @@ import numpy as np
 
 from breos._dispatch import (
     L_PV_AC_EXPORT,
+    L_SITE_LOAD_UNSERVED,
     R_GRID_IMPORT,
     _candidate_arguments,
     _day_arguments,
@@ -93,6 +97,8 @@ DEFAULT_TARGET_LEVELS = 11
 DEFAULT_SOC_STATES = 21
 # A later level must beat the best so far by more than this to replace it.
 _TIE_TOLERANCE = 1e-12
+# Schedules whose unserved load differs by no more than this serve the same load.
+_UNSERVED_TOLERANCE_WH = 1e-6
 
 
 def target_grid(target_levels: int | Sequence[float]) -> np.ndarray:
@@ -333,7 +339,8 @@ class DailyTargetPlan:
     weight on the energy the battery discharges, 0 unless the solve set
     one; ``terminal_cost`` buys back, at the cheapest import price of a step
     that may grid-charge, the stored energy that ends below the terminal
-    target.
+    target. ``unserved_wh`` is the load that the site import limit leaves
+    unserved over the window. It has no price and is not in ``objective``.
     """
 
     targets: np.ndarray
@@ -344,6 +351,7 @@ class DailyTargetPlan:
     end_energy_wh: float
     soc_grid_wh: np.ndarray = field(repr=False)
     wear_cost: float = 0.0
+    unserved_wh: float = 0.0
 
 
 def full_terminal_energy_wh(problem: DailyTargetProblem) -> float:
@@ -390,8 +398,8 @@ class _DayEvaluator:
         column = np.asarray(levels, dtype=np.float64)[:, None] + 0.0
         self.target_levels = np.where(np.isnan(base), np.nan, column)
         self.reserve_levels = np.where(held, column, problem.instructions.reserve_fraction)
-        self.scratch = (np.empty((0, 0)), np.empty((0, 0)), np.empty((0, 0)), np.empty(0))
-        self.grid_days: dict[bytes, tuple[np.ndarray, np.ndarray]] = {}
+        self.scratch = (*(np.empty((0, 0)) for _ in range(4)), np.empty(0))
+        self.grid_days: dict[bytes, tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
         soh, eff_charge, eff_discharge = problem.health()
         if config.conversion.night_consumption_w > 0.0:
             # The inverter's night draw is a cost of the system, not of a
@@ -447,20 +455,20 @@ class _DayEvaluator:
         ``cost`` is what the planner minimises: the day's import cost less
         export revenue, plus its wear cost.
         """
-        money, wear, end_energy = self.run_priced(day, energy_wh, level)
+        money, wear, end_energy, _unserved = self.run_priced(day, energy_wh, level)
         return money + wear, end_energy
 
-    def run_priced(self, day: int, energy_wh: float, level: int) -> tuple[float, float, float]:
-        """``(import cost less export revenue, wear cost, end_energy_wh)`` of one day, as :meth:`run`."""
-        money, wear, end = self.run_many(day, np.array([float(energy_wh)]), np.array([level], dtype=np.int64))
-        return float(money[0]), float(wear[0]), float(end[0])
+    def run_priced(self, day: int, energy_wh: float, level: int) -> tuple[float, float, float, float]:
+        """``(import cost less export revenue, wear cost, end_energy_wh, unserved_wh)`` of one day, as :meth:`run`."""
+        money, wear, end, unserved = self.run_many(day, np.array([float(energy_wh)]), np.array([level], dtype=np.int64))
+        return float(money[0]), float(wear[0]), float(end[0]), float(unserved[0])
 
     def run_many(
         self, day: int, energies_wh: np.ndarray, levels: np.ndarray
-    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         """:meth:`run_priced` of ``day`` for each pair of ``energies_wh`` and ``levels``, in one dispatch call.
 
-        Returns the money, wear and end-energy arrays, one entry per pair,
+        Returns the money, wear, end-energy and unserved-load arrays, one entry per pair,
         each entry bit for bit what one dispatch call per candidate gives:
         every candidate is the same day dispatch, priced with the same dot
         products and sum over the same contiguous steps.
@@ -473,8 +481,8 @@ class _DayEvaluator:
         width = hi - lo
         if self.scratch[0].shape[0] < n or self.scratch[0].shape[1] < width:
             rows, cols = max(n, self.scratch[0].shape[0]), max(width, self.scratch[0].shape[1])
-            self.scratch = (np.empty((rows, cols)), np.empty((rows, cols)), np.empty((rows, cols)), np.empty(rows))
-        imports, exports, discharge, ends = self.scratch
+            self.scratch = (*(np.empty((rows, cols)) for _ in range(4)), np.empty(rows))
+        imports, exports, discharge, unserved_w, ends = self.scratch
         self.dispatch_candidates(
             *_candidate_arguments(
                 self.day_arguments,
@@ -495,10 +503,10 @@ class _DayEvaluator:
         )
         money = money_w * hours / 1000.0
         wear = discharge[:n, :width].sum(axis=1) * hours / 1000.0 * self.wear_cost_per_kwh
-        return money, wear, ends[:n].copy()
+        return money, wear, ends[:n].copy(), unserved_w[:n, :width].sum(axis=1) * hours
 
-    def run_grid(self, day: int, grid: np.ndarray, states: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        """``(cost, end_energy_wh)`` of ``day`` as :meth:`run`, by state and level, from the energies ``grid[states]``.
+    def run_grid(self, day: int, grid: np.ndarray, states: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """``(cost, end_energy_wh, unserved_wh)`` of ``day`` by state and level, from the energies ``grid[states]``.
 
         A day whose every input is the same, bit for bit, as one already run
         (a persistence forecast repeats one day over the horizon) runs only
@@ -510,15 +518,17 @@ class _DayEvaluator:
         )
         n_levels = len(self.target_levels)
         if key not in self.grid_days:
-            self.grid_days[key] = (np.full((len(grid), n_levels), np.nan), np.full((len(grid), n_levels), np.nan))
-        costs, ends = self.grid_days[key]
+            shape = (len(grid), n_levels)
+            self.grid_days[key] = (np.full(shape, np.nan), np.full(shape, np.nan), np.full(shape, np.nan))
+        costs, ends, unserved = self.grid_days[key]
         missing = states[np.isnan(ends[states, 0])]
         if len(missing):
             levels = np.tile(np.arange(n_levels, dtype=np.int64), len(missing))
-            money, wear, end_wh = self.run_many(day, np.repeat(grid[missing], n_levels), levels)
+            money, wear, end_wh, unserved_wh = self.run_many(day, np.repeat(grid[missing], n_levels), levels)
             costs[missing] = (money + wear).reshape(-1, n_levels)
             ends[missing] = end_wh.reshape(-1, n_levels)
-        return costs[states], ends[states]
+            unserved[missing] = unserved_wh.reshape(-1, n_levels)
+        return costs[states], ends[states], unserved[states]
 
 
 def _neighbours(grid: np.ndarray, energies_wh: np.ndarray) -> np.ndarray:
@@ -561,6 +571,9 @@ def solve_daily_targets(
     wear_cost_per_kwh: float = 0.0,
 ) -> DailyTargetPlan:
     """Pick one charge target per day of ``problem`` that minimises its cost.
+
+    Under a site import limit the plan first minimises the load left
+    unserved, then the cost.
 
     ``initial_energy_wh`` defaults to a full battery at the configured max
     SOC, as a fresh simulation starts. Unless ``free_terminal``, energy that
@@ -635,16 +648,19 @@ def solve_daily_targets(
             _window_cost(buffers.matrix, problem, problem.day_starts[day], problem.day_starts[day + 1])
             for day in range(n_days)
         )
-        return _plan(np.full(n_days, levels[0]), float(stage), 0.0, 0.0, 0.0, soc_grid)
+        unserved = float(buffers.matrix[L_SITE_LOAD_UNSERVED].sum()) * problem.hours_per_step
+        return _plan(np.full(n_days, levels[0]), float(stage), 0.0, 0.0, 0.0, soc_grid, unserved_wh=unserved)
 
     evaluator = _DayEvaluator(problem, levels, execution_backend, wear_per_kwh)
     if len(levels) == 1:
-        energy, stage, wear = start, 0.0, 0.0
+        energy, stage, wear, unserved = start, 0.0, 0.0, 0.0
         for day in range(n_days):
-            cost, day_wear, energy = evaluator.run_priced(day, energy, 0)
+            cost, day_wear, energy, day_unserved = evaluator.run_priced(day, energy, 0)
             stage += cost
             wear += day_wear
-        return _plan(np.full(n_days, levels[0]), stage, float(terminal_cost(energy)), start, energy, soc_grid, wear)
+            unserved += day_unserved
+        targets = np.full(n_days, levels[0])
+        return _plan(targets, stage, float(terminal_cost(energy)), start, energy, soc_grid, wear, unserved)
 
     if n_days == 0:
         return _plan(np.empty(0), 0.0, float(terminal_cost(start)), start, start, soc_grid)
@@ -658,28 +674,39 @@ def solve_daily_targets(
     needed, reached = [], first_day[2]
     for day in range(1, n_days):
         states = _neighbours(soc_grid, reached)
-        costs, ends = evaluator.run_grid(day, soc_grid, states)
-        needed.append((states, costs, ends))
+        costs, ends, day_short = evaluator.run_grid(day, soc_grid, states)
+        needed.append((states, costs, ends, day_short))
         reached = ends
 
     # Backward pass: the cheapest cost to go from each of those energies at
     # each day boundary. The others are NaN, and no interpolation reads them.
     values = np.full((n_days + 1, len(soc_grid)), np.nan)
     values[n_days] = terminal_cost(soc_grid)
+    # The unserved load to go, of the schedule each cost to go belongs to. It
+    # is 0 everywhere without a site import limit, where cost alone decides.
+    limited = math.isfinite(config.site_import_limit_w)
+    short_to_go = np.zeros_like(values)
     for day in range(n_days - 1, 0, -1):
-        states, costs, ends = needed[day - 1]
-        values[day, states] = (costs + np.interp(ends, soc_grid, values[day + 1])).min(axis=1)
+        states, costs, ends, day_short = needed[day - 1]
+        totals = costs + np.interp(ends, soc_grid, values[day + 1])
+        if limited:
+            short = day_short + np.interp(ends, soc_grid, short_to_go[day + 1])
+            totals = _of_least_unserved(totals, short)
+            short_to_go[day, states] = np.take_along_axis(short, totals.argmin(axis=1)[:, None], axis=1)[:, 0]
+        values[day, states] = totals.min(axis=1)
 
     # Forward pass from the exact energy; the grid only prices what follows.
     schedule = np.empty(n_days)
-    energy, stage, wear = start, 0.0, 0.0
+    energy, stage, wear, unserved = start, 0.0, 0.0, 0.0
     for day in range(n_days):
-        money, day_wear, end_wh = (
+        money, day_wear, end_wh, day_short = (
             first_day if day == 0 else evaluator.run_many(day, np.full(n_levels, energy), every_level)
         )
-        totals = (money + day_wear + np.interp(end_wh, soc_grid, values[day + 1])).tolist()
+        totals = money + day_wear + np.interp(end_wh, soc_grid, values[day + 1])
+        if limited:
+            totals = _of_least_unserved(totals, day_short + np.interp(end_wh, soc_grid, short_to_go[day + 1]))
         best_total, best_level, best_cost, best_wear, best_end = math.inf, 0, 0.0, 0.0, energy
-        for level, total in enumerate(totals):
+        for level, total in enumerate(totals.tolist()):
             # Levels rise, and a strict margin keeps a tie on the lower one.
             if total < best_total - _TIE_TOLERANCE:
                 best_total, best_level = total, level
@@ -687,8 +714,14 @@ def solve_daily_targets(
         schedule[day] = levels[best_level]
         stage += best_cost
         wear += best_wear
+        unserved += float(day_short[best_level])
         energy = best_end
-    return _plan(schedule, stage, float(terminal_cost(energy)), start, energy, soc_grid, wear)
+    return _plan(schedule, stage, float(terminal_cost(energy)), start, energy, soc_grid, wear, unserved)
+
+
+def _of_least_unserved(totals: np.ndarray, short_wh: np.ndarray) -> np.ndarray:
+    """``totals`` by level (last axis), infinite where a level leaves more load unserved than the best one."""
+    return np.where(short_wh <= short_wh.min(axis=-1, keepdims=True) + _UNSERVED_TOLERANCE_WH, totals, math.inf)
 
 
 def _plan(
@@ -699,6 +732,7 @@ def _plan(
     end_wh: float,
     soc_grid: np.ndarray,
     wear: float = 0.0,
+    unserved_wh: float = 0.0,
 ) -> DailyTargetPlan:
     return DailyTargetPlan(
         targets=targets,
@@ -709,4 +743,5 @@ def _plan(
         end_energy_wh=float(end_wh),
         soc_grid_wh=soc_grid,
         wear_cost=float(wear),
+        unserved_wh=float(unserved_wh),
     )
