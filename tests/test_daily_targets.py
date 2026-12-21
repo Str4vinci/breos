@@ -737,6 +737,43 @@ def test_a_plan_under_a_site_import_limit_serves_the_load_first_and_then_saves()
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
+def test_a_two_day_plan_leaves_no_load_unserved_that_a_schedule_can_serve(backend):
+    # 1410 Wh above the minimum cover 1010 Wh late on day 0 and the 400 Wh that
+    # day 1 needs above the limit. Day 0 ends between two points of the 800 Wh
+    # grid; interpolated there, day 1 seemed to miss 200 Wh, and the plan held
+    # the battery and left 10 Wh of day 0 unserved.
+    hours = np.arange(48)
+    load = np.zeros(48)
+    load[23], load[24] = 1010.0, 1400.0
+    problem = DailyTargetProblem(
+        pv_dc_w=np.zeros(48),
+        load_w=load,
+        temperature_c=np.full(48, 25.0),
+        import_price_per_kwh=np.full(48, 0.2),
+        export_price_per_kwh=np.zeros(48),
+        day_starts=(0, 24, 48),
+        instructions=DispatchInstructions(
+            discharge_allowed=hours >= 23,
+            reserve_fraction=np.zeros(48),
+            grid_target_fraction=np.where(hours == 23, 0.0, np.nan),
+            grid_charge_efficiency=1.0,
+            grid_import_limit_w=math.inf,
+        ),
+        battery_config=_pack(
+            nominal_energy_wh=20000.0,
+            charge_efficiency=1.0,
+            discharge_efficiency=1.0,
+            standby_loss_wh=0.0,
+            inverter_efficiency=1.0,
+            site_import_limit_w=1000.0,
+        ),
+        hours_per_step=1.0,
+    )
+    plan = solve_daily_targets(problem, initial_energy_wh=3410.0, execution_backend=backend)
+    assert plan.targets[0] == 0.0 and plan.unserved_wh == pytest.approx(0.0, abs=1e-6)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
 def test_a_site_import_limit_that_does_not_bind_moves_no_plan(backend):
     free = solve_daily_targets(_problem(3), initial_energy_wh=1200.0, execution_backend=backend)
     slack = solve_daily_targets(_short_problem(50000.0), initial_energy_wh=1200.0, execution_backend=backend)

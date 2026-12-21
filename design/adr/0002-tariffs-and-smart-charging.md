@@ -545,10 +545,11 @@ planner's objective.)*
 first minimises the load left unserved over the window, then the cost among
 the schedules that serve the same load. Unserved load has no price, so on cost
 alone the solve charged less and served less. Without a limit that binds, the
-decisions are the same bit for bit. The unserved load to go is interpolated on
-the stored-energy grid like the cost to go, so near the point where the load is
-just served the solve can charge slightly more than it needs. NPV still gives
-unserved load no value; that is a separate question.)*
+decisions are the same bit for bit. When the forecast leaves load unserved, the
+energies that the first day can end at join the stored-energy grid, so a two-day
+horizon, the default, compares exact shortfalls. A longer horizon still
+interpolates the shortfall of its later days, as it does the cost to go. NPV
+still gives unserved load no value; that is a separate question.)*
 
 ### A13. The no-system baseline can have its own reference tariff (#339) — Accepted 2026-10-01
 

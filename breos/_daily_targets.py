@@ -671,12 +671,25 @@ def solve_daily_targets(
     n_levels = len(levels)
     every_level = np.arange(n_levels, dtype=np.int64)
     first_day = evaluator.run_many(0, np.full(n_levels, start), every_level)
-    needed, reached = [], first_day[2]
-    for day in range(1, n_days):
-        states = _neighbours(soc_grid, reached)
-        costs, ends, day_short = evaluator.run_grid(day, soc_grid, states)
-        needed.append((states, costs, ends, day_short))
-        reached = ends
+    limited = math.isfinite(config.site_import_limit_w)
+
+    def run_later_days() -> list[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]]:
+        needed, reached = [], first_day[2]
+        for day in range(1, n_days):
+            states = _neighbours(soc_grid, reached)
+            costs, ends, day_short = evaluator.run_grid(day, soc_grid, states)
+            needed.append((states, costs, ends, day_short))
+            reached = ends
+        return needed
+
+    needed = run_later_days()
+    if limited and (first_day[3].any() or any(day_short.any() for *_, day_short in needed)):
+        # Unserved load decides before cost, so an interpolated value of it
+        # could pass for a real shortfall. With the energies that day 0 ends
+        # at on the grid, a two-day plan reads no interpolated value.
+        soc_grid = np.union1d(soc_grid, first_day[2])
+        evaluator.grid_days.clear()
+        needed = run_later_days()
 
     # Backward pass: the cheapest cost to go from each of those energies at
     # each day boundary. The others are NaN, and no interpolation reads them.
@@ -684,7 +697,6 @@ def solve_daily_targets(
     values[n_days] = terminal_cost(soc_grid)
     # The unserved load to go, of the schedule each cost to go belongs to. It
     # is 0 everywhere without a site import limit, where cost alone decides.
-    limited = math.isfinite(config.site_import_limit_w)
     short_to_go = np.zeros_like(values)
     for day in range(n_days - 1, 0, -1):
         states, costs, ends, day_short = needed[day - 1]
