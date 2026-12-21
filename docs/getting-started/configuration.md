@@ -1609,7 +1609,9 @@ In an export period, BREOS uses the PV in this order:
 5. Curtail the rest.
 
 A store exports only when PV leaves room under the limit and the store is not
-charging.
+charging. The stationary battery does not take the vehicle into account. If
+both charge in one step, the battery takes the PV above the limit, the vehicle
+takes PV below it, and less PV is exported than the limit allows.
 
 BREOS allocates the withheld AC power and a proportional share
 of that step's inverter losses to DC curtailment. The import limit caps

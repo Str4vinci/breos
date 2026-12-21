@@ -220,6 +220,19 @@ def test_the_vehicle_stores_the_pv_that_the_site_limit_withholds(backend, freq, 
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
+def test_a_mandatory_charge_below_the_withheld_pv_adds_nothing_to_it(backend):
+    # 1000 Wh is due before departure, about 1050 W of PV; the limit withholds 1800 W.
+    battery = BatteryConfig(nominal_energy_wh=0.0, site_export_limit_w=2000.0)
+    settings = dict(backend=backend, pv=VG3_PV, countdown=[1, 0, 0, 0, 0, 0])
+    labels, load = ["peak"] * 4 + ["standard"] * 2, [1000.0] * 6
+    unlimited = run(labels, load, 31000.0, **settings).iloc[0]
+    assert 1000.0 < unlimited["PV_AC_To_Vehicle"] < 1800.0
+    first = run(labels, load, 31000.0, battery_config=battery, **settings).iloc[0]
+    np.testing.assert_allclose(first["PV_AC_To_Vehicle"], 1800.0, rtol=REL)
+    np.testing.assert_allclose(first["PV_AC_Export"], 2000.0, rtol=REL)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("coupling", ["dc", "ac"])
 def test_a_rounding_residue_of_export_room_does_not_start_the_charger(backend, coupling):
     # The pack stores the surplus above the limit and the PV export fills it.
