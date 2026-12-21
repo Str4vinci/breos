@@ -28,6 +28,7 @@ from pvlib.location import Location
 from scipy.interpolate import Akima1DInterpolator, interp1d
 
 from breos._sun_cache import sun_frame
+from breos._timestamps import TimestampFormatError, iso_timestamp_text
 from breos._weather_cache import cached_tmy
 from breos.constants import (
     DEFAULT_INDOOR_CEILING_C,
@@ -302,6 +303,15 @@ def relabel_right_labeled_interval_means(weather: pd.DataFrame) -> pd.DataFrame:
     from 28 February, as for a TMY. Any other uneven step is refused with the
     rows around it named (#516).
     """
+    return _relabel_right_labeled(weather, check_steps=True)
+
+
+def _relabel_right_labeled(weather: pd.DataFrame, *, check_steps: bool) -> pd.DataFrame:
+    """:func:`relabel_right_labeled_interval_means`, or the same shift without its step check.
+
+    A file of many years is shifted unchecked: its gaps concern only the years
+    they fall in, which are checked once it is split (#625).
+    """
     metadata = weather_metadata(weather)
     if metadata.get("radiation_time_basis") != "interval_mean" or metadata.get("timestamp_label_basis") != "right":
         return weather.copy()
@@ -310,7 +320,7 @@ def relabel_right_labeled_interval_means(weather: pd.DataFrame) -> pd.DataFrame:
     index = weather.index
     intervals = index[1:] - index[:-1]
     step = pd.Series(intervals).mode().iloc[0]
-    uneven = np.flatnonzero(intervals != step)
+    uneven = np.flatnonzero(intervals != step) if check_steps else np.empty(0, dtype=int)
     if len(uneven) and not (len(uneven) == 1 and _is_missing_leap_day(index[uneven[0]], index[uneven[0] + 1], step)):
         position = uneven[0]
         before, after = index[position], index[position + 1]
@@ -503,7 +513,9 @@ def load_weather(
         file_start = int(best["year_start"])
         file_end = int(best["year_end"])
         if file_start < start_year or file_end > end_year:
-            starts = cast(pd.DatetimeIndex, relabel_right_labeled_interval_means(df).index if len(df) > 1 else df.index)
+            starts = cast(
+                pd.DatetimeIndex, _relabel_right_labeled(df, check_steps=False).index if len(df) > 1 else df.index
+            )
             mask = (starts.year >= start_year) & (starts.year <= end_year)
             df = df.loc[mask]
             logger.info("Subset to %s-%s (%d rows)", start_year, end_year, len(df))
@@ -536,18 +548,28 @@ _TRAILING_UTC_OFFSET = r"(?:[Zz]|[+-]\d{2}(?::?\d{2})?)$"
 def _parse_weather_timestamps(values: Any, *, mixed_offsets: str = "utc") -> pd.DatetimeIndex:
     """Parse the timestamp text of a weather file.
 
-    ISO 8601 first, as BREOS writes it. Offsets that change within the file,
+    The column holds one date format: ISO 8601, as BREOS writes it, or one
+    that :func:`breos._timestamps.iso_timestamp_text` reads. Offsets that
+    change within the file,
     such as local times across a DST change, are read as instants: in UTC
     with ``mixed_offsets="utc"``, or with ``"new_year"`` on the fixed clock of
     the offset in force in January, so each civil year starts at 1 January
     00:00 and the file splits into years as one written at that offset would.
-    Then day-first
-    ``dd/mm/YYYY HH:MM`` with or without seconds, then pandas' inference for
-    each element. Values that are not text, such as a row-number column,
-    raise ``TypeError``.
+    Values that are not text, such as a row-number column, raise ``TypeError``.
     """
     if not pd.api.types.is_string_dtype(values) and not pd.api.types.is_object_dtype(values):
         raise TypeError("weather timestamps must be text")
+    try:
+        return _parse_iso_timestamps(values, mixed_offsets)
+    except ValueError:
+        text = iso_timestamp_text(values)
+        if text is None:
+            raise
+    return _parse_iso_timestamps(text, mixed_offsets)
+
+
+def _parse_iso_timestamps(values: Any, mixed_offsets: str) -> pd.DatetimeIndex:
+    """Parse ISO 8601 text; see :func:`_parse_weather_timestamps`."""
     with warnings.catch_warnings():
         # pandas 2 warns, and builds an object index, where pandas 3 raises.
         warnings.filterwarnings("error", message=".*mixed time zones.*", category=FutureWarning)
@@ -555,25 +577,15 @@ def _parse_weather_timestamps(values: Any, *, mixed_offsets: str = "utc") -> pd.
             return pd.DatetimeIndex(pd.to_datetime(values, format="ISO8601"))
         except (ValueError, FutureWarning):
             pass
-    try:
-        instants = pd.DatetimeIndex(pd.to_datetime(values, format="ISO8601", utc=True))
-    except ValueError:
-        pass
-    else:
-        if mixed_offsets == "new_year":
-            text = pd.Series(values, dtype="string").str.strip()
-            wall = pd.to_datetime(text.str.replace(_TRAILING_UTC_OFFSET, "", regex=True), format="ISO8601")
-            offsets = pd.Series(wall.to_numpy() - instants.tz_localize(None).to_numpy())
-            january = offsets[(wall.dt.month == 1).to_numpy()]
-            new_year = (january if len(january) else offsets).mode().iloc[0]
-            return instants.tz_convert(fixed_offset_zone(pd.Timedelta(new_year).to_pytimedelta()))
-        return instants
-    for day_first in ("%d/%m/%Y %H:%M", "%d/%m/%Y %H:%M:%S"):
-        try:
-            return pd.DatetimeIndex(pd.to_datetime(values, format=day_first))
-        except ValueError:
-            pass
-    return pd.DatetimeIndex(pd.to_datetime(values, format="mixed"))
+    instants = pd.DatetimeIndex(pd.to_datetime(values, format="ISO8601", utc=True))
+    if mixed_offsets == "new_year":
+        text = pd.Series(values, dtype="string").str.strip()
+        wall = pd.to_datetime(text.str.replace(_TRAILING_UTC_OFFSET, "", regex=True), format="ISO8601")
+        offsets = pd.Series(wall.to_numpy() - instants.tz_localize(None).to_numpy())
+        january = offsets[(wall.dt.month == 1).to_numpy()]
+        new_year = (january if len(january) else offsets).mode().iloc[0]
+        return instants.tz_convert(fixed_offset_zone(pd.Timedelta(new_year).to_pytimedelta()))
+    return instants
 
 
 def _index_on_timestamps(df: pd.DataFrame, column: Hashable, **parse: Any) -> pd.DataFrame:
@@ -602,14 +614,19 @@ def _read_weather_frame(filepath: str | os.PathLike[str]) -> pd.DataFrame:
     df = pd.read_csv(filepath)
     try:
         return _index_on_timestamps(df, df.columns[0])
-    except (ValueError, TypeError, IndexError):
+    except (ValueError, TypeError, IndexError) as exc:
         date_col = _find_date_column(df.columns)
+        if isinstance(exc, TimestampFormatError) and date_col in (None, df.columns[0]):
+            raise ValueError(f"Weather file {filepath}: {exc}") from exc
         if date_col is None:
             raise ValueError(
                 f"Weather file {filepath} has no timestamps: its first column, or a column named "
                 f"{', '.join(_DATE_COLUMNS)}, must hold them"
             ) from None
-        return _index_on_timestamps(df, date_col)
+        try:
+            return _index_on_timestamps(df, date_col)
+        except TimestampFormatError as exc:
+            raise ValueError(f"Weather file {filepath}: {exc}") from exc
 
 
 def _local_weather_metadata(
@@ -1496,6 +1513,12 @@ def resample_to_15min(
             reconstructed[clear_sky <= 0.0] = 0.0
             df_15min[col] = np.clip(reconstructed, 0, None)
         else:
+            missing = ~np.isfinite(y_original)
+            if method == "makima" and missing.any():
+                raise ValueError(
+                    f"weather column {str(col)!r} has {int(missing.sum())} values that are not finite numbers "
+                    f"(first at {df_hourly.index[int(np.argmax(missing))]}). Fill them explicitly before resampling."
+                )
             interpolated = _interpolate(x_original, y_original, x_target, method)
             # The interpolant can overshoot below zero, which irradiance and
             # wind cannot; the clear-sky paths clip their own.
@@ -1612,7 +1635,7 @@ def _complete_weather_years(csv_file_path: str) -> Tuple[Dict[int, pd.DataFrame]
     metadata = weather_file_metadata(csv_file_path)
     warn_if_naive_weather_timestamps(cast(pd.DatetimeIndex, df.index), metadata, f"Weather file {csv_file_path}")
     df.attrs[WEATHER_METADATA_KEY] = metadata
-    df = relabel_right_labeled_interval_means(df)
+    df = _relabel_right_labeled(df, check_steps=False)
     metadata = weather_metadata(df)
     calendar = cast(pd.DatetimeIndex, df.index)
     keep = ~((calendar.month == 2) & (calendar.day == 29))
@@ -1754,6 +1777,11 @@ def _coerce_epw_year(df: pd.DataFrame) -> pd.DataFrame:
     return result
 
 
+# The EPW code for a missing value, from the format's data dictionary. Real
+# readings stay below it, so a longer run of nines is missing too.
+_EPW_MISSING_FROM = {"ghi": 9999.0, "dni": 9999.0, "dhi": 9999.0, "temp_air": 99.9, "wind_speed": 999.0}
+
+
 def read_epw_file(
     filepath: str, freq: str = "h", latitude: Optional[float] = None, longitude: Optional[float] = None
 ) -> pd.DataFrame:
@@ -1772,6 +1800,11 @@ def read_epw_file(
     calendar year first (see ``source_years`` and ``coerced_year`` in its
     metadata), so it resamples as one contiguous year.
 
+    A value the file marks as missing (9999 for irradiance, 99.9 for air
+    temperature, 999 for wind speed) is NaN, which the PV model refuses. With
+    ``freq="15min"`` the resampling refuses it here, so read the file hourly to
+    fill the gap yourself.
+
     Returns:
         DataFrame with standardized column names (ghi, dni, dhi, temp_air, wind_speed)
     """
@@ -1779,7 +1812,8 @@ def read_epw_file(
     df, meta = pvlib.iotools.read_epw(filepath)
 
     # pvlib already maps the EPW fields to these names; keep only them.
-    df = df[[column for column in ("ghi", "dni", "dhi", "temp_air", "wind_speed") if column in df.columns]]
+    df = df[[column for column in _EPW_MISSING_FROM if column in df.columns]]
+    df = df.mask(df >= pd.Series(_EPW_MISSING_FROM)[df.columns])
 
     # The file's elevation describes the file's site only; with either
     # coordinate overridden the resampler looks the elevation up (#528).
