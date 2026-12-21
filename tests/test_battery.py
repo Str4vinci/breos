@@ -37,6 +37,7 @@ from breos.degradation.native import (
 from breos.inverter import calculate_dc_ac_power
 from breos.solar import dc_to_ac
 from breos.weather import apply_indoor_temperature_model
+from tests.backend_parity import BACKENDS
 from tests.energy_conservation import assert_energy_conservation, assert_origin_reconciliation
 
 BLAST_LFP = {"degradation_engine": "blast", "blast_model": "lfp_gr_250ah_prismatic"}
@@ -1466,6 +1467,33 @@ class TestEnergyLedger:
         )
         assert results["Battery_Energy_Beginning"].iloc[0] == 0.0
         assert results["Battery_Energy_End"].iloc[0] == 0.0
+
+    @pytest.mark.parametrize("backend", BACKENDS)
+    @pytest.mark.parametrize(
+        "coupling", [{}, {"coupling": "ac", "battery_inverter_efficiency": 0.96}], ids=["dc-coupled", "ac-coupled"]
+    )
+    def test_a_battery_emptied_to_zero_soc_can_start_the_next_run(self, coupling, backend):
+        # Multiplying by the discharge efficiency and dividing back can draw an
+        # ulp more than is stored. About 1 in 25 of these runs ended below 0 Wh.
+        index = pd.date_range("2025-06-02", periods=24, freq="h", tz="UTC")
+        temperature = pd.Series(25.0, index=index)
+        pv = pd.Series(0.0, index=index)
+        for efficiency in (0.9, 0.95, 0.97):
+            config = BatteryConfig(
+                nominal_energy_wh=2500.0,
+                min_soc=0.0,
+                standby_loss_wh=0.0,
+                discharge_efficiency=efficiency,
+                enable_replacement=False,
+                **coupling,
+            )
+            for seed in range(20):
+                load = pd.DataFrame({"Load": np.random.default_rng(seed).uniform(100, 900, 24)}, index=index)
+                inputs = dict(pv_dc=pv, houseload=load, battery_config=config, freq="h", temperature_series=temperature)
+                results = simulate_energy_balance(**inputs, execution_backend=backend)[0]
+                end = float(results["Battery_Energy_End"].iloc[-1])
+                assert (results["Battery_Energy_End"] >= 0.0).all()
+                simulate_energy_balance(**inputs, execution_backend=backend, initial_energy_wh=end)
 
     def test_carried_energy_above_new_soh_window_becomes_capacity_loss(self):
         config = BatteryConfig(

@@ -52,7 +52,7 @@ is a `breos run` option that overrides the config file.
 | `cross_axis_tilt` | `0.0` | — | Cross-axis terrain slope for single-axis tracking (degrees) |
 | `currency` | *the `[tariff]` currency, else `"EUR"`* | `--currency` | ISO 4217 code of the run's money, such as `"USD"`. Every money input must be in it, and every money output is; BREOS does not convert. Unset, the run takes the `[tariff]` currency, else EUR. A run in another currency than EUR gives its costs in that currency; see [Currency](configuration.md#currency) |
 | `degradation_engine` | `"native"` | `--degradation-engine` | `"native"` keeps Naumann/Lam; `"blast"` opts into a vendored BLAST cell model. One of `"native"`, `"blast"` |
-| `diffuse_iam` | `"marion"` | `--diffuse-iam` | Whether the incidence-angle modifier also applies to the diffuse POA components. `"marion"` weighs sky- and ground-diffuse with the view-factor-integrated selected IAM model (Marion 2017); the default applies IAM to beam only, a known ~0.5-1% overestimate. One of `"none"`, `"marion"` |
+| `diffuse_iam` | `"marion"` | `--diffuse-iam` | Whether the incidence-angle modifier also applies to the diffuse POA components. `"marion"` weighs sky- and ground-diffuse with the view-factor-integrated selected IAM model (Marion 2017); `none` applies IAM to beam only, a known ~0.5-1% overestimate. One of `"none"`, `"marion"` |
 | `discount_rate` | `0.03` | `--discount-rate` | Nominal discount rate for NPV |
 | `dual_axis_max_tilt` | `90.0` | — | Maximum panel tilt for dual-axis tracking (degrees) |
 | `electrical_environment` | `None` | — | Design temperatures and mounting for the string check; see [`[electrical_environment]`](#electrical_environment). Set with `inverters` and `pv_strings` |
@@ -87,7 +87,7 @@ is a `breos run` option that overrides the config file.
 | `period` | *unset* | — | Simulate only the window from `start` to `end`, local dates in the year of `start_date`, `end` exclusive. The window runs once: energy and year-1 money cover the window, and lifetime economics are `None`. See [`[period]`](#period) and [Simulate part of a year](configuration.md#simulate-part-of-a-year) |
 | `projection_years` | `20` | `--projection-years` | Economic projection horizon in years |
 | `pv_arrays` | `None` | — | List of arrays, each with at least `modules`; other keys inherit from the top level. The array module total replaces `n_modules`; see [`[[pv_arrays]]`](#pv_arrays) |
-| `pv_degradation_rate` | `0.005` | `--pv-degradation-rate` | Annual PV degradation rate, compounded and counted from the start of each year, so year 1 has none; see [Module aging](../api/pv.md#module-aging) |
+| `pv_degradation_rate` | `0.005` | `--pv-degradation-rate` | Annual PV degradation rate, compounded and counted from the start of each year, so year 1 has none unless an array sets `age_years`; see [Module aging](../api/pv.md#module-aging) |
 | `pv_loss_overrides` | `None` | — | Per-component overrides (percent) for the fixed PVWatts system losses, e.g. `{"shading": 0.0}` |
 | `pv_module` | `None` | `--pv-module` | Module key from the built-in catalogue. `None` uses the catalogue's first entry, `Suntech_STP550S_STC` |
 | `pv_strings` | `None` | — | String topology: which modules of which array connect to which inverter input; see [`[[pv_strings]]`](#pv_strings). Set with `inverters` and `electrical_environment` |
@@ -156,6 +156,7 @@ One entry per array, as `[[pv_arrays]]` in TOML. `modules` is required; an array
 | Key | Required | Description |
 |---|---|---|
 | `modules` | yes | Number of PV modules in this array, at least 1 |
+| `age_years` |  | Age of this array's modules at the start of the simulation, in years; it starts degraded by `pv_degradation_rate` compounded over this age. Default 0 |
 | `albedo` |  | `albedo` for this array; inherits the top-level value |
 | `axis_azimuth` |  | `axis_azimuth` for this array; inherits the top-level value |
 | `axis_tilt` |  | `axis_tilt` for this array; inherits the top-level value |
@@ -188,6 +189,7 @@ One entry per specified inverter, as `[[inverters]]` in TOML. `None` or an omitt
 |---|---|---|
 | `nominal_power_w` | yes | AC nameplate (W) |
 | `ac_cable` |  | The inverter's own AC cable, with the keys of [`[ac_cable]`](#ac_cable); with several inverters it needs string-level energy, and `[ac_cable]` is then the run they share. See [Several inverters](configuration.md#several-inverters) |
+| `charges_battery` |  | Whether this inverter's PV may charge an AC-coupled battery; `false` for an older inverter beside a hybrid one. Default `true`. See [An inverter that does not charge the battery](configuration.md#an-inverter-that-does-not-charge-the-battery) |
 | `efficiency_curve` |  | Measured efficiency against AC output, replacing the single efficiency: `output_fraction` (AC output over the nameplate, increasing), `efficiency` (one row per DC voltage) and `voltages_v` (one per row, increasing; optional with one row). See [Inverter efficiency curve](configuration.md#inverter-efficiency-curve) |
 | `inverter_efficiency` |  | Efficiency fraction. When every inverter sets it, their nameplate-weighted mean replaces `inverter_efficiency` |
 | `is_hybrid` |  | Whether the inverter also connects a battery; metadata |

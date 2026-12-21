@@ -214,7 +214,29 @@ rule. The `breos.solar` production functions apply it through `current_year`
 and `start_year`: the modules are `current_year - start_year` years old, and
 `current_year == start_year` is the installation year. Without both
 arguments there is no age loss. The year 1 PV loss waterfall therefore has
-no degradation stage.
+no degradation stage, unless an array starts aged.
+
+### An array already in service
+
+`pv_arrays[i].age_years` is the age of an array at the start of the
+simulation, for example an older array beside a new one. It may be a
+fraction, and it defaults to 0. Year `n` of that array is degraded by
+`age_years + n - 1` years at the same `pv_degradation_rate` as the other
+arrays.
+
+The age acts on the array's DC after its static losses, before the string
+limits, DC cables, the split between inverters and clipping. The first
+year's string and inverter solution therefore sees the aged array. Before
+the electrical losses, year `n` is scaled by
+`(1 - degradation_rate) ** (age_years + n - 1)` exactly. After them it is
+not: later years multiply the first year's DC after the electrical losses by
+`(1 - degradation_rate) ** (n - 1)` and do not solve the strings again
+(ADR 0007). AC conversion and clipping still run on each year's DC.
+
+The yearly `PV_Degradation_Factor` stays this projection-year multiplier
+and excludes the initial age. The year 1 loss waterfall shows the initial
+age as its own `initial_age` stage. {py:func}`breos.prepare_site` evaluates
+new modules and does not read `age_years`.
 
 ## Module catalogue
 

@@ -1,10 +1,10 @@
 {
  "case": "dispatch_strategies",
  "title": "Dispatch strategies on a bi-hourly tariff",
- "breos_version": "0.8.1",
- "git_describe": "v0.8.1-150-g67323dcd-dirty",
- "generated_utc": "2026-12-01T14:22:32+00:00",
- "runtime_s": 8.5,
+ "breos_version": "0.9.0",
+ "git_describe": "v0.8.1-348-g562f6cf9",
+ "generated_utc": "2026-12-17T20:54:20+00:00",
+ "runtime_s": 7.0,
  "cheap": false,
  "configs": {
   "configs/examples/smart-charging-portugal.toml": "a07d92cece2557fe891c02ebb36c770e80f5fbf675d71bc018f2110125a1ca6e"
@@ -58,7 +58,7 @@
  },
  "iso_week": 6,
  "files": {
-  "strategies.csv": "dbf2219b90c3bb872c17981e22a6b61a614b46c6fba06d8af5270a2bbadbe66d",
-  "week_winter.csv": "247120b79756574e41e7d1948abc1c4338f2a45182618b80464e7819cb1c4b39"
+  "strategies.csv": "292e1d954ce20ddd8bff1cee151f8ea4833da648f6a3796bf80c5650b93b6a5f",
+  "week_winter.csv": "c355535a4c9def624b2bb855d3aa32607f65cf34296e65643ee6fb9739574440"
  }
 }

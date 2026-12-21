@@ -1069,6 +1069,17 @@ def _dispatch_dc_step(
             inv_cap_ac_wh,
         )
         pv_ac_export = max(0.0, direct_ac - load)
+        if (
+            remaining_dc <= 0.0
+            and pv_ac_export <= 1e-12 * max(load, inv_rating_ac_wh)
+            and not math.isnan(grid_target_energy)
+        ):
+            # The battery took the whole surplus. Converting the load to DC and
+            # back can leave a rounding residue of export, which must not block
+            # grid charging. The residue scales with the inverter, not the load,
+            # and the bound stays below the energy-balance tolerance. A curve
+            # with a jump in output can leave real export, which stays.
+            pv_ac_export = 0.0
         dc_export = max(0.0, dc_to_load + remaining_dc - direct_clipping_dc - dc_to_load)
         pv_dc_to_inverter = dc_to_load + dc_export
         pv_dc_curtailed = direct_clipping_dc
@@ -1188,7 +1199,8 @@ def _dispatch_dc_step(
                         discharge_floor if draw == available else max(discharge_floor, battery_energy - draw)
                     )
                 else:
-                    battery_energy -= draw
+                    # With min_soc = 0 the same rounding can end an ulp below empty.
+                    battery_energy = max(0.0, battery_energy - draw)
                 total_inverter_dc = pv_dc + battery_dc
                 battery_inverter_loss = (
                     total_inverter_loss * battery_dc / total_inverter_dc if total_inverter_dc > 0.0 else 0.0
@@ -1335,6 +1347,7 @@ def _dispatch_ac_step(
     flat_eff: np.ndarray,
     export_floor: float = math.nan,
     site_export_cap: float = math.inf,
+    pv_charge_ac: float = math.inf,
 ) -> Tuple[
     float,
     float,
@@ -1378,6 +1391,11 @@ def _dispatch_ac_step(
     ``flat_ac`` and ``flat_eff`` are empty curve arrays, which select the
     PVWatts curve for the battery inverter.
 
+    ``pv_charge_ac`` is the PV AC of inverters that may charge the battery
+    (ADR 0004 C15); infinite when every inverter may. The other inverters'
+    PV serves the house first, so the surplus that may charge is
+    ``min(surplus, pv_charge_ac)``.
+
     Returns the house and battery flows of :func:`_dispatch_dc_step`, with
     ``pv_dc_to_battery`` zero and two extra charge flows before the battery
     export. ``battery_charge_input`` is ``pv_dc_charge + grid_dc``.
@@ -1403,11 +1421,12 @@ def _dispatch_ac_step(
 
     # 1. PV surplus charges through the battery inverter.
     room = max(0.0, emax - battery_energy)
-    if not exporting and surplus_ac > 0.0 and room > 0.0 and eff_charge > 0.0:
+    chargeable_ac = min(surplus_ac, pv_charge_ac)
+    if not exporting and chargeable_ac > 0.0 and room > 0.0 and eff_charge > 0.0:
         dc_wanted = min(room / eff_charge, cap_charge_in_wh, cap_stored_wh / eff_charge)
         if dc_wanted > 0.0:
             pv_ac_to_battery = min(
-                surplus_ac,
+                chargeable_ac,
                 _battery_inverter_charge_input(dc_wanted, battery_inverter_wh, battery_inverter_eff, flat_ac, flat_eff),
                 battery_inverter_wh,
             )
@@ -1442,7 +1461,7 @@ def _dispatch_ac_step(
             draw = min(draw, available)
             battery_energy = discharge_floor if draw == available else max(discharge_floor, battery_energy - draw)
         else:
-            battery_energy -= draw
+            battery_energy = max(0.0, battery_energy - draw)
         battery_discharge_dc = draw
         battery_discharge_loss = draw - battery_dc
         battery_inverter_loss = battery_dc - battery_ac_to_load
@@ -1828,8 +1847,62 @@ def _dispatch_vehicle_away_step(
     )
 
 
-def _apply_site_limits(matrix: np.ndarray, step: int, import_cap_w: float, export_cap_w: float) -> None:
-    """Apply the final meter limits after allocating the house and store flows."""
+def _site_cut_shares(cut_ac: float, pv_ac: float, to_battery: float, charge_ac: float) -> Tuple[float, float]:
+    """The shares of the charging and the other inverters' AC that a site export cut takes (ADR 0004 C15).
+
+    Both groups give up the same fraction of their AC that does not charge
+    the battery: ``charge_ac - to_battery`` and ``pv_ac - charge_ac``. Every
+    argument is in W and ``charge_ac`` is at most ``pv_ac``. The fraction is
+    computed once and nothing is divided by one group's AC alone, so an
+    inverter at its start, with femtowatts of AC, takes no rounding-driven cut.
+    """
+    free_charge = max(0.0, charge_ac - to_battery)
+    other_ac = max(0.0, pv_ac - charge_ac)
+    free = free_charge + other_ac
+    rate = min(1.0, cut_ac / free) if free > 0.0 else 0.0
+    share_charge = min(1.0, rate * (free_charge / charge_ac)) if charge_ac > 0.0 else 0.0
+    share_other = rate if other_ac > 0.0 else 0.0
+    return share_charge, share_other
+
+
+def _cut_site_pv(
+    matrix: np.ndarray,
+    step: int,
+    pv_export: float,
+    cut_ac: float,
+    pv_dc: float,
+    pv_loss: float,
+    cut_dc: float,
+    cut_loss: float,
+) -> None:
+    """Withhold ``cut_ac`` of PV export as ``cut_dc`` of curtailed DC and ``cut_loss`` of conversion loss."""
+    matrix[L_PV_AC_EXPORT, step] = pv_export - cut_ac
+    matrix[L_PV_DC_TO_INVERTER, step] = pv_dc - cut_dc
+    matrix[L_PV_DC_CURTAILED, step] += cut_dc
+    matrix[L_SITE_PV_DC_CURTAILED, step] = cut_dc
+    matrix[L_PV_DIRECT_INVERTER_LOSS, step] = pv_loss - cut_loss
+    matrix[L_INVERTER_LOSS, step] -= cut_loss
+    matrix[R_PV_PRODUCTION, step] -= cut_ac
+    matrix[R_PV_DELTA, step] -= cut_ac
+
+
+def _apply_site_limits(
+    matrix: np.ndarray,
+    step: int,
+    import_cap_w: float,
+    export_cap_w: float,
+    charge_ac_w: float = 0.0,
+    charge_dc_w: float = 0.0,
+    delivered_ac_w: float = 0.0,
+) -> None:
+    """Apply the final meter limits after allocating the house and store flows.
+
+    ``charge_ac_w`` and ``charge_dc_w`` are the delivered AC and the DC into
+    the inverters of the inverters that may charge the battery, 0 when every
+    inverter may (ADR 0004 C15). ``delivered_ac_w`` is every inverter's
+    delivered AC, which ``charge_ac_w`` equals exactly when the other
+    inverters deliver none; the split between the groups uses it.
+    """
     matrix[L_SITE_BASELINE_GRID_IMPORT, step] = min(matrix[R_LOAD, step], import_cap_w)
     pv_export = matrix[L_PV_AC_EXPORT, step]
     storage_export = matrix[L_BATTERY_AC_EXPORT, step] + matrix[L_VEHICLE_AC_EXPORT, step]
@@ -1837,19 +1910,30 @@ def _apply_site_limits(matrix: np.ndarray, step: int, import_cap_w: float, expor
     pv_dc = matrix[L_PV_DC_TO_INVERTER, step]
     pv_loss = matrix[L_PV_DIRECT_INVERTER_LOSS, step]
     pv_ac = max(0.0, pv_dc - pv_loss)
-    if cut_ac > 0.0 and pv_ac > 0.0:
+    to_battery = matrix[L_PV_AC_TO_BATTERY, step]
+    if cut_ac > 0.0 and pv_ac > 0.0 and charge_ac_w > 0.0 and to_battery > 0.0:
+        # The PV that charged the battery stays: each group gives up the same
+        # share of its AC that did not, with that group's own DC and loss.
+        # The groups' AC comes from the delivered AC, as in the inverter
+        # report: DC minus loss can differ from it by a rounding residue, which
+        # near an inverter's start would turn a whole group's DC into a cut.
+        delivered = delivered_ac_w if delivered_ac_w > 0.0 else pv_ac
+        charge_ac = min(delivered, charge_ac_w)
+        other_ac = max(0.0, delivered - charge_ac)
+        charge_dc = min(pv_dc, charge_dc_w)
+        share_charge, share_other = _site_cut_shares(cut_ac, delivered, to_battery, charge_ac)
+        other_dc = pv_dc - charge_dc
+        cut_dc = min(pv_dc, charge_dc * share_charge + other_dc * share_other)
+        cut_loss = min(
+            pv_loss, max(0.0, charge_dc - charge_ac) * share_charge + max(0.0, other_dc - other_ac) * share_other
+        )
+        _cut_site_pv(matrix, step, pv_export, cut_ac, pv_dc, pv_loss, cut_dc, cut_loss)
+    elif cut_ac > 0.0 and pv_ac > 0.0:
         # Attribute the withheld AC and its proportional conversion loss to
         # curtailed DC, keeping the aggregate inverter energy balance exact.
         share = min(1.0, cut_ac / pv_ac)
         cut_dc, cut_loss = pv_dc * share, pv_loss * share
-        matrix[L_PV_AC_EXPORT, step] = pv_export - cut_ac
-        matrix[L_PV_DC_TO_INVERTER, step] = pv_dc - cut_dc
-        matrix[L_PV_DC_CURTAILED, step] += cut_dc
-        matrix[L_SITE_PV_DC_CURTAILED, step] = cut_dc
-        matrix[L_PV_DIRECT_INVERTER_LOSS, step] = pv_loss - cut_loss
-        matrix[L_INVERTER_LOSS, step] -= cut_loss
-        matrix[R_PV_PRODUCTION, step] -= cut_ac
-        matrix[R_PV_DELTA, step] -= cut_ac
+        _cut_site_pv(matrix, step, pv_export, cut_ac, pv_dc, pv_loss, cut_dc, cut_loss)
     imported = matrix[R_GRID_IMPORT, step]
     if imported > import_cap_w:
         excess = imported - import_cap_w
@@ -1908,6 +1992,8 @@ def _dispatch_day(
     pv_chain_loss: np.ndarray,
     pv_chain_clip: np.ndarray,
     pv_chain_night: np.ndarray,
+    pv_charge_ac: np.ndarray,
+    pv_charge_dc: np.ndarray,
     stationary_active: bool,
     vehicle_enabled: bool,
     vehicle_energy: float,
@@ -1970,6 +2056,9 @@ def _dispatch_day(
     arguments above are not read. ``battery_inverter_wh`` is the battery
     inverter's AC rating per step, infinite for none, at nominal efficiency
     ``battery_inverter_eff``. A DC-coupled run passes empty chain arrays.
+    ``pv_charge_ac`` and ``pv_charge_dc`` are the delivered AC and the DC into
+    the inverters, Wh per step, of the PV inverters that may charge the
+    battery (ADR 0004 C15); both are empty when every inverter may.
 
     Nothing is returned: the state the next window and the day-close
     replacement path need is the final step's row of *matrix*. When
@@ -2113,6 +2202,7 @@ def _dispatch_day(
                     flat_eff,
                     export_floor,
                     site_export_cap_w * hours_per_step,
+                    pv_charge_ac[i] if pv_charge_ac.size > 0 else math.inf,
                 )
                 pv_charge_conversion_loss = pv_ac_to_battery - pv_dc_charge
             else:
@@ -2421,7 +2511,18 @@ def _dispatch_day(
             matrix[R_VEHICLE_AWAY_ORIGIN_ENERGY_END, i] = vehicle_away_origin
 
         if math.isfinite(site_import_cap_w) or math.isfinite(site_export_cap_w):
-            _apply_site_limits(matrix, i, site_import_cap_w, site_export_cap_w)
+            if pv_charge_dc.size > 0:
+                _apply_site_limits(
+                    matrix,
+                    i,
+                    site_import_cap_w,
+                    site_export_cap_w,
+                    pv_charge_ac[i] / hours_per_step,
+                    pv_charge_dc[i] / hours_per_step,
+                    pv_chain_ac[i] / hours_per_step,
+                )
+            else:
+                _apply_site_limits(matrix, i, site_import_cap_w, site_export_cap_w)
         matrix[L_NETTED_AT_METER, i] = max(
             0.0,
             min(
@@ -2478,6 +2579,8 @@ def _dispatch_day_candidates(
     pv_chain_loss: np.ndarray,
     pv_chain_clip: np.ndarray,
     pv_chain_night: np.ndarray,
+    pv_charge_ac: np.ndarray,
+    pv_charge_dc: np.ndarray,
     stationary_active: bool,
     vehicle_enabled: bool,
     vehicle_energy: float,
@@ -2584,6 +2687,8 @@ def _dispatch_day_candidates(
             pv_chain_loss,
             pv_chain_clip,
             pv_chain_night,
+            pv_charge_ac,
+            pv_charge_dc,
             stationary_active,
             vehicle_enabled,
             vehicle_energy,
@@ -2650,6 +2755,8 @@ def _day_arguments(
     ac_derate: Optional[np.ndarray] = None,
     curve_rows: Optional[np.ndarray] = None,
     pv_chain: Optional[Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = None,
+    pv_charge_ac: Optional[np.ndarray] = None,
+    pv_charge_dc: Optional[np.ndarray] = None,
     stationary_active: bool = True,
     vehicle_config: Optional["VehicleConfig"] = None,
     vehicle_schedule: Optional["VehicleSchedule"] = None,
@@ -2689,6 +2796,7 @@ def _day_arguments(
     An AC-coupled ``battery_config`` needs ``pv_chain``: the PV inverter's
     AC output, conversion loss, clipped DC and night draw in Wh per step over
     the whole run, as the PV-only path computes them (ADR 0004 C3, M2).
+    ``pv_charge_ac`` and ``pv_charge_dc`` come together or not at all.
     Its grid charge passes through the battery inverter, so its instructions
     carry no ``grid_charge_efficiency``; the kernels receive NaN. A
     DC-coupled one takes no chain and needs the efficiency.
@@ -2779,6 +2887,8 @@ def _day_arguments(
         float(battery_inverter_wh),
         float(battery_inverter_eff),
         *chain,
+        np.empty(0) if pv_charge_ac is None else np.ascontiguousarray(pv_charge_ac, dtype=np.float64),
+        np.empty(0) if pv_charge_dc is None else np.ascontiguousarray(pv_charge_dc, dtype=np.float64),
         stationary_active,
         vehicle_config is not None,
         float(vehicle_energy_wh),

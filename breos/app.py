@@ -227,7 +227,7 @@ class App:
         ``custom_schedule`` replace the old one whole. Only
         the economics keys in :data:`REVALUATION_KEYS` may change: ``costs``,
         ``cost_preset``, ``currency``, ``tariff``, ``reference_tariff``,
-        ``export``, the discount rate, the escalators,
+        ``export``, the discount rate, the escalators, the inverter lifetimes,
         ``battery_replacement_cost`` and ``terminal_value``. The ``vehicle``
         table may change only its charger, V2G, pack, replacement,
         away-charging and unserved-driving prices.

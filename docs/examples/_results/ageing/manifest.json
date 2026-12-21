@@ -1,10 +1,10 @@
 {
  "case": "ageing",
  "title": "Battery ageing with different degradation models",
- "breos_version": "0.8.1",
- "git_describe": "v0.8.1-150-g67323dcd-dirty",
- "generated_utc": "2026-12-01T14:21:23+00:00",
- "runtime_s": 16.4,
+ "breos_version": "0.9.0",
+ "git_describe": "v0.8.1-348-g562f6cf9",
+ "generated_utc": "2026-12-17T20:53:07+00:00",
+ "runtime_s": 15.5,
  "cheap": false,
  "configs": {
   "configs/examples/quickstart.toml": "f6c4bca0d4c3b28c126e5eb3bd8e41f12fb0f144297447dfe7b530202c759156"
@@ -43,7 +43,7 @@
  },
  "files": {
   "models.json": "ada48b5700865758df3a56d375a97935535522c243e4340ba1c89fb2e51fc64a",
-  "simulated.csv": "d927640854aa9f235050f8728aa79f4de6aeef132140acec59e44b59711511fc",
-  "imposed.csv": "c55dd64671c4fb6713e96c43be62fdffcde61df86e57acf3fd6da0b8a1dd946e"
+  "simulated.csv": "7c3d21987d73113be37f7f9128c899f41638a448f612d79f6e9f54ad52dae070",
+  "imposed.csv": "7707110bea42b2297688b8a94d4fcc3b49f535f5c8f4345d5de2f60ef92bf444"
  }
 }

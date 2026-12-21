@@ -10,7 +10,7 @@ This module handles:
 """
 
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Optional
 
@@ -506,6 +506,26 @@ class UnitsConversion:
     night: np.ndarray
     inverters: tuple[dict[str, np.ndarray], ...]
     feeder_cable_loss: np.ndarray
+
+    def group(self, members: Sequence[bool], ac: Optional[np.ndarray] = None) -> tuple[np.ndarray, np.ndarray]:
+        """The delivered AC and the DC into the inverters, after clipping, of the inverters marked in ``members``.
+
+        The delivered AC, ``ac`` or by default the system's, is shared in
+        proportion to each inverter's own AC, so the shared cable's loss and
+        the output scaling are too. A step whose AC all comes from the group
+        keeps the delivered AC exactly (ADR 0004 C15).
+        """
+        delivered = self.ac if ac is None else ac
+        own = [inverter for inverter, member in zip(self.inverters, members, strict=True) if member]
+        total = np.sum([inverter["ac"] for inverter in self.inverters], axis=0)
+        group_ac = np.sum([inverter["ac"] for inverter in own], axis=0) + np.zeros_like(delivered)
+        group_dc = np.sum([inverter["dc"] - inverter["clipping"] for inverter in own], axis=0) + np.zeros_like(
+            delivered
+        )
+        with np.errstate(divide="ignore", invalid="ignore"):
+            share = group_ac / total
+        # Rounding the AC of an all-group step down would leave an export that blocks grid charging.
+        return np.where(total > 0.0, np.where(group_ac == total, delivered, delivered * share), 0.0), group_dc
 
 
 def _cable_loss_from_net(net: np.ndarray, cable_k: float) -> np.ndarray:

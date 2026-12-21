@@ -84,7 +84,6 @@ CHANGES = {
     "calendar_model": {"calendar_model": "naumann"},
     "degradation_engine": {"degradation_engine": "blast", "blast_model": "nmc_gr_50ah_b1"},
     "blast_model": {"degradation_engine": "blast", "blast_model": "lfp_gr_250ah_prismatic"},
-    "pv_degradation_rate": {"pv_degradation_rate": 0.01},
     "projection_years": {"projection_years": 5},
     "cost_preset": {"cost_preset": "residential_es"},
     "costs": {"costs": {"storage_cost_per_kwh": 300.0}},

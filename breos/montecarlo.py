@@ -370,7 +370,10 @@ def _build_pv_years(
     *,
     solver_by_year: dict[int, dict[str, Any]] | None = None,
 ) -> _PvYears:
-    """Build each year's undegraded DC production, battery temperature and inverter series.
+    """Build each year's first-year DC production, battery temperature and inverter series.
+
+    The production is undegraded by the projection years; an array with
+    ``age_years`` starts at its initial age.
 
     All read the weather frames without writing to them, which is what lets
     a :class:`MonteCarloYearCache` build them again from the frames it holds.
@@ -1146,8 +1149,10 @@ def _yield_exceedance(
 ) -> dict[str, Any] | None:
     """P50/P75/P90/P99 annual AC yield over the weather years, for one year and ``years_per_run``.
 
-    Each weather year's yield is the system's first-year, undegraded AC output
-    without a battery, so it measures the weather and the PV system alone.
+    Each weather year's yield is the system's first-year AC output without a
+    battery, so it measures the weather and the PV system alone. It is
+    undegraded by the projection years; an array with ``age_years`` counts at
+    its initial age.
     None with fewer than two weather years or no production in any year.
     """
     if len(aligned_by_year) < 2:

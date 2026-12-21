@@ -946,6 +946,43 @@ differ from the sections above, they apply. Line references above stay at
   from grid import in the house-load balance. This amends M3 for several
   inverters and ADR 0007 D9/D10.
 
+## Amendment of 2026-12-18
+
+- **C15. An inverter that does not charge the battery.** A home that already
+  has PV keeps its older inverter when a hybrid inverter and a battery are
+  added. The hybrid meters the whole site and discharges for the whole house,
+  but charges only from its own PV. `inverters[i].charges_battery = false`
+  marks the older inverter; BREOS keeps modelling the battery as AC-coupled.
+  - *Rule.* In the AC step, after the house load and the idle inverters'
+    draw, PV charges the battery with at most `min(surplus, eligible AC)`.
+    The other inverters' PV serves the house first, so this is exactly the
+    charging inverters' share of the surplus.
+  - *Eligible AC.* The delivered system AC times the charging inverters'
+    own AC over all inverters' own AC, 0 when that sum is 0. The shared
+    cable's loss and the output scaling are thus shared in proportion.
+  - *Unchanged.* With every inverter `true` the step runs the old
+    arithmetic: the cap is infinite. The PV inverters still convert as
+    without the battery (C3). Grid charge stays blocked while any PV is
+    exported (ADR 0002 A6): an exception would record grid charge that the
+    single meter never imports.
+  - *Site export limit.* The cut (ADR 0011) takes only PV export, so the
+    battery's charge stays. When PV charged the battery in the step, the
+    charging and the other inverters each give up the same share of their
+    AC that did not charge it: `cut × (charging AC − PV to battery) /
+    (AC − PV to battery)` and the rest. Each group's cut takes its own DC
+    and loss, from the charging inverters' DC after clipping, a second
+    series beside the eligible AC. With no PV charge, the step keeps the one
+    share for all, so a full or retired pack still equals the PV-only run
+    (P3, P4). The per-inverter report repeats the split. Cutting the hybrid
+    first was rejected: the old inverter must still be cut when the hybrid's
+    own PV is short, and P3 and P4 would break.
+  - *Support.* Mixed flags need string-level energy with an AC-coupled
+    battery. A DC-coupled battery and the daily-target planner are
+    refused. With an active battery and no connected inverter (one with
+    strings) set to `true`, only grid charging toward a positive
+    `fixed_target` may charge it; otherwise the run is refused. A zero
+    battery runs. `App.revalue` refuses a change, as for any inverter key.
+
 ## Decisions on the open questions
 
 Decided by the maintainer on 2026-10-04. The proposal's eight open questions

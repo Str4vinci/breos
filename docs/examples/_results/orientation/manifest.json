@@ -1,10 +1,10 @@
 {
  "case": "orientation",
  "title": "Array tilt and azimuth",
- "breos_version": "0.8.1",
- "git_describe": "v0.8.1-150-g67323dcd-dirty",
- "generated_utc": "2026-12-01T14:20:28+00:00",
- "runtime_s": 126.6,
+ "breos_version": "0.9.0",
+ "git_describe": "v0.8.1-354-g67f11bdc",
+ "generated_utc": "2026-12-17T22:05:21+00:00",
+ "runtime_s": 100.0,
  "cheap": false,
  "configs": {
   "configs/examples/pv-only.toml": "b05d6a251ee3a4b9a4510866f9268b740434280ced704f9e8e4654363c35c8b0"
@@ -27,13 +27,11 @@
  "currency": "EUR",
  "timezone": "Europe/Lisbon",
  "models": {
-  "default": {},
-  "perez_marion": {
-   "transposition_model": "perez",
-   "diffuse_iam": "marion",
-   "iam_model": "physical",
-   "solar_position": "weather"
-  }
+  "isotropic": {
+   "transposition_model": "isotropic",
+   "diffuse_iam": "none"
+  },
+  "default": {}
  },
  "tilts": [
   0,
@@ -140,8 +138,8 @@
   200
  ],
  "files": {
-  "orientations.csv": "5bfef3651fadcd2f9102a9fb1236d806ffad372f9c76bb41c0ebb8a0b413f6a8",
-  "fine.csv": "5ab947f5c3a13396b1c54ea2bc6486096e00e43fe4807ccd7503225957d69449",
-  "default.json": "536c5e599a1ec15f7ab8ad30dae676fd8b9ac19f204be21f81fb962541718fa3"
+  "orientations.csv": "1aaca69f03ade25074289511c08a3b1bb94aabdca24415d723a0d22c703d17d9",
+  "fine.csv": "8c54a8c2d28eff73b315b925863f0a1702b58b828d5017a97d7b5a95dfc1cc5b",
+  "default.json": "a99a4ca23254719c766db1728bcc53128a72383c4047eca63991ef582bdec888"
  }
 }

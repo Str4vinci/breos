@@ -558,12 +558,6 @@ def east_west(ctx: Context) -> Output:
 
 # The optical and solar-position choices of configs/examples/recommended-pv.toml,
 # applied to the PV-only example so that only the sky and optics model changes.
-PEREZ_MARION = {
-    "transposition_model": "perez",
-    "diffuse_iam": "marion",
-    "iam_model": "physical",
-    "solar_position": "weather",
-}
 
 
 # What the orientation page reads from each of its ~1900 runs.
@@ -573,7 +567,7 @@ ORIENTATION_FIELDS = ("usable_ac_system_production_kwh", "self_consumption_pct",
 @case("orientation", "Array tilt and azimuth", cheap=False)
 def orientation(ctx: Context) -> Output:
     base = ctx.config("configs/examples/pv-only.toml")
-    models = {"default": {}, "perez_marion": PEREZ_MARION}
+    models = {"isotropic": {"transposition_model": "isotropic", "diffuse_iam": "none"}, "default": {}}
     tilts = list(range(0, 65, 5))
     azimuths = list(range(90, 275, 5))
     fine_tilts = list(range(30, 45))
@@ -1197,7 +1191,9 @@ def ageing(ctx: Context) -> Output:
 
 @case("replacement_timing", "Battery replacement timing", cheap=False)
 def replacement_timing(ctx: Context) -> Output:
-    base = with_overrides(ctx.config(QUICKSTART), {"terminal_value": {"basis": "battery_health_fraction"}})
+    # Without the inverter purchase after 15 years, only the battery's timing moves the NPV.
+    overrides = {"terminal_value": {"basis": "battery_health_fraction"}, "inverter_lifetime_years": "never"}
+    base = with_overrides(ctx.config(QUICKSTART), overrides)
 
     def row(result: Mapping[str, Any], **extra: Any) -> dict[str, Any]:
         swaps = replacement_times(result)
@@ -1242,7 +1238,7 @@ def replacement_timing(ctx: Context) -> Output:
     return Output(
         {"horizons.csv": pd.DataFrame(horizon_rows), "modules.csv": pd.DataFrame(module_rows)},
         {
-            "overrides": {"terminal_value": {"basis": "battery_health_fraction"}},
+            "overrides": overrides,
             "projection_years": horizons,
             "n_modules": module_counts,
             "module_sweep_projection_years": module_horizon,

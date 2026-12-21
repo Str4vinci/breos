@@ -1,10 +1,10 @@
 {
  "case": "panel_positions",
  "title": "Ranking the module positions of one roof",
- "breos_version": "0.8.1",
- "git_describe": "v0.8.1-314-g2e3f7a90",
- "generated_utc": "2026-12-17T12:46:46+00:00",
- "runtime_s": 7.4,
+ "breos_version": "0.9.0",
+ "git_describe": "v0.8.1-348-g562f6cf9",
+ "generated_utc": "2026-12-17T20:52:14+00:00",
+ "runtime_s": 5.0,
  "cheap": true,
  "configs": {},
  "weather": {
@@ -14,7 +14,7 @@
   }
  },
  "dependencies": {
-  "python": "3.12.13",
+  "python": "3.13.14",
   "numpy": "2.4.6",
   "pandas": "3.0.5",
   "pvlib": "0.15.2",

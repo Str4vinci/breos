@@ -431,6 +431,9 @@ def test_rollout_and_schedule_validation():
         _simulate_core(**kwargs, vehicle_config=vehicle(charge_periods=("off_peak",)), vehicle_schedule=resolved)
     with pytest.raises(ValueError, match="SOC window"):
         _simulate_core(**kwargs, vehicle_config=cfg, vehicle_schedule=resolved, initial_vehicle_energy_wh=40001.0)
+    # A trip down to min_soc can end an ulp below it, and the next year starts there.
+    end = float(np.nextafter(cfg.min_soc * cfg.battery_kwh * 1000.0, 0.0))
+    _simulate_core(**kwargs, vehicle_config=cfg, vehicle_schedule=resolved, initial_vehicle_energy_wh=end)
 
 
 @pytest.mark.parametrize("column", ["Vehicle_Energy_Onboard", "PV_Origin_Vehicle_Charge_Stored", "Vehicle_AC_To_Load"])

@@ -721,11 +721,11 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         cli_choices=tuple(DIFFUSE_IAM_METHODS),
         cli_help=(
             "Whether IAM is also applied to the diffuse POA components. 'marion' weighs sky- and "
-            "ground-diffuse with the view-factor-integrated selected IAM model (default: none, beam-only)."
+            "ground-diffuse with the view-factor-integrated selected IAM model (default); 'none' applies IAM to beam only."
         ),
         doc=(
             'Whether the incidence-angle modifier also applies to the diffuse POA components. `"marion"` weighs sky- '
-            "and ground-diffuse with the view-factor-integrated selected IAM model (Marion 2017); the default applies "
+            "and ground-diffuse with the view-factor-integrated selected IAM model (Marion 2017); `none` applies "
             "IAM to beam only, a known ~0.5-1% overestimate"
         ),
         summary="pv.diffuse_iam",
@@ -885,14 +885,14 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         summary="economics.discount_rate",
     ),
     "pv_degradation_rate": AppConfigField(
-        affects_inputs=False,
+        # An array with age_years starts degraded at this rate.
         check=number(minimum=0, maximum=1, max_exclusive=True),
         default=0.005,
         cli_type=float,
-        cli_help="Annual compound PV degradation rate; year 1 has none.",
+        cli_help="Annual compound PV degradation rate; year 1 has none unless an array sets age_years.",
         doc=(
-            "Annual PV degradation rate, compounded and counted from the start of each year, so year 1 has none; see "
-            "[Module aging](../api/pv.md#module-aging)"
+            "Annual PV degradation rate, compounded and counted from the start of each year, so year 1 has none "
+            "unless an array sets `age_years`; see [Module aging](../api/pv.md#module-aging)"
         ),
         summary="pv.degradation_rate",
     ),
@@ -1752,6 +1752,7 @@ _PV_ARRAY_KEYS = frozenset(
         *PER_ARRAY_MODEL_OPTION_KEYS,
         *_PV_ARRAY_MOUNTING_KEYS,
         "shading",
+        "age_years",
     )
 )
 
@@ -1778,11 +1779,16 @@ PV_ARRAY_TABLE = TableSpec(
         "modules": _count,
         "module": optional(_module_key),
         "shading": _shading_table,
+        "age_years": number(minimum=0),
     },
     check=_check_albedo_or_surface,
     docs={
         "modules": "Number of PV modules in this array, at least 1",
         "module": "Module catalogue key for this array; inherits `pv_module`",
+        "age_years": (
+            "Age of this array's modules at the start of the simulation, in years; it starts degraded by "
+            "`pv_degradation_rate` compounded over this age. Default 0"
+        ),
         # Every other key is its top-level namesake, for this array only.
         **{
             key: f"`{key}` for this array; inherits the top-level value"
@@ -1815,6 +1821,11 @@ INVERTER_TABLE = TableSpec(
             "`inverter_efficiency`"
         ),
         "is_hybrid": "Whether the inverter also connects a battery; metadata",
+        "charges_battery": (
+            "Whether this inverter's PV may charge an AC-coupled battery; `false` for an older inverter beside a "
+            "hybrid one. Default `true`. See [An inverter that does not charge the battery]"
+            "(configuration.md#an-inverter-that-does-not-charge-the-battery)"
+        ),
         "max_dc_voltage_v": "Maximum DC input voltage (V), or `inf` for none",
         "max_dc_power_w": "Maximum PV generator power the manufacturer permits (W), or `inf` for none",
         "recommended_dc_power_w": "Recommended PV generator power (W), or `inf` for none",
@@ -3057,6 +3068,11 @@ def _validate_pv_and_inverter(cfg: dict[str, Any], has_arrays: bool) -> None:
             for arr in cfg["pv_arrays"]
         ]
         for i, arr in enumerate(cfg["pv_arrays"]):
+            if isinstance(arr, Mapping) and "charges_battery" in arr:
+                raise ValueError(
+                    f"'pv_arrays[{i}].charges_battery' is not a key: an array can feed several inverters. Set "
+                    "'charges_battery' on the inverter, in '[[inverters]]'"
+                )
             PV_ARRAY_TABLE.validate(arr, f"pv_arrays[{i}]")
             if "modules" not in arr:
                 raise ValueError(f"'pv_arrays[{i}].modules' must be >= 1")
@@ -3422,6 +3438,8 @@ def normalise_pv_arrays(
                 entry[key] = arr[key]
         if "shading" in arr:
             entry["shading"] = _plain_shading(arr["shading"])
+        if "age_years" in arr:
+            entry["age_years"] = float(arr["age_years"])
         normalized.append(entry)
     return normalized
 
@@ -4032,4 +4050,37 @@ def _resolve_electrical(
             )
         if problems:
             raise ValueError("electrical_fidelity = 'string' cannot run: " + "; ".join(problems))
+    _check_charging_inverters(cfg, setup)
     return setup
+
+
+def _check_charging_inverters(cfg: Mapping[str, Any], setup: ElectricalSetup) -> None:
+    """Refuse what an inverter with ``charges_battery = false`` cannot run (ADR 0004 C15)."""
+    flags = [inverter.charges_battery for inverter in setup.inverters]
+    if all(flags) or not config_has_battery(cfg):
+        return
+    if cfg["battery_coupling"] != "ac":
+        raise ValueError(
+            "An inverter with charges_battery = false needs an AC-coupled battery (battery_coupling = 'ac'); a "
+            "DC-coupled battery charges from its hybrid inverter's PV"
+        )
+    if any(flags) and setup.fidelity != "string":
+        raise ValueError(
+            "Inverters that differ in charges_battery need electrical_fidelity = 'string', which converts each "
+            "inverter on its own"
+        )
+    smart_charging = cfg.get("smart_charging") or {}
+    mode = str(smart_charging.get("mode", "greedy")).strip().lower()
+    if mode in PLANNER_MODES:
+        raise ValueError(
+            f"smart_charging.mode = '{smart_charging['mode']}' plans with every inverter's PV; with "
+            "charges_battery = false use mode = 'fixed_target'"
+        )
+    connected = {string.inverter for string in setup.strings}
+    charging = any(flag and i in connected for i, flag in enumerate(flags))
+    target = smart_charging.get("target_usable_fraction")
+    if not charging and not (mode == "fixed_target" and target is not None and target > 0):
+        raise ValueError(
+            "No connected inverter has charges_battery = true. Enable one, or configure grid charging with a "
+            "positive target."
+        )

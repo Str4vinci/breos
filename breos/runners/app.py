@@ -23,7 +23,7 @@ from breos.degradation.results import DegradationEngineName, build_degradation_s
 from breos.dispatch_instructions import DispatchInstructions
 from breos.economics import TerminalHealthCredit, find_payback_year
 from breos.execution import aggregate_jit_cache_states, backend_provenance, config_has_battery
-from breos.inverter import InverterUnits, _cable_loss_from_net, convert_units
+from breos.inverter import InverterUnits, UnitsConversion, _cable_loss_from_net, convert_units
 from breos.load_profiles import LOAD_PROFILE_METADATA_KEY
 from breos.projection import (
     BASELINE_NETWORK_CREDIT_COLUMNS,
@@ -32,6 +32,7 @@ from breos.projection import (
     ProjectionValue,
     ProjectionYear,
     YearInstructions,
+    _pv_inverters_charge,
     build_pv_only_battery_config,
     price_reference_year_rows,
     price_tariff_year_rows_by_step,
@@ -141,6 +142,11 @@ def pvwatts_loss_column(component: str) -> str:
     )
 
 
+def _has_initial_age_loss(pv_breakdown: PVProductionBreakdown) -> bool:
+    """Whether an array with ``age_years`` removes any energy in year 1."""
+    return float(pv_breakdown.age_degradation_loss.sum()) > 0
+
+
 def first_year_pv_stages(pv_breakdown: PVProductionBreakdown, results_df: pd.DataFrame) -> pd.DataFrame:
     """The weather, plane-of-array irradiance and DC loss stages on the steps of ``results_df``, in its row order.
 
@@ -148,8 +154,9 @@ def first_year_pv_stages(pv_breakdown: PVProductionBreakdown, results_df: pd.Dat
     power; temperatures are in C and wind speed in m/s. The ``PV_DC_Stage_*``
     columns are the DC power (mean W over the step) after each step of the
     loss chain and the ``PV_DC_Loss_*`` columns what a step removes, so that
-    ``PV_DC_Stage_Static_Losses`` minus the four electrical losses is
-    ``PV_DC``. A loss the run does not model is zero.
+    ``PV_DC_Stage_Static_Losses`` minus the initial age loss, when an array
+    sets ``age_years``, and the four electrical losses is ``PV_DC``. Another
+    loss the run does not model is zero.
     """
     if pv_breakdown.weather_in is None or pv_breakdown.stc_weighted is None or not pv_breakdown.stc_power_kw:
         raise ValueError("timeseries_pv_stages needs a PV model that records its weather and irradiance")
@@ -170,6 +177,8 @@ def first_year_pv_stages(pv_breakdown: PVProductionBreakdown, results_df: pd.Dat
         **{pvwatts_loss_column(name): loss for name, loss in pv_breakdown.pvwatts_component_losses.items()},
         "PV_DC_Stage_Static_Losses": pv_breakdown.dc_after_static_losses,
     }
+    if _has_initial_age_loss(pv_breakdown):
+        columns["PV_DC_Loss_Initial_Age"] = pv_breakdown.age_degradation_loss
     for column, attribute in _ELECTRICAL_LOSS_COLUMNS:
         loss = getattr(pv_breakdown, attribute)
         columns[column] = loss if loss is not None else zero
@@ -424,6 +433,21 @@ def _inverter_units_summary(
     before_limit = frame["PV_DC_To_Inverter"].to_numpy(dtype=float) + curtailed
     cut = np.divide(curtailed, before_limit, out=np.zeros_like(curtailed), where=before_limit > 0)
     kept = 1.0 - cut
+    cuts = [cut] * len(converted.inverters)
+    feeder_kept = converted.feeder_cable_loss * kept
+    charges = _pv_inverters_charge(resolved.cfg, resolved)
+    if charges and resolved.export is not None and resolved.export.has_site_limit:
+        # The PV that charged the battery was not cut (ADR 0004 C15).
+        cut_charge, cut_other = _site_cut_by_group(frame, converted, charges, cut, hours)
+        cuts = [cut_charge if charge else cut_other for charge in charges]
+        unit_ac = np.array([flows["ac"] for flows in converted.inverters])
+        total = unit_ac.sum(axis=0)
+        charge_part = np.divide(
+            unit_ac[np.array(charges)].sum(axis=0), total, out=np.zeros_like(total), where=total > 0
+        )
+        feeder_kept = converted.feeder_cable_loss * (
+            charge_part * (1.0 - cut_charge) + (1.0 - charge_part) * (1.0 - cut_other)
+        )
     # An import cap may also cut the draw of idle units.
     night = frame["Inverter_Night_Consumption"].to_numpy(dtype=float) * hours
     night_share = np.divide(night, converted.night, out=np.zeros_like(night), where=converted.night > 0)
@@ -431,6 +455,8 @@ def _inverter_units_summary(
     rows = []
     for number, (inverter, flows) in enumerate(zip(resolved.electrical.inverters, converted.inverters, strict=True)):
         derate = aligned.ac_derate.iloc[:, number].to_numpy(dtype=float)
+        unit_cut = cuts[number]
+        kept = 1.0 - unit_cut
         row: dict[str, Any] = {
             "inverter": number,
             "ac_capacity_kw": _rounded(units.ac_capacity_w[number] / 1000.0, digits=3),
@@ -443,14 +469,45 @@ def _inverter_units_summary(
             "night_consumption_kwh": _rounded(float((flows["night"] * night_share).sum()) / 1000.0),
         }
         if resolved.export is not None and resolved.export.has_site_limit:
-            row["site_curtailment_kwh"] = _rounded(float(((flows["dc"] - flows["clipping"]) * cut).sum()) / 1000.0)
+            row["site_curtailment_kwh"] = _rounded(float(((flows["dc"] - flows["clipping"]) * unit_cut).sum()) / 1000.0)
+        if not inverter.charges_battery:
+            row["charges_battery"] = False
         if inverter.temperature_derating is not None:
             row["temperature_derating"] = {
                 "min_output_fraction": _rounded(float(derate.min()), digits=4),
                 "derated_hours": _rounded(float((derate < 1.0).sum()) * hours),
             }
         rows.append(row)
-    return rows, float((converted.feeder_cable_loss * kept).sum()) / 1000.0
+    return rows, float(feeder_kept.sum()) / 1000.0
+
+
+def _site_cut_by_group(
+    frame: pd.DataFrame, converted: UnitsConversion, charges: tuple[bool, ...], cut: np.ndarray, hours: float
+) -> tuple[np.ndarray, np.ndarray]:
+    """Each step's share of the charging and of the other inverters' AC that the site export limit cut.
+
+    The dispatch's own split (:func:`breos._dispatch._site_cut_shares`), on
+    the steps in which PV charged the battery; elsewhere every inverter gives
+    the same share ``cut``. Both groups' shares are one rate times a weight
+    the report knows exactly, so the rate is read back from the curtailed DC
+    rather than rebuilt from DC minus loss, which would amplify rounding.
+    """
+    charge_ac_all, charge_dc_all = converted.group(charges)
+    charge_ac, charge_dc = charge_ac_all / hours, charge_dc_all / hours
+    pv_ac = converted.ac / hours
+    curtailed = frame["Site_PV_DC_Curtailed"].to_numpy(dtype=float)
+    before = frame["PV_DC_To_Inverter"].to_numpy(dtype=float) + curtailed
+    to_battery = frame["PV_AC_To_Battery"].to_numpy(dtype=float)
+    cut_charge, cut_other = cut.copy(), cut.copy()
+    for i in np.flatnonzero((cut > 0.0) & (to_battery > 0.0) & (charge_ac > 0.0)):
+        group_ac = min(pv_ac[i], charge_ac[i])
+        group_dc = min(before[i], charge_dc[i])
+        weight_charge = max(0.0, group_ac - to_battery[i]) / group_ac
+        weight_other = 1.0 if pv_ac[i] - group_ac > 0.0 else 0.0
+        eligible_dc = group_dc * weight_charge + (before[i] - group_dc) * weight_other
+        rate = min(1.0, curtailed[i] / eligible_dc) if eligible_dc > 0.0 else 0.0
+        cut_charge[i], cut_other[i] = min(1.0, rate * weight_charge), rate * weight_other
+    return cut_charge, cut_other
 
 
 def _near_shading_summary(resolved: ResolvedAppConfig, poa_dc: float, poa_shaded_dc: float) -> dict[str, Any] | None:
@@ -540,8 +597,8 @@ def _build_pv_loss_waterfall(
     effective_dc = _series_energy_kwh(pv_breakdown.effective_irradiance_dc, freq)
     module_dc = _series_energy_kwh(pv_breakdown.module_dc, freq)
     dc_after_static = _series_energy_kwh(pv_breakdown.dc_after_static_losses, freq)
-    # Module age is counted at the start of each year, so year 1 has no PV
-    # degradation and its dispatched PV DC equals the static-loss stage.
+    # Module age is counted at the start of each year, so year 1 is degraded
+    # only by the initial age of the arrays that set age_years.
     pv_dc_generation = _series_energy_kwh(first_year_results_df["PV_DC"], freq)
 
     inverter_ac_capacity_w = resolved.inverter_ac_capacity_w or 0.0
@@ -623,11 +680,16 @@ def _build_pv_loss_waterfall(
         _waterfall_stage("temperature", "Cell temperature", module_dc, effective_dc),
         _waterfall_stage("pvwatts_static", "Static PVWatts losses", dc_after_static, module_dc),
     ]
-    after_mismatch = dc_after_static
+    after_age = dc_after_static
+    if _has_initial_age_loss(pv_breakdown):
+        # Arrays already in service when the simulation starts.
+        after_age = dc_after_static - _series_energy_kwh(pv_breakdown.age_degradation_loss, freq)
+        stages.append(_waterfall_stage("initial_age", "Initial module age", after_age, dc_after_static))
+    after_mismatch = after_age
     if pv_breakdown.shading_mismatch_loss is not None:
         # The electrical effect of uneven shading on the strings' modules.
-        after_mismatch = dc_after_static - _series_energy_kwh(pv_breakdown.shading_mismatch_loss, freq)
-        stages.append(_waterfall_stage("shading_mismatch", "Shading mismatch", after_mismatch, dc_after_static))
+        after_mismatch = after_age - _series_energy_kwh(pv_breakdown.shading_mismatch_loss, freq)
+        stages.append(_waterfall_stage("shading_mismatch", "Shading mismatch", after_mismatch, after_age))
     after_wiring = after_mismatch
     if pv_breakdown.dc_wiring_loss is not None:
         # The strings' cables, when the topology gives them.
