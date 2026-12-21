@@ -28,6 +28,7 @@ from pvlib.location import Location
 from scipy.interpolate import Akima1DInterpolator, interp1d
 
 from breos._sun_cache import sun_frame
+from breos._timestamps import TimestampFormatError, iso_timestamp_text
 from breos._weather_cache import cached_tmy
 from breos.constants import (
     DEFAULT_INDOOR_CEILING_C,
@@ -547,18 +548,28 @@ _TRAILING_UTC_OFFSET = r"(?:[Zz]|[+-]\d{2}(?::?\d{2})?)$"
 def _parse_weather_timestamps(values: Any, *, mixed_offsets: str = "utc") -> pd.DatetimeIndex:
     """Parse the timestamp text of a weather file.
 
-    ISO 8601 first, as BREOS writes it. Offsets that change within the file,
+    The column holds one date format: ISO 8601, as BREOS writes it, or one
+    that :func:`breos._timestamps.iso_timestamp_text` reads. Offsets that
+    change within the file,
     such as local times across a DST change, are read as instants: in UTC
     with ``mixed_offsets="utc"``, or with ``"new_year"`` on the fixed clock of
     the offset in force in January, so each civil year starts at 1 January
     00:00 and the file splits into years as one written at that offset would.
-    Then day-first
-    ``dd/mm/YYYY HH:MM`` with or without seconds, then pandas' inference for
-    each element. Values that are not text, such as a row-number column,
-    raise ``TypeError``.
+    Values that are not text, such as a row-number column, raise ``TypeError``.
     """
     if not pd.api.types.is_string_dtype(values) and not pd.api.types.is_object_dtype(values):
         raise TypeError("weather timestamps must be text")
+    try:
+        return _parse_iso_timestamps(values, mixed_offsets)
+    except ValueError:
+        text = iso_timestamp_text(values)
+        if text is None:
+            raise
+    return _parse_iso_timestamps(text, mixed_offsets)
+
+
+def _parse_iso_timestamps(values: Any, mixed_offsets: str) -> pd.DatetimeIndex:
+    """Parse ISO 8601 text; see :func:`_parse_weather_timestamps`."""
     with warnings.catch_warnings():
         # pandas 2 warns, and builds an object index, where pandas 3 raises.
         warnings.filterwarnings("error", message=".*mixed time zones.*", category=FutureWarning)
@@ -566,25 +577,15 @@ def _parse_weather_timestamps(values: Any, *, mixed_offsets: str = "utc") -> pd.
             return pd.DatetimeIndex(pd.to_datetime(values, format="ISO8601"))
         except (ValueError, FutureWarning):
             pass
-    try:
-        instants = pd.DatetimeIndex(pd.to_datetime(values, format="ISO8601", utc=True))
-    except ValueError:
-        pass
-    else:
-        if mixed_offsets == "new_year":
-            text = pd.Series(values, dtype="string").str.strip()
-            wall = pd.to_datetime(text.str.replace(_TRAILING_UTC_OFFSET, "", regex=True), format="ISO8601")
-            offsets = pd.Series(wall.to_numpy() - instants.tz_localize(None).to_numpy())
-            january = offsets[(wall.dt.month == 1).to_numpy()]
-            new_year = (january if len(january) else offsets).mode().iloc[0]
-            return instants.tz_convert(fixed_offset_zone(pd.Timedelta(new_year).to_pytimedelta()))
-        return instants
-    for day_first in ("%d/%m/%Y %H:%M", "%d/%m/%Y %H:%M:%S"):
-        try:
-            return pd.DatetimeIndex(pd.to_datetime(values, format=day_first))
-        except ValueError:
-            pass
-    return pd.DatetimeIndex(pd.to_datetime(values, format="mixed"))
+    instants = pd.DatetimeIndex(pd.to_datetime(values, format="ISO8601", utc=True))
+    if mixed_offsets == "new_year":
+        text = pd.Series(values, dtype="string").str.strip()
+        wall = pd.to_datetime(text.str.replace(_TRAILING_UTC_OFFSET, "", regex=True), format="ISO8601")
+        offsets = pd.Series(wall.to_numpy() - instants.tz_localize(None).to_numpy())
+        january = offsets[(wall.dt.month == 1).to_numpy()]
+        new_year = (january if len(january) else offsets).mode().iloc[0]
+        return instants.tz_convert(fixed_offset_zone(pd.Timedelta(new_year).to_pytimedelta()))
+    return instants
 
 
 def _index_on_timestamps(df: pd.DataFrame, column: Hashable, **parse: Any) -> pd.DataFrame:
@@ -613,6 +614,8 @@ def _read_weather_frame(filepath: str | os.PathLike[str]) -> pd.DataFrame:
     df = pd.read_csv(filepath)
     try:
         return _index_on_timestamps(df, df.columns[0])
+    except TimestampFormatError as exc:
+        raise ValueError(f"Weather file {filepath}: {exc}") from exc
     except (ValueError, TypeError, IndexError):
         date_col = _find_date_column(df.columns)
         if date_col is None:
@@ -620,7 +623,10 @@ def _read_weather_frame(filepath: str | os.PathLike[str]) -> pd.DataFrame:
                 f"Weather file {filepath} has no timestamps: its first column, or a column named "
                 f"{', '.join(_DATE_COLUMNS)}, must hold them"
             ) from None
-        return _index_on_timestamps(df, date_col)
+        try:
+            return _index_on_timestamps(df, date_col)
+        except TimestampFormatError as exc:
+            raise ValueError(f"Weather file {filepath}: {exc}") from exc
 
 
 def _local_weather_metadata(

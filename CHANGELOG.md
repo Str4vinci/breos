@@ -2,6 +2,35 @@
 
 All notable changes to BREOS are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased]
+
+These fixes change results only for the input files they name. Files with ISO
+8601 dates that start on 1 January give the same results as in 0.9.0, except a
+dated load file that does not hold each date of its year once, which is now
+refused.
+
+### Fixed
+
+- Weather and battery-temperature files with `dd.mm.yyyy`, `dd-mm-yyyy`,
+  `dd/mm/yy` or `dd/mm/yyyy hh:mm AM` dates had day and month swapped on days 1
+  to 12 of each month, without a message. BREOS now reads the whole column in
+  one date format. Except for ISO 8601, a file whose dates go back in time, or
+  fit both day/month and month/day, is refused (#621).
+- A dated `custom`, `bdew_h0` or `ree_2.0td` load file is placed by its own
+  dates. A July to June file was placed from 1 January, which put its summer in
+  winter, or refused over a missing 29 February when its timestamps had UTC
+  offsets. A dated file that misses a date or holds one twice is refused, such
+  as 8760 hours from 1 January 2024 (#622).
+- Load files read the same date formats as weather files. A format BREOS did
+  not know was taken for a text label, so the file's gaps were not checked. A
+  first column that looks like dates but cannot be read is refused (#623).
+- `read_epw_file` reads the EPW codes for missing irradiance, air temperature
+  and wind speed as missing, so the PV model refuses them. They counted as real
+  readings, such as 9999 W/m² (#624).
+- A gap in a multi-year weather file with right-labelled intervals, as
+  Open-Meteo writes, skips the year it falls in with a warning, as it does for
+  other files. It stopped the Monte Carlo study (#625).
+
 ## [0.9.0] - 2026-12-21
 
 BREOS 0.9.0 lets the home battery and the vehicle export to the grid, limits

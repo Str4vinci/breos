@@ -694,7 +694,6 @@ def test_fixed_profile_timestamp_fast_path(tmp_path, offset, fixed_naive):
 @pytest.mark.parametrize("stamp", ["2025-01-01 23:59:60", "２０２５-01-01 01:00:00"])
 def test_fixed_profile_timestamp_fast_path_rejects_non_iso_stamps(tmp_path, stamp):
     path = tmp_path / "f.csv"
-    assert _parse_profile_timestamps(pd.Series([stamp]), path) == (None, False)
     with pytest.raises(ValueError) as error:
         _parse_profile_timestamps(pd.Series(["2025-01-01 00:00:00", stamp]), path)
     assert (
@@ -924,6 +923,142 @@ def test_dated_custom_and_other_external_profiles_stay_positional(tmp_path):
     for profile in (custom, ree):
         values = profile.iloc[:, 0].to_numpy()
         np.testing.assert_allclose(values / values[0], (100.0 + day) / 100.0, rtol=1e-12)
+
+
+def _write_dated(path, stamps, values, stamp_format="%Y-%m-%d %H:%M"):
+    lines = ["DateTime,Power [W]", *(f"{t.strftime(stamp_format)},{v}" for t, v in zip(stamps, values))]
+    path.write_text("\n".join(lines) + "\n")
+
+
+def _load_measured(tmp_path, start_date="2025-01-01", **options):
+    load = load_profile(
+        "custom", 1000, start_date=start_date, profile_file=tmp_path / "measured.csv", profile_unit="W", **options
+    )
+    return load.iloc[:, 0]
+
+
+def _month_hour(stamps):
+    """A load that names its own month and hour, so a misplaced row shows."""
+    return 100 * stamps.month + stamps.hour
+
+
+@pytest.mark.parametrize("freq", ["h", "15min"])
+@pytest.mark.parametrize(
+    ("start", "study_year", "end_labels"),
+    [
+        ("2024-07-01", 2025, False),
+        ("2024-07-01", 2025, True),
+        ("2024-07-01", 2028, False),
+        ("2023-07-01", 2025, False),
+        ("2023-03-01", 2025, True),
+        ("2025-01-01", 2025, True),
+        ("2025-03-10 14:00", 2025, False),
+        ("2024-02-29 14:00", 2025, False),
+    ],
+)
+def test_a_dated_file_is_placed_by_its_own_dates(tmp_path, start, study_year, end_labels, freq):
+    # A July to June export used to be placed from 1 January, which put its
+    # summer in winter (#622).
+    first = pd.Timestamp(start)
+    starts = pd.date_range(first, first + pd.DateOffset(years=1), freq=freq, inclusive="left")
+    labels = starts + (starts[1] - starts[0]) if end_labels else starts
+    _write_dated(tmp_path / "measured.csv", labels, _month_hour(starts))
+
+    load = _load_measured(tmp_path, f"{study_year}-01-01", freq=freq)
+
+    expected = _month_hour(load.index).to_numpy(dtype=float)
+    np.testing.assert_allclose(load / load.iloc[0], expected / expected[0], rtol=1e-12)
+
+
+def test_an_offset_stamped_year_whose_last_end_label_is_on_29_february_loads(tmp_path):
+    stamps = pd.date_range("2023-03-01 01:00", periods=8760, freq="h", tz="UTC")
+    assert str(stamps[-1]) == "2024-02-29 00:00:00+00:00"
+    _write_offset_rows(tmp_path / "measured.csv", stamps, np.where(stamps == stamps[-1], 1000, 100))
+
+    load = _load_measured(tmp_path)
+
+    assert load.idxmax() == pd.Timestamp("2025-03-01 00:00", tz="UTC")
+
+
+@pytest.mark.parametrize("key", ["bdew_h0", "ree_2.0td"])
+def test_dated_external_profiles_are_placed_by_their_own_dates(tmp_path, key):
+    freq, name = ("15min", "bdew_h0_2025_15min.csv") if key == "bdew_h0" else ("h", "REE_2025_2.0TD_1000kwh_hourly.csv")
+    stamps = pd.date_range("2024-07-01", "2025-07-01", freq=freq, inclusive="left")
+    _write_dated(tmp_path / name, stamps, _month_hour(stamps))
+    path = tmp_path / name
+    path.write_text(path.read_text().replace("Power [W]", "Electrical Consumption [W]"))
+
+    load = load_profile(key, 1000, freq=freq, rlp_directory=str(tmp_path)).iloc[:, 0]
+
+    assert load.loc["2025-07-10 12:00"] / load.iloc[0] == pytest.approx(7.12)
+
+
+@pytest.mark.parametrize(
+    ("start", "periods", "message"),
+    [("2024-01-01", 8760, "no reading for 2024-12-31 00:00:00 or 23 other"), ("2025-01-01", 8784, "two readings for")],
+)
+def test_a_dated_file_must_cover_one_year_once(tmp_path, start, periods, message):
+    stamps = pd.date_range(start, periods=periods, freq="h")
+    _write_dated(tmp_path / "measured.csv", stamps, _month_hour(stamps))
+
+    with pytest.raises(ValueError, match=message):
+        _load_measured(tmp_path)
+
+
+@pytest.mark.parametrize("start", ["2024-03-01", "2024-07-01", "2024-08-01", "2023-07-01"])
+@pytest.mark.parametrize("study_year", [2025, 2028])
+def test_offset_stamped_files_from_any_month_keep_their_dates_and_hours(tmp_path, start, study_year):
+    # A year without 29 February whose middle row lies in 2024 was refused
+    # over that day (#622).
+    first = pd.Timestamp(start, tz="Europe/Berlin")
+    stamps = pd.date_range(first, first + pd.DateOffset(years=1), freq="h", inclusive="left")
+    _write_offset_rows(tmp_path / "measured.csv", stamps, _month_hour(stamps))
+
+    load = _load_measured(tmp_path, f"{study_year}-01-01", timezone="Europe/Berlin")
+
+    local = load.index.tz_convert("Europe/Berlin")
+    ratio = load.to_numpy() / load.iloc[0] * 100 / _month_hour(local).to_numpy()
+    clock_change = local.month.isin([3, 10]) & (local.hour <= 3)
+    np.testing.assert_allclose(ratio[~clock_change], 1.0, rtol=1e-12)
+
+
+@pytest.mark.parametrize("stamp_format", ["%d/%m/%Y %H:%M:%S", "%d.%m.%Y %H:%M", "%m/%d/%Y %I:%M %p", "%d-%b-%Y %H:%M"])
+def test_every_date_format_gets_the_gap_check_and_its_own_dates(tmp_path, stamp_format):
+    # These formats were taken for text labels, so a file on the local clock
+    # loaded with its summer one hour early (#623).
+    stamps = pd.date_range("2025-01-01", periods=8761, freq="h")
+    _write_dated(tmp_path / "measured.csv", stamps.delete(2000), np.ones(8760), stamp_format)
+    with pytest.raises(ValueError, match="not evenly spaced at h: data row 2000"):
+        _load_measured(tmp_path)
+
+    stamps = pd.date_range("2024-07-01", periods=8760, freq="h")
+    _write_dated(tmp_path / "measured.csv", stamps, _month_hour(stamps), stamp_format)
+    load = _load_measured(tmp_path)
+    assert load.loc["2025-07-10 12:00"] / load.iloc[0] == pytest.approx(7.12)
+
+
+@pytest.mark.parametrize("zone", ["Europe/Berlin", "America/New_York"])
+@pytest.mark.parametrize("clock", ["%H:%M", "%H:%M:%S"])
+def test_day_first_stamps_with_utc_offsets_are_instants(tmp_path, zone, clock):
+    # New York's "-05:00" is an offset, not the end of a range label.
+    stamps = pd.date_range("2025-01-01", "2026-01-01", freq="h", inclusive="left", tz=zone)
+    lines = [f"{t.strftime(f'%d/%m/%Y {clock}')}{t.isoformat()[-6:]},{1000 if t.hour == 19 else 100}" for t in stamps]
+    (tmp_path / "measured.csv").write_text("\n".join(["DateTime,Power [W]", *lines]) + "\n")
+
+    local = _load_measured(tmp_path, timezone=zone).tz_convert(zone)
+    assert {t.hour for t in local.groupby(local.index.date).idxmax()} == {19}
+
+
+@pytest.mark.parametrize(
+    ("stamp_format", "message"),
+    [("%Y.%d.%m %H.%M", "looks like dates"), ("%d/%m/%Y %H.%M", "looks like dates")],
+)
+def test_a_column_of_unreadable_dates_is_not_taken_for_labels(tmp_path, stamp_format, message):
+    stamps = pd.date_range("2025-01-01", periods=8760, freq="h")
+    _write_dated(tmp_path / "measured.csv", stamps, np.ones(8760), stamp_format)
+
+    with pytest.raises(ValueError, match=message):
+        _load_measured(tmp_path)
 
 
 @pytest.mark.parametrize(

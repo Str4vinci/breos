@@ -994,6 +994,62 @@ def test_read_weather_csv_reads_day_first_timestamps(tmp_path, stamp_format):
     pd.testing.assert_index_equal(read, index.as_unit(read.unit), check_names=False)
 
 
+@pytest.mark.parametrize(
+    "stamp_format",
+    [
+        "%d.%m.%Y %H:%M",
+        "%d-%m-%Y %H:%M",
+        "%d/%m/%y %H:%M",
+        "%d/%m/%Y %I:%M %p",
+        "%m/%d/%Y %H:%M",
+        "%m/%d/%Y %I:%M:%S %p",
+        "%m-%d-%y %H:%M",
+        "%Y/%m/%d %H:%M",
+        "%d-%b-%Y %H:%M",
+    ],
+)
+def test_read_weather_csv_reads_one_date_format_for_the_whole_column(tmp_path, stamp_format):
+    # Each row used to be guessed on its own: 13.01 was 13 January but 01.02
+    # was 2 January, so 36 % of the year moved to another date (#621).
+    index = pd.date_range("2023-01-01", "2023-12-31 23:00", freq="h")
+    path = _hourly_year_csv(tmp_path / "weather.csv", index.strftime(stamp_format))
+
+    read = read_weather_csv(path).index
+    pd.testing.assert_index_equal(read, index.as_unit(read.unit), check_names=False)
+
+
+def test_month_first_dates_without_a_time_at_midnight_are_read(tmp_path):
+    index = pd.date_range("2023-01-01", "2023-12-31 23:00", freq="h")
+    stamps = [f"{t:%m/%d/%Y}" if t.hour == 0 else f"{t:%m/%d/%Y %H:%M}" for t in index]
+
+    read = read_weather_csv(_hourly_year_csv(tmp_path / "weather.csv", stamps)).index
+    pd.testing.assert_index_equal(read, index.as_unit(read.unit), check_names=False)
+
+
+def test_day_first_dates_keep_their_utc_offset(tmp_path):
+    index = pd.date_range("2023-01-01", "2023-12-31 23:00", freq="h", tz="Etc/GMT-1")
+    path = _hourly_year_csv(tmp_path / "weather.csv", index.strftime("%d.%m.%Y %H:%M+01:00"))
+
+    assert (read_weather_csv(path).index == index).all()
+
+
+@pytest.mark.parametrize(
+    ("stamps", "message"),
+    [
+        (pd.date_range("2023-03-01", "2023-03-05", freq="h").strftime("%d/%m/%Y %H:%M"), "both as day/month and as"),
+        (pd.date_range("2023-01-01", "2023-01-31", freq="h").strftime("%d.%m.%Y %H:%M")[::-1], "not in time order"),
+        (["13.01.2023 00:00", "13/01/2023 01:00", "13/01/2023 02:00"], "more than one date format"),
+        (["13.01.2023 00:00", "13.01.2023 24:00", "14.01.2023 01:00"], "do not parse.*data row 1: '13.01.2023 24:00'"),
+    ],
+    ids=["ambiguous", "out of order", "two formats", "bad hour"],
+)
+def test_weather_dates_that_cannot_be_read_one_way_are_refused(tmp_path, stamps, message):
+    path = _hourly_year_csv(tmp_path / "weather.csv", stamps)
+
+    with pytest.raises(ValueError, match=rf"weather\.csv.*{message}"):
+        read_weather_csv(path)
+
+
 def test_read_weather_csv_finds_the_date_column_after_row_numbers(tmp_path):
     index = pd.date_range("2023-01-01", "2023-12-31 23:00", freq="h")
     path = _hourly_year_csv(tmp_path / "numbered.csv", index.strftime("%Y-%m-%d %H:%M"), leading_row_numbers=True)

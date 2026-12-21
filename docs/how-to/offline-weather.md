@@ -114,6 +114,26 @@ is an error when the App is built. A digest-matching `.csv.metadata.json`
 sidecar next to the file is read as for the cache, and the year rules above
 apply.
 
+### Date formats
+
+ISO 8601 dates (`2025-01-13 14:00`) are the safest choice, and the format
+BREOS writes. BREOS also reads:
+
+| Format | Examples |
+|---|---|
+| Day, month, year | `13/01/2025 14:00`, `13.01.2025 14:00`, `13-01-25 2:00 PM` |
+| Month, day, year | `01/13/2025 14:00`, `1/13/2025 2:00 PM` |
+| Year first | `2025/01/13 14:00` |
+| Month by name | `13-Jan-2025 14:00` |
+
+The first two hold the same numbers, so BREOS reads the whole column in one
+order: the one that gives real dates which never go back in time. It refuses a
+file that mixes formats, that is out of order, or that fits both orders, such
+as one that covers only 1 to 12 January. Battery-temperature files and load
+files follow the same rule.
+
+### Years and labels
+
 The file must hold one year of weather, such as a TMY: a file that spans more
 than one year is refused, because the App would restamp all its years onto
 one calendar. Monte Carlo samples years from its own
