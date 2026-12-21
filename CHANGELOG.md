@@ -2,6 +2,14 @@
 
 All notable changes to BREOS are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased]
+
+### Changed
+
+- The optimizer models the PV once for each orientation and scales it by module
+  count, instead of once for each array. Every result is the same bit for bit
+  (#638).
+
 ## [0.9.0] - 2026-12-21
 
 BREOS 0.9.0 lets the home battery and the vehicle export to the grid, limits

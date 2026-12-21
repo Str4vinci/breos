@@ -46,6 +46,7 @@ from breos.inverter import (
     calculate_dc_ac_power,
     dc_power_for_ac_output,
 )
+from breos.solar import _apply_pvwatts_loss_series
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "parity"))
 
@@ -485,7 +486,8 @@ class TestUnlimitedInverterAndOptimizer:
         out = {}
         problem._evaluate(np.array([1.0, 1.0, 35.0, 180.0]), out)
 
-        expected = raw * 0.5
+        # The stub is one module before losses; the design has one module.
+        expected = _apply_pvwatts_loss_series(raw)[1] * 0.5
         assert np.array_equal(seen["projected"].to_numpy(), expected.to_numpy())
 
 
@@ -517,7 +519,9 @@ class TestDcOutputScale:
     @pytest.mark.parametrize("scale", [0.5, 0.9210647508519848, 1.0857])
     def test_dc_series_is_scaled_before_dispatch(self, monkeypatch, scale):
         raw, used = self._run(monkeypatch, _optimizer_config(dc_output_scale=scale))
-        assert np.allclose(used.to_numpy(), raw.to_numpy() * scale, rtol=0.0, atol=0.0)
+        # The stub is one module before losses; the design has nine.
+        expected = _apply_pvwatts_loss_series(raw * 9)[1] * scale
+        assert np.array_equal(used.to_numpy(), expected.to_numpy())
 
     @pytest.mark.parametrize("entry_point", ["evaluate_projected_design", "SolarDesignProblem"])
     @pytest.mark.parametrize("scale", [0.0, -1.0, float("nan"), float("inf")])
