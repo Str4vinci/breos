@@ -544,7 +544,7 @@ def _write_sweep_csv(rows: list[dict[str, Any]], output: Path) -> None:
         for key in row:
             if key not in fieldnames:
                 fieldnames.append(key)
-    # Every cell is made before the file is opened: an error leaves no partial file.
+    # Every cell is made before the file is opened: a value that fails leaves no partial file.
     cells = [{key: _csv_cell(value) for key, value in row.items()} for row in rows]
 
     output.parent.mkdir(parents=True, exist_ok=True)

@@ -9,7 +9,7 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 - `breos sweep` accepts unquoted TOML dates in a swept value, such as
   `study_date = 2026-07-01`. It failed after all runs had finished and left a
   CSV with only its header. The CSV and `--json` now hold the date as ISO text,
-  and an error while writing leaves no partial file (#629).
+  and a value that cannot be written leaves no partial file (#629).
 - The annual figure of `plot_breakeven` leaves the investment out of the first
   year's saving, which it drew as a large loss (#630).
 - `Grid_Charge_Cost` of a community participant counts only the grid charge

@@ -1371,7 +1371,7 @@ def find_payback_year_interpolated(
     return float(years[index - 1] + fraction * (years[index] - years[index - 1]))
 
 
-# Lifetime production at or below this is none. A battery's discharge leaves a
+# Discounted lifetime production at or below this is none. A battery's discharge leaves a
 # rounding residue of about 1e-16 kWh of PV in a system that produces nothing.
 _NO_PRODUCTION_KWH = 1e-6
 
