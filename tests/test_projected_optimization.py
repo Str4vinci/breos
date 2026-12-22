@@ -265,11 +265,11 @@ class TestZeroModuleDesign:
         idx, weather, load = self._inputs()
         seen = {}
 
-        def _no_pv(**kwargs):
+        def _one_module(**kwargs):
             seen["n_modules"] = kwargs["n_modules"]
-            return pd.Series(np.zeros(len(idx)), index=idx)
+            return pd.Series(np.full(len(idx), 100.0), index=idx)
 
-        monkeypatch.setattr("breos.optimization.calculate_pv_production_dc", _no_pv)
+        monkeypatch.setattr("breos.optimization.calculate_pv_production_dc", _one_module)
 
         result = evaluate_projected_design(
             weather,
@@ -281,7 +281,7 @@ class TestZeroModuleDesign:
             azimuth=180.0,
         )
 
-        assert seen["n_modules"] == 0
+        assert seen["n_modules"] == 1  # the model runs one module, times a count of 0
         assert result.metrics["Modules"] == 0
         assert result.metrics["Projected_PV_Production_Year1_kWh"] == pytest.approx(0.0)
         assert result.metrics["Projected_PV_DC_Year1_kWh"] == pytest.approx(0.0)

@@ -711,7 +711,7 @@ def test_optimizer_month_reference_prices_both_sides_of_a_quarter_boundary(tou_o
     index = pd.date_range("2026-03-31", periods=48, freq="h", tz=LISBON)
     weather.index = load.index = index
     pv = pd.Series(np.where((index.hour >= 10) & (index.hour < 16), 1800.0, 0.0), index=index)
-    monkeypatch.setattr(optimization, "calculate_pv_production_dc", lambda **kwargs: pv.copy())
+    monkeypatch.setattr(optimization, "_layout_dc_production", lambda arrays, array_dc: pv.copy())
     plain = evaluate_pv_design(weather, load, config)
     priced = evaluate_pv_design(weather, load, {**config, "reference_tariff": MONTH_REFERENCE})
     # One kWh each hour, 14 peak and 10 off-peak hours on each side.

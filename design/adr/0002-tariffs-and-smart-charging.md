@@ -541,6 +541,16 @@ year executed, and no forecast or per-day target.
 *(Extended by A17, accepted 2026-10-02: an optional wear cost in the
 planner's objective.)*
 
+*(Amended for 0.9.1, #628: under a site import limit (ADR 0011) the solve
+first minimises the load left unserved over the window, then the cost among
+the schedules that serve the same load. Unserved load has no price, so on cost
+alone the solve charged less and served less. Without a limit that binds, the
+decisions are the same bit for bit. When the forecast leaves load unserved, the
+energies that the first day can end at join the stored-energy grid, so a two-day
+horizon, the default, compares exact shortfalls. A longer horizon still
+interpolates the shortfall of its later days, as it does the cost to go. NPV
+still gives unserved load no value; that is a separate question.)*
+
 ### A13. The no-system baseline can have its own reference tariff (#339) — Accepted 2026-10-01
 
 Amends "the no-system baseline uses the same arrays and calendar". An

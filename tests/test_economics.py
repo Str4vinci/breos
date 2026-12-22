@@ -303,6 +303,12 @@ class TestLCOE:
         projection.attrs["total_investment"] = 1000.0
         assert calculate_lcoe_from_projection(projection, discount_rate=0.0) == pytest.approx(0.6)
 
+    @pytest.mark.parametrize("residue", [0.0, 5.7e-17, -5.7e-17])
+    def test_a_system_with_no_production_has_no_finite_lcoe(self, residue):
+        # A battery's discharge leaves a rounding residue of PV where none is produced (#632).
+        projection = pd.DataFrame({"Year": [1, 2], "PV_Production_kWh": [residue, 0.0], "Cost_Operation": 100.0})
+        assert calculate_lcoe_from_projection(projection, total_investment=1000.0) == float("inf")
+
     def test_cost_projection_exposes_lcoe_attr(self):
         costs = {
             "electricity_cost": 0.30,

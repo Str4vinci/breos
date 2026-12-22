@@ -10,6 +10,7 @@ from breos.optimization import (
     SolarDesignProblem,
     optimize_system_multi_objective,
 )
+from breos.solar import _apply_pvwatts_loss_series, calculate_pv_production_dc
 from tests.conftest import _stub_projection_balance, declare_instant_at_labels
 
 LOCATION = {"latitude": 41.15, "longitude": -8.61, "timezone": "UTC"}
@@ -800,7 +801,7 @@ def test_a_pv_array_is_modelled_once_per_search_and_handed_out_as_a_copy(sunny_i
     assert len(calls) == 3
 
 
-def test_east_west_designs_a_module_apart_share_an_array(sunny_inputs, monkeypatch):
+def test_east_west_designs_share_their_orientations(sunny_inputs, monkeypatch):
     from breos.optimization import _layout_arrays
 
     tmy_data, houseload = sunny_inputs
@@ -808,7 +809,35 @@ def test_east_west_designs_a_module_apart_share_an_array(sunny_inputs, monkeypat
     calls = _counting_pv(monkeypatch)
     study.dc_power(_layout_arrays("east_west", 8, 30.0, None))
     study.dc_power(_layout_arrays("east_west", 9, 30.0, None))
-    assert len(calls) == 3
+    assert [azimuth for _, _, azimuth in calls] == [90.0, 270.0]
+
+
+def test_scaling_one_module_gives_the_floats_of_a_run_with_every_module(sunny_inputs, monkeypatch):
+    from breos.optimization import _layout_arrays, _layout_dc_production
+
+    tmy_data, houseload = sunny_inputs
+    study = SolarDesignProblem(tmy_data, houseload, _config()).study
+    calls = _counting_pv(monkeypatch)
+    for layout, azimuth in (("single", 193.7), ("east_west", None)):
+        for modules in (1, 3, 7, 24, 41):
+            arrays = _layout_arrays(layout, modules, 31.3, azimuth)
+
+            def whole(count, tilt, azimuth):
+                return calculate_pv_production_dc(
+                    weather_data=study.weather,
+                    location=study.location,
+                    tilt=tilt,
+                    surface_azimuth=azimuth,
+                    n_modules=count,
+                    pv_params=study.pv_params,
+                    freq="h",
+                    **study.model_options,
+                )
+
+            expected = _layout_dc_production(arrays, whole)
+            assert expected.max() > 0.0
+            pd.testing.assert_series_equal(study.dc_power(arrays), expected, check_exact=True)
+    assert len(calls) == 3 and {count for count, _, _ in calls} == {1}
 
 
 def test_a_pickled_study_carries_no_pv_memo(sunny_inputs):
@@ -882,7 +911,9 @@ def _rugged_search(monkeypatch, pareto_front, *, polish="off", max_area_m2=100.0
     ``scored`` keeps each design once, in the order it was simulated.
     """
     idx = pd.date_range("2025-01-01 00:00", periods=4, freq="h", tz="UTC")
-    # The stub DC series carries the tilt, so the scorer can see it.
+    # The stub DC series carries the tilt, so the scorer can see it once the
+    # module count and the losses are taken out again.
+    after_losses = _apply_pvwatts_loss_series(pd.Series([1.0]))[1].iloc[0]
     monkeypatch.setattr(
         "breos.optimization.calculate_pv_production_dc",
         lambda **kwargs: pd.Series(float(kwargs["tilt"]), index=idx),
@@ -891,7 +922,7 @@ def _rugged_search(monkeypatch, pareto_front, *, polish="off", max_area_m2=100.0
 
     def rugged(**kwargs):
         modules, battery = kwargs["n_modules"], kwargs["battery_kwh"]
-        tilt = float(kwargs["base_dc_power"].iloc[0])
+        tilt = round(float(kwargs["base_dc_power"].iloc[0]) / modules / after_losses, 6)
         independence = 10.0 * modules + 3.0 * battery + tilt / 10.0
         npv = 1000.0 - 40.0 * modules - 25.0 * battery + 30.0 * ((7 * modules + 3 * battery) % 5) - tilt
         scored[(modules, battery, tilt)] = (independence, npv)
