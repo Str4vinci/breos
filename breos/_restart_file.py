@@ -30,7 +30,9 @@ from breos.projection import CarryState, RestartRecord
 from breos.utils import package_version
 
 FORMAT = 1
-_LIBRARIES = ("numpy", "pandas", "scipy", "pvlib", "numba", "llvmlite")
+_LIBRARIES = ("numpy", "pandas", "scipy", "pvlib", "numba", "llvmlite", "pymoo")
+# Table metadata that says where a table came from, not what it holds.
+_ORIGIN_KEYS = ("path", "file", "metadata_sidecar", "retrieval")
 
 
 def _split(value: Any, numbers: list[float]) -> Any:
@@ -71,11 +73,11 @@ def unpack_record(packed: bytes) -> RestartRecord:
     return RestartRecord(**values)
 
 
-def _without_paths(value: Any) -> Any:
-    """Table metadata without the place its file was read from."""
+def _without_origin(value: Any) -> Any:
+    """Table metadata without the file it was read from, and whether it was downloaded or cached."""
     if isinstance(value, Mapping):
-        return {str(key): _without_paths(item) for key, item in value.items() if key != "path"}
-    return [_without_paths(item) for item in value] if isinstance(value, (list, tuple)) else value
+        return {str(key): _without_origin(item) for key, item in value.items() if key not in _ORIGIN_KEYS}
+    return [_without_origin(item) for item in value] if isinstance(value, (list, tuple)) else value
 
 
 def _add_values(digest: Any, values: Any) -> None:
@@ -91,14 +93,14 @@ def content_hash(value: Any) -> str:
     """A sha256 of an input's content: a table, an array, instructions, None or a sequence of them.
 
     A table's index, column names, types and metadata count, because the
-    simulation reads them. The path in its metadata does not.
+    simulation reads them. Where the table came from does not.
     """
     digest = hashlib.sha256(type(value).__name__.encode())
     if isinstance(value, DispatchInstructions):
         digest.update(value.instruction_hash().encode())
     elif isinstance(value, (pd.Series, pd.DataFrame)):
         names = [str(name) for name in value.columns] if isinstance(value, pd.DataFrame) else [str(value.name)]
-        digest.update(json.dumps([names, _without_paths(value.attrs)], sort_keys=True, default=str).encode())
+        digest.update(json.dumps([names, _without_origin(value.attrs)], sort_keys=True, default=str).encode())
         _add_values(digest, value.index)
         for position in range(len(names)):
             _add_values(digest, value.iloc[:, position] if isinstance(value, pd.DataFrame) else value)
@@ -252,12 +254,16 @@ class RestartFile:
         """The stored records' names, in the order they were written."""
         return [name for (name,) in self._connection.execute("SELECT name FROM records ORDER BY rowid")]
 
-    def read(self, name: str) -> RestartRecord:
-        """The record stored under ``name``."""
+    def read_packed(self, name: str) -> bytes:
+        """The record stored under ``name``, as :func:`pack_record` packed it."""
         row = self._connection.execute("SELECT content FROM records WHERE name = ?", (name,)).fetchone()
         if row is None:
             raise KeyError(name)
-        return unpack_record(row[0])
+        return row[0]
+
+    def read(self, name: str) -> RestartRecord:
+        """The record stored under ``name``."""
+        return unpack_record(self.read_packed(name))
 
     def close(self) -> None:
         self._connection.close()

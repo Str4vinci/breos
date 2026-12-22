@@ -7,14 +7,18 @@ This module provides the NSGA-II multi-objective design search
 """
 
 import math
+import multiprocessing
+import signal
 import threading
 from collections import OrderedDict
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
 from typing import Any, Callable, Dict, Mapping, Optional, Sequence, Tuple, Union, cast
 
 import numpy as np
 import pandas as pd
 
+from breos._restart_file import RestartFile, pack_record, unpack_record
 from breos.app_inputs import require_hourly_weather_on_local_hours, resample_hourly_weather
 from breos.battery import AlignedSimulationInputs, BatteryConfig, align_simulation_inputs
 from breos.constants import (
@@ -59,9 +63,11 @@ from breos.projection import (
     CarryState,
     ProjectionRun,
     ProjectionYear,
+    RestartRecord,
     YearBoundary,
     decide_replacements,
     first_end_of_life_metrics,
+    horizon_restart_year,
     project_years,
     site_demand_kwh,
 )
@@ -456,6 +462,8 @@ def _evaluate_projected_design_metrics(
     currency: str = DEFAULT_CURRENCY,
     align_year: Optional[Callable[[pd.Series, bool], AlignedSimulationInputs]] = None,
     storage_export: ExportSpec | None = None,
+    record_restart: bool = False,
+    restart_from: RestartRecord | None = None,
 ) -> Dict[str, Any]:
     """Evaluate one design over the projected horizon using production engines.
 
@@ -476,6 +484,11 @@ def _evaluate_projected_design_metrics(
     no-system household, so ``Projected_NPV`` is the saving against it. Its
     cost escalates at ``reference_import_price_escalation``; None uses the
     ``financials`` import escalation.
+
+    ``record_restart`` adds the projection's restart record to the metrics, as
+    ``_restart_record``. ``restart_from``, the record of an earlier run of the
+    same design, simulates only the years a longer horizon could change: the
+    last one, or more with ``replacement_min_remaining_years``.
     """
     if years_projection < 1:
         raise ValueError("projected optimization requires at least one project year")
@@ -549,6 +562,10 @@ def _evaluate_projected_design_metrics(
 
     economic = has_battery and batt_spec.get("replacement_decision", "threshold") == "economic"
     boundaries: Optional[list[YearBoundary]] = [] if economic else None
+    restart = None
+    if restart_from is not None:
+        min_remaining_years = float(batt_spec.get("replacement_min_remaining_years", 0.0))
+        restart = (restart_from, horizon_restart_year(len(restart_from.states), min_remaining_years))
 
     def run(replacement_limit: tuple[int, str] | None) -> ProjectionRun:
         return project_years(
@@ -571,6 +588,8 @@ def _evaluate_projected_design_metrics(
             storage_export=storage_export,
             battery_export=battery_export,
             site_limited=site_limited,
+            record_restart=record_restart,
+            restart_from=restart,
         )
 
     def value(projection: ProjectionRun) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -666,6 +685,8 @@ def _evaluate_projected_design_metrics(
         metrics["_yearly_summary_df"] = yearly_summary_df
         metrics["_cost_projection_df"] = cost_projection
         metrics["_jit_cache_states"] = list(projection.jit_cache_states)
+    if record_restart:
+        metrics["_restart_record"] = projection.restart_record
     return metrics
 
 
@@ -1003,15 +1024,22 @@ _WORKER_PROBLEM: Any = None
 def _initialize_search_worker(problem: Any) -> None:
     """Initialise a search pool worker: one native thread, then its copy of the problem."""
     global _WORKER_PROBLEM
+    if multiprocessing.parent_process() is not None:
+        # Ctrl-C reaches every process of the terminal. The parent alone handles it and stops the pool.
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
     limit_worker_threads()
     _WORKER_PROBLEM = problem
 
 
 def _score_in_worker(task: Tuple[np.ndarray, Tuple[Any, ...], Dict[str, Any]]) -> Dict[str, Any]:
     """One design's ``out`` record, scored by the worker's own problem."""
+    return _score_design(_WORKER_PROBLEM, task)
+
+
+def _score_design(problem: Any, task: Tuple[np.ndarray, Tuple[Any, ...], Dict[str, Any]]) -> Dict[str, Any]:
     x, args, kwargs = task
     out: Dict[str, Any] = {}
-    _WORKER_PROBLEM._evaluate(x, out, *args, **kwargs)
+    problem._evaluate(x, out, *args, **kwargs)
     return out
 
 
@@ -1033,6 +1061,42 @@ class _WorkerPoolRunner:
 
     def __getstate__(self) -> Dict[str, Any]:
         return {}
+
+
+class _RestartFileRunner:
+    """An elementwise runner that saves each new design to a restart file and restarts each saved one.
+
+    Only the parent process calls it, so only the parent uses the file.
+    Workers get and return packed records, and each call stores its new
+    designs as one batch. ``pool`` is None for a search without workers.
+    """
+
+    def __init__(self, file: RestartFile, pool: Any) -> None:
+        self.file = file
+        self.pool = pool
+        self.saved = set(file.names())
+        self.n_restarted = 0
+
+    def __call__(self, f: Any, X: np.ndarray) -> list[Dict[str, Any]]:
+        # The design vector, exactly: repr gives back every bit of a float.
+        names = [",".join(repr(float(value)) for value in x) for x in X]
+        tasks = []
+        for name, x in zip(names, X, strict=True):
+            restart = {"saved_record": self.file.read_packed(name)} if name in self.saved else {"record_restart": True}
+            tasks.append((x, f.args, {**f.kwargs, **restart}))
+        if self.pool is None:
+            records = [_score_design(f.problem, task) for task in tasks]
+        else:
+            records = self.pool.map(_score_in_worker, tasks)
+        # Out of the records here: they stay in memory for the whole search.
+        new = [
+            (name, record.pop("_restart_record"))
+            for name, record in zip(names, records, strict=True)
+            if name not in self.saved
+        ]
+        self.file.write(new)
+        self.n_restarted += len(names) - len(new)
+        return records
 
 
 # eq=False: a study is compared by identity; its frames have no truth value.
@@ -1236,6 +1300,8 @@ class _DesignStudy:
         n_modules: int,
         battery_kwh: float,
         return_tables: bool = False,
+        record_restart: bool = False,
+        restart_from: RestartRecord | None = None,
     ) -> Dict[str, Any]:
         """The projected metrics of one design: its arrays, module count and battery."""
         config = self.config
@@ -1265,6 +1331,8 @@ class _DesignStudy:
             currency=self.pricing.currency,
             align_year=self.align_year,
             storage_export=self.pricing.export,
+            record_restart=record_restart,
+            restart_from=restart_from,
         )
 
     def provenance(self, **extra: Any) -> Dict[str, Any]:
@@ -1674,7 +1742,7 @@ try:
                 return self.layouts[0]
             return self.layouts[int(round(x[self.layout_gene]))]
 
-        def _evaluate(self, x, out, *args, **kwargs):
+        def _evaluate(self, x, out, *args, record_restart=False, saved_record=None, **kwargs):
             n_modules = int(round(x[0]))
             battery_kwh = int(round(x[1]))
             layout = self.design_layout(x)
@@ -1686,9 +1754,15 @@ try:
 
             # Every array's modules: the layouts split one module count.
             projected_metrics = self.study.score(
-                _layout_arrays(layout, n_modules, tilt, azimuth), n_modules=n_modules, battery_kwh=float(battery_kwh)
+                _layout_arrays(layout, n_modules, tilt, azimuth),
+                n_modules=n_modules,
+                battery_kwh=float(battery_kwh),
+                record_restart=record_restart,
+                restart_from=None if saved_record is None else unpack_record(saved_record),
             )
             out.update(projected_metrics)
+            if record_restart:
+                out["_restart_record"] = pack_record(out["_restart_record"])
             objective_grid_dependence = 1.0 - float(projected_metrics["Projected_Grid_Independence_%"]) / 100.0
             objective_npv = float(projected_metrics["Projected_NPV"])
             objective_zeb = float(projected_metrics["Projected_ZEB_Ratio"])
@@ -1971,6 +2045,32 @@ def _polish_front(problem: Any, genes: Sequence[int]) -> dict[str, int]:
     return record
 
 
+def _open_restart_file(
+    path: str | Path,
+    problem: Any,
+    settings: Mapping[str, Any],
+    tmy_data: pd.DataFrame,
+    houseload: Union[pd.DataFrame, pd.Series],
+) -> RestartFile:
+    """A search's restart file: a new one, or the one an earlier run of the same search left."""
+    config = {
+        **problem.config,
+        # An argument and its [optimization] key are the same setting.
+        "optimization": {**problem.config["optimization"], **settings},
+        # A module can be registered under any name, so its values are compared too.
+        "pv_module_values": asdict(problem.study.pv_params),
+        "execution_backend": problem.study.execution_backend,
+    }
+    inputs: Dict[str, Any] = {"tmy_data": tmy_data, "houseload": houseload}
+    temperature = config["battery"]["temperature"]
+    if isinstance(temperature, Path) or (isinstance(temperature, str) and temperature.lower() != "weather"):
+        # What the search read, not the file, which can change after that.
+        inputs["battery.temperature"] = problem.study.temperature_series
+    if Path(path).exists():
+        return RestartFile.open(path, config, inputs, writable=True)
+    return RestartFile.create(path, config, inputs)
+
+
 def optimize_system_multi_objective(
     tmy_data: pd.DataFrame,
     houseload: pd.DataFrame,
@@ -1983,6 +2083,7 @@ def optimize_system_multi_objective(
     verbose: bool = False,
     n_procs: int = 1,
     execution_backend: str = DEFAULT_EXECUTION_BACKEND,
+    restart_file: str | Path | None = None,
 ) -> OptimizationResult:
     """Run NSGA-II multi-objective PV/battery sizing.
 
@@ -2024,6 +2125,17 @@ def optimize_system_multi_objective(
             dispatch (:func:`breos.execution.is_pv_only_dispatch`). Its
             ``jit_cache`` stays ``"unknown"``, since worker processes score
             designs out of the search's sight.
+        restart_file: Path of a file that saves every design the search
+            scores, so that an interrupted search can continue. A path that
+            does not exist starts a new file. To continue, make the same call
+            again: the search repeats itself from its seed, and each saved
+            design simulates only its last project year, or more with
+            ``battery.replacement_min_remaining_years`` above 1. The result is
+            bit for bit that of an uninterrupted search; on another machine
+            or with other library versions, a warning says that the last
+            digits can differ. ``n_procs`` and ``verbose`` can change between
+            the calls. The file holds the search's settings, file paths
+            included. Default ``None``: nothing is saved.
 
     Returns:
         :class:`OptimizationResult` whose ``details["pareto"]`` is a DataFrame
@@ -2040,10 +2152,16 @@ def optimize_system_multi_objective(
         ``Evaluations``. ``details["evaluation_counts"]`` gives the
         evaluations the search asked for, the simulations it ran and the
         distinct designs: a design is simulated once per search, however
-        often NSGA-II returns to it.
+        often NSGA-II returns to it. With ``restart_file``, its
+        ``from_restart_file`` is how many of the simulations started from a
+        saved design.
 
     Raises:
         ImportError: If pymoo is not installed.
+        ValueError: If ``restart_file`` was saved by another BREOS version or
+            by a search with other settings or input data; the message names
+            the first difference. Also if the file is not a restart file, or
+            if ``battery.replacement_decision`` is ``"economic"``.
         NoFeasibleDesignError: If the optimizer returns no feasible solution. It
             is a ``RuntimeError``; its message names the constraints the scored
             designs break, and its ``evaluated`` attribute holds them.
@@ -2076,6 +2194,11 @@ def optimize_system_multi_objective(
     if isinstance(n_procs, bool) or int(n_procs) < 1:
         raise ValueError("n_procs must be a positive integer")
     n_procs = int(n_procs)
+    if restart_file is not None and config["battery"].get("replacement_decision") == "economic":
+        raise ValueError(
+            "restart_file cannot save a search with battery.replacement_decision = 'economic'; "
+            "use 'threshold', or run the search without restart_file"
+        )
 
     # Before the worker pool exists. An NSGA-II run is long and a missing
     # optional dependency should not surface as a traceback from inside a pool
@@ -2096,12 +2219,18 @@ def optimize_system_multi_objective(
     pareto_front, polish = config["optimization"]["pareto_front"], config["optimization"]["polish"]
     polish_record = None
     pool = None
+    file = saved_designs = None
     if n_procs > 1:
         from multiprocessing import Pool
 
         pool = Pool(n_procs, initializer=_initialize_search_worker, initargs=(problem,))
         problem.elementwise_runner = _WorkerPoolRunner(pool)
+    runner = problem.elementwise_runner
     try:
+        if restart_file is not None:
+            # After the pool: a worker process must not inherit an open SQLite file.
+            file = _open_restart_file(restart_file, problem, settings, tmy_data, houseload)
+            problem.elementwise_runner = saved_designs = _RestartFileRunner(file, pool)
         result = minimize(
             problem,
             NSGA2(**algorithm_kwargs),
@@ -2113,7 +2242,15 @@ def optimize_system_multi_objective(
         if polish != "off" and result.X is not None:
             genes = (1,) if polish == "battery" else tuple(range(problem.n_var))
             polish_record = {"genes": polish, **_polish_front(problem, genes)}
+    except BaseException:
+        if pool is not None:
+            # close() and join() would first wait for the designs still in work.
+            pool.terminate()
+        raise
     finally:
+        problem.elementwise_runner = runner
+        if file is not None:
+            file.close()
         if pool is not None:
             pool.close()
             pool.join()
@@ -2135,6 +2272,7 @@ def optimize_system_multi_objective(
         "evaluations": int(sum(problem.score_requests.values())),
         "simulations": len(problem.scored),
         "distinct_designs": len(problem.scored),
+        **({} if saved_designs is None else {"from_restart_file": saved_designs.n_restarted}),
     }
 
     # pymoo advances the counter after its termination update, so this is the
