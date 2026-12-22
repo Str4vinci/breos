@@ -103,7 +103,8 @@ def test_another_study_is_refused_by_its_first_difference(tmp_path, monkeypatch)
 def test_an_input_is_known_by_what_the_simulation_reads():
     load = INPUTS["load"].copy()
     moved, basis = load.copy(), load.copy()
-    load.attrs, moved.attrs = {"weather": {"path": "a.csv"}}, {"weather": {"path": "b.csv"}}
+    load.attrs = {"weather": {"path": "a.csv", "retrieval": {"origin": "download"}}, "load": {"file": "a.csv"}}
+    moved.attrs = {"weather": {"path": "b.csv", "retrieval": {"origin": "cache"}}, "load": {"file": "b.csv"}}
     basis.attrs = {"weather": {"path": "a.csv", "radiation_time_basis": "hour_ending"}}
     assert content_hash(load) == content_hash(load.copy()) == content_hash(moved)
     others = [basis, load.tz_convert("UTC"), load.rename(columns=str.upper), load["houseload"], load.to_numpy(), None]

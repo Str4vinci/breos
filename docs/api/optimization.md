@@ -275,6 +275,39 @@ analysis and plots; BREOS does not require a particular visualization layer.
 
 >>>
 
+### Saving a search
+
+`optimize_system_multi_objective(..., restart_file="search.breos")` saves every
+design the search scores, so that an interrupted search can continue. If the
+file does not exist, the search creates it. If it exists, the search continues
+from it.
+
+A continued search runs again from its seed and asks for the same designs. For
+a saved design it simulates the last project year only, and takes the years
+before it from the file. With `battery.replacement_min_remaining_years` above 1,
+that many years run again, rounded up: 1.5 runs the last two. The front
+and every value in `details["evaluated"]` are bit for bit those of an
+uninterrupted search. `details["evaluation_counts"]["from_restart_file"]` is
+the number of designs that started from the file; it exists only with
+`restart_file`.
+
+| What changed since the file was made | What happens |
+|---|---|
+| `n_procs`, `verbose` | The search continues. |
+| The machine, or the version of Python, NumPy, pandas, SciPy, pvlib, Numba, llvmlite or pymoo | The search continues with a warning, because the last digits can differ. |
+| A configuration value, a run setting such as `seed` or `n_gen`, the module's values, or the execution backend that ran | `ValueError`, with the first difference. |
+| The values of the weather, the load or a battery temperature file | `ValueError`, with the name of the input. |
+| The BREOS version | `ValueError`, with both versions. |
+
+The search stores the new designs of each generation, and of each polish round,
+together. An interruption loses only the generation or round that was running.
+The file is an SQLite database, of about 10 kB per design for 20 years.
+It holds the search's settings, file paths included. Use a file in one search at
+a time.
+
+A search with `battery.replacement_decision = "economic"` cannot be saved and
+raises `ValueError`.
+
 ## Multi-objective sizing
 
 ```{eval-rst}

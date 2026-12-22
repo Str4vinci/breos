@@ -142,6 +142,29 @@ same search and the same front. `details["evaluation_counts"]` gives
 simulations it ran, and `distinct_designs`. Within one search every
 distinct design is simulated once, so the last two are equal.
 
+### Continue an interrupted search
+
+A long search can stop before it ends, for example when the computer restarts.
+Pass `restart_file` to save every design the search scores:
+
+```python
+result = optimize_system_multi_objective(weather, load, config, restart_file="search.breos")
+```
+
+If the search is interrupted, make the same call again. It reads the saved
+designs from the file, simulates only the last project year of each (more with
+`battery.replacement_min_remaining_years` above 1), and simulates the missing
+designs in full. The result is the same, to the last digit, as that of a search
+that was never interrupted. An interruption loses at most the generation or
+polish round that was running.
+
+The settings, the weather, the load and the BREOS version must be the same.
+Otherwise the call raises an error that names the first difference. `n_procs`
+can change. On another machine, or with other library versions, the search
+continues with a warning, because the last digits can differ. To start a new
+search, use another file name. See
+[Saving a search](../api/optimization.md#saving-a-search).
+
 ### A front from every evaluated design
 
 By default the front is the non-dominated part of NSGA-II's last population,
