@@ -24,15 +24,18 @@ import json
 import math
 import multiprocessing
 import os
+from contextlib import nullcontext
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field, replace
 from multiprocessing import Pool
+from pathlib import Path
 from typing import Any, cast
 
 import numpy as np
 import pandas as pd
 from pvlib.location import Location
 
+from breos._restart_file import RestartFile, pack_record, unpack_record
 from breos.app import App
 from breos.app_config import ResolvedAppConfig, resolve_app_config
 from breos.app_inputs import (
@@ -70,8 +73,10 @@ from breos.execution import (
 from breos.load_profiles import LOAD_PROFILE_METADATA_KEY
 from breos.projection import (
     ProjectionYear,
+    RestartRecord,
     build_pv_only_battery_config,
     first_end_of_life_metrics,
+    horizon_restart_year,
     run_projection,
     site_demand_kwh,
     tariff_records,
@@ -909,12 +914,20 @@ def _vehicle_run_metrics(block: dict[str, Any]) -> dict[str, Any]:
 
 
 def _simulate_trajectory(
-    study: _Study, rng: np.random.Generator, pv_model_factor: float = 1.0
+    study: _Study,
+    rng: np.random.Generator,
+    pv_model_factor: float = 1.0,
+    *,
+    record_restart: bool = False,
+    saved: RestartRecord | None = None,
 ) -> tuple[dict[str, Any], pd.DataFrame]:
     """Run one Monte Carlo trajectory and return its summary metrics.
 
     ``pv_model_factor`` scales the trajectory's PV in every year: a model
-    bias persists, unlike the weather.
+    bias persists, unlike the weather. ``record_restart`` adds the packed
+    restart record to the metrics. With ``saved``, the record of the run over
+    as many years or fewer, only the years that the horizon can change are
+    simulated, and ``rng`` must be in the state the record holds.
     """
     cfg, resolved, settings = study.cfg, study.resolved, study.settings
     available_years, aligned_by_year, pv_chains = study.available_years, study.aligned_by_year, study.pv_chains
@@ -923,14 +936,18 @@ def _simulate_trajectory(
 
     def year_inputs(year_idx: int) -> ProjectionYear:
         pv_degradation_factor = (1 - degradation_rate) ** year_idx
-        year = int(available_years[rng.integers(len(available_years))])
-        load_scale = _sample_load_scale(
-            rng,
-            settings.load_uncertainty,
-            settings.min_load_scale,
-            settings.max_load_scale,
-            settings.load_distribution,
-        )
+        if saved is not None and year_idx < len(saved.rows):
+            # A year that runs again was drawn before the saved state of the generator.
+            year, load_scale = saved.rows[year_idx]["Weather_Year"], saved.rows[year_idx]["Load_Scale"]
+        else:
+            year = int(available_years[rng.integers(len(available_years))])
+            load_scale = _sample_load_scale(
+                rng,
+                settings.load_uncertainty,
+                settings.min_load_scale,
+                settings.max_load_scale,
+                settings.load_distribution,
+            )
         # Scaling after alignment rather than before it: elementwise the same
         # product, because reindexing only selects elements and zero-fills.
         # With a PV chain memoized for this pair the PV side is already
@@ -949,6 +966,10 @@ def _simulate_trajectory(
 
     vehicle_result = None
     if resolved.vehicle is None:
+        restart_from = None
+        if saved is not None:
+            min_remaining_years = cfg["battery_replacement_min_remaining_years"]
+            restart_from = (saved, horizon_restart_year(len(saved.states), min_remaining_years))
         projection = run_projection(
             cfg,
             resolved,
@@ -959,6 +980,8 @@ def _simulate_trajectory(
             tariff=study.tariff,
             instructions=study.instructions,
             reference_tariff=study.reference_tariff,
+            record_restart=record_restart,
+            restart_from=restart_from,
         )
         value = value_projection(cfg, resolved, projection)
     else:
@@ -1067,6 +1090,9 @@ def _simulate_trajectory(
         metrics["_terminal_value_provenance"] = terminal.provenance
     if vehicle_result is not None:
         metrics.update(_vehicle_run_metrics(vehicle_result))
+    if projection.restart_record is not None:
+        sampling = {"pv_model_factor": float(pv_model_factor), "generator": rng.bit_generator.state}
+        metrics["_restart_record"] = pack_record(replace(projection.restart_record, sampling=sampling))
     return metrics, trajectory
 
 
@@ -1211,9 +1237,9 @@ def _initialize_pool_worker(study: _Study) -> None:
 
 
 def _run_trajectory_index(
-    run_idx: int, study: _Study | None = None
+    run_idx: int, study: _Study | None = None, saved_record: bytes | None = None, record_restart: bool = False
 ) -> tuple[int, dict[str, Any], pd.DataFrame | None, str | None]:
-    """Evaluate one deterministic per-run random stream.
+    """Evaluate one deterministic per-run random stream, from the run's packed restart record if there is one.
 
     A serial study passes its own ``study``; a pool worker reads the one its
     initializer installed. The process-wide context is only for pool workers,
@@ -1232,7 +1258,16 @@ def _run_trajectory_index(
     # different base seeds share no trajectory. Without a seed, every run
     # draws fresh entropy.
     rng = np.random.default_rng(np.random.SeedSequence(settings.seed, spawn_key=(run_idx,)))
-    metrics, trajectory = _simulate_trajectory(study, rng, pv_model_factor=_sample_pv_model_factor(settings, run_idx))
+    if saved_record is None:
+        saved, pv_model_factor = None, _sample_pv_model_factor(settings, run_idx)
+    else:
+        # From the record and not drawn again, so a study without a seed keeps its draws too.
+        saved = unpack_record(saved_record)
+        assert saved.sampling is not None
+        pv_model_factor, rng.bit_generator.state = saved.sampling["pv_model_factor"], saved.sampling["generator"]
+    metrics, trajectory = _simulate_trajectory(
+        study, rng, pv_model_factor=pv_model_factor, record_restart=record_restart, saved=saved
+    )
     # None from a numba run means no compiled dispatch call was observed -- a
     # trajectory can legitimately never enter the kernel. Record that as
     # "unknown" rather than aborting: the trajectory's results are valid either
@@ -1244,11 +1279,102 @@ def _run_trajectory_index(
     return run_idx, metrics, trajectory if settings.collect_yearly else None, jit_cache_state
 
 
+def _restart_header(
+    cfg: dict[str, Any],
+    resolved: ResolvedAppConfig,
+    settings: MonteCarloSettings,
+    years_per_run: int,
+    weather: dict[str, Any],
+    load: dict[str, Any],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The settings and the inputs that a study's restart file is compared by.
+
+    ``weather`` and ``load`` are the metadata of the files read, digest
+    included: the last digits of the tables prepared from them can depend on
+    the library versions.
+    """
+    # The horizon is years_per_run, and these change no number of a run.
+    left_out = ("execution_backend", "n_procs", "collect_yearly")
+    config = {
+        **{key: value for key, value in cfg.items() if key != "projection_years"},
+        "study": "Monte Carlo",
+        # What ran, not what the config or the settings asked for.
+        "execution_backend": settings.execution_backend,
+        "montecarlo": {
+            **{key: value for key, value in asdict(settings).items() if key not in left_out},
+            "years_per_run": years_per_run,
+        },
+        # A module can be registered under any name, so its values are compared too.
+        "pv_module_values": {
+            str(array): asdict(module) for array, module in enumerate((resolved.pv_params, *resolved.pv_array_modules))
+        },
+    }
+    files = {"weather_file": weather, "load_profile": load}
+    temperature = cfg["battery_temperature"]
+    if isinstance(temperature, (str, os.PathLike)) and str(temperature).lower() != "weather":
+        files["battery_temperature"] = {"sha256": _weather_file_sha256(temperature)}
+    inputs = {name: pd.DataFrame() for name in files}
+    for name, metadata in files.items():
+        inputs[name].attrs.update(metadata)
+    return config, inputs
+
+
+# Small, since an interruption loses the batch that was running.
+_BATCH_RUNS_PER_WORKER = 8
+
+
+def _open_shorter_file(path: str | Path, header: dict[str, Any], inputs: dict[str, Any]) -> RestartFile:
+    """The file of the same study over fewer years than ``header`` has."""
+    years = header["montecarlo"]["years_per_run"]
+    file = RestartFile.open(path, header, inputs, may_differ=["montecarlo.years_per_run"])
+    saved_years = file.config["montecarlo.years_per_run"]
+    if years <= saved_years:
+        file.close()
+        raise ValueError(f"{path} has a horizon of {saved_years} year(s); set years_per_run above that")
+    return file
+
+
+def _run_with_restart_file(
+    study: _Study, pool: Any, file: RestartFile, shorter: RestartFile | None
+) -> tuple[list[tuple[int, dict[str, Any], pd.DataFrame | None, str | None]], dict[str, int]]:
+    """Every run's output, and how many runs started from a record of ``file`` and of ``shorter``.
+
+    Only the parent process calls it, so only the parent uses the files.
+    Workers get and return packed records, and each batch is stored whole.
+    """
+    n_runs, size = study.settings.n_runs, _BATCH_RUNS_PER_WORKER * study.settings.n_procs
+    saved, saved_shorter = set(file.names()), set() if shorter is None else set(shorter.names())
+    outputs = []
+    started = {"from_restart_file": 0, "from_shorter_study": 0}
+    for start in range(0, n_runs, size):
+        names = [str(run_idx + 1) for run_idx in range(start, min(start + size, n_runs))]
+        tasks = []
+        for run_idx, name in enumerate(names, start):
+            source = file if name in saved else shorter if name in saved_shorter else None
+            saved_record = None if source is None else source.read_packed(name)
+            tasks.append((run_idx, study if pool is None else None, saved_record, name not in saved))
+            started["from_restart_file"] += source is file
+            started["from_shorter_study"] += source is not None and source is shorter
+        if pool is None:
+            batch = [_run_trajectory_index(*task) for task in tasks]
+        else:
+            batch = pool.starmap(_run_trajectory_index, tasks)
+        file.write(
+            (name, metrics.pop("_restart_record"))
+            for name, (_run_idx, metrics, *_rest) in zip(names, batch, strict=True)
+            if name not in saved
+        )
+        outputs.extend(batch)
+    return outputs, started
+
+
 def run_montecarlo(
     config: dict[str, Any],
     settings: MonteCarloSettings,
     *,
     year_cache: MonteCarloYearCache | None = None,
+    restart_file: str | Path | None = None,
+    extend_from: str | Path | None = None,
 ) -> MonteCarloResult:
     """Run a Monte Carlo study over weather years and demand uncertainty.
 
@@ -1260,6 +1386,20 @@ def run_montecarlo(
             once and passes it to every study. Raises ``ValueError`` when it
             was built for other weather inputs; see
             :class:`MonteCarloYearCache` for what it reuses.
+        restart_file: Path of a file that saves every run. Make the same
+            call again to continue an interrupted study: it simulates the
+            missing runs, and of each saved run only the last project year
+            (more with ``battery_replacement_min_remaining_years`` above 1).
+            The result is bit for bit that of an uninterrupted study.
+            ``n_procs`` and ``collect_yearly`` may change. Without a
+            ``seed``, the saved runs keep what they drew and the missing
+            ones draw afresh.
+        extend_from: The ``restart_file`` of the same study over fewer
+            ``years_per_run``. Each run in it simulates only the years that
+            the longer horizon changes or adds, and only the new years draw;
+            the other runs are simulated in full. The result is bit for bit
+            that of a new study with the same ``seed``. The file is only
+            read, and ``restart_file`` must name another one.
 
     The weather, the load and any tariff share the ``settings.target_year``
     calendar. The load is the one an App run of that year would build. The
@@ -1278,11 +1418,30 @@ def run_montecarlo(
     ``provenance["execution"]["requested_execution_backend"]`` the name asked for.
 
     Returns:
-        A :class:`MonteCarloResult` with one row per run and summary statistics.
+        A :class:`MonteCarloResult` with one row per run and summary
+        statistics. With ``restart_file``, ``provenance["restart"]`` counts
+        the runs that started from it and from ``extend_from``.
+
+    Raises:
+        ValueError: If a file belongs to another study, input or BREOS
+            version; the message names the first difference. Also if
+            ``extend_from`` is given without another file as ``restart_file``
+            or does not cover fewer years, or if ``restart_file`` is given
+            with ``battery_replacement_decision = "economic"`` or a
+            ``[vehicle]`` table.
     """
+    if extend_from is not None and (
+        restart_file is None or Path(restart_file).resolve() == Path(extend_from).resolve()
+    ):
+        raise ValueError("extend_from also needs restart_file, a different file for the longer horizon")
     resolved = resolve_app_config(config)
     _reject_unsupported_vehicle(resolved)
     cfg = resolved.cfg
+    if restart_file is not None and (cfg["battery_replacement_decision"] == "economic" or resolved.vehicle is not None):
+        raise ValueError(
+            "restart_file cannot save a study with battery_replacement_decision = 'economic' or a [vehicle] table; "
+            "run it without restart_file"
+        )
     _reject_planned_smart_charging(resolved)
     _reject_several_string_inverters(resolved)
     if settings.execution_backend is None:
@@ -1397,7 +1556,28 @@ def run_montecarlo(
         vehicle_temperature_by_year,
         vehicle_schedule,
     )
-    if settings.n_procs == 1:
+    restart_counts = None
+    if restart_file is not None:
+        header, inputs = _restart_header(
+            cfg,
+            resolved,
+            settings,
+            years_per_run,
+            runtime_weather["metadata"],
+            base_load.attrs[LOAD_PROFILE_METADATA_KEY],
+        )
+        with (
+            # First, because an SQLite connection must not cross a fork.
+            nullcontext()
+            if settings.n_procs == 1
+            else Pool(settings.n_procs, initializer=_initialize_pool_worker, initargs=(study,)) as pool,
+            nullcontext() if extend_from is None else _open_shorter_file(extend_from, header, inputs) as shorter,
+            RestartFile.open(restart_file, header, inputs, writable=True)
+            if Path(restart_file).exists()
+            else RestartFile.create(restart_file, header, inputs) as file,
+        ):
+            outputs, restart_counts = _run_with_restart_file(study, pool, file, shorter)
+    elif settings.n_procs == 1:
         outputs = [_run_trajectory_index(run_idx, study) for run_idx in range(settings.n_runs)]
     else:
         with Pool(settings.n_procs, initializer=_initialize_pool_worker, initargs=(study,)) as pool:
@@ -1459,6 +1639,7 @@ def run_montecarlo(
                 "numpy.random.default_rng(numpy.random.SeedSequence(base_seed).spawn(n_runs)[zero_based_run_index])"
             ),
             "execution": execution,
+            **({} if restart_counts is None else {"restart": restart_counts}),
             "economics": projection_rates_record(cfg),
             **(
                 {"terminal_value": {"basis": "battery_health_fraction", "trajectories": terminal_records}}

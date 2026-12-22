@@ -69,7 +69,9 @@ def unpack_record(packed: bytes) -> RestartRecord:
     # Every float in the text is a placeholder, read in the order it was written.
     content = json.loads(data[4:end], parse_float=lambda _placeholder: next(numbers))
     content["states"] = [CarryState(**state) for state in content["states"]]
-    values: dict[str, Any] = {name: None if value is None else tuple(value) for name, value in content.items()}
+    values: dict[str, Any] = {
+        name: tuple(value) if isinstance(value, list) else value for name, value in content.items()
+    }
     return RestartRecord(**values)
 
 

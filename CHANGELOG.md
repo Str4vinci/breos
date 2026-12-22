@@ -36,6 +36,14 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   first year and the years that change, 12 of 30 after 20. The CSV is the same as that of a new sweep. A sweep
   with economic battery replacement, a vehicle or `daily_persistence` smart
   charging cannot be saved.
+- `breos montecarlo --restart-file FILE`, and `run_montecarlo(restart_file=...)`
+  in Python, save the runs of a Monte Carlo study, so that an interrupted study
+  can continue: give the same command again. With `--extend-from FILE`
+  (`extend_from`), the saved file of the same study over fewer years, and a new
+  `--restart-file`, each run simulates only the years that change, 11 of 30 after
+  20, and draws only the new ones. With a `seed`, the results are bit for bit
+  those of a new study. A study with economic battery replacement or a vehicle
+  cannot be saved.
 
 ### Changed
 
