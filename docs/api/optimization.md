@@ -358,6 +358,46 @@ extend all of its designs, first continue it to its end.
 search ran. `details["evaluation_counts"]["from_restart_file"]` counts the
 designs that were already in the extension's own file.
 
+### Scoring a list of designs
+
+`evaluate_design_list(tmy_data, houseload, config, designs)` scores each row of
+the table `designs`, without a search. One design gets the same values here, in
+a search and in `evaluate_projected_design`. As in a search, a design without a
+battery ignores `smart_charging`; `evaluate_projected_design` refuses it.
+
+| Column of `designs` | Value |
+|---|---|
+| `Modules` | A whole number, 0 or more |
+| `Battery_kWh` | Any capacity, 0 for no battery |
+| `Tilt` | Degrees, of every array |
+| `Azimuth` | Degrees; empty for an East–West design |
+| `Layout` | `"single"` or `"east_west"`; optional, `"single"` without it |
+
+Other columns are ignored, so `details["evaluated"]` or `details["pareto"]` of
+another result can be the list, for example to score the front of one tariff
+under another. A design listed twice is scored once.
+
+The config is that of a search, and it is checked as one. `[optimization]`,
+`[mode]` and the search bounds in `[constraints]` (`max_modules`,
+`max_battery_kwh` and the tilt keys) do not limit the list. `budget`, `max_area_m2` and `enforce_zeb` give the constraint columns and
+`Feasible`, with the search's defaults. A design that breaks one keeps its
+values. If no design is feasible, `details["pareto"]` is empty and no error is
+raised.
+
+The result is as that of [an extension](#extending-the-horizon): 0 `iterations`,
+no `pymoo_result` and no `Evaluations` column, but without `details["extension"]`.
+
+`restart_file` saves the designs in batches of 8 for each process, under the
+rules of [Saving a search](#saving-a-search). The list must be the same, in the
+same order.
+
+`extend_from` names the file of the same list over a shorter horizon. It is only
+read. A design in it simulates the years that the longer horizon changes or
+adds; a design that is not in it, because that list was interrupted, is
+simulated in full. The result is always that of a new list over the longer
+horizon. `extend_search_horizon` does not accept the file of a list, and
+`evaluate_design_list` does not accept the file of a search.
+
 ## Multi-objective sizing
 
 ```{eval-rst}
@@ -366,6 +406,7 @@ designs that were already in the extension's own file.
 
    breos.optimization.optimize_system_multi_objective
    breos.optimization.extend_search_horizon
+   breos.optimization.evaluate_design_list
    breos.optimization.evaluate_projected_design
    breos.optimization_config.resolve_optimization_config
 ```

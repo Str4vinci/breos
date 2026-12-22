@@ -23,6 +23,11 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   that change, 11 of 30 in this example, and each design's values are bit for
   bit those of a new projection. It is not a new search: it adds no design. The
   extension writes its own file and only reads the saved one.
+- `evaluate_design_list` scores a table of designs without a search, for example
+  a whole design grid or a few product combinations. The values are those that a
+  search gives the same designs. With `restart_file` an interrupted list can
+  continue, and with `extend_from` it can start from the same list over fewer
+  years.
 
 ### Changed
 

@@ -270,6 +270,51 @@ If no candidate satisfies the constraints, the call raises `RuntimeError`.
 Loosen `budget`, `max_area_m2`, `max_modules`, or `max_battery_kwh` in
 `[constraints]` and run it again.
 
+## Score a list of designs
+
+To score designs of your own instead of searching, pass a table to
+`evaluate_design_list`. This example scores a whole grid:
+
+```python
+from itertools import product
+
+import pandas as pd
+
+from breos.optimization import evaluate_design_list
+
+grid = product(range(4, 13), [0, 5.12, 10.24], [20, 35], [180])
+designs = pd.DataFrame(grid, columns=["Modules", "Battery_kWh", "Tilt", "Azimuth"])
+
+config["simulation"]["years_projection"] = 20
+result = evaluate_design_list(weather, load, config, designs, n_procs=4, restart_file="grid.breos")
+
+evaluated = result.details["evaluated"]   # one row per design, in the order of the list
+pareto = result.details["pareto"]         # the exact front of this list
+```
+
+Battery sizes, tilts and azimuths do not have to be on the search's grid. For
+East–West roofs, add a `Layout` column with `"east_west"` and leave `Azimuth`
+empty in those rows. `budget`, `max_area_m2` and `enforce_zeb` in
+`[constraints]` decide which designs are `Feasible`; a design that is not
+feasible still gets its values.
+
+`restart_file` works as for a search: the same call made again continues an
+interrupted list. To see the same list over a longer horizon, raise
+`years_projection` and name the first file in `extend_from`:
+
+```python
+config["simulation"]["years_projection"] = 30   # the first list used 20
+
+longer = evaluate_design_list(
+    weather, load, config, designs, n_procs=4, restart_file="grid_30y.breos", extend_from="grid.breos"
+)
+```
+
+The result is the same, to the last digit, as that of a new 30-year list. Each
+design simulates 11 years instead of 30, or more with
+`battery.replacement_min_remaining_years` above 1. See
+[Scoring a list of designs](../api/optimization.md#scoring-a-list-of-designs).
+
 ## Score designs over their projected lifetime
 
 The optimizer scores each candidate over the whole configured horizon. The
