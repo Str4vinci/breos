@@ -74,11 +74,11 @@ def test_an_interrupted_search_continues_as_the_uninterrupted_one(inputs, tmp_pa
     batches = []
     write = RestartFile.write
 
-    def interrupted(file, packed):
+    def interrupted(file, packed, used):
         if len(batches) == 2:
             raise KeyboardInterrupt
         batches.append(len(packed))
-        write(file, packed)
+        write(file, packed, used)
 
     with monkeypatch.context() as patch:
         patch.setattr(RestartFile, "write", interrupted)
@@ -154,6 +154,58 @@ def test_an_economic_search_is_refused_before_it_makes_a_file(inputs, tmp_path):
     assert not list(tmp_path.iterdir())
 
 
+POLISHED = {"pareto_front": "all_evaluated", "polish": "battery"}
+STOPPED = {"early_stop": {"enabled": True, "metric": "front_hypervolume", "period": 1, "ftol": 0.5, "min_gen": 2}}
+
+
+@pytest.mark.parametrize("optimization_table", [POLISHED, STOPPED], ids=["polished", "stopped-early"])
+def test_a_search_continued_with_more_generations_is_the_longer_search(inputs, tmp_path, optimization_table):
+    path = tmp_path / "search.db"
+    tables = {"battery": NATIVE, "optimization": optimization_table}
+
+    def search(n_gen, path=None):
+        return _search(inputs, path, run={**RUN, "n_gen": n_gen}, **tables)
+
+    n_saved = len(search(2, path).details["evaluated"])
+    # Twice, because the file must also take the first change.
+    for n_gen in (3, np.int64(5)):
+        full, continued = search(n_gen), search(n_gen, path)
+        evaluated = full.details["evaluated"]
+        n_restarted = continued.details["evaluation_counts"]["from_restart_file"]
+        assert 0 < n_restarted <= n_saved
+        _assert_same_search(continued, full, n_restarted)
+        n_saved += len(evaluated) - n_restarted
+    assert (full.iterations < 5) == (optimization_table is STOPPED)
+    # The file still holds designs that only the polish of a shorter search scored. An extension leaves them out.
+    with closing(sqlite3.connect(path)) as connection:
+        assert connection.execute("SELECT count(*) FROM records").fetchone()[0] == n_saved
+    assert (n_saved > len(evaluated)) == (optimization_table is POLISHED)
+    extended = _extend(inputs, path, tmp_path / "longer.db", 4, **tables)
+    _assert_designs_scored_anew(extended, full.details["problem"].scored, 4, inputs, all_feasible=True, **tables)
+    # The file keeps its value when the new one is refused.
+    with pytest.raises(ValueError, match="'n_gen' must be a whole number"):
+        search(5.5, path)
+    with pytest.raises(ValueError, match=r"optimization\.n_gen was 5 and can only grow, not 4"):
+        search(4, path)
+
+
+def test_an_interrupted_search_continues_with_more_generations(inputs, tmp_path, monkeypatch):
+    path = tmp_path / "search.db"
+    write = RestartFile.write
+
+    def interrupted(file, packed, used):
+        if file.names():
+            raise KeyboardInterrupt
+        write(file, packed, used)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(RestartFile, "write", interrupted)
+        with pytest.raises(KeyboardInterrupt):
+            _search(inputs, path)
+    longer = {**RUN, "n_gen": 4}
+    _assert_same_search(_search(inputs, path, run=longer), _search(inputs, run=longer), RUN["pop_size"])
+
+
 def _years(years):
     return {"simulation": {"resolution": "h", "years_projection": years}}
 
@@ -163,7 +215,7 @@ def _extend(inputs, old, new, years, *, n_procs=1, **tables):
     return extend_search_horizon(*inputs, config, saved_search=old, restart_file=new, n_procs=n_procs)
 
 
-def _assert_designs_scored_anew(extended, scored, years, inputs, **tables):
+def _assert_designs_scored_anew(extended, scored, years, inputs, all_feasible=False, **tables):
     """``extended`` holds the ``scored`` designs with the values, constraints and front of a new projection."""
     anew = optimization.SolarDesignProblem(*inputs, {**CONFIG, **tables, **_years(years)})
     anew.evaluate(np.array(list(scored)))
@@ -172,7 +224,7 @@ def _assert_designs_scored_anew(extended, scored, years, inputs, **tables):
     front = optimization._scored_front(anew)
     pareto = optimization._design_table(anew, np.array(front), [anew.scored[x] for x in front])
     pd.testing.assert_frame_equal(extended.details["pareto"], pareto, check_exact=True)
-    assert 0 < evaluated["Feasible"].sum() < len(evaluated)
+    assert evaluated["Feasible"].any() and evaluated["Feasible"].all() == all_feasible
 
 
 @pytest.mark.parametrize(
@@ -191,11 +243,11 @@ def test_an_extended_search_scores_its_designs_as_new_projections(
 
     written, write = [], RestartFile.write
 
-    def interrupted(file, packed):
+    def interrupted(file, packed, used):
         if written:
             raise KeyboardInterrupt
         written.extend(packed)
-        write(file, packed)
+        write(file, packed, used)
 
     with monkeypatch.context() as patch:
         patch.setattr(RestartFile, "write", interrupted)
@@ -244,7 +296,7 @@ def test_an_extension_refuses_another_study_and_its_file_is_not_a_search(inputs,
     first = tmp_path / "first.db"
     first.write_bytes(old.read_bytes())
     with closing(sqlite3.connect(first)) as connection, connection:
-        connection.execute("DELETE FROM records WHERE rowid > 1")
+        connection.execute("DELETE FROM used WHERE rowid > 1")
     with pytest.raises(ValueError, match="extends other designs than those in"):
         _extend(inputs, first, new, 2, optimization={})
     with pytest.raises(ValueError, match="extended_from_years was 1 and is now not set"):

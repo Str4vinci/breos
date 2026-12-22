@@ -165,6 +165,21 @@ continues with a warning, because the last digits can differ. To start a new
 search, use another file name. See
 [Saving a search](../api/optimization.md#saving-a-search).
 
+### Add generations to a saved search
+
+If the front still improves at the end of a saved search, make the same call
+with a larger `n_gen`:
+
+```python
+config["optimization"]["n_gen"] = 200   # the saved search used 40
+
+result = optimize_system_multi_objective(weather, load, config, restart_file="search.breos")
+```
+
+The result is the same, to the last digit, as that of a new search with 200
+generations, and the saved designs are not simulated in full again. `n_gen`
+cannot become smaller.
+
 ### Extend a saved search to a longer horizon
 
 `extend_search_horizon` scores the designs of a saved search over more years,

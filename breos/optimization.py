@@ -57,6 +57,7 @@ from breos.optimization_config import (
     LAYOUTS,
     ORIENTATION_STEP_DEG,
     adjusted_max_tilt_deg,
+    positive_integer,
     resolve_optimization_config,
     resolve_run_settings,
 )
@@ -1102,7 +1103,7 @@ class _RestartFileRunner:
             for name, record in zip(names, records, strict=True)
             if name not in self.saved
         ]
-        self.file.write(new)
+        self.file.write(new, used=names)
         self.n_restarted += len(names) - len(new)
         return records
 
@@ -2097,11 +2098,29 @@ def _restart_header(
     return config, inputs
 
 
-def _open_restart_file(path: str | Path, config: Mapping[str, Any], inputs: Mapping[str, Any]) -> RestartFile:
+def _open_restart_file(
+    path: str | Path, config: Mapping[str, Any], inputs: Mapping[str, Any], may_differ: Sequence[str] = ()
+) -> RestartFile:
     """A new restart file, or the one an earlier run of the same study left."""
     if Path(path).exists():
-        return RestartFile.open(path, config, inputs, writable=True)
+        return RestartFile.open(path, config, inputs, may_differ=may_differ, writable=True)
     return RestartFile.create(path, config, inputs)
+
+
+def _open_search_file(path: str | Path, config: Mapping[str, Any], inputs: Mapping[str, Any]) -> RestartFile:
+    """As :func:`_open_restart_file`, for a search that may run more generations than the file's."""
+    # An argument is not checked as the config's key is, and the file must not record a value that no search can have.
+    n_gen = positive_integer(config["optimization"]["n_gen"], "n_gen")
+    config = {**config, "optimization": {**config["optimization"], "n_gen": n_gen}}
+    file = _open_restart_file(path, config, inputs, may_differ=["optimization.n_gen"])
+    saved = file.config["optimization.n_gen"]
+    if n_gen < saved:
+        file.close()
+        raise ValueError(f"cannot restart from {path}: optimization.n_gen was {saved} and can only grow, not {n_gen}")
+    if n_gen > saved:
+        # The polish of the shorter search scored designs that the longer one may never ask for.
+        file.change_setting("optimization.n_gen", n_gen)
+    return file
 
 
 def _require_pymoo(function: str) -> None:
@@ -2180,7 +2199,8 @@ def optimize_system_multi_objective(
             bit for bit that of an uninterrupted search; on another machine
             or with other library versions, a warning says that the last
             digits can differ. ``n_procs`` and ``verbose`` can change between
-            the calls. The file holds the search's settings, file paths
+            the calls, and ``n_gen`` can grow: the result is then that of a
+            new search with the larger ``n_gen``. The file holds the search's settings, file paths
             included. Default ``None``: nothing is saved.
 
     Returns:
@@ -2265,7 +2285,7 @@ def optimize_system_multi_objective(
         _search_workers(problem, n_procs) as pool,
         nullcontext()
         if restart_file is None
-        else _open_restart_file(restart_file, *_restart_header(problem, settings, tmy_data, houseload)) as file,
+        else _open_search_file(restart_file, *_restart_header(problem, settings, tmy_data, houseload)) as file,
     ):
         if file is not None:
             problem.elementwise_runner = saved_designs = _RestartFileRunner(file, pool)
@@ -2347,8 +2367,8 @@ def extend_search_horizon(
 ) -> OptimizationResult:
     """Score the designs of a saved NSGA-II search again, over a longer horizon.
 
-    This is not a search: no design is new. It takes every design in
-    ``saved_search``, simulates the years that the longer horizon changes or
+    This is not a search: no design is new. It takes every design that the
+    search of ``saved_search`` scored, simulates the years that the longer horizon changes or
     adds, prices all of them again over the full new horizon and checks the
     constraints again. Each design's values are bit for bit those of a new
     projection over that horizon. The front is the best of these designs. A
@@ -2420,16 +2440,16 @@ def extend_search_horizon(
         saved_years = saved.config["simulation.years_projection"]
         if years <= saved_years:
             raise ValueError(f"{saved_search} covers {saved_years} years; set simulation.years_projection above that")
-        names = saved.names()
+        names = saved.used()
         designs = np.array([[float(value) for value in name.split(",")] for name in names])
         if not names:
-            raise ValueError(f"{saved_search} holds no design: the search was interrupted in its first generation")
+            raise ValueError(f"{saved_search} holds no design yet: it was interrupted before its first batch was saved")
         settings = {key: saved.config[f"optimization.{key}"] for key in settings}
         header["optimization"].update(settings)
         # Keeps the file apart from one of a search over the new horizon.
         header["extended_from_years"] = saved_years
         with _open_restart_file(restart_file, header, inputs) as file:
-            stored = file.names()
+            stored = file.used()
             if stored != names[: len(stored)]:
                 raise ValueError(f"{restart_file} extends other designs than those in {saved_search}; use a new file")
             problem.elementwise_runner = runner = _RestartFileRunner(file, pool, shorter=saved)
