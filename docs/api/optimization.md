@@ -296,8 +296,7 @@ the number of designs that started from the file; it exists only with
 |---|---|
 | `n_procs`, `verbose` | The search continues. |
 | The machine, or the version of Python, NumPy, pandas, SciPy, pvlib, Numba, llvmlite or pymoo | The search continues with a warning, because the last digits can differ. |
-| `n_gen` is larger | The search continues, up to the larger `n_gen`. |
-| `n_gen` is smaller | `ValueError`, with both values. |
+| `n_gen` | The search continues, up to the new `n_gen`. |
 | A configuration value, another run setting such as `seed`, the module's values, or the execution backend that ran | `ValueError`, with the first difference. |
 | The values of the weather, the load or a battery temperature file | `ValueError`, with the name of the input. |
 | The BREOS version | `ValueError`, with both versions. |
@@ -308,13 +307,13 @@ The file is an SQLite database, of about 10 kB per design for 20 years.
 It holds the search's settings, file paths included. Use a file in one search at
 a time.
 
-`n_gen` counts from the start: 200 after 40 adds 160 generations. With a larger
-`n_gen`, the result is bit for bit that of a new search with that `n_gen`. The
-file records the larger value as soon as the search starts, so an interrupted
-one must continue with at least that value. The polish of the shorter
-search may have scored designs that the longer search does not ask for. They
-stay in the file, but they are not in the result, and
-[an extension](#extending-the-horizon) leaves them out. Early stopping can end the
+`n_gen` counts from the start: 200 after 40 adds 160 generations. With another
+`n_gen`, larger or smaller, the result is bit for bit that of a new search with
+that `n_gen`. The file can then hold designs that this search does not ask for,
+from later generations or from the polish of another search. They stay in the
+file, but they are not in the result, and
+[an extension](#extending-the-horizon) leaves them out. The file records the new
+value as soon as the search starts. Early stopping can end a
 longer search before it reaches the new `n_gen`, as it can in a new search.
 
 A search with `battery.replacement_decision = "economic"` cannot be saved and
