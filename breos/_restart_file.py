@@ -119,6 +119,9 @@ def content_hash(value: Any) -> str:
 
 def _setting(value: Any) -> Any:
     """A configuration value that JSON does not know."""
+    if isinstance(value, np.floating):
+        # Single precision, since a double is a Python float: arithmetic with it rounds in another way.
+        return repr(value)
     if isinstance(value, np.generic):
         return value.item()
     return str(value) if isinstance(value, (Path, date)) else content_hash(value)
