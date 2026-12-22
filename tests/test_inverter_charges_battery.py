@@ -246,7 +246,7 @@ def test_an_inverter_with_no_strings_does_not_count_as_charging(trina):
 # --- review follow-ups ----------------------------------------------------------
 
 
-def one_step(pv_w, shares, flags, backend, *, target=0.9, energy_wh=1000.0):
+def one_step(pv_w, shares, flags, backend, *, target=0.9, energy_wh=1000.0, limit=math.inf):
     """One hourly step, no load, a grid target and a pack with room, beside two inverter units."""
     from breos.battery import simulate_energy_balance
     from breos.dispatch_instructions import DispatchInstructions
@@ -261,7 +261,7 @@ def one_step(pv_w, shares, flags, backend, *, target=0.9, energy_wh=1000.0):
         ac_derate=pd.DataFrame(1.0, index=index, columns=[0, 1]),
         curve_rows=pd.DataFrame(0.0, index=index, columns=[0, 1]),
     )
-    battery = _ac(nominal_energy_wh=8000.0, pv_inverters_charge=flags)
+    battery = _ac(nominal_energy_wh=8000.0, pv_inverters_charge=flags, site_export_limit_w=limit)
     instructions = DispatchInstructions(
         discharge_allowed=np.full(1, False),
         reserve_fraction=np.full(1, 0.0),
@@ -303,6 +303,12 @@ def test_export_from_the_other_inverter_blocks_grid_charging_and_its_absence_all
     assert exporting["Grid_AC_To_Battery"] == 0.0
     dark = one_step(0.0, (0.0, 1.0), (True, False), backend)
     assert dark["PV_AC_Export"] == 0.0 and dark["Grid_AC_To_Battery"] > 0.0
+    # PV that a zero export limit curtails whole is not exported (#627).
+    withheld = one_step(2000.0, (0.0, 1.0), (True, False), backend, limit=0.0)
+    assert withheld["PV_AC_Export"] == 0.0 and withheld["Site_PV_DC_Curtailed"] > 0.0
+    assert withheld["Grid_AC_To_Battery"] == dark["Grid_AC_To_Battery"]
+    partly = one_step(2000.0, (0.0, 1.0), (True, False), backend, limit=100.0)
+    assert partly["PV_AC_Export"] == pytest.approx(100.0) and partly["Grid_AC_To_Battery"] == 0.0
 
 
 @needs_numba

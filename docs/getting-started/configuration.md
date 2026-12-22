@@ -1599,7 +1599,23 @@ site_power_factor = 0.9
 PV claims export capacity before either store. The stationary battery has
 first use of the remaining capacity, followed by the vehicle. The export
 limit can curtail PV surplus after the house and store charging have used
-what they can. BREOS allocates the withheld AC power and a proportional share
+what they can.
+
+In an export period, BREOS uses the PV in this order:
+
+1. Serve the house.
+2. Charge what the vehicle must have before its departure.
+3. Export PV up to the site limit.
+4. Store the PV above the limit, first in the stationary battery and then in
+   the vehicle, within their charging limits.
+5. Curtail the rest.
+
+A store exports only when PV leaves room under the limit and the store is not
+charging. The stationary battery does not take the vehicle into account. If
+both charge in one step, the battery takes the PV above the limit, the vehicle
+takes PV below it, and less PV is exported than the limit allows.
+
+BREOS allocates the withheld AC power and a proportional share
 of that step's inverter losses to DC curtailment. The import limit caps
 charging and the house's remaining grid draw. If the house needs more than
 PV, storage and the grid can deliver, the ledger records
@@ -1981,8 +1997,9 @@ export_min_soc = 0.40               # optional; default battery_min_soc
 prices = { peak = 0.20 }            # required: a price for each export period
 ```
 
-- In an export period, the battery first serves the load. In a step where
-  PV does not charge it, it then exports down to `export_min_soc`, within its
+- In an export period, the battery stores only the PV that cannot be exported,
+  because the site export limit or a hybrid inverter's rating is reached. It
+  first serves the load. In a step where PV does not charge it, it then exports down to `export_min_soc`, within its
   discharge power, the inverter's spare capacity and any site export limit.
 - Storage export uses the `[export]` prices. PV exported directly keeps
   `tariff.export_prices`. See [`[export]`](config-reference.md#export).

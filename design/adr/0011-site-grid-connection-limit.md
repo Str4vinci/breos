@@ -35,11 +35,30 @@ from draws already committed at each step. The existing
 grid charging, including when a site limit is also present. Missing an EV
 departure target remains visible through the existing departure shortfall.
 
+In an export period, use the PV in this order (amended for 0.9.1, #626):
+
+1. Serve the house.
+2. Charge what the vehicle must have before its departure.
+3. Export PV up to the site limit.
+4. Store the PV that would be curtailed, within the charging limits: first in
+   the stationary battery, then in the vehicle.
+5. Export from a store only with export room left and when that store is not
+   charging.
+6. Curtail the rest.
+
+The stationary step still runs before the vehicle step and does not read it
+(ADR 0005 V4). When both stores charge in one step, the battery therefore
+takes the PV above the limit first, and the vehicle's mandatory charge comes
+from the PV below it, which lowers PV export and curtails nothing more. An
+export room or excess within 1 µW of zero counts as zero: a rounding residue
+would otherwise make the vehicle charger pay its start-up loss to export
+nothing.
+
 Direct PV surplus claims export capacity first. The stationary battery has
 first use of the remaining headroom, followed by the plugged-in vehicle, in
 the order specified by ADR 0010. Limit each store's discharge before updating
 its energy, origins, losses and wear. Curtail PV only when its own surplus
-exceeds the rating. Attribute the withheld AC and its proportional share of
+exceeds the rating and no store can take it. Attribute the withheld AC and its proportional share of
 that step's inverter losses to curtailed DC. This aggregate calculation applies
 to the single- and multiple-inverter paths, except that a step in which PV
 charged an AC-coupled battery behind an inverter with `charges_battery = false`
