@@ -185,7 +185,7 @@ def test_a_search_continued_with_more_generations_is_the_longer_search(inputs, t
     # The file keeps its value when the new one is refused.
     with pytest.raises(ValueError, match="'n_gen' must be a whole number"):
         search(5.5, path)
-    with pytest.raises(ValueError, match=r"optimization\.n_gen was 5 and can only grow, not 4"):
+    with pytest.raises(ValueError, match=r"optimization\.n_gen was 5; it must be at least that, not 4"):
         search(4, path)
 
 

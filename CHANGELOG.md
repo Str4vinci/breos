@@ -12,12 +12,12 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   saved ones (more with `battery.replacement_min_remaining_years` above 1). Its
   result is bit for bit that of an uninterrupted search.
   `details["evaluation_counts"]["from_restart_file"]` counts the designs that
-  started from the file. The same call with a larger `n_gen` also continues,
-  and its result is that of a new search with the larger `n_gen`. A file from
-  another BREOS version, or from a search with other settings or input data, is
-  refused. A search with
-  `battery.replacement_decision = "economic"` cannot be saved. Ctrl-C now also
-  stops a search with `n_procs` above 1, which used to wait for its workers.
+  started from the file. The same call with a larger `n_gen` also continues, and
+  gives the result of a new search with that `n_gen`. A file from another BREOS
+  version, or from a search with other settings or input data, is refused. A
+  search with `battery.replacement_decision = "economic"` cannot be saved.
+  Ctrl-C now also stops a search with `n_procs` above 1, which used to wait for
+  its workers.
 - `extend_search_horizon` scores the designs of a saved search again over a
   longer horizon, for example 30 years after 20. It simulates only the years
   that change, 11 of 30 in this example, and each design's values are bit for
