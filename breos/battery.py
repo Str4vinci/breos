@@ -1318,6 +1318,8 @@ class _AgingState:
     end_of_life_events: List[EndOfLifeEvent] = field(default_factory=list)
     # True once the pack is switched off (BatteryConfig.skipped_replacement_action).
     retired: bool = False
+    # The lowest health an end-of-life check of the span saw, before any swap.
+    lowest_soh_percent: float = math.inf
 
 
 def _apply_resistance_fade(
@@ -1844,6 +1846,7 @@ def _apply_daily_degradation(
     )
     aging.soh_fraction = degradation_step.soh_fraction
     aging.soh_percent = aging.soh_fraction * 100.0
+    aging.lowest_soh_percent = min(aging.lowest_soh_percent, aging.soh_percent)
     # The lifecycle reports the installed pack's running total, so the day's
     # own rainflow count is the increment over yesterday's total. Taking it
     # here, before the replacement check below can zero the pack counter, is
@@ -2184,6 +2187,9 @@ class SimulationSummary:
     vehicle_carry: Optional[VehicleCarry] = None
     vehicle_end_of_life_events: Tuple[EndOfLifeEvent, ...] = ()
     vehicle_degradation_tracking: List[Dict[str, Any]] = field(default_factory=list)
+    # The lowest health an end-of-life check of the span saw, before any swap;
+    # None when the span aged no pack.
+    lowest_soh_percent: Optional[float] = None
 
 
 def frame_replaced_capacity_wh(results_df: pd.DataFrame) -> float:
@@ -2317,6 +2323,7 @@ def _build_simulation_summary(
         end_of_life_events=tuple(aging.end_of_life_events),
         weighted_sums=weighted_column_sums(columns, weights),
         in_service_t_cell_sum=float(np.sum(columns["T_cell"][: retiring + 1])) if retiring is not None else None,
+        lowest_soh_percent=float(aging.lowest_soh_percent) if core.degradation_periods > 0 else None,
     )
 
 

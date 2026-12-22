@@ -920,13 +920,45 @@ def _instructions_by_year(
 
 
 @dataclass(frozen=True)
+class RestartRecord:
+    """What a projection saves so that another can start at any of its years.
+
+    Each tuple holds one entry per project year, except the events. The rows
+    are the loop's own, before :func:`~breos.economics.price_year_rows`, which
+    keeps the money columns it finds. ``lowest_soh_pct`` is the lowest health
+    an end-of-life check of the year saw, before any swap, and None without a
+    battery: it tells which year another end-of-life threshold changes first.
+    """
+
+    # The state each year starts from.
+    states: tuple[CarryState, ...]
+    rows: tuple[dict[str, Any], ...]
+    lowest_soh_pct: tuple[float | None, ...]
+    end_of_life_events: tuple[dict[str, Any], ...]
+    # As ProjectionRun.period_energy; None when the run did not keep it.
+    period_energy: tuple[dict[str, float], ...] | None = None
+
+
+def horizon_restart_year(old_years: int, min_remaining_years: float) -> int:
+    """The first project year, counted from 1, that a longer horizon can change.
+
+    The old last year always runs again: it counts the open rainflow cycles
+    and can skip a terminal replacement. A minimum remaining life also skips
+    swaps in the years that close with less than it left, so the restart
+    moves back by the minimum, rounded up to whole years.
+    """
+    return max(1, old_years - max(1, math.ceil(min_remaining_years)) + 1)
+
+
+@dataclass(frozen=True)
 class ProjectionRun:
     """What a multi-year projection produced."""
 
     yearly_df: pd.DataFrame
     carry: CarryState
     total_replacements: int
-    # The first year's per-step frame; None for a summary projection.
+    # The first year's per-step frame; None for a summary projection and for
+    # one that started after its first year.
     first_year_results_df: pd.DataFrame | None
     jit_cache_states: list[str]
     # With a tariff, each year's priced energy by tariff period, or by month
@@ -953,6 +985,8 @@ class ProjectionRun:
     # With battery_replacement_decision = "economic", the decision record
     # (ADR 0003 E14): every branch priced and the one chosen.
     replacement_decision: dict[str, Any] | None = None
+    # With record_restart, what another projection needs to start at any year.
+    restart_record: RestartRecord | None = None
 
 
 def end_of_life_record(event: EndOfLifeEvent, year_idx: int, n_steps: int) -> dict[str, Any]:
@@ -1011,6 +1045,8 @@ class _YearOutcome:
     span_events: Sequence[EndOfLifeEvent]
     # T_cell summed through the step that retires the pack; None if none does.
     retiring_t_cell_sum: float | None
+    # As RestartRecord.lowest_soh_pct.
+    lowest_soh_pct: float | None
     # Per-step years only: the year's frame (built only when the caller keeps
     # it), its per-step columns by frame name, the sets a year planner
     # returned and the instructions a daily controller executed.
@@ -1069,6 +1105,7 @@ def _summary_outcome(
         annual_fec=summary.fec_all_packs if has_battery and summary.has_degradation_rows else 0.0,
         span_events=summary.end_of_life_events,
         retiring_t_cell_sum=summary.in_service_t_cell_sum,
+        lowest_soh_pct=summary.lowest_soh_percent if has_battery else None,
     )
 
 
@@ -1203,6 +1240,12 @@ def _run_frame_year(
         retiring_t_cell_sum=(
             float(np.sum(results_df["T_cell"].to_numpy()[: last_served + 1])) if last_served is not None else None
         ),
+        # A swap's row reports the new pack; its event holds the health checked.
+        lowest_soh_pct=(
+            min(float(degradation_df["SOH"].min()), *(event.soh_pct for event in span_events), math.inf)
+            if has_battery and not degradation_df.empty
+            else None
+        ),
         results_df=results_df,
         step_columns=results_df,
         vehicle_events=tuple(
@@ -1281,6 +1324,8 @@ def project_years(
     battery_export: bool = False,
     site_limited: bool = False,
     boundaries: list[YearBoundary] | None = None,
+    record_restart: bool = False,
+    restart_from: tuple[RestartRecord, int] | None = None,
 ) -> ProjectionRun:
     """Simulate ``years`` project years, carrying both stores from one to the next.
 
@@ -1307,6 +1352,17 @@ def project_years(
     those runs share. The run without a limit fills it, and a run with one
     starts at the year of the crossing it decides, since until then it is the
     run without a limit. Both runs need the same other arguments.
+
+    ``record_restart`` keeps a :class:`RestartRecord` on the run.
+    ``restart_from``, a record and a project year counted from 1, takes the
+    years before that one from the record and simulates the rest, from the
+    record's state and not from ``initial_carry``. The result is bit for bit
+    the full run's when no earlier year differs between the two:
+    :func:`horizon_restart_year` gives the year for a longer horizon. The
+    caller answers for the same other arguments. The first year's frame
+    exists only when year 1 runs, and ``jit_cache_states`` cover the years
+    simulated. The economic search, vehicles, daily controllers and year
+    planners carry state the record does not hold, and are refused.
 
     The battery's ``allow_terminal_replacement`` is the project's policy for
     the final degradation period of its last year. Every earlier year runs a
@@ -1372,6 +1428,17 @@ def project_years(
             raise ValueError("a daily controller needs a battery")
     hours_per_step = get_hours_per_step(freq)
     record_period_energy = record_period_energy and tariff is not None
+    if record_restart or restart_from is not None:
+        unsupported = {
+            "economic replacement": boundaries is not None or replacement_limit is not None,
+            "a vehicle": vehicle_config is not None,
+            "a daily controller": day_controller is not None,
+            "a year planner": callable(instructions),
+            "recorded step flows": restart_from is not None and record_priced_flows,
+        }
+        if any(unsupported.values()):
+            names = ", ".join(name for name, used in unsupported.items() if used)
+            raise ValueError(f"a projection cannot be saved for a restart or restarted with {names}")
     baseline_flow = "Site_Baseline_Grid_Import" if site_limited else "Houseload"
     period_weights = _period_weights(tariff, baseline_flow) if record_period_energy and tariff is not None else {}
     storage_columns = tuple(
@@ -1419,8 +1486,33 @@ def project_years(
         total_replacements, first_year_results_df = start.total_replacements, start.first_year_results_df
         for record, saved in zip(records, start.records, strict=True):
             record.extend(saved)
+    states: list[CarryState] = []
+    lowest_soh_pct: list[float | None] = []
+    if restart_from is not None:
+        saved_run, restart_year = restart_from
+        if not 1 <= restart_year <= min(years, len(saved_run.states)):
+            raise ValueError(
+                f"cannot restart in year {restart_year}: the record holds {len(saved_run.states)} years "
+                f"and the projection has {years}"
+            )
+        if (saved_run.period_energy is not None) != record_period_energy:
+            raise ValueError("the record and the restarted projection must both keep the energy by tariff period")
+        first_year = restart_year - 1
+        carry = deepcopy(saved_run.states[first_year])
+        states.extend(saved_run.states[:first_year])
+        rows.extend(saved_run.rows[:first_year])
+        lowest_soh_pct.extend(saved_run.lowest_soh_pct[:first_year])
+        period_rows.extend((saved_run.period_energy or ())[:first_year])
+        end_of_life_events.extend(event for event in saved_run.end_of_life_events if event["year"] < restart_year)
+        total_replacements = sum(row["Replacements"] for row in rows)
+        # Year planners are refused above, so every year before has its own set.
+        earlier_sets = (instructions_for_year(year_idx) for year_idx in range(first_year))
+        dispatched.extend(item for item in earlier_sets if isinstance(item, DispatchInstructions))
 
     for year_idx in range(first_year, years):
+        if record_restart:
+            # Copied, in case a year changes the state it starts from.
+            states.append(deepcopy(carry))
         if boundaries is not None and replacement_limit is None:
             # Copied, in case a year changes the state it starts from.
             saved_records = tuple(list(record) for record in records)
@@ -1508,9 +1600,10 @@ def project_years(
                 day_controller=day_controller,
                 tariff=tariff,
                 replay_seam=replay_seam,
-                # Only the first year's frame is kept; later years are reduced
-                # from the core's arrays.
-                keep_frame=first_year_results_df is None,
+                # Only the project's first year keeps its frame, not the first
+                # one a restarted run simulates; later years are reduced from
+                # the core's arrays.
+                keep_frame=year_idx == 0,
             )
             if first_year_results_df is None:
                 first_year_results_df = outcome.results_df
@@ -1538,6 +1631,7 @@ def project_years(
                 jit_cache_states.append(state_name)
 
         total_replacements += outcome.n_replacements
+        lowest_soh_pct.append(outcome.lowest_soh_pct)
         span_events = outcome.span_events
         end_of_life_events.extend(end_of_life_record(event, year_idx, outcome.n_steps) for event in span_events)
         # The battery serves through the step that retires it, and not at all
@@ -1631,6 +1725,15 @@ def project_years(
         priced_flows=tuple(priced_flows) if record_priced_flows else None,
         end_of_life_events=tuple(end_of_life_events),
         vehicle_end_of_life_events=tuple(vehicle_events),
+        restart_record=RestartRecord(
+            states=tuple(states),
+            rows=tuple(rows),
+            lowest_soh_pct=tuple(lowest_soh_pct),
+            end_of_life_events=tuple(end_of_life_events),
+            period_energy=tuple(period_rows) if record_period_energy else None,
+        )
+        if record_restart
+        else None,
     )
 
 
