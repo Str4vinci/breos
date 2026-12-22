@@ -218,6 +218,8 @@ def test_an_extended_search_scores_its_designs_as_new_projections(
     monkeypatch.undo()
     _assert_designs_scored_anew(again, scored, 6, inputs, **tables)
     assert starts == {first_year + 2}
+    # The horizon of the search that chose the designs, not of the file it was extended from.
+    assert [again.details["extension"][key] for key in ("search_years", "from_years", "to_years")] == [3, 5, 6]
     assert again.details["provenance"]["run_settings"] == {**RUN, "n_offsprings": None}
 
 
@@ -230,13 +232,13 @@ def test_an_extension_refuses_another_study_and_its_file_is_not_a_search(inputs,
     def extend(years=2, path=new, **changed):
         return _extend(inputs, old, path, years, **{"optimization": {}, **changed})
 
-    with pytest.raises(ValueError, match="covers 1 years; set simulation.years_projection above that"):
+    with pytest.raises(ValueError, match=r"a horizon of 1 year\(s\); set simulation.years_projection above that"):
         extend(years=1)
     with pytest.raises(ValueError, match=r"optimization\.seed was 2 and is now 3"):
         extend(optimization={"seed": 3})
     with pytest.raises(ValueError, match=r"constraints\.budget was 100000\.0 and is now 9000\.0"):
         extend(constraints={**CONFIG["constraints"], "budget": 9000.0})
-    with pytest.raises(ValueError, match="must be another file"):
+    with pytest.raises(ValueError, match="must be a different file"):
         extend(path=old)
     assert not new.exists()
     assert extend().details["extension"]["designs"] == 2
@@ -245,9 +247,9 @@ def test_an_extension_refuses_another_study_and_its_file_is_not_a_search(inputs,
     first.write_bytes(old.read_bytes())
     with closing(sqlite3.connect(first)) as connection, connection:
         connection.execute("DELETE FROM records WHERE rowid > 1")
-    with pytest.raises(ValueError, match="extends other designs than those in"):
+    with pytest.raises(ValueError, match="does not match the designs in"):
         _extend(inputs, first, new, 2, optimization={})
-    with pytest.raises(ValueError, match="extended_from_years was 1 and is now not set"):
+    with pytest.raises(ValueError, match="is the file of an extension of a 1-year search, not of a search"):
         _search(inputs, new, run=run, **{**tables, **_years(2)})
 
 
@@ -255,6 +257,7 @@ def test_an_extension_without_a_feasible_design_raises_with_its_designs(inputs, 
     tables = {"optimization": {}, "constraints": {**CONFIG["constraints"], "budget": 1.0}}
     with pytest.raises(optimization.NoFeasibleDesignError):
         _search(inputs, tmp_path / "search.db", run={"pop_size": 2, "n_gen": 1, "seed": 2}, **{**tables, **_years(1)})
-    with pytest.raises(optimization.NoFeasibleDesignError, match="constraints.budget by every design") as error:
+    message = "None of the 2 saved designs is feasible over 2 years.*constraints.budget by every design"
+    with pytest.raises(optimization.NoFeasibleDesignError, match=message) as error:
         _extend(inputs, tmp_path / "search.db", tmp_path / "longer.db", 2, **tables)
     assert len(error.value.evaluated) == 2

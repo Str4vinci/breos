@@ -19,8 +19,9 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 - `extend_search_horizon` scores the designs of a saved search again over a
   longer horizon, for example 30 years after 20. It simulates only the years
   that change, 11 of 30 in this example, and each design's values are bit for
-  bit those of a new projection. It is not a new search: it adds no design. The
-  extension writes its own file and only reads the saved one.
+  bit those of a new projection. It is not a new search: it adds no designs, and
+  a new search over the longer horizon can find others. The extension writes its
+  own file and only reads the saved one.
 
 ### Changed
 
