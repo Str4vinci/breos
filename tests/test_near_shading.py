@@ -413,3 +413,10 @@ def test_editing_returned_shading_does_not_change_the_next_simulation(shaded_con
     assert original["pv_dc_generation_kwh"] == generation
     assert original["pv_arrays"][0]["shading"] == EAST_WALL
     assert original["provenance"]["resolved_config"]["pv_arrays"][0]["shading"] == EAST_WALL
+
+
+@pytest.mark.parametrize("value", [True, "0.5", None, float("nan"), -0.1, 1.1])
+@pytest.mark.parametrize("others", [(0.0, 1.0), (0, 1)], ids=["floats", "integers"])
+def test_a_table_refuses_a_value_that_is_not_a_number_from_0_to_1(value, others):
+    with pytest.raises(ValueError, match="numbers from 0 to 1"):
+        ShadingTable(azimuth_deg=(0, 90, 180), elevation_deg=(10,), beam_shaded_fraction=((*others, value),))

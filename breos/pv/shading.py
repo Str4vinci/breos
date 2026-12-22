@@ -82,6 +82,12 @@ class ShadingTable:
         for i, row in enumerate(rows):
             if not isinstance(row, Sequence) or isinstance(row, (str, bytes)) or len(row) != len(azimuth):
                 raise ValueError(f"'beam_shaded_fraction[{i}]' must have one value per azimuth_deg value")
+            if set(map(type, row)) <= {float, int}:
+                # The usual row, checked whole; any fault falls through to the loop below.
+                plain = tuple(map(float, row))
+                if min(plain) >= 0.0 and max(plain) <= 1.0 and not math.isnan(sum(plain)):
+                    table.append(plain)
+                    continue
             values: list[float] = []
             for value in row:
                 if isinstance(value, bool) or not isinstance(value, Real) or not 0.0 <= float(value) <= 1.0:

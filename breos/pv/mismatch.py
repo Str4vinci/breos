@@ -65,6 +65,9 @@ _ABSOLUTE_EDGE = 1e-9
 # its cap, and the substring's current on a grid of voltages.
 _STRING_POINTS = 240
 _SECTION_POINTS = 320
+# Up to this many currents per step, a half-cut table is searched in place
+# instead of being copied first.
+_FEW_QUERIES = 8
 
 
 def _concentrated(
@@ -1056,6 +1059,25 @@ def _rowwise_interp(x: np.ndarray, y: np.ndarray, query: np.ndarray) -> np.ndarr
     return y0 + weight * (y1 - y0)
 
 
+def _interp_in_place(x: np.ndarray, y: np.ndarray, rows: np.ndarray, query: np.ndarray) -> np.ndarray:
+    """``_rowwise_interp(x[rows], y[rows], query)`` without the copies, for few queries per row."""
+    points = x.shape[1]
+    start = (rows * points)[:, None]
+    x, y = x.ravel(), y.ravel()
+    clipped = np.clip(query, x[start], x[start + points - 1])
+    # The first point at or above each query, by bisection within its row.
+    low, high = np.zeros(query.shape, dtype=np.int64), np.full(query.shape, points, dtype=np.int64)
+    for _ in range(points.bit_length()):
+        middle = (low + high) >> 1
+        below = (low < high) & (x[start + np.minimum(middle, points - 1)] < clipped)
+        low, high = np.where(below, middle + 1, low), np.where(below, high, middle)
+    index = start + np.clip(low - 1, 0, points - 2)
+    x0, x1, y0, y1 = x[index], x[index + 1], y[index], y[index + 1]
+    with np.errstate(divide="ignore", invalid="ignore"):
+        weight = np.where(x1 > x0, (clipped - x0) / (x1 - x0), 0.0)
+    return y0 + weight * (y1 - y0)
+
+
 class _Substring(NamedTuple):
     """Identical substrings of a string, on its mismatched steps.
 
@@ -1159,8 +1181,9 @@ class _HalfSection:
         for falling, current in tables:
             total += _rowwise_interp(falling, current, -volts)
         # Current rises as the voltage falls: the substring's curve against rising current.
-        self._current = total[:, ::-1]
-        self._voltage = volts[:, ::-1]
+        # Copied into row order, so that a lookup reads it in place.
+        self._current = total[:, ::-1].copy()
+        self._voltage = volts[:, ::-1].copy()
         # Where the diode takes over: the most the strings carry together;
         # with breakdown, also the substring's currents at each jump of a
         # string, so the string's own table samples both sides of them.
@@ -1249,9 +1272,12 @@ class _HalfSection:
     def voltage(self, current: np.ndarray, rows: Any) -> np.ndarray:
         """The substring's voltage at ``current`` on the steps ``rows`` of its table."""
         shape = current.shape
-        table_i, table_v = self._current[rows], self._voltage[rows]
-        query = current.reshape(table_i.shape[0], -1)
-        voltage = _rowwise_interp(table_i, table_v, query)
+        rows = np.arange(len(self._current))[rows]
+        query = current.reshape(rows.size, -1)
+        if query.shape[1] <= _FEW_QUERIES:
+            voltage = _interp_in_place(self._current, self._voltage, rows, query)
+        else:
+            voltage = _rowwise_interp(self._current[rows], self._voltage[rows], query)
         for mapping, reverse_i, reverse_v in self._reverse_bands:
             selected = mapping[rows]
             present = selected >= 0
@@ -1260,5 +1286,5 @@ class _HalfSection:
                 extended = _rowwise_interp(i, v, query[present])
                 voltage[present] = np.where(query[present] < i[:, -1:], extended, voltage[present])
         # Beyond what the strings carry together, the bypass diode takes the current.
-        voltage = np.where(query > table_i[:, -1:], -self.bypass_v, voltage)
+        voltage = np.where(query > self._current[rows, -1:], -self.bypass_v, voltage)
         return np.maximum(voltage, -self.bypass_v).reshape(shape)

@@ -862,3 +862,18 @@ def test_pv_stages_carry_the_string_losses_and_the_shaded_irradiance(trina, _pat
         assert frame[column].sum() > 0
     assert frame["POA_Global_Shaded"].sum() < frame["POA_Global"].sum()
     assert frame["PV_DC_Stage_Shaded"].sum() < frame["PV_DC_Stage_POA"].sum()
+
+
+def test_a_lookup_in_place_reads_what_the_copied_rows_read():
+    from breos.pv.mismatch import _interp_in_place, _rowwise_interp
+
+    rng = np.random.default_rng(3)
+    x = np.sort(rng.uniform(0.0, 12.0, (40, 320)), axis=1)
+    x[:, 100:104] = x[:, 100:101]  # a jump: one current, several voltages
+    y = -np.sort(rng.uniform(0.0, 14.0, (40, 320)), axis=1)
+    rows = np.array([5, 5, 31, 0, 39])
+    # Between points, on a point, on the jump, and outside the row at both ends.
+    query = np.column_stack((rng.uniform(0.0, 12.0, 5), x[rows, 7], x[rows, 100], np.full(5, -1.0), np.full(5, 99.0)))
+    np.testing.assert_allclose(
+        _interp_in_place(x, y, rows, query), _rowwise_interp(x[rows], y[rows], query), rtol=1e-9, atol=0
+    )
