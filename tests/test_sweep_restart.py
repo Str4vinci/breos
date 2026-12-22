@@ -185,6 +185,8 @@ def test_another_sweep_or_input_is_refused(sweep, tmp_path, monkeypatch, synthet
     assert "--extend-from also needs --restart-file" in sweep(base, grid, 30, None, "20.db")
     varied = "projection_years = [2, 3]\n"
     assert "cannot extend a sweep that varies projection_years" in sweep(base, varied, None, "new.db", "20.db")
+    period = base + '\n[period]\nstart = "2023-01-01"\nend = "2023-02-01"\n'
+    assert "cannot extend a [period] sweep" in sweep(period, grid, 30, "new.db", "20.db")
 
     warmer = synthetic_weather.assign(temp_air=synthetic_weather["temp_air"] + 1.0)
     _patch_tmy_weather(monkeypatch, warmer)

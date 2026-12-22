@@ -139,8 +139,8 @@ sweep was interrupted, is simulated in full. The new file of `--restart-file`
 holds the new sweep: the same command given again continues an interrupted
 extension, and the new file can be extended in turn. Every value in the config
 file but `projection_years` and the battery's end-of-life rule, and every input,
-must be the same as in the first sweep. A sweep that varies `projection_years`
-can be saved, but not extended.
+must be the same as in the first sweep. A `[period]` sweep, or one that varies
+`projection_years`, can be saved, but not extended.
 
 ## Change the battery's end-of-life rule in a sweep
 

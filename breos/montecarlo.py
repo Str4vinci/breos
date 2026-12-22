@@ -24,6 +24,7 @@ import json
 import math
 import multiprocessing
 import os
+import signal
 from contextlib import nullcontext
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field, replace
@@ -1239,6 +1240,8 @@ def _initialize_worker(study: _Study) -> None:
 
 def _initialize_pool_worker(study: _Study) -> None:
     """Initialise a pool worker: one native thread, then the trajectory inputs."""
+    # Ctrl-C reaches every process of the terminal. The parent stops the workers.
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
     limit_worker_threads()
     _initialize_worker(study)
 
@@ -1305,9 +1308,9 @@ def _restart_header(
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """The settings and the inputs that a study's restart file is compared by.
 
-    ``weather`` and ``load`` are the metadata of the files read, digest
-    included: the last digits of the tables prepared from them can depend on
-    the library versions.
+    ``weather`` holds the digests of the file and of its metadata sidecar,
+    and ``load`` the metadata of the file, digest included: the last digits
+    of what is prepared from them can depend on the library versions.
     """
     # The horizon is years_per_run, and these change no number of a run.
     left_out = ("execution_backend", "n_procs", "collect_yearly")
@@ -1322,7 +1325,8 @@ def _restart_header(
         },
         # A module can be registered under any name, so its values are compared too.
         "pv_module_values": {
-            str(array): asdict(module) for array, module in enumerate((resolved.pv_params, *resolved.pv_array_modules))
+            str(array): asdict(module)
+            for array, module in enumerate(resolved.pv_array_modules or (resolved.pv_params,))
         },
     }
     files = {"weather_file": weather, "load_profile": load}
@@ -1572,12 +1576,16 @@ def run_montecarlo(
     )
     restart_counts = None
     if restart_file is not None:
+        sidecar = _weather_metadata_sidecar_path(settings.weather_file)
         header, inputs = _restart_header(
             cfg,
             resolved,
             settings,
             years_per_run,
-            runtime_weather["metadata"],
+            {
+                "sha256": runtime_weather["metadata"]["sha256"],
+                "sidecar sha256": _weather_file_sha256(sidecar) if sidecar.is_file() else None,
+            },
             base_load.attrs[LOAD_PROFILE_METADATA_KEY],
         )
         with (
