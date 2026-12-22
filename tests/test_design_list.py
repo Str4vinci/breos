@@ -131,7 +131,7 @@ def test_wrong_rows_and_files_are_refused(inputs, tmp_path):
         ("Layout", "flat", "must be one of single, east_west"),
         ("Layout", None, "must be one of single, east_west"),
         ("Tilt", "steep", "could not convert string"),
-        ("Battery_kWh", True, "not numbers of a design"),
+        ("Battery_kWh", True, "must be numbers, not True or False"),
     ):
         wrong = two.astype(object)
         wrong.loc[3, column] = value

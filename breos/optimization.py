@@ -2561,7 +2561,7 @@ def _design_vector(modules: Any, battery_kwh: Any, tilt: Any, azimuth: Any, layo
     """One row of a design table as ``[modules, battery_kwh, tilt, azimuth, layout]``, checked."""
     values = (modules, battery_kwh, tilt, azimuth)
     if any(isinstance(value, (bool, np.bool_)) for value in values):
-        raise ValueError("True and False are not numbers of a design")
+        raise ValueError("the values of a design must be numbers, not True or False")
     # Adding 0.0 makes -0.0 a 0.0.
     modules, battery_kwh, tilt, azimuth = (math.nan if pd.isna(value) else float(value) + 0.0 for value in values)
     if not isinstance(layout, str) or layout not in LAYOUTS:
@@ -2569,13 +2569,13 @@ def _design_vector(modules: Any, battery_kwh: Any, tilt: Any, azimuth: Any, layo
     if not (modules >= 0 and modules.is_integer()):
         raise ValueError("Modules must be a whole number, 0 or more")
     if not 0 <= battery_kwh < math.inf:
-        raise ValueError("Battery_kWh must be 0 or more")
+        raise ValueError("Battery_kWh must be a finite number, 0 or more")
     if not math.isfinite(tilt):
-        raise ValueError("Tilt must be a number")
+        raise ValueError("Tilt must be a finite number")
     if layout == "single" and not math.isfinite(azimuth):
         raise ValueError("a single layout needs an Azimuth")
     if layout == "east_west" and not math.isnan(azimuth):
-        raise ValueError("an east_west layout faces azimuths 90 and 270, so its Azimuth must be empty")
+        raise ValueError("an east_west layout faces azimuths 90 and 270, so its Azimuth must be NaN or None")
     # An East-West design reads no azimuth, and NaN would not equal itself as a key.
     return [modules, battery_kwh, tilt, 0.0 if layout == "east_west" else azimuth, float(LAYOUTS.index(layout))]
 
@@ -2588,7 +2588,7 @@ def _design_list_vectors(designs: pd.DataFrame) -> np.ndarray:
         raise ValueError(f"designs needs {f'the column(s) {missing}' if missing else 'at least one row'}")
     table = designs[[name for name in columns if name in designs]]
     if table.columns.has_duplicates:
-        raise ValueError(f"designs has a column twice: {list(table.columns)}")
+        raise ValueError(f"designs has duplicate columns: {list(table.columns)}")
     table = table.reindex(columns=columns, fill_value=None)
     if "Layout" not in designs:
         table["Layout"] = "single"
@@ -2617,23 +2617,24 @@ def evaluate_design_list(
     Use it to score a whole design grid, or the designs you want to compare.
     Each design gets the values that an NSGA-II search with this config would
     give it. The front holds the best designs of the list, so for a whole grid
-    it is the exact front.
+    it is the exact front. For the yearly energy and money of one design, use
+    :func:`evaluate_projected_design`.
 
     Args:
         tmy_data: One-year weather DataFrame.
         houseload: One-year load profile.
         config: The config of :func:`optimize_system_multi_objective`. A list
             has no search, so ``[optimization]``, ``[mode]`` and the search
-            bounds in ``[constraints]`` (modules, battery size and tilt) do not
-            limit it. ``budget``, ``max_area_m2`` and ``enforce_zeb`` decide
+            bounds in ``[constraints]`` (modules, battery size and tilt) are
+            checked but do not limit it. ``budget``, ``max_area_m2`` and ``enforce_zeb`` decide
             which designs are feasible.
-        designs: One row per design, with the columns ``Modules``,
+        designs: DataFrame with one row per design and the columns ``Modules``,
             ``Battery_kWh``, ``Tilt`` and ``Azimuth``, and optionally
-            ``Layout``: ``"single"`` (the default) or ``"east_west"``, which
-            takes no azimuth. Other columns are ignored, so
-            ``details["evaluated"]`` of another result can be passed. Any
-            battery size, tilt and azimuth is accepted, on the search's grid
-            or not. A design listed twice is scored once.
+            ``Layout``: ``"single"`` (the default) or ``"east_west"``, whose
+            ``Azimuth`` must be NaN or None. Other columns are ignored, so
+            ``details["evaluated"]`` of another result can be passed. The
+            values do not have to be on the search's grid. A design listed
+            twice is scored once.
         restart_file: Path of a file that saves every design scored. Make the
             same call again to continue an interrupted one, as in
             :func:`optimize_system_multi_objective`.
@@ -2641,14 +2642,15 @@ def evaluate_design_list(
             horizon. Each design in it simulates only the years that the
             longer horizon changes or adds, and the others are simulated in
             full. The result is bit for bit that of a call without it. The
-            file is only read; ``restart_file`` must name the new one.
+            file is only read, and ``restart_file`` must name another one.
         n_procs: Worker processes. Default 1.
         execution_backend: As in :func:`optimize_system_multi_objective`.
 
     Returns:
         :class:`OptimizationResult` with ``iterations`` 0.
-        ``details["evaluated"]`` holds one row per design, in the order of the
-        list, with its values, constraint values and ``Feasible``.
+        ``details["evaluated"]`` holds one row per distinct design, in the
+        order first listed, with its values, constraint values and
+        ``Feasible``.
         ``details["pareto"]`` holds the feasible non-dominated designs, and is
         empty if no design is feasible.
 
@@ -2656,15 +2658,16 @@ def evaluate_design_list(
         ImportError: If pymoo is not installed.
         ValueError: If a row of ``designs`` is not a design, or a file belongs
             to another list or study; the message names the row or the first
-            difference. Also if a file is given with
-            ``battery.replacement_decision = "economic"``.
+            difference. Also if ``extend_from`` is given without another file
+            as ``restart_file`` or does not cover fewer years, or if a file is
+            given with ``battery.replacement_decision = "economic"``.
     """
     _require_pymoo("evaluate_design_list")
     n_procs = _worker_count(n_procs)
     if extend_from is not None and (
         restart_file is None or Path(restart_file).resolve() == Path(extend_from).resolve()
     ):
-        raise ValueError("extend_from needs another file, the restart_file, for the longer horizon")
+        raise ValueError("extend_from also needs restart_file, a different file for the longer horizon")
     x = _design_list_vectors(designs)
     largest_kwh = float(x[:, 1].max())
     # Refuses a wrong key also in the tables that a list does not read.

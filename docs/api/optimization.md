@@ -10,7 +10,8 @@ runs over an explicit config grid, including one-dimensional tilt or battery
 sweeps, use the `breos sweep` CLI command documented in
 [Run a parameter sweep](../how-to/parameter-sweep.md).
 
-Install `breos[optimization]` to use pymoo-backed multi-objective sizing.
+Install `breos[optimization]` to use pymoo-backed multi-objective sizing, lists
+of designs included.
 `evaluate_projected_design` uses the core scientific stack.
 
 ZEB and financial production use usable AC system energy from the dispatch
@@ -364,38 +365,41 @@ designs that were already in the extension's own file.
 ### Scoring a list of designs
 
 `evaluate_design_list(tmy_data, houseload, config, designs)` scores each row of
-the table `designs`, without a search. One design gets the same values here, in
-a search and in `evaluate_projected_design`. As in a search, a design without a
+the DataFrame `designs`, without a search. One design gets the same values here,
+in a search and in `evaluate_projected_design`, which also returns the yearly
+tables of its one design. As in a search, a design without a
 battery ignores `smart_charging`; `evaluate_projected_design` refuses it.
 
 | Column of `designs` | Value |
 |---|---|
 | `Modules` | A whole number, 0 or more |
-| `Battery_kWh` | Any capacity, 0 for no battery |
+| `Battery_kWh` | 0 or more, 0 for no battery |
 | `Tilt` | Degrees, of every array |
-| `Azimuth` | Degrees; empty for an East–West design |
-| `Layout` | `"single"` or `"east_west"`; optional, `"single"` without it |
+| `Azimuth` | Degrees; NaN or `None` for an East–West design |
+| `Layout` | `"single"` or `"east_west"` in every row; without the column, every design is `"single"` |
 
 Other columns are ignored, so `details["evaluated"]` or `details["pareto"]` of
 another result can be the list, for example to score the front of one tariff
-under another. A design listed twice is scored once.
+under another. A design listed twice is scored once and has one row in
+`details["evaluated"]`, where it was first listed.
 
 The config is that of a search, and it is checked as one. `[optimization]`,
 `[mode]` and the search bounds in `[constraints]` (`max_modules`,
-`max_battery_kwh` and the tilt keys) do not limit the list. `budget`, `max_area_m2` and `enforce_zeb` give the constraint columns and
-`Feasible`, with the search's defaults. A design that breaks one keeps its
-values. If no design is feasible, `details["pareto"]` is empty and no error is
+`max_battery_kwh` and the tilt keys) do not limit the list. `budget`,
+`max_area_m2` and `enforce_zeb` give the constraint columns and `Feasible`, with
+the search's defaults. A design that breaks one keeps its values. If no design is feasible, `details["pareto"]` is empty and no error is
 raised.
 
-The result is as that of [an extension](#extending-the-horizon): 0 `iterations`,
-no `pymoo_result` and no `Evaluations` column, but without `details["extension"]`.
+Like that of [an extension](#extending-the-horizon), the result has 0
+`iterations`, no `pymoo_result` and no `Evaluations` column. It has no
+`details["extension"]`.
 
 `restart_file` saves the designs in batches of 8 for each process, under the
-rules of [Saving a search](#saving-a-search). The list must be the same, in the
-same order.
+rules of [Saving a search](#saving-a-search). The settings that do not limit a
+list can change. The list must be the same, in the same order.
 
 `extend_from` names the file of the same list over a shorter horizon. It is only
-read. A design in it simulates the years that the longer horizon changes or
+read, and `restart_file` must name a different file. A design in it simulates the years that the longer horizon changes or
 adds; a design that is not in it, because that list was interrupted, is
 simulated in full. The result is always that of a new list over the longer
 horizon. `extend_search_horizon` does not accept the file of a list, and
