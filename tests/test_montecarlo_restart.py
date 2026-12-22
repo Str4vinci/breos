@@ -190,6 +190,8 @@ def test_another_study_or_input_is_refused(study, tmp_path, monkeypatch):
     refused("montecarlo.years_per_run was 1 and is now 2", years=2)
     refused("battery_kwh was 5.0 and is now 6.0", {**config, "battery_kwh": 6.0})
     refused("has a horizon of 1 year", file="new.db", old="1.db")
+    # The same number, but single precision rounds each draw in another way.
+    refused("montecarlo.load_uncertainty was 0.1 and is now", load_uncertainty=np.float32(0.1))
     refused("montecarlo.seed was 5 and is now 6", years=2, file="new.db", old="1.db", seed=6)
     refused("extend_from also needs restart_file", years=2, file=None, old="1.db")
     refused("extend_from also needs restart_file", years=2, old="1.db")
@@ -208,6 +210,19 @@ def test_another_study_or_input_is_refused(study, tmp_path, monkeypatch):
         path.write_text(text.rstrip("\n") + "1\n")
         refused(f"the input '{changed}' has other content")
         path.write_text(text)
+    # A file that changes after BREOS read it is not saved under its new digest.
+    build = montecarlo.build_battery_temperature_series
+    with monkeypatch.context() as patch:
+
+        def then_the_file_changes(*args, **kwargs):
+            series = build(*args, **kwargs)
+            files["battery_temperature"].write_text(temperature_text + "\n")
+            return series
+
+        temperature_text = files["battery_temperature"].read_text()
+        patch.setattr(montecarlo, "build_battery_temperature_series", then_the_file_changes)
+        refused("changed while BREOS read it", file="new.db")
+        files["battery_temperature"].write_text(temperature_text)
     # Another module registered under the same name.
     with monkeypatch.context() as patch:
         patch.setitem(MODULES, name, replace(module, Mpp=module.Mpp * 1.01))

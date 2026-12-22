@@ -1282,19 +1282,32 @@ def _run_trajectory_index(
     return run_idx, metrics, trajectory if settings.collect_yearly else None, jit_cache_state
 
 
+def _input_file_digests(cfg: dict[str, Any], settings: MonteCarloSettings) -> dict[str, dict[str, Any]]:
+    """The digests of the weather file, its metadata sidecar and a battery temperature file."""
+    sidecar = _weather_metadata_sidecar_path(settings.weather_file)
+    files: dict[str, dict[str, Any]] = {
+        "weather_file": {
+            "sha256": _weather_file_sha256(settings.weather_file),
+            "sidecar sha256": _weather_file_sha256(sidecar) if sidecar.is_file() else None,
+        }
+    }
+    temperature = cfg["battery_temperature"]
+    if isinstance(temperature, (str, os.PathLike)) and str(temperature).lower() != "weather":
+        files["battery_temperature"] = {"sha256": _weather_file_sha256(temperature)}
+    return files
+
+
 def _restart_header(
     cfg: dict[str, Any],
     resolved: ResolvedAppConfig,
     settings: MonteCarloSettings,
     years_per_run: int,
-    weather: dict[str, Any],
-    load: dict[str, Any],
+    files: dict[str, dict[str, Any]],
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """The settings and the inputs that a study's restart file is compared by.
 
-    ``weather`` holds the digests of the file and of its metadata sidecar,
-    and ``load`` the metadata of the file, digest included: the last digits
-    of what is prepared from them can depend on the library versions.
+    ``files`` holds the digests of the input files: the last digits of what
+    is prepared from them can depend on the library versions.
     """
     # The horizon is years_per_run, and these change no number of a run.
     left_out = ("execution_backend", "n_procs", "collect_yearly")
@@ -1313,10 +1326,6 @@ def _restart_header(
             for array, module in enumerate(resolved.pv_array_modules or (resolved.pv_params,))
         },
     }
-    files = {"weather_file": weather, "load_profile": load}
-    temperature = cfg["battery_temperature"]
-    if isinstance(temperature, (str, os.PathLike)) and str(temperature).lower() != "weather":
-        files["battery_temperature"] = {"sha256": _weather_file_sha256(temperature)}
     inputs = {name: pd.DataFrame() for name in files}
     for name, metadata in files.items():
         inputs[name].attrs.update(metadata)
@@ -1476,6 +1485,8 @@ def run_montecarlo(
         requested=requested_backend,
     )
 
+    input_files = {} if restart_file is None else _input_file_digests(cfg, settings)
+
     # One "auto" fallback warning per study. A year cache that reuses its PV
     # layer builds nothing that warns, so the study warns from its weather
     # record; a study that built its PV layer and warned does not warn again.
@@ -1563,17 +1574,14 @@ def run_montecarlo(
     )
     restart_counts = None
     if restart_file is not None:
-        sidecar = _weather_metadata_sidecar_path(settings.weather_file)
+        if _input_file_digests(cfg, settings) != input_files:
+            raise ValueError("the weather or battery temperature file changed while BREOS read it; run the study again")
         header, inputs = _restart_header(
             cfg,
             resolved,
             settings,
             years_per_run,
-            {
-                "sha256": runtime_weather["metadata"]["sha256"],
-                "sidecar sha256": _weather_file_sha256(sidecar) if sidecar.is_file() else None,
-            },
-            base_load.attrs[LOAD_PROFILE_METADATA_KEY],
+            {**input_files, "load_profile": base_load.attrs[LOAD_PROFILE_METADATA_KEY]},
         )
         with (
             # First, because an SQLite connection must not cross a fork.
