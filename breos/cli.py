@@ -665,6 +665,8 @@ def _sweep(args: argparse.Namespace) -> int:
         resolved = resolve_app_config(run_config)
         if restart_file is not None:
             refuse_unsaved_run(len(runs) + 1, resolved)
+        if extend_from is not None and resolved.period is not None:
+            raise ValueError("--extend-from cannot extend a [period] sweep, because it has no project horizon")
         backends.add(resolved.cfg["execution_backend"])
         years = years or resolved.cfg["projection_years"]
         runs.append((varied, run_config, _config_summary(resolved)))

@@ -139,7 +139,8 @@ sweep was interrupted, is simulated in full. The new file of `--restart-file`
 holds the longer sweep: the same command given again continues an interrupted
 extension, and the new file can be extended in turn. Every value in the config
 file but `projection_years`, and every input, must be the same as in the first
-sweep. A sweep that varies `projection_years` can be saved, but not extended.
+sweep. A `[period]` sweep, or one that varies `projection_years`, can be saved, but
+not extended.
 
 ## Sweep one price inside a table
 
