@@ -229,8 +229,8 @@ If the study is interrupted, give the same command again. It simulates the
 missing runs in full. Of each saved run it simulates only the last project year,
 and takes the other years from the file. With
 `battery_replacement_min_remaining_years` above 1, that many years at the end run
-again, rounded up. The runs, their yearly table and the summary are the same as
-those of a study that was never interrupted. An interruption loses at most 8 runs
+again, rounded up. With a `seed`, the runs, their yearly table and the summary are
+the same as those of a study that was never interrupted. An interruption loses at most 8 runs
 for each worker process.
 
 | What changed since the file was made | What happens |
@@ -248,10 +248,13 @@ the settings, file paths included. Use a file in one study at a time. A study wi
 `battery_replacement_decision = "economic"` or a `[vehicle]` table cannot be
 saved, and stops before the first run.
 
+In Python, `restart_file` is an argument of
+{py:func}`~breos.montecarlo.run_montecarlo`.
+
 ## Extend a study to a longer horizon
 
-To see the same study over more years, raise `--years`, or `years_per_run`, name a
-new file in `--restart-file` and the first file in `--extend-from`:
+To see the same study over more years, raise `--years` (or `years_per_run`),
+name a new file in `--restart-file` and the first file in `--extend-from`:
 
 ```bash
 breos montecarlo --config study.toml --years 30 --output mc_30y.csv --restart-file mc_30y.breos --extend-from mc_20y.breos
@@ -268,8 +271,9 @@ depend on the end of the project. All years are priced again.
 The file of `--extend-from` is only read. A run that is not in it, because that
 study was interrupted, is simulated in full. The new file of `--restart-file`
 holds the longer study: the same command given again continues an interrupted
-extension, and the new file can be extended in turn. Every other setting and
-input must be the same as in the first study.
+extension, and the new file can be extended in turn. The options in the first row
+of the table above can change. Every other setting and input must be the same as
+in the first study.
 
 In Python, the two files are arguments of
 {py:func}`~breos.montecarlo.run_montecarlo`:
@@ -279,9 +283,9 @@ settings = MonteCarloSettings(weather_file=weather, n_runs=1000, years_per_run=3
 result = run_montecarlo(config, settings, restart_file="mc_30y.breos", extend_from="mc_20y.breos")
 ```
 
-`provenance["restart"]`, also in the provenance file and the `--json` output,
-counts the runs that started from each file: `from_restart_file` from the study's
-own file, `from_shorter_study` from that of `extend_from`.
+With a restart file, `provenance["restart"]`, also in the provenance file and the
+`--json` output, counts the runs that started from each file: `from_restart_file`
+from `restart_file` and `from_shorter_study` from `extend_from`.
 
 ## The optional Numba backend
 

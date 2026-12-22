@@ -1330,7 +1330,7 @@ def _open_shorter_file(path: str | Path, header: dict[str, Any], inputs: dict[st
     saved_years = file.config["montecarlo.years_per_run"]
     if years <= saved_years:
         file.close()
-        raise ValueError(f"{path} has a horizon of {saved_years} year(s); set years_per_run above that")
+        raise ValueError(f"{path} has a horizon of {saved_years} year(s); set years_per_run (--years) above that")
     return file
 
 
@@ -1420,7 +1420,8 @@ def run_montecarlo(
     Returns:
         A :class:`MonteCarloResult` with one row per run and summary
         statistics. With ``restart_file``, ``provenance["restart"]`` counts
-        the runs that started from it and from ``extend_from``.
+        the runs that started from it, ``from_restart_file``, and from
+        ``extend_from``, ``from_shorter_study``.
 
     Raises:
         ValueError: If a file belongs to another study, input or BREOS
@@ -1439,8 +1440,8 @@ def run_montecarlo(
     cfg = resolved.cfg
     if restart_file is not None and (cfg["battery_replacement_decision"] == "economic" or resolved.vehicle is not None):
         raise ValueError(
-            "restart_file cannot save a study with battery_replacement_decision = 'economic' or a [vehicle] table; "
-            "run it without restart_file"
+            "a restart file cannot save a study with battery_replacement_decision = 'economic' or a [vehicle] table; "
+            "run it without one"
         )
     _reject_planned_smart_charging(resolved)
     _reject_several_string_inverters(resolved)

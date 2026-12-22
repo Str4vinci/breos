@@ -794,6 +794,8 @@ def _montecarlo(args: argparse.Namespace) -> int:
 
     out_path = args.output or Path("monte_carlo_results.csv")
     provenance_path = args.provenance_output or out_path.with_name(f"{out_path.stem}.provenance.json")
+    if args.extend_from is not None and args.restart_file is None:
+        raise ValueError("--extend-from also needs --restart-file, a new file for the longer study")
     outputs = [out_path, provenance_path, *([] if args.restart_file is None else [args.restart_file])]
     yearly_path = None
     if settings.collect_yearly:

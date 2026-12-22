@@ -192,8 +192,8 @@ def test_another_study_or_input_is_refused(study, tmp_path, monkeypatch):
     refused("montecarlo.seed was 5 and is now 6", years=2, file="new.db", old="1.db", seed=6)
     refused("extend_from also needs restart_file", years=2, file=None, old="1.db")
     refused("extend_from also needs restart_file", years=2, old="1.db")
-    refused("restart_file cannot save", {**config, "battery_replacement_decision": "economic"}, file="new.db")
-    refused("restart_file cannot save", {**BASE, "vehicle": VEHICLE}, file="new.db")
+    refused("a restart file cannot save", {**config, "battery_replacement_decision": "economic"}, file="new.db")
+    refused("a restart file cannot save", {**BASE, "vehicle": VEHICLE}, file="new.db")
 
     for changed, path in files.items():
         text = path.read_text()
@@ -235,4 +235,4 @@ def test_the_command_continues_and_extends_a_study(study, tmp_path, capsys):
     assert json.loads(command(2, *longer, "--json"))["restart"] == {"from_restart_file": 3, "from_shorter_study": 0}
     assert "conflicts with an input" in command(3, "--restart-file", files["2.db"], "--extend-from", files["2.db"])
     assert "conflicts with an input" in command(2, "--restart-file", files["out.csv"])
-    assert "extend_from also needs restart_file" in command(2, "--extend-from", files["1.db"])
+    assert "--extend-from also needs --restart-file" in command(2, "--extend-from", files["1.db"])
