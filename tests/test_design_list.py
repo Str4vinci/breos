@@ -121,6 +121,18 @@ def test_a_list_continued_and_extended_from_its_file_is_a_new_one(inputs, tmp_pa
     _assert_same(continued, _score(inputs, 3, battery=battery))
 
 
+def test_a_saved_list_takes_other_designs(inputs, tmp_path):
+    old, new = tmp_path / "2.db", tmp_path / "3.db"
+    # Without a battery first, and then two sizes.
+    _score(inputs, 2, DESIGNS.iloc[[2, 5]], restart_file=old)
+    for rows, n_saved in (([6, 2, 3, 5], 2), ([3, 6, 0], 2)):
+        grown = _score(inputs, 2, DESIGNS.iloc[rows], restart_file=old)
+        _assert_same(grown, _score(inputs, 2, DESIGNS.iloc[rows]))
+        assert grown.details["evaluation_counts"]["from_restart_file"] == n_saved
+    # Five of these are in the file of the shorter horizon.
+    _assert_same(_score(inputs, 3, restart_file=new, extend_from=old), _score(inputs, 3))
+
+
 def test_wrong_rows_and_files_are_refused(inputs, tmp_path):
     two, path = DESIGNS.iloc[[2, 3]], tmp_path / "1.db"
     _score(inputs, 1, two, restart_file=path)
@@ -139,8 +151,6 @@ def test_wrong_rows_and_files_are_refused(inputs, tmp_path):
             _score(inputs, 1, wrong)
     with pytest.raises(ValueError, match=r"optimization"):
         _score(inputs, 1, two, tables={"optimization": {"budget": 2000}})
-    with pytest.raises(ValueError, match="the input 'designs' has other content"):
-        _score(inputs, 1, DESIGNS, restart_file=path)
     config = {**CONFIG, **_years(1)}
     with pytest.raises(ValueError, match='study was "list of designs" and is now "NSGA-II search"'):
         extend_search_horizon(*inputs, config, saved_search=path, restart_file=tmp_path / "2.db")
