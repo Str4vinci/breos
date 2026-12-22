@@ -160,7 +160,7 @@ polish round that was running.
 
 The settings, the weather, the load and the BREOS version must be the same.
 Otherwise the call raises an error that names the first difference. `n_procs`
-and `verbose` can change, and `n_gen` can grow, as below. On another machine, or
+and `verbose` can change, and so can `n_gen`, as below. On another machine, or
 with other library versions, the search continues with a warning, because the
 last digits can differ. To start a new search, use another file name. See
 [Saving a search](../api/optimization.md#saving-a-search).
@@ -179,8 +179,8 @@ result = optimize_system_multi_objective(weather, load, config, restart_file="se
 This continues the search over the same project years. `n_gen` counts from the
 start, so 200 after 40 adds 160 generations. The result is the same, to the last
 digit, as that of a new search with 200 generations, and the saved designs are
-not simulated in full again. The file records the larger `n_gen` as soon as the
-search starts, and then refuses a smaller one.
+not simulated in full again. A smaller `n_gen` works in the same way: the result
+is that of the shorter search, and the file keeps the other designs.
 
 ### Score a saved search's designs over a longer horizon
 
