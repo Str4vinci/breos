@@ -2002,7 +2002,7 @@ _CONSTRAINT_SETTINGS = {
 }
 
 
-def _no_feasible_message(evaluated: pd.DataFrame) -> str:
+def _no_feasible_message(evaluated: pd.DataFrame, opening: str | None = None) -> str:
     """Name the constraints the evaluated designs break, most often broken first, with counts."""
     total = len(evaluated)
     counts = {
@@ -2015,10 +2015,9 @@ def _no_feasible_message(evaluated: pd.DataFrame) -> str:
         f"{setting} by every design ({count} of {total})" if count == total else f"{setting} by {count} of {total}"
         for setting, count in broken
     )
-    return (
-        f"Multi-objective optimization found no feasible solutions among the {total} designs it scored. "
-        f"Constraints broken: {named or 'none'}."
-    )
+    if opening is None:
+        opening = f"Multi-objective optimization found no feasible solutions among the {total} designs it scored."
+    return f"{opening} Constraints broken: {named or 'none'}."
 
 
 def _grid_neighbours(problem: Any, x: Sequence[float], genes: Sequence[int]) -> list[np.ndarray]:
@@ -2106,9 +2105,18 @@ def _open_restart_file(
     path: str | Path, config: Mapping[str, Any], inputs: Mapping[str, Any], may_differ: Sequence[str] = ()
 ) -> RestartFile:
     """A new restart file, or the one an earlier run of the same study left."""
-    if Path(path).exists():
-        return RestartFile.open(path, config, inputs, may_differ=may_differ, writable=True)
-    return RestartFile.create(path, config, inputs)
+    if not Path(path).exists():
+        return RestartFile.create(path, config, inputs)
+    file = RestartFile.open(path, config, inputs, may_differ=["search_years", *may_differ], writable=True)
+    # Only the file of an extension has search_years: the horizon of the search that chose its designs.
+    kinds = [
+        "a search" if years is None else f"an extension of a {years}-year search"
+        for years in (file.config.get("search_years"), config.get("search_years"))
+    ]
+    if kinds[0] != kinds[1]:
+        file.close()
+        raise ValueError(f"{path} is the file of {kinds[0]}, not of {kinds[1]}; use a new file")
+    return file
 
 
 def _open_search_file(path: str | Path, config: Mapping[str, Any], inputs: Mapping[str, Any]) -> RestartFile:
@@ -2373,7 +2381,7 @@ def _open_shorter_file(
     saved_years = file.config["simulation.years_projection"]
     if years <= saved_years:
         file.close()
-        raise ValueError(f"{path} covers {saved_years} years; set simulation.years_projection above that")
+        raise ValueError(f"{path} has a horizon of {saved_years} year(s); set simulation.years_projection above that")
     return file
 
 
@@ -2432,16 +2440,16 @@ def extend_search_horizon(
     """Score the designs of a saved NSGA-II search again, over a longer horizon.
 
     This is not a search: no design is new. It takes every design that the
-    search of ``saved_search`` scored, simulates the years that the longer horizon changes or
-    adds, prices all of them again over the full new horizon and checks the
-    constraints again. Each design's values are bit for bit those of a new
-    projection over that horizon. The front is the best of these designs. A
-    new search with the longer horizon can find others, because NSGA-II would
-    choose its designs by the new values.
+    search of ``saved_search`` scored, simulates the years that the longer
+    horizon changes or adds, prices every year again over the full new horizon
+    and checks the constraints again. Each design's values are bit for bit
+    those of a new projection over that horizon. The front is the best of
+    these designs. A new search with the longer horizon can find others,
+    because NSGA-II would choose its designs by the new values.
 
-    A design restarts at the last year of the old horizon, or earlier with
-    ``battery.replacement_min_remaining_years`` above 1: from 20 to 30 years
-    it simulates 11 years and not 30.
+    A design restarts at the last year of the old horizon, so from 20 to 30
+    years it simulates 11 years and not 30. It restarts earlier with
+    ``battery.replacement_min_remaining_years`` above 1.
 
     Args:
         tmy_data: The weather of the saved search.
@@ -2452,16 +2460,15 @@ def extend_search_horizon(
             ``n_offsprings`` and ``seed`` can be left out.
         saved_search: The ``restart_file`` of an
             :func:`optimize_system_multi_objective` call, or of an earlier
-            extension. It is only read. If that search was interrupted, the
-            file holds the designs scored until then, and only those are
-            extended.
+            extension. It is only read. If that run was interrupted, the file
+            holds the designs scored until then, and only those are extended.
         restart_file: Path of the extension's own file, which saves the
             designs over the longer horizon. Make the same call again to
             continue an interrupted extension, or give the file as
             ``saved_search`` to extend it once more.
         n_procs: Worker processes. Default 1.
         execution_backend: As in :func:`optimize_system_multi_objective`. The
-            backend that runs must be the one of the saved search.
+            backend must be the one that ran the saved search.
 
     Returns:
         :class:`OptimizationResult` with ``iterations`` 0, since no generation
@@ -2469,14 +2476,19 @@ def extend_search_horizon(
         scored, without the ``Evaluations`` column, and ``details["pareto"]``
         the feasible non-dominated ones, whatever ``optimization.pareto_front``
         says. ``details["extension"]``, also in the provenance, records
-        ``from_years``, ``to_years`` and ``designs``, and says that the designs
-        come from the saved search. ``details["provenance"]["run_settings"]``
-        holds the saved search's own settings.
+        ``search_years`` (the horizon of the search that chose the designs),
+        ``from_years`` (the horizon of ``saved_search``), ``to_years`` and
+        ``designs``, with a ``description`` that says that no design is new.
+        ``details["evaluation_counts"]["from_restart_file"]`` counts the
+        designs that were already in ``restart_file``.
+        ``details["provenance"]["run_settings"]`` holds the saved search's own
+        settings.
 
     Raises:
         ImportError: If pymoo is not installed.
         ValueError: If the horizon is not longer than the saved one, a file
-            does not belong to this study, or it holds no design.
+            does not belong to this study, ``saved_search`` holds no designs,
+            ``restart_file`` holds other designs, or both name the same file.
         NoFeasibleDesignError: If no design meets the constraints over the new
             horizon.
     """
@@ -2484,7 +2496,7 @@ def extend_search_horizon(
     config = resolve_optimization_config(config)
     n_procs = _worker_count(n_procs)
     if Path(saved_search).resolve() == Path(restart_file).resolve():
-        raise ValueError("restart_file must be another file than saved_search, which an extension only reads")
+        raise ValueError("restart_file must be a different file from saved_search, which an extension only reads")
     requested_backend = execution_backend
     execution_backend = require_backend(requested_backend)
     problem = SolarDesignProblem(tmy_data, houseload, config, execution_backend=execution_backend)
@@ -2495,7 +2507,8 @@ def extend_search_horizon(
     header["financials"] = {key: value for key, value in header["financials"].items() if key != "project_lifespan"}
     # A run setting that the config leaves out is the saved search's.
     unset = [f"optimization.{key}" for key in settings if config["optimization"].get(key) is None]
-    may_differ = ["financials.project_lifespan", "extended_from_years", *unset]
+    may_differ = ["financials.project_lifespan", "search_years", *unset]
+    years = config["simulation"]["years_projection"]
     with (
         _search_workers(problem, n_procs) as pool,
         _open_shorter_file(saved_search, header, inputs, may_differ) as saved,
@@ -2504,25 +2517,25 @@ def extend_search_horizon(
         names = saved.used()
         designs = np.array([[float(value) for value in name.split(",")] for name in names])
         if not names:
-            raise ValueError(f"{saved_search} holds no design yet: it was interrupted before its first batch was saved")
+            raise ValueError(f"{saved_search} holds no designs: that run was interrupted before it saved any")
         settings = {key: saved.config[f"optimization.{key}"] for key in settings}
         header["optimization"].update(settings)
-        # Keeps the file apart from one of a search over the new horizon.
-        header["extended_from_years"] = saved_years
+        header["search_years"] = search_years = saved.config.get("search_years", saved_years)
         with _open_restart_file(restart_file, header, inputs) as file:
             stored = file.used()
             if stored != names[: len(stored)]:
-                raise ValueError(f"{restart_file} extends other designs than those in {saved_search}; use a new file")
+                raise ValueError(f"{restart_file} does not match the designs in {saved_search}; use a new file")
             problem.elementwise_runner = runner = _RestartFileRunner(file, pool, shorter=saved)
             _score_in_batches(problem, designs, n_procs)
 
     extension = {
+        "search_years": search_years,
         "from_years": saved_years,
-        "to_years": config["simulation"]["years_projection"],
+        "to_years": years,
         "designs": len(designs),
         "description": (
-            "The designs of a saved search, scored again over a longer horizon. No design is new, so a new "
-            "search over this horizon can find others."
+            f"The designs of a {search_years}-year search, scored again over {years} years. No design is new, "
+            f"so a new search over {years} years can find others."
         ),
     }
     provenance = problem.study.provenance(
@@ -2536,7 +2549,8 @@ def extend_search_horizon(
     result = _given_designs_result(problem, n_procs, runner.n_restarted, provenance, extension=extension)
     if result.details["pareto"].empty:
         evaluated = result.details["evaluated"]
-        raise NoFeasibleDesignError(_no_feasible_message(evaluated), evaluated)
+        opening = f"None of the {len(designs)} saved designs is feasible over {years} years."
+        raise NoFeasibleDesignError(_no_feasible_message(evaluated, opening), evaluated)
     return result
 
 

@@ -144,7 +144,7 @@ def test_wrong_rows_and_files_are_refused(inputs, tmp_path):
     config = {**CONFIG, **_years(1)}
     with pytest.raises(ValueError, match='study was "list of designs" and is now "NSGA-II search"'):
         extend_search_horizon(*inputs, config, saved_search=path, restart_file=tmp_path / "2.db")
-    with pytest.raises(ValueError, match="covers 1 years"):
+    with pytest.raises(ValueError, match="has a horizon of 1 year"):
         _score(inputs, 1, two, restart_file=tmp_path / "2.db", extend_from=path)
     with pytest.raises(ValueError, match="cannot save a study with battery.replacement_decision"):
         _score(inputs, 1, two, battery={"replacement_decision": "economic"}, restart_file=tmp_path / "2.db")
