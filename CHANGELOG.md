@@ -33,9 +33,9 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   interrupted sweep can continue: give the same command again. With
   `--extend-from FILE`, the saved file of the same sweep over fewer
   `projection_years`, and a new `--restart-file`, a sweep simulates only the
-  first year and the years that change, 12 of 30 after 20. The CSV is the same as that of a new sweep. A sweep
-  with economic battery replacement, a vehicle or `daily_persistence` smart
-  charging cannot be saved.
+  first year and the years that change, 12 of 30 after 20. The CSV is the same as
+  that of a new sweep. A sweep with economic battery replacement, a vehicle or
+  `daily_persistence` smart charging cannot be saved.
 
 ### Changed
 
