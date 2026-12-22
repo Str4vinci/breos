@@ -270,31 +270,34 @@ depend on the end of the project. All years are priced again.
 
 The file of `--extend-from` is only read. A run that is not in it, because that
 study was interrupted, is simulated in full. The new file of `--restart-file`
-holds the longer study: the same command given again continues an interrupted
+holds the new study: the same command given again continues an interrupted
 extension, and the new file can be extended in turn. The options in the first row
 of the table above can change, and so can the battery's end-of-life rule, as
 below. Every other setting and input must be the same as in the first study.
 
-### Change the battery's end-of-life rule
+## Change the battery's end-of-life rule
 
 The same options start a study with another end-of-life rule from the saved runs,
-over the same number of years or more. Change the rule in the config file, for
-example `battery_eol_percentage`, and give both files:
+over the same number of years or more. These settings of the config file make up
+the rule, and any of them can change: `battery_eol_percentage`, `battery_enable_replacement`,
+`battery_allow_terminal_replacement`, `battery_replacement_min_remaining_years`
+and `battery_skipped_replacement_action`.
+The file of `--extend-from` is only read, and `--restart-file` names a new one:
 
 ```bash
 breos montecarlo --config study.toml --output mc_rule.csv --restart-file mc_rule.breos --extend-from mc_20y.breos
 ```
 
 Each run keeps its draws. It simulates again from the first year in which its
-battery reaches the old or the new threshold. With a `seed`, the result is the
-same, to the last digit, as that of a new study with the new rule.
-[Changing the end-of-life rule](../api/optimization.md#changing-the-end-of-life-rule)
-lists the settings that can change.
+battery reaches the old or the new `battery_eol_percentage`. If the battery
+reaches neither, the run restarts as for a longer horizon. With a `seed`, the
+result is the same, to the last digit, as that of a new study with the new rule.
 
-### Extend a study in Python
+## Extend or change a study in Python
 
 The two files are arguments of
-{py:func}`~breos.montecarlo.run_montecarlo`:
+{py:func}`~breos.montecarlo.run_montecarlo`, for a longer horizon and for another
+end-of-life rule:
 
 ```python
 settings = MonteCarloSettings(weather_file=weather, n_runs=1000, years_per_run=30, seed=42)

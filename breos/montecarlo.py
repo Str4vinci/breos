@@ -1440,14 +1440,14 @@ def run_montecarlo(
             version; the message names the first difference. Also if
             ``extend_from`` is given without another file as ``restart_file``
             or covers more years, or as many with the same end-of-life rule,
-            or if ``restart_file`` is given
-            with ``battery_replacement_decision = "economic"`` or a
-            ``[vehicle]`` table.
+            or if ``restart_file`` is given with
+            ``battery_replacement_decision = "economic"`` or a ``[vehicle]``
+            table.
     """
     if extend_from is not None and (
         restart_file is None or Path(restart_file).resolve() == Path(extend_from).resolve()
     ):
-        raise ValueError("extend_from also needs restart_file, a different file for the changed study")
+        raise ValueError("extend_from also needs restart_file, a different file for the new settings")
     resolved = resolve_app_config(config)
     _reject_unsupported_vehicle(resolved)
     cfg = resolved.cfg

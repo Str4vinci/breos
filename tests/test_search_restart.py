@@ -311,7 +311,7 @@ def test_an_extension_refuses_another_study_and_its_file_is_not_a_search(inputs,
     def extend(years=2, path=new, **changed):
         return _extend(inputs, old, path, years, **{"optimization": {}, **changed})
 
-    with pytest.raises(ValueError, match=r"a horizon of 1 year\(s\); set simulation.years_projection above that"):
+    with pytest.raises(ValueError, match="has a horizon of 1 year.* and this end-of-life rule"):
         extend(years=1)
     with pytest.raises(ValueError, match=r"optimization\.seed was 2 and is now 3"):
         extend(optimization={"seed": 3})

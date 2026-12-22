@@ -342,9 +342,10 @@ constraint is checked again. If no design meets the constraints, the call
 raises `NoFeasibleDesignError`.
 
 `simulation.years_projection` (or `financials.project_lifespan`) must be longer
-than in the saved search, unless
-[the battery's end-of-life rule](#changing-the-end-of-life-rule) changes. Every
-other setting and input must be the same, `n_gen` included. `pop_size`, `n_gen`, `n_offsprings` and `seed` can be left out, and the
+than in the saved search, or the same if
+[the battery's end-of-life rule](#changing-the-end-of-life-rule) changes. A
+shorter one is refused. Every other setting and input must be the same, `n_gen`
+included. `pop_size`, `n_gen`, `n_offsprings` and `seed` can be left out, and the
 provenance takes them from the file.
 
 `saved_search` is only read. `restart_file` is the extension's own file. The
@@ -370,7 +371,7 @@ designs that were already in the extension's own file.
 end-of-life rule for the battery, over the same horizon or a longer one. These
 settings make up the rule, and any of them can change:
 
-| Optimizer config | App and Monte Carlo config |
+| Optimizer config | Sweep and Monte Carlo config |
 |---|---|
 | `battery.eol_percentage` | `battery_eol_percentage` |
 | `battery.enable_replacement` | `battery_enable_replacement` |
@@ -378,16 +379,18 @@ settings make up the rule, and any of them can change:
 | `battery.replacement_min_remaining_years` | `battery_replacement_min_remaining_years` |
 | `battery.skipped_replacement_action` | `battery_skipped_replacement_action` |
 
-The rule has no effect until the battery's health reaches the threshold. A
-design therefore restarts at the first year in which its battery reaches the
-old or the new threshold. If it reaches neither, only the last year runs again,
-and the years that a longer horizon adds.
-An early end of life leaves little to save: a battery that is replaced in year 3
+The rule has no effect until the battery's health reaches the threshold,
+`eol_percentage`. A design therefore restarts at the first year in which its
+battery reaches the old or the new threshold. If it reaches neither, or has no
+battery, it restarts as for a [longer horizon](#extending-the-horizon): at the
+last saved year, or earlier with `replacement_min_remaining_years` above 1. An
+early end of life leaves little to save: a battery that is replaced in year 3
 runs again from year 3.
 
 The values are bit for bit those of a new projection with the new rule. As with a
 longer horizon, this is not a new search: the designs are the ones that the search
-chose under its own rule, and the `description` names the settings that differ.
+chose under its own rule, and a new search can find others.
+`details["extension"]["description"]` names the settings that differ.
 
 A saved [list of designs](#scoring-a-list-of-designs), `breos sweep` and a Monte
 Carlo study take another rule in the same way, through `extend_from`
@@ -429,11 +432,11 @@ Like that of [an extension](#extending-the-horizon), the result has 0
 rules of [Saving a search](#saving-a-search). The settings that do not limit a
 list can change. The list must be the same, in the same order.
 
-`extend_from` names the file of the same list over a shorter horizon, or with
-[another end-of-life rule](#changing-the-end-of-life-rule). It is only read, and
-`restart_file` must name a different file. A design in it simulates the years
-that the change can affect; a design that is not in it, because that list was interrupted, is
-simulated in full. The result is always that of a new list with the new
+`extend_from` names the file of the same list over a shorter horizon, with
+[another end-of-life rule](#changing-the-end-of-life-rule), or both. It is only
+read, and `restart_file` must name a different file. A design in it simulates the
+years that the change can affect; a design that is not in it, because that list
+was interrupted, is simulated in full. The result is always that of a new list with the new
 settings. `extend_search_horizon` does not accept the file of a list, and
 `evaluate_design_list` does not accept the file of a search.
 

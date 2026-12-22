@@ -2523,8 +2523,8 @@ def extend_search_horizon(
             with the same end-of-life rule, a file does not belong to this
             study, ``saved_search`` holds no designs, ``restart_file`` holds
             other designs, or both name the same file.
-        NoFeasibleDesignError: If no design meets the constraints over the new
-            horizon.
+        NoFeasibleDesignError: If no design meets the constraints with the new
+            settings.
     """
     _require_pymoo("extend_search_horizon")
     config = resolve_optimization_config(config)
@@ -2712,7 +2712,7 @@ def evaluate_design_list(
     if extend_from is not None and (
         restart_file is None or Path(restart_file).resolve() == Path(extend_from).resolve()
     ):
-        raise ValueError("extend_from also needs restart_file, a different file for the changed list")
+        raise ValueError("extend_from also needs restart_file, a different file for the new settings")
     x = _design_list_vectors(designs)
     largest_kwh = float(x[:, 1].max())
     # Refuses a wrong key also in the tables that a list does not read.

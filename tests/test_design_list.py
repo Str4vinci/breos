@@ -130,9 +130,7 @@ def test_a_saved_list_takes_a_looser_end_of_life_rule_and_a_longer_horizon(input
     changed = _score(inputs, 4, battery=looser, restart_file=tmp_path / "4.db", extend_from=old)
     _assert_same(changed, _score(inputs, 4, battery=looser))
     # Never fewer years, whatever the rule.
-    with pytest.raises(
-        ValueError, match=r"has a horizon of 3 year\(s\); set simulation.years_projection above that, or"
-    ):
+    with pytest.raises(ValueError, match=r"has a horizon of 3 year\(s\); simulation.years_projection cannot be less"):
         _score(inputs, 2, battery=looser, restart_file=tmp_path / "2.db", extend_from=old)
 
 

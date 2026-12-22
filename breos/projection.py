@@ -969,11 +969,12 @@ def restart_year(
 ) -> int:
     """The first project year, counted from 1, that a longer horizon or another end-of-life rule can change.
 
-    The last two settings are the new rule's. A run reads its end-of-life rule
-    only when a pack's health reaches the threshold. Until then, two rules
-    give the same years, so the first year that either rule can change is the
-    one of the saved run's first end-of-life event, or an earlier one whose
-    lowest health is at or below the new threshold.
+    ``min_remaining_years`` and ``eol_percentage`` are the new rule's. A run
+    reads its end-of-life rule only when a pack's health reaches the
+    threshold. Until then, two rules give the same years, so the first year
+    that either rule can change is the one of the saved run's first
+    end-of-life event, or an earlier one whose lowest health is at or below
+    the new threshold. It is never later than :func:`horizon_restart_year`.
     """
     year = horizon_restart_year(len(saved.states), min_remaining_years)
     if not new_end_of_life_rule:

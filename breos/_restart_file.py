@@ -283,11 +283,14 @@ class RestartFile:
         current = dict(_settings(config))
         file.new_end_of_life_rule = any(file.config.get(name) != current.get(name) for name in rule)
         years, saved_years = current[horizon], file.config[horizon]
-        if years < saved_years or (years == saved_years and not file.new_end_of_life_rule):
+        if years < saved_years:
+            file.close()
+            raise ValueError(f"{path} has a horizon of {saved_years} year(s); {horizon_label} cannot be less")
+        if years == saved_years and not file.new_end_of_life_rule:
             file.close()
             raise ValueError(
-                f"{path} has a horizon of {saved_years} year(s); set {horizon_label} above that, "
-                "or keep it and change the battery's end-of-life rule"
+                f"{path} already has a horizon of {saved_years} year(s) and this end-of-life rule for the battery; "
+                f"set {horizon_label} above that, or change the rule"
             )
         return file
 

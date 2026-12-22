@@ -136,7 +136,7 @@ on the end of the project. All years are priced again.
 
 The file of `--extend-from` is only read. A run that is not in it, because that
 sweep was interrupted, is simulated in full. The new file of `--restart-file`
-holds the longer sweep: the same command given again continues an interrupted
+holds the new sweep: the same command given again continues an interrupted
 extension, and the new file can be extended in turn. Every value in the config
 file but `projection_years` and the battery's end-of-life rule, and every input,
 must be the same as in the first sweep. A sweep that varies `projection_years`
@@ -145,19 +145,24 @@ can be saved, but not extended.
 ## Change the battery's end-of-life rule in a sweep
 
 The same options start a sweep with another end-of-life rule from the saved runs,
-over the same `projection_years` or more. Change the rule in the config file, for
-example `battery_eol_percentage`, and give both files:
+over the same `projection_years` or more. These settings of the config file make
+up the rule, and any of them can change: `battery_eol_percentage`, `battery_enable_replacement`,
+`battery_allow_terminal_replacement`, `battery_replacement_min_remaining_years`
+and `battery_skipped_replacement_action`.
+The file of `--extend-from` is only read, and `--restart-file` names a new one:
 
 ```bash
 breos sweep --config config.toml --output sweep_rule.csv --restart-file sweep_rule.breos --extend-from sweep.breos
 ```
 
 The CSV is the same as that of a new sweep with the new rule. Each saved run
-simulates the first year, and then again from the first year in which its battery
-reaches the old or the new threshold.
-[Changing the end-of-life rule](../api/optimization.md#changing-the-end-of-life-rule)
-lists the settings that can change. The values in `[sweep]` must stay the same,
-also if one of them is such a setting.
+simulates the first year, and every year from the first one in which its battery
+reaches the old or the new `battery_eol_percentage`. If the battery reaches
+neither, the run restarts as for a longer horizon.
+
+The values in `[sweep]` must stay the same, even if one of these settings is
+varied there. A sweep that varies `projection_years` cannot start from saved runs
+over the same horizon either.
 
 ## Sweep one price inside a table
 

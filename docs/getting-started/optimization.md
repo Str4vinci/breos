@@ -210,9 +210,27 @@ chose, and the front holds the best of them over 30 years. A new search over
 `optimize_system_multi_objective` with the longer horizon. See
 [Extending the horizon](../api/optimization.md#extending-the-horizon).
 
-The same function scores the saved designs with another end-of-life rule for the
-battery, for example `config["battery"]["eol_percentage"] = 0.8` after 0.7. The
-horizon can stay the same or become longer. See
+### Score a saved search's designs with another end-of-life rule
+
+`extend_search_horizon` also scores the saved designs with another end-of-life
+rule for the battery, over the same horizon or a longer one:
+
+```python
+config["battery"]["eol_percentage"] = 0.8   # the saved search used 0.7
+
+changed = extend_search_horizon(
+    weather, load, config, saved_search="search.breos", restart_file="search_eol80.breos"
+)
+```
+
+These settings in `[battery]` make up the rule, and any of them can change:
+`eol_percentage`, `enable_replacement`, `allow_terminal_replacement`,
+`replacement_min_remaining_years` and `skipped_replacement_action`. Each design
+restarts at the first year in which its battery reaches the old or the new
+`eol_percentage`.
+
+This is not a new search either: the designs are the ones that the search chose
+under its own rule, and a new search with the new rule can find others. See
 [Changing the end-of-life rule](../api/optimization.md#changing-the-end-of-life-rule).
 
 ### A front from every evaluated design
@@ -325,10 +343,10 @@ longer = evaluate_design_list(
 
 The result is the same, to the last digit, as that of a new 30-year list. Each
 saved design simulates 11 years instead of 30, or more with
-`battery.replacement_min_remaining_years` above 1. `extend_from` also takes the
-file of the same list with
+`battery.replacement_min_remaining_years` above 1. `extend_from` also starts the
+same list with
 [another end-of-life rule](../api/optimization.md#changing-the-end-of-life-rule)
-for the battery. See
+for the battery, over the same horizon or a longer one. See
 [Scoring a list of designs](../api/optimization.md#scoring-a-list-of-designs).
 
 ## Score designs over their projected lifetime
