@@ -12,7 +12,7 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   saved ones (more with `battery.replacement_min_remaining_years` above 1). Its
   result is bit for bit that of an uninterrupted search.
   `details["evaluation_counts"]["from_restart_file"]` counts the designs that
-  started from the file. The same call with a larger `n_gen` also continues, and
+  started from the file. The same call with another `n_gen` also continues, and
   gives the result of a new search with that `n_gen`. A file from another BREOS
   version, or from a search with other settings or input data, is refused. A
   search with `battery.replacement_decision = "economic"` cannot be saved.

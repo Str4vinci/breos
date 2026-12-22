@@ -159,7 +159,7 @@ STOPPED = {"early_stop": {"enabled": True, "metric": "front_hypervolume", "perio
 
 
 @pytest.mark.parametrize("optimization_table", [POLISHED, STOPPED], ids=["polished", "stopped-early"])
-def test_a_search_continued_with_more_generations_is_the_longer_search(inputs, tmp_path, optimization_table):
+def test_a_search_continued_with_another_number_of_generations_is_a_new_search(inputs, tmp_path, optimization_table):
     path = tmp_path / "search.db"
     tables = {"battery": NATIVE, "optimization": optimization_table}
 
@@ -167,8 +167,8 @@ def test_a_search_continued_with_more_generations_is_the_longer_search(inputs, t
         return _search(inputs, path, run={**RUN, "n_gen": n_gen}, **tables)
 
     n_saved = len(search(2, path).details["evaluated"])
-    # Twice, because the file must also take the first change.
-    for n_gen in (3, np.int64(5)):
+    # More, fewer, and more again, because the file must also take each change.
+    for n_gen in (3, 2, np.int64(5)):
         full, continued = search(n_gen), search(n_gen, path)
         evaluated = full.details["evaluated"]
         n_restarted = continued.details["evaluation_counts"]["from_restart_file"]
@@ -176,7 +176,7 @@ def test_a_search_continued_with_more_generations_is_the_longer_search(inputs, t
         _assert_same_search(continued, full, n_restarted)
         n_saved += len(evaluated) - n_restarted
     assert (full.iterations < 5) == (optimization_table is STOPPED)
-    # The file still holds designs that only the polish of a shorter search scored. An extension leaves them out.
+    # The file still holds designs that only the polish of another search scored. An extension leaves them out.
     with closing(sqlite3.connect(path)) as connection:
         assert connection.execute("SELECT count(*) FROM records").fetchone()[0] == n_saved
     assert (n_saved > len(evaluated)) == (optimization_table is POLISHED)
@@ -185,8 +185,6 @@ def test_a_search_continued_with_more_generations_is_the_longer_search(inputs, t
     # The file keeps its value when the new one is refused.
     with pytest.raises(ValueError, match="'n_gen' must be a whole number"):
         search(5.5, path)
-    with pytest.raises(ValueError, match=r"optimization\.n_gen was 5; it must be at least that, not 4"):
-        search(4, path)
 
 
 def test_an_interrupted_search_continues_with_more_generations(inputs, tmp_path, monkeypatch):
