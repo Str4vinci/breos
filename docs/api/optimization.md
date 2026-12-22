@@ -429,13 +429,16 @@ Like that of [an extension](#extending-the-horizon), the result has 0
 
 `restart_file` saves the designs in batches of 8 for each process, under the
 rules of [Saving a search](#saving-a-search). The settings that do not limit a
-list can change. The list must be the same, in the same order.
+list can change, and so can the list itself: designs can be added, left out or put
+in another order. New designs are simulated in full, and the saved ones restart
+from the file. The result is that of a new call with the new list, so to keep the
+earlier designs in it, pass them too. The file keeps every design it has saved.
 
-`extend_from` names the file of the same list over a shorter horizon, with
+`extend_from` names the file of a list over a shorter horizon, with
 [another end-of-life rule](#changing-the-end-of-life-rule), or both. It is only
 read, and `restart_file` must name a different file. A design in it simulates the
-years that the change can affect; a design that is not in it, because that list
-was interrupted, is simulated in full. The result is always that of a new list with the new
+years that the change can affect; a design that is not in it, because it is new
+or that list was interrupted, is simulated in full. The result is always that of a new list with the new
 settings. `extend_search_horizon` does not accept the file of a list, and
 `evaluate_design_list` does not accept the file of a search.
 

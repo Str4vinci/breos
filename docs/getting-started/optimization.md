@@ -329,7 +329,18 @@ row, and set `Azimuth` to `None` in the East–West rows. `budget`, `max_area_m2
 feasible still gets its values.
 
 `restart_file` works as for a search: the same call made again continues an
-interrupted list. To see the same list over a longer horizon, raise
+interrupted list. To add designs later, add rows to `designs` and use the same
+file:
+
+```python
+more = pd.DataFrame([(14, 10.24, 35, 180)], columns=designs.columns)
+designs = pd.concat([designs, more], ignore_index=True)
+
+result = evaluate_design_list(weather, load, config, designs, n_procs=4, restart_file="grid.breos")
+```
+
+Only the new design is simulated in full, and the front is that of the whole
+list. To see the same list over a longer horizon, raise
 `years_projection`, name a new file in `restart_file` and the first file, which
 is only read, in `extend_from`:
 

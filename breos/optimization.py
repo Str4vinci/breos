@@ -2671,8 +2671,10 @@ def evaluate_design_list(
             twice is scored once.
         restart_file: Path of a file that saves every design scored. Make the
             same call again to continue an interrupted one, as in
-            :func:`optimize_system_multi_objective`.
-        extend_from: The ``restart_file`` of the same list over a shorter
+            :func:`optimize_system_multi_objective`. ``designs`` can change
+            between the calls: new ones are simulated in full, and the result
+            holds only the designs of the call.
+        extend_from: The ``restart_file`` of a list over a shorter
             horizon, with another end-of-life rule for the battery (see
             :func:`extend_search_horizon`), or both. Each design in it
             simulates only the years that the change can affect, and the
@@ -2693,8 +2695,8 @@ def evaluate_design_list(
     Raises:
         ImportError: If pymoo is not installed.
         ValueError: If a row of ``designs`` is not a design, or a file belongs
-            to another list or study; the message names the row or the first
-            difference. Also if ``extend_from`` is given without another file
+            to a study with other settings or inputs; the message names the
+            row or the first difference. Also if ``extend_from`` is given without another file
             as ``restart_file``, or covers more years, or as many with the
             same end-of-life rule, or if a file is given with
             ``battery.replacement_decision = "economic"``.
@@ -2735,7 +2737,7 @@ def evaluate_design_list(
         key: config["constraints"][key] for key in ("budget", "max_area_m2", "enforce_zeb")
     }
     del header["mode"], header["optimization"]
-    inputs["designs"] = x
+    # Not the designs: each has a record of its own, so a saved list can grow or shrink.
     runner = None
     with (
         _search_workers(problem, n_procs) as pool,
