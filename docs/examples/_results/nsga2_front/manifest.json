@@ -1,10 +1,10 @@
 {
  "case": "nsga2_front",
  "title": "Multi-objective sizing with NSGA-II",
- "breos_version": "0.9.0",
- "git_describe": "v0.8.1-348-g562f6cf9",
- "generated_utc": "2026-12-17T21:41:00+00:00",
- "runtime_s": 188.0,
+ "breos_version": "0.9.1",
+ "git_describe": "v0.9.0-26-g8dd39ffe",
+ "generated_utc": "2026-12-22T02:15:33+00:00",
+ "runtime_s": 2708.5,
  "cheap": false,
  "configs": {
   "configs/optimization/projected-optimization.toml": "d22d60fcd282baee1ce95bcbed91bb3d07c166b6b803f6f90f0c8fb7130428d8"
@@ -27,7 +27,7 @@
  "currency": "EUR",
  "annual_consumption_kwh": 4000.0,
  "load_profile": "demandlib_h0",
- "n_procs": 8,
+ "n_procs": 1,
  "execution_backend": "python",
  "generations": 40,
  "constraints": {

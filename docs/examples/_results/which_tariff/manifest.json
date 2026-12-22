@@ -1,10 +1,10 @@
 {
  "case": "which_tariff",
  "title": "Simple, bi-hourly and tri-hourly tariffs",
- "breos_version": "0.9.0",
- "git_describe": "v0.8.1-348-g562f6cf9",
- "generated_utc": "2026-12-17T20:54:13+00:00",
- "runtime_s": 21.2,
+ "breos_version": "0.9.1",
+ "git_describe": "v0.9.0-26-g8dd39ffe",
+ "generated_utc": "2026-12-22T01:33:27+00:00",
+ "runtime_s": 55.9,
  "cheap": false,
  "configs": {
   "configs/examples/tariff-comparison.toml": "7ffde52188a4e89f76c91f3cc58225b558992cbb82df06ce55602487b6ee7540"

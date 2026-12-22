@@ -100,6 +100,8 @@ each earlier default.
 - Optimizer fronts from every design scored, with a stop on the front's
   hypervolume and a polish step.
 
+0.9.1 is a bug-fix release.
+
 ## Next releases
 
 - **0.10** — prices per time step: dynamic tariffs, demand response signals,
