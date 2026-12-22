@@ -227,7 +227,7 @@ These settings in `[battery]` make up the rule, and any of them can change:
 `eol_percentage`, `enable_replacement`, `allow_terminal_replacement`,
 `replacement_min_remaining_years` and `skipped_replacement_action`. Each design
 restarts at the first year in which its battery reaches the old or the new
-`eol_percentage`.
+`eol_percentage`, or as for a longer horizon if that is earlier.
 
 This is not a new search either: the designs are the ones that the search chose
 under its own rule, and a new search with the new rule can find others. See

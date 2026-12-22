@@ -332,6 +332,11 @@ def test_an_extension_refuses_another_study_and_its_file_is_not_a_search(inputs,
         _extend(inputs, first, new, 2, optimization={})
     with pytest.raises(ValueError, match="is the file of an extension of a 1-year search, not of a search"):
         _search(inputs, new, run=run, **{**tables, **_years(2)})
+    # The file of an extension of the same search under another rule, extended to the same settings.
+    other = tmp_path / "other.db"
+    _search(inputs, other, run=run, **{**tables, "battery": {"eol_percentage": 0.8}})
+    with pytest.raises(ValueError, match="not of an extension of a 1-year search with another end-of-life rule"):
+        _extend(inputs, other, new, 2, optimization={})
 
 
 def test_an_extension_without_a_feasible_design_raises_with_its_designs(inputs, tmp_path):

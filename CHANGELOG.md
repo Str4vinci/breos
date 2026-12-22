@@ -49,7 +49,8 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   `replacement_min_remaining_years` and `skipped_replacement_action`. Change the
   config and use `extend_search_horizon`, `extend_from` or `--extend-from`, over
   the same horizon or a longer one. Each design or run simulates again from the
-  first year in which its battery reaches the old or the new `eol_percentage`.
+  first year in which its battery reaches the old or the new `eol_percentage`,
+  or as for a longer horizon if that is earlier.
   Its values are bit for bit those of a new projection with the new rule. The
   designs of a search stay the ones that it chose under its own rule.
 

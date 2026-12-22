@@ -2475,7 +2475,7 @@ def extend_search_horizon(
     years it simulates 11 years and not 30. It restarts earlier with
     ``battery.replacement_min_remaining_years`` above 1. With another
     end-of-life rule, it restarts at the first year in which the battery
-    reaches its end of life under the old or the new rule.
+    reaches its end of life under the old or the new rule, if that is earlier.
 
     Args:
         tmy_data: The weather of the saved search.
@@ -2555,7 +2555,7 @@ def extend_search_horizon(
         header["optimization"].update(settings)
         header["search_years"] = search_years = saved.config.get("search_years", saved_years)
         # The rule that chose the designs, which an extension of an extension keeps. A list, so that it is one setting.
-        saved_rule = [(name, saved.config[f"battery.{name}"]) for name in END_OF_LIFE_RULE]
+        saved_rule = [(name, saved.config.get(f"battery.{name}")) for name in END_OF_LIFE_RULE]
         search_rule = dict(saved.config.get("search_end_of_life_rule", saved_rule))
         header["search_end_of_life_rule"] = [list(item) for item in search_rule.items()]
         with _open_restart_file(restart_file, header, inputs) as file:
