@@ -308,6 +308,48 @@ a time.
 A search with `battery.replacement_decision = "economic"` cannot be saved and
 raises `ValueError`.
 
+### Extending the horizon
+
+`extend_search_horizon(tmy_data, houseload, config, saved_search=..., restart_file=...)`
+scores every design in a search's file over a longer horizon.
+
+| | `optimize_system_multi_objective` over 30 years | `extend_search_horizon` from 20 to 30 years |
+|---|---|---|
+| Designs | NSGA-II chooses them by their 30-year values. | The ones that the 20-year search chose by its 20-year values. |
+| Values of one design | A 30-year projection | The same, bit for bit |
+| Years simulated for each design | 30 | 11, or more as below |
+| Front | As `optimization.pareto_front` says | The feasible non-dominated designs of all those in the file |
+| Generations, early stopping and polish | As configured | None |
+
+A design restarts at the last year of the old horizon, because that year can
+change: it closes the battery's open cycles, and a replacement in it can depend
+on the end of the project. With `battery.replacement_min_remaining_years` above
+1, that many of the last years run again, rounded up. All years are priced
+again over the new horizon, inverter replacements included, and every
+constraint is checked again. If no design meets the constraints, the call
+raises `NoFeasibleDesignError`.
+
+`simulation.years_projection` (or `financials.project_lifespan`) must be longer
+than in the saved search. Every other setting and input must be the same, as in
+[Saving a search](#saving-a-search). `pop_size`, `n_gen`, `n_offsprings` and
+`seed` can be left out, and the provenance takes them from the file.
+
+`saved_search` is only read. `restart_file` is the extension's own file. The
+same call made again continues an interrupted extension, and the file can be
+the `saved_search` of a further extension. It cannot be the `restart_file` of a
+search.
+
+The file of an interrupted search holds the designs scored until then, and only
+those are extended. BREOS cannot tell that such a search did not finish. To
+extend all of its designs, first continue it to its end.
+
+`details["extension"]`, also in the provenance, records `search_years` (the
+horizon of the search that chose the designs), `from_years` (the horizon of
+`saved_search`), `to_years` and the number of `designs`, with a `description`. The result has 0 `iterations`. It has no
+`pymoo_result`, and no `Evaluations` column or `evaluations` count, because no
+search ran. `details["evaluation_counts"]["from_restart_file"]` counts the
+designs that were already in the extension's own file.
+
 ## Multi-objective sizing
 
 ```{eval-rst}
@@ -315,6 +357,7 @@ raises `ValueError`.
    :toctree: generated/
 
    breos.optimization.optimize_system_multi_objective
+   breos.optimization.extend_search_horizon
    breos.optimization.evaluate_projected_design
    breos.optimization_config.resolve_optimization_config
 ```

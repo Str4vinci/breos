@@ -82,6 +82,7 @@ from breos.optimization import (
     OptimizationResult,
     ProjectedDesignResult,
     evaluate_projected_design,
+    extend_search_horizon,
     optimize_system_multi_objective,
 )
 from breos.prepared_site import prepare_site
@@ -167,6 +168,7 @@ __all__ = [
     "find_payback_year",
     "calculate_lcoe_from_projection",
     # Optimization
+    "extend_search_horizon",
     "optimize_system_multi_objective",
     "evaluate_projected_design",
     "ProjectedDesignResult",
