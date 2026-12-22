@@ -180,7 +180,7 @@ The result is the same, to the last digit, as that of a new search with 200
 generations, and the saved designs are not simulated in full again. `n_gen`
 cannot become smaller.
 
-### Extend a saved search to a longer horizon
+### Score a saved search's designs over a longer horizon
 
 `extend_search_horizon` scores the designs of a saved search over more years,
 without simulating the first years again:
@@ -195,9 +195,12 @@ longer = extend_search_horizon(
 )
 ```
 
-From 20 to 30 years, each design simulates 11 years instead of 30. The values
-of each design are the same, to the last digit, as those of a new projection
-over 30 years.
+`saved_search` is only read. The extension saves its designs in `restart_file`,
+so the same call made again continues it after an interruption.
+
+From 20 to 30 years, each design simulates 11 years instead of 30, or more with
+`battery.replacement_min_remaining_years` above 1. The values of each design are
+the same, to the last digit, as those of a new projection over 30 years.
 
 This is not a new search. The designs are the ones that the 20-year search
 chose, and the front holds the best of them over 30 years. A new search over
