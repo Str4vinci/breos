@@ -2128,7 +2128,9 @@ def _open_search_file(path: str | Path, config: Mapping[str, Any], inputs: Mappi
     saved = file.config["optimization.n_gen"]
     if n_gen < saved:
         file.close()
-        raise ValueError(f"cannot restart from {path}: optimization.n_gen was {saved} and can only grow, not {n_gen}")
+        raise ValueError(
+            f"cannot restart from {path}: optimization.n_gen was {saved}; it must be at least that, not {n_gen}"
+        )
     if n_gen > saved:
         # The polish of the shorter search scored designs that the longer one may never ask for.
         file.change_setting("optimization.n_gen", n_gen)
@@ -2219,9 +2221,10 @@ def optimize_system_multi_objective(
             bit for bit that of an uninterrupted search; on another machine
             or with other library versions, a warning says that the last
             digits can differ. ``n_procs`` and ``verbose`` can change between
-            the calls, and ``n_gen`` can grow: the result is then that of a
-            new search with the larger ``n_gen``. The file holds the search's settings, file paths
-            included. Default ``None``: nothing is saved.
+            the calls. ``n_gen`` can grow: the result is then that of a new
+            search with the larger ``n_gen``, which the file records as soon
+            as that search starts. The file holds the search's settings, file
+            paths included. Default ``None``: nothing is saved.
 
     Returns:
         :class:`OptimizationResult` whose ``details["pareto"]`` is a DataFrame

@@ -228,8 +228,9 @@ class RestartFile:
             except (sqlite3.DatabaseError, TypeError, ValueError) as error:
                 raise ValueError(f"cannot read {path} as a BREOS restart file: {error}") from error
             if saved.get("format") != FORMAT:
+                hint = "; use a new file" if writable else ""
                 raise ValueError(
-                    f"{path} has restart file format {saved.get('format')}; this BREOS reads {FORMAT}. Use a new file"
+                    f"{path} has restart file format {saved.get('format')} and this BREOS reads {FORMAT}{hint}"
                 )
             current = _header(config, inputs)
             difference = _first_difference(saved, current, may_differ)

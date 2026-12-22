@@ -295,8 +295,8 @@ the number of designs that started from the file; it exists only with
 |---|---|
 | `n_procs`, `verbose` | The search continues. |
 | The machine, or the version of Python, NumPy, pandas, SciPy, pvlib, Numba, llvmlite or pymoo | The search continues with a warning, because the last digits can differ. |
-| `n_gen` is larger | The search continues to the larger `n_gen`. |
-| `n_gen` is smaller | `ValueError` |
+| `n_gen` is larger | The search continues, up to the larger `n_gen`. |
+| `n_gen` is smaller | `ValueError`, with both values. |
 | A configuration value, another run setting such as `seed`, the module's values, or the execution backend that ran | `ValueError`, with the first difference. |
 | The values of the weather, the load or a battery temperature file | `ValueError`, with the name of the input. |
 | The BREOS version | `ValueError`, with both versions. |
@@ -307,8 +307,10 @@ The file is an SQLite database, of about 10 kB per design for 20 years.
 It holds the search's settings, file paths included. Use a file in one search at
 a time.
 
-With a larger `n_gen`, the result is bit for bit that of a new search with that
-`n_gen`, and the file then records the larger value. The polish of the shorter
+`n_gen` counts from the start: 200 after 40 adds 160 generations. With a larger
+`n_gen`, the result is bit for bit that of a new search with that `n_gen`. The
+file records the larger value as soon as the search starts, so an interrupted
+one must continue with at least that value. The polish of the shorter
 search may have scored designs that the longer search does not ask for. They
 stay in the file, but they are not in the result, and
 [an extension](#extending-the-horizon) leaves them out. Early stopping can end the
@@ -327,7 +329,7 @@ scores every design of a saved search over a longer horizon.
 | Designs | NSGA-II chooses them by their 30-year values. | The ones that the 20-year search chose by its 20-year values. |
 | Values of one design | A 30-year projection | The same, bit for bit |
 | Years simulated for each design | 30 | 11, or more as below |
-| Front | As `optimization.pareto_front` says | The feasible non-dominated designs of all those saved |
+| Front | As `optimization.pareto_front` says | The feasible non-dominated ones of these designs |
 | Generations, early stopping and polish | As configured | None |
 
 A design restarts at the last year of the old horizon, because that year can
@@ -339,9 +341,9 @@ constraint is checked again. If no design meets the constraints, the call
 raises `NoFeasibleDesignError`.
 
 `simulation.years_projection` (or `financials.project_lifespan`) must be longer
-than in the saved search. Every other setting and input must be the same, as in
-[Saving a search](#saving-a-search). `pop_size`, `n_gen`, `n_offsprings` and
-`seed` can be left out, and the provenance takes them from the file.
+than in the saved search. Every other setting and input must be the same, `n_gen`
+included. `pop_size`, `n_gen`, `n_offsprings` and `seed` can be left out, and the
+provenance takes them from the file.
 
 `saved_search` is only read. `restart_file` is the extension's own file. The
 same call made again continues an interrupted extension, and the file can be
