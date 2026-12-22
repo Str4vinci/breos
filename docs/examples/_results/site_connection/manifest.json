@@ -1,10 +1,10 @@
 {
  "case": "site_connection",
  "title": "Site import and export ratings in Porto",
- "breos_version": "0.9.0",
- "git_describe": "v0.8.1-348-g562f6cf9",
- "generated_utc": "2026-12-17T20:52:52+00:00",
- "runtime_s": 2.8,
+ "breos_version": "0.9.1",
+ "git_describe": "v0.9.0-26-g8dd39ffe",
+ "generated_utc": "2026-12-22T01:32:04+00:00",
+ "runtime_s": 14.1,
  "cheap": true,
  "configs": {
   "configs/examples/vehicle-to-grid-portugal.toml": "22e069aa55d7e3a51952c95bbde0994117ae39f3ebd6176b9b30a67f37cefdd8"
@@ -40,6 +40,6 @@
  "site_export_limit_kva": 1.5,
  "site_power_factor": 0.9,
  "files": {
-  "connections.csv": "895c8166e3efe43e0b2c0b43be0b987af0a65590749eccb084a23d58ab626b15"
+  "connections.csv": "30813955cd6ad4ae61923f0cef218bd41aee87bea1302b60c07b103fe09fd774"
  }
 }

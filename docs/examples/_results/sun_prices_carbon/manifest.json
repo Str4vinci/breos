@@ -1,10 +1,10 @@
 {
  "case": "sun_prices_carbon",
  "title": "Porto and Berlin compared",
- "breos_version": "0.9.0",
- "git_describe": "v0.8.1-348-g562f6cf9",
- "generated_utc": "2026-12-17T20:50:23+00:00",
- "runtime_s": 4.8,
+ "breos_version": "0.9.1",
+ "git_describe": "v0.9.0-26-g8dd39ffe",
+ "generated_utc": "2026-12-22T01:32:24+00:00",
+ "runtime_s": 19.9,
  "cheap": true,
  "configs": {
   "configs/examples/quickstart.toml": "f6c4bca0d4c3b28c126e5eb3bd8e41f12fb0f144297447dfe7b530202c759156"
