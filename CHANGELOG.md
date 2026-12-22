@@ -12,12 +12,12 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   saved ones (more with `battery.replacement_min_remaining_years` above 1). Its
   result is bit for bit that of an uninterrupted search.
   `details["evaluation_counts"]["from_restart_file"]` counts the designs that
-  started from the file. The same call with a larger `n_gen` also continues,
-  and its result is that of a new search with the larger `n_gen`. A file from
-  another BREOS version, or from a search with other settings or input data, is
-  refused. A search with
-  `battery.replacement_decision = "economic"` cannot be saved. Ctrl-C now also
-  stops a search with `n_procs` above 1, which used to wait for its workers.
+  started from the file. The same call with a larger `n_gen` also continues, and
+  gives the result of a new search with that `n_gen`. A file from another BREOS
+  version, or from a search with other settings or input data, is refused. A
+  search with `battery.replacement_decision = "economic"` cannot be saved.
+  Ctrl-C now also stops a search with `n_procs` above 1, which used to wait for
+  its workers.
 - `extend_search_horizon` scores the designs of a saved search again over a
   longer horizon, for example 30 years after 20. It simulates only the years
   that change, 11 of 30 in this example, and each design's values are bit for
@@ -27,13 +27,13 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 - `evaluate_design_list` scores a table of designs without a search, for example
   a whole design grid or a few product combinations. The values are those that a
   search gives the same designs. With `restart_file` an interrupted list can
-  continue, and with `extend_from` it can start from the same list over fewer
-  years.
+  continue, and with `extend_from` it can start from the saved file of the same
+  list over fewer years.
 - `breos sweep --restart-file FILE` saves every simulated run, so that an
   interrupted sweep can continue: give the same command again. With
-  `--extend-from FILE`, the file of the same sweep over fewer
-  `projection_years`, a sweep simulates only the first year and the years that
-  change, 12 of 30 after 20. The CSV is the same as that of a new sweep. A sweep
+  `--extend-from FILE`, the saved file of the same sweep over fewer
+  `projection_years`, and a new `--restart-file`, a sweep simulates only the
+  first year and the years that change, 12 of 30 after 20. The CSV is the same as that of a new sweep. A sweep
   with economic battery replacement, a vehicle or `daily_persistence` smart
   charging cannot be saved.
 

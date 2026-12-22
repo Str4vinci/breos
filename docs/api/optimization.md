@@ -10,7 +10,8 @@ runs over an explicit config grid, including one-dimensional tilt or battery
 sweeps, use the `breos sweep` CLI command documented in
 [Run a parameter sweep](../how-to/parameter-sweep.md).
 
-Install `breos[optimization]` to use pymoo-backed multi-objective sizing.
+Install `breos[optimization]` to use pymoo-backed multi-objective sizing, lists
+of designs included.
 `evaluate_projected_design` uses the core scientific stack.
 
 ZEB and financial production use usable AC system energy from the dispatch
@@ -295,8 +296,8 @@ the number of designs that started from the file; it exists only with
 |---|---|
 | `n_procs`, `verbose` | The search continues. |
 | The machine, or the version of Python, NumPy, pandas, SciPy, pvlib, Numba, llvmlite or pymoo | The search continues with a warning, because the last digits can differ. |
-| `n_gen` is larger | The search continues to the larger `n_gen`. |
-| `n_gen` is smaller | `ValueError` |
+| `n_gen` is larger | The search continues, up to the larger `n_gen`. |
+| `n_gen` is smaller | `ValueError`, with both values. |
 | A configuration value, another run setting such as `seed`, the module's values, or the execution backend that ran | `ValueError`, with the first difference. |
 | The values of the weather, the load or a battery temperature file | `ValueError`, with the name of the input. |
 | The BREOS version | `ValueError`, with both versions. |
@@ -307,8 +308,10 @@ The file is an SQLite database, of about 10 kB per design for 20 years.
 It holds the search's settings, file paths included. Use a file in one search at
 a time.
 
-With a larger `n_gen`, the result is bit for bit that of a new search with that
-`n_gen`, and the file then records the larger value. The polish of the shorter
+`n_gen` counts from the start: 200 after 40 adds 160 generations. With a larger
+`n_gen`, the result is bit for bit that of a new search with that `n_gen`. The
+file records the larger value as soon as the search starts, so an interrupted
+one must continue with at least that value. The polish of the shorter
 search may have scored designs that the longer search does not ask for. They
 stay in the file, but they are not in the result, and
 [an extension](#extending-the-horizon) leaves them out. Early stopping can end the
@@ -327,7 +330,7 @@ scores every design of a saved search over a longer horizon.
 | Designs | NSGA-II chooses them by their 30-year values. | The ones that the 20-year search chose by its 20-year values. |
 | Values of one design | A 30-year projection | The same, bit for bit |
 | Years simulated for each design | 30 | 11, or more as below |
-| Front | As `optimization.pareto_front` says | The feasible non-dominated designs of all those saved |
+| Front | As `optimization.pareto_front` says | The feasible non-dominated ones of these designs |
 | Generations, early stopping and polish | As configured | None |
 
 A design restarts at the last year of the old horizon, because that year can
@@ -339,9 +342,9 @@ constraint is checked again. If no design meets the constraints, the call
 raises `NoFeasibleDesignError`.
 
 `simulation.years_projection` (or `financials.project_lifespan`) must be longer
-than in the saved search. Every other setting and input must be the same, as in
-[Saving a search](#saving-a-search). `pop_size`, `n_gen`, `n_offsprings` and
-`seed` can be left out, and the provenance takes them from the file.
+than in the saved search. Every other setting and input must be the same, `n_gen`
+included. `pop_size`, `n_gen`, `n_offsprings` and `seed` can be left out, and the
+provenance takes them from the file.
 
 `saved_search` is only read. `restart_file` is the extension's own file. The
 same call made again continues an interrupted extension, and the file can be
@@ -362,38 +365,41 @@ designs that were already in the extension's own file.
 ### Scoring a list of designs
 
 `evaluate_design_list(tmy_data, houseload, config, designs)` scores each row of
-the table `designs`, without a search. One design gets the same values here, in
-a search and in `evaluate_projected_design`. As in a search, a design without a
+the DataFrame `designs`, without a search. One design gets the same values here,
+in a search and in `evaluate_projected_design`, which also returns the yearly
+tables of its one design. As in a search, a design without a
 battery ignores `smart_charging`; `evaluate_projected_design` refuses it.
 
 | Column of `designs` | Value |
 |---|---|
 | `Modules` | A whole number, 0 or more |
-| `Battery_kWh` | Any capacity, 0 for no battery |
+| `Battery_kWh` | 0 or more, 0 for no battery |
 | `Tilt` | Degrees, of every array |
-| `Azimuth` | Degrees; empty for an East–West design |
-| `Layout` | `"single"` or `"east_west"`; optional, `"single"` without it |
+| `Azimuth` | Degrees; NaN or `None` for an East–West design |
+| `Layout` | `"single"` or `"east_west"` in every row; without the column, every design is `"single"` |
 
 Other columns are ignored, so `details["evaluated"]` or `details["pareto"]` of
 another result can be the list, for example to score the front of one tariff
-under another. A design listed twice is scored once.
+under another. A design listed twice is scored once and has one row in
+`details["evaluated"]`, where it was first listed.
 
 The config is that of a search, and it is checked as one. `[optimization]`,
 `[mode]` and the search bounds in `[constraints]` (`max_modules`,
-`max_battery_kwh` and the tilt keys) do not limit the list. `budget`, `max_area_m2` and `enforce_zeb` give the constraint columns and
-`Feasible`, with the search's defaults. A design that breaks one keeps its
-values. If no design is feasible, `details["pareto"]` is empty and no error is
+`max_battery_kwh` and the tilt keys) do not limit the list. `budget`,
+`max_area_m2` and `enforce_zeb` give the constraint columns and `Feasible`, with
+the search's defaults. A design that breaks one keeps its values. If no design is feasible, `details["pareto"]` is empty and no error is
 raised.
 
-The result is as that of [an extension](#extending-the-horizon): 0 `iterations`,
-no `pymoo_result` and no `Evaluations` column, but without `details["extension"]`.
+Like that of [an extension](#extending-the-horizon), the result has 0
+`iterations`, no `pymoo_result` and no `Evaluations` column. It has no
+`details["extension"]`.
 
 `restart_file` saves the designs in batches of 8 for each process, under the
-rules of [Saving a search](#saving-a-search). The list must be the same, in the
-same order.
+rules of [Saving a search](#saving-a-search). The settings that do not limit a
+list can change. The list must be the same, in the same order.
 
 `extend_from` names the file of the same list over a shorter horizon. It is only
-read. A design in it simulates the years that the longer horizon changes or
+read, and `restart_file` must name a different file. A design in it simulates the years that the longer horizon changes or
 adds; a design that is not in it, because that list was interrupted, is
 simulated in full. The result is always that of a new list over the longer
 horizon. `extend_search_horizon` does not accept the file of a list, and

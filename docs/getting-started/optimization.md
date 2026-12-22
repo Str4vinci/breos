@@ -160,9 +160,9 @@ polish round that was running.
 
 The settings, the weather, the load and the BREOS version must be the same.
 Otherwise the call raises an error that names the first difference. `n_procs`
-can change. On another machine, or with other library versions, the search
-continues with a warning, because the last digits can differ. To start a new
-search, use another file name. See
+and `verbose` can change, and `n_gen` can grow, as below. On another machine, or
+with other library versions, the search continues with a warning, because the
+last digits can differ. To start a new search, use another file name. See
 [Saving a search](../api/optimization.md#saving-a-search).
 
 ### Add generations to a saved search
@@ -176,9 +176,11 @@ config["optimization"]["n_gen"] = 200   # the saved search used 40
 result = optimize_system_multi_objective(weather, load, config, restart_file="search.breos")
 ```
 
-The result is the same, to the last digit, as that of a new search with 200
-generations, and the saved designs are not simulated in full again. `n_gen`
-cannot become smaller.
+This continues the search over the same project years. `n_gen` counts from the
+start, so 200 after 40 adds 160 generations. The result is the same, to the last
+digit, as that of a new search with 200 generations, and the saved designs are
+not simulated in full again. The file records the larger `n_gen` as soon as the
+search starts, and then refuses a smaller one.
 
 ### Score a saved search's designs over a longer horizon
 
@@ -275,8 +277,10 @@ Loosen `budget`, `max_area_m2`, `max_modules`, or `max_battery_kwh` in
 
 ## Score a list of designs
 
-To score designs of your own instead of searching, pass a table to
-`evaluate_design_list`. This example scores a whole grid:
+To score designs of your own instead of searching, pass a DataFrame to
+`evaluate_design_list`. Like a search, it needs `breos[optimization]`. For the
+yearly tables of one design, use `evaluate_projected_design`, below. This example
+scores a whole grid:
 
 ```python
 from itertools import product
@@ -291,19 +295,20 @@ designs = pd.DataFrame(grid, columns=["Modules", "Battery_kWh", "Tilt", "Azimuth
 config["simulation"]["years_projection"] = 20
 result = evaluate_design_list(weather, load, config, designs, n_procs=4, restart_file="grid.breos")
 
-evaluated = result.details["evaluated"]   # one row per design, in the order of the list
-pareto = result.details["pareto"]         # the exact front of this list
+evaluated = result.details["evaluated"]   # one row per distinct design, in the order first listed
+pareto = result.details["pareto"]         # the exact front of this grid
 ```
 
 Battery sizes, tilts and azimuths do not have to be on the search's grid. For
-East–West roofs, add a `Layout` column with `"east_west"` and leave `Azimuth`
-empty in those rows. `budget`, `max_area_m2` and `enforce_zeb` in
+East–West roofs, add a `Layout` column with `"single"` or `"east_west"` in every
+row, and set `Azimuth` to `None` in the East–West rows. `budget`, `max_area_m2` and `enforce_zeb` in
 `[constraints]` decide which designs are `Feasible`; a design that is not
 feasible still gets its values.
 
 `restart_file` works as for a search: the same call made again continues an
 interrupted list. To see the same list over a longer horizon, raise
-`years_projection` and name the first file in `extend_from`:
+`years_projection`, name a new file in `restart_file` and the first file, which
+is only read, in `extend_from`:
 
 ```python
 config["simulation"]["years_projection"] = 30   # the first list used 20
@@ -314,7 +319,7 @@ longer = evaluate_design_list(
 ```
 
 The result is the same, to the last digit, as that of a new 30-year list. Each
-design simulates 11 years instead of 30, or more with
+saved design simulates 11 years instead of 30, or more with
 `battery.replacement_min_remaining_years` above 1. See
 [Scoring a list of designs](../api/optimization.md#scoring-a-list-of-designs).
 

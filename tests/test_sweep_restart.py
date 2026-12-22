@@ -1,5 +1,6 @@
 """A sweep continued or extended from its restart file writes the CSV of a new sweep."""
 
+import itertools
 import json
 import sqlite3
 from dataclasses import replace
@@ -104,7 +105,7 @@ def _records(path):
     ids=["native", "blast", "export"],
 )
 def test_a_sweep_continued_and_extended_from_its_file_is_a_new_one(
-    sweep, tmp_path, monkeypatch, base, grid, simulated, restart_year
+    sweep, tmp_path, monkeypatch, capsys, base, grid, simulated, restart_year
 ):
     write = RestartFile.write
 
@@ -149,13 +150,20 @@ def test_a_sweep_continued_and_extended_from_its_file_is_a_new_one(
     assert _records(tmp_path / "5.db") == _records(tmp_path / "early.db") == _records(tmp_path / "new.db")
     assert len(_records(tmp_path / "5.db")) == simulated
 
+    # What the command prints: the runs of the shorter sweep count too.
+    files = [str(tmp_path / name) for name in ("sweep.toml", "text.csv", "text.db", "3.db")]
+    options = zip(("--config", "--output", "--restart-file", "--extend-from"), files, strict=True)
+    assert cli.main(["sweep", *itertools.chain(*options)]) == 0
+    started = f"0 continued from {files[2]} and {simulated} extended from {files[3]}"
+    assert f"Simulated runs: {simulated}, of which {started}" in capsys.readouterr().out
+
 
 def test_another_sweep_or_input_is_refused(sweep, tmp_path, monkeypatch, synthetic_weather):
     base = BLAST + "battery_kwh = 5.0\n"
     grid = "tilt = [20, 35]\nbattery_eol_percentage = [0.7, 0.8]\n"
     sweep(base, grid, None, "20.db")
     # The horizon that a config leaves out is saved as the default that ran.
-    assert "covers 20 years; set projection_years above that" in sweep(base, grid, 20, "new.db", "20.db")
+    assert "has a horizon of 20 year(s); set projection_years above that" in sweep(base, grid, 20, "new.db", "20.db")
     assert "projection_years was 20 and is now 3" in sweep(base, grid, 3, "20.db")
     assert "sweep.tilt was [20, 35] and is now [20, 30]" in sweep(base, grid.replace("35", "30"), 20, "20.db")
     # The same grid in another order gives the runs other numbers.
@@ -217,7 +225,7 @@ def test_a_changed_input_file_is_refused_by_name(sweep, tmp_path, synthetic_weat
             .replace('export_periods = ["peak"]\n', "")
             .partition("\n[export]")[0],
             "n_modules = [6, 9]\n",
-            "smart_charging mode = 'daily_persistence' (run 1)",
+            "smart_charging.mode = 'daily_persistence' (run 1)",
         ),
         (VEHICLE, "n_modules = [6, 9]\n", "a [vehicle] table (run 1)"),
     ],

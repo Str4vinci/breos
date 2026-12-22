@@ -93,14 +93,14 @@ interrupted. An interruption loses only the run that was being simulated.
 
 Runs that share one simulation also share one saved run, and all rows are
 priced again. With `--json`, `from_restart_file` is the number of simulated runs
-that were already in the file of `--restart-file`.
+that were already in that file.
 
 | What changed since the file was made | What happens |
 |---|---|
 | `--output`, `--json` | The sweep continues. |
 | The machine, or the version of Python, NumPy, pandas, SciPy, pvlib, Numba, llvmlite or pymoo | The sweep continues with a warning, because the last digits can differ. |
-| A value in the config file, the order of the keys in `[sweep]`, or the execution backend that ran | The sweep stops before the first run and names the first difference. |
-| The content of the weather, of the load profile or of a battery temperature file | The sweep stops at the first saved run that reads it. |
+| A value in the config file, the order of the keys in `[sweep]`, or the execution backend that ran (`"auto"` can choose another one) | The sweep stops before the first run and names the first difference. |
+| The values of the weather, the load profile or a battery temperature file | The sweep stops at the first saved run that reads it. |
 | The BREOS version | The sweep stops before the first run. |
 
 On another machine or with other library versions, a sweep that downloads its
@@ -115,13 +115,13 @@ included. Use a file in one sweep at a time.
 A sweep cannot be saved if any of its runs has
 `battery_replacement_decision = "economic"`, a `[vehicle]` table or
 `smart_charging.mode = "daily_persistence"`. It stops before the first run. A
-`[period]` sweep can be saved, but each of its runs is simulated in full again,
-because it has only one year.
+`[period]` sweep can be saved, but when it continues, each saved run is simulated
+in full again, because it has only one year.
 
 ## Extend a sweep to a longer horizon
 
 To see the same sweep over more years, raise `projection_years` in the config
-file and name the first file in `--extend-from`:
+file, name a new file in `--restart-file` and the first file in `--extend-from`:
 
 ```bash
 breos sweep --config config.toml --output sweep_30y.csv --restart-file sweep_30y.breos --extend-from sweep.breos
@@ -134,11 +134,12 @@ last year and the 10 new ones, or more with
 because it closes the battery's open cycles and a replacement in it can depend
 on the end of the project. All years are priced again.
 
-The old file is only read. A run that is not in it, because that sweep was
-interrupted, is simulated in full. The same command given again continues an
-interrupted extension, and the new file can be extended in turn. Everything but
-`projection_years` must be the same as in the first sweep. A sweep that varies
-`projection_years` can be saved, but not extended.
+The file of `--extend-from` is only read. A run that is not in it, because that
+sweep was interrupted, is simulated in full. The new file of `--restart-file`
+holds the longer sweep: the same command given again continues an interrupted
+extension, and the new file can be extended in turn. Every value in the config
+file but `projection_years`, and every input, must be the same as in the first
+sweep. A sweep that varies `projection_years` can be saved, but not extended.
 
 ## Sweep one price inside a table
 

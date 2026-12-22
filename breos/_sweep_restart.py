@@ -27,7 +27,7 @@ def refuse_unsaved_run(run: int, resolved: ResolvedAppConfig) -> None:
     elif resolved.vehicle is not None:
         reason = "a [vehicle] table"
     elif resolved.smart_charging is not None and resolved.smart_charging.mode in PLANNER_MODES:
-        reason = f"smart_charging mode = {resolved.smart_charging.mode!r}"
+        reason = f"smart_charging.mode = {resolved.smart_charging.mode!r}"
     else:
         return
     raise ValueError(f"--restart-file cannot save a sweep with {reason} (run {run}); run it without --restart-file")
@@ -74,6 +74,7 @@ class SweepRecords:
             for name in source.names()
         }
         self.n_restarted = 0
+        self.n_extended = 0
 
     def simulate(self, app: App, run: int) -> None:
         """Simulate ``app``, the sweep's run number ``run``, from its record if there is one, and save a new one."""
@@ -96,6 +97,7 @@ class SweepRecords:
         if source is self._file:
             self.n_restarted += 1
             return
+        self.n_extended += source is not None
         assert app._artifacts is not None and app._artifacts.projection is not None
         record = app._artifacts.projection.restart_record
         assert record is not None
@@ -123,7 +125,7 @@ def open_sweep_records(
         shorter = RestartFile.open(extend_from, header, {}, may_differ=["projection_years"])
     try:
         if shorter is not None and years <= (saved_years := shorter.config["projection_years"]):
-            raise ValueError(f"{extend_from} covers {saved_years} years; set projection_years above that")
+            raise ValueError(f"{extend_from} has a horizon of {saved_years} year(s); set projection_years above that")
         opened = (
             RestartFile.open(path, header, {}, writable=True) if path.exists() else RestartFile.create(path, header, {})
         )

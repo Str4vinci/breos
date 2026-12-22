@@ -729,7 +729,10 @@ def _sweep(args: argparse.Namespace) -> int:
     else:
         print(f"Sweep: {len(rows)} runs written to {args.output}")
         if records is not None:
-            print(f"{records.n_restarted} of the simulated runs were already in {restart_file}")
+            started = f"{records.n_restarted} continued from {restart_file}"
+            if extend_from is not None:
+                started += f" and {records.n_extended} extended from {extend_from}"
+            print(f"Simulated runs: {len(runs) - len(changes_for)}, of which {started}")
     return 0
 
 
@@ -1046,13 +1049,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--restart-file",
         type=Path,
         metavar="FILE",
-        help="Save every simulated run to this file. The same command given again continues an interrupted sweep.",
+        help="Save every simulated run to this file. Give the same command again to continue an interrupted sweep.",
     )
     sweep.add_argument(
         "--extend-from",
         type=Path,
         metavar="FILE",
-        help="The --restart-file of the same sweep over fewer projection_years, to simulate only the years that change.",
+        help="Start from the saved runs of the same sweep over fewer projection_years. This file is only read; "
+        "--restart-file must name a new one for the longer sweep.",
     )
     sweep.add_argument("--json", action="store_true", help="Print machine-readable summary to stdout.")
     sweep.set_defaults(func=_sweep)
