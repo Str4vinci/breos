@@ -12,6 +12,7 @@ from breos import cli, montecarlo, projection
 from breos._restart_file import RestartFile
 from breos.montecarlo import MonteCarloSettings, run_montecarlo
 from breos.pv_modules import MODULES
+from breos.weather import WEATHER_METADATA_KEY
 
 BASE = {
     "location": "porto",
@@ -195,6 +196,13 @@ def test_another_study_or_input_is_refused(study, tmp_path, monkeypatch):
     refused("a restart file cannot save", {**config, "battery_replacement_decision": "economic"}, file="new.db")
     refused("a restart file cannot save", {**BASE, "vehicle": VEHICLE}, file="new.db")
 
+    # The weather's metadata say when the sun is where.
+    sidecar = tmp_path / "weather_file.csv.metadata.json"
+    assert sidecar.exists()
+    text = sidecar.read_text()
+    sidecar.write_text(text.rstrip() + "\n\n")
+    refused("the input 'weather_file' has other content")
+    sidecar.write_text(text)
     for changed, path in files.items():
         text = path.read_text()
         path.write_text(text.rstrip("\n") + "1\n")
@@ -236,3 +244,20 @@ def test_the_command_continues_and_extends_a_study(study, tmp_path, capsys):
     assert "conflicts with an input" in command(3, "--restart-file", files["2.db"], "--extend-from", files["2.db"])
     assert "conflicts with an input" in command(2, "--restart-file", files["out.csv"])
     assert "--extend-from also needs --restart-file" in command(2, "--extend-from", files["1.db"])
+
+
+def test_what_a_library_computed_from_the_weather_is_no_other_input(study, monkeypatch):
+    config = {**PV_ONLY, "resolution": "15min"}
+    first = study(config, 1, "1.db", n_runs=1)
+    resample = montecarlo.resample_hourly_weather
+
+    def another_version(*args, **kwargs):
+        weather = resample(*args, **kwargs)
+        weather.attrs[WEATHER_METADATA_KEY]["irradiance_closure"] = "another last digit"
+        return weather
+
+    monkeypatch.setattr(montecarlo, "resample_hourly_weather", another_version)
+    again = study(config, 1, "1.db", n_runs=1)
+    assert again.provenance["runtime_weather"]["metadata"]["irradiance_closure"] == "another last digit"
+    assert again.provenance["restart"]["from_restart_file"] == 1
+    pd.testing.assert_frame_equal(again.runs, first.runs, check_exact=True)
