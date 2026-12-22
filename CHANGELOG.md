@@ -14,6 +14,12 @@ site whose export limit binds. A home battery or vehicle must also have
 `export_periods`, or an AC-coupled battery must sit beside an inverter with
 `charges_battery = false` under a zero export limit.
 
+### Changed
+
+- The optimizer models the PV once for each orientation and scales it by module
+  count, instead of once for each array. Every result is the same bit for bit
+  (#638).
+
 ### Fixed
 
 - Weather and battery-temperature files with `dd.mm.yyyy`, `dd-mm-yyyy`,

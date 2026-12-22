@@ -76,7 +76,9 @@ from breos.pv.model_options import (
 from breos.result_schema import RESULT_SCHEMA_VERSION
 from breos.smart_charging import resolve_instructions, smart_charging_provenance
 from breos.solar import (
+    DEFAULT_PVWATTS_LOSSES,
     PVModuleParams,
+    _apply_pvwatts_loss_series,
     calculate_pv_production_dc,
 )
 from breos.tariffs import DEFAULT_CURRENCY, ExportSpec, ResolvedTariff, reference_tariff_provenance, tariff_provenance
@@ -948,11 +950,15 @@ def _exact_key(value: Any) -> Any:
     return type(value).__name__, np.float64(value).tobytes()
 
 
-class _ArrayDcCache:
-    """Each PV array's DC output, by weather frame and array, kept up to ``max_values`` floats.
+# With these the PV model returns the module power it starts the losses from.
+_NO_PV_LOSSES = dict.fromkeys(DEFAULT_PVWATTS_LOSSES, 0.0)
 
-    Designs of one search share arrays: those that differ only in battery
-    size share all of them, and East-West designs a module apart share one.
+
+class _ArrayDcCache:
+    """One module's DC power before losses, by weather frame and orientation, kept up to ``max_values`` floats.
+
+    Designs of one search share orientations: those that differ only in
+    battery size or module count share all of them.
     A pickled cache arrives empty, so a pool worker starts its own. A
     lock guards the store, for runners that score designs on threads; two
     threads may both compute a missing array, and the first stored is kept.
@@ -1171,19 +1177,24 @@ class _DesignStudy:
 
         def dc_for(frame: pd.DataFrame, frame_index: int) -> pd.Series:
             def array_dc(modules: int, tilt: Any, azimuth: Any) -> pd.Series:
-                return self.dc_cache.get(
-                    (frame_index, modules, _exact_key(tilt), _exact_key(azimuth)),
+                # One module before losses, which every count at this orientation
+                # shares. Scaling and then losses is the PV model's own order, so
+                # the floats are those of a run with this count.
+                module_dc = self.dc_cache.get(
+                    (frame_index, _exact_key(tilt), _exact_key(azimuth)),
                     lambda: calculate_pv_production_dc(
                         weather_data=frame,
                         location=self.location,
                         tilt=tilt,
                         surface_azimuth=azimuth,
-                        n_modules=modules,
+                        n_modules=1,
                         pv_params=self.pv_params,
                         freq=self.config["simulation"]["resolution"],
+                        loss_overrides=_NO_PV_LOSSES,
                         **self.model_options,
                     ),
                 )
+                return _apply_pvwatts_loss_series(module_dc * modules)[1]
 
             series = _layout_dc_production(arrays, array_dc)
             # A copy: a stored series must not take the index set below, nor any later edit.
