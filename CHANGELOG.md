@@ -2,7 +2,23 @@
 
 All notable changes to BREOS are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
-## [Unreleased]
+## [0.9.1] - 2026-12-22
+
+BREOS 0.9.1 is a bug-fix release. It fixes wrong results and crashes found in
+an audit of 0.9.0, mostly in how weather and load files are read and in how the
+site connection limits work with batteries and vehicles. No configuration key
+or CLI flag is added, renamed or removed. Some results change, and some input
+files that 0.9.0 accepted are now refused with a message.
+
+**Rerun these studies:**
+
+- Any study with a weather or battery-temperature file whose dates are not in
+  ISO 8601 form, unless you checked that days and months were read correctly.
+- Any study with a dated load file that does not start on 1 January.
+- Any study with an EPW file that has missing readings.
+- Any study with `[export].site_export_limit_kva` and `export_periods`.
+- Any `daily_persistence` study with `[export].site_import_limit_kva`.
+- Any energy community that reports `Grid_Charge_Cost`.
 
 The fixes for input files (#621 to #625) change results only for the files they
 name. Files with ISO 8601 dates that start at 1 January 00:00 give the same
