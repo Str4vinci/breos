@@ -570,15 +570,22 @@ def _bits(values):
 
 def _one_candidate_at_a_time(problem, levels, day, energies, level_index, backend, wear_cost_per_kwh):
     """A day's candidates as the planner ran them before batching: one dispatch each, priced from the buffer."""
-    from breos._dispatch import L_BATTERY_DISCHARGE_DC, L_PV_AC_EXPORT, R_BATTERY_ENERGY, R_GRID_IMPORT
+    from breos._dispatch import (
+        L_BATTERY_DISCHARGE_DC,
+        L_PV_AC_EXPORT,
+        L_SITE_LOAD_UNSERVED,
+        R_BATTERY_ENERGY,
+        R_GRID_IMPORT,
+    )
     from breos.battery import _resolve_dispatch_day, _ResultBuffers
 
     evaluator = _DayEvaluator(problem, levels, backend, wear_cost_per_kwh)
     buffers = _ResultBuffers(len(problem.instructions))
     lo, hi = problem.day_starts[day], problem.day_starts[day + 1]
     hours = problem.hours_per_step
-    money, wear, end = [], [], []
+    money, wear, end, unserved = [], [], [], []
     for energy, level in zip(energies, level_index, strict=True):
+        buffers.matrix[L_SITE_LOAD_UNSERVED] = 0.0
         instructions = daily_target_instructions(
             problem.instructions, problem.day_starts, np.full(problem.n_days, levels[level])
         )
@@ -599,7 +606,8 @@ def _one_candidate_at_a_time(problem, levels, day, energies, level_index, backen
         money.append(money_w * hours / 1000.0)
         wear.append(float(matrix[L_BATTERY_DISCHARGE_DC, lo:hi].sum()) * hours / 1000.0 * wear_cost_per_kwh)
         end.append(float(matrix[R_BATTERY_ENERGY, hi - 1]))
-    return money, wear, end
+        unserved.append(float(matrix[L_SITE_LOAD_UNSERVED, lo:hi].sum()) * hours)
+    return money, wear, end, unserved
 
 
 def _varied_problem():
@@ -607,8 +615,13 @@ def _varied_problem():
     return _problem(3, config=_limited_pack(), steps_per_day=96, temperature_c=temperature, efficiency=0.93)
 
 
+def _short_problem(limit_w=700.0):
+    """Evenings whose load passes the site import limit."""
+    return _problem(3, config=_pack(site_import_limit_w=limit_w))
+
+
 @pytest.mark.parametrize("backend", BACKENDS)
-@pytest.mark.parametrize("build", [_varied_problem, _hold_problem], ids=["varied", "held"])
+@pytest.mark.parametrize("build", [_varied_problem, _hold_problem, _short_problem], ids=["varied", "held", "short"])
 def test_a_batch_of_candidates_costs_what_each_one_costs_alone(backend, build):
     problem = build()
     levels = target_grid(5)
@@ -634,7 +647,7 @@ def test_the_level_rows_are_the_target_instructions_of_each_level(build, levels)
 
 
 def test_a_day_identical_to_one_already_run_reuses_its_candidates(monkeypatch):
-    problem = _problem(2)
+    problem = _problem(2, config=_pack(site_import_limit_w=700.0))
     repeated = replace(problem, pv_dc_w=np.tile(problem.pv_dc_w[:24], 2))
     levels, grid = target_grid(3), np.linspace(500.0, 4500.0, 5)
     ran = []
@@ -647,11 +660,12 @@ def test_a_day_identical_to_one_already_run_reuses_its_candidates(monkeypatch):
     monkeypatch.setattr(_DayEvaluator, "run_many", counted)
     evaluator = _DayEvaluator(repeated, levels, "python")
     evaluator.run_grid(1, grid, np.array([1, 3]))
-    costs, ends = evaluator.run_grid(0, grid, np.array([0, 1, 3]))
+    costs, ends, unserved = evaluator.run_grid(0, grid, np.array([0, 1, 3]))
     # Day 0 is day 1 again, so only its new state runs.
     assert ran == [(1, [1500.0] * 3 + [3500.0] * 3), (0, [500.0] * 3)]
-    fresh_costs, fresh_ends = _DayEvaluator(repeated, levels, "python").run_grid(0, grid, np.array([0, 1, 3]))
-    assert _bits(costs) == _bits(fresh_costs) and _bits(ends) == _bits(fresh_ends)
+    fresh = _DayEvaluator(repeated, levels, "python").run_grid(0, grid, np.array([0, 1, 3]))
+    assert unserved.any()
+    assert [_bits(values) for values in (costs, ends, unserved)] == [_bits(values) for values in fresh]
 
     # One bit of one input apart, the days are run apart.
     pv = np.tile(problem.pv_dc_w[:24], 2)
@@ -678,7 +692,11 @@ def test_the_neighbours_are_the_grid_points_an_interpolation_reads():
 
 @pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("soc_states", [2, 7, 41])
-@pytest.mark.parametrize("build", [_varied_problem, _hold_problem, _problem], ids=["varied", "held", "repeated-days"])
+@pytest.mark.parametrize(
+    "build",
+    [_varied_problem, _hold_problem, _problem, _short_problem],
+    ids=["varied", "held", "repeated-days", "short"],
+)
 def test_the_plan_is_the_one_from_every_battery_state(monkeypatch, backend, soc_states, build):
     problem = build()
     settings = dict(target_levels=5, soc_states=soc_states, wear_cost_per_kwh=0.03, execution_backend=backend)
@@ -688,5 +706,78 @@ def test_the_plan_is_the_one_from_every_battery_state(monkeypatch, backend, soc_
     for start, plan in zip(starts, pruned, strict=True):
         full = solve_daily_targets(problem, initial_energy_wh=start, **settings)
         assert _bits(plan.targets) == _bits(full.targets)
-        for name in ("objective", "stage_cost", "terminal_cost", "end_energy_wh", "wear_cost"):
+        for name in ("objective", "stage_cost", "terminal_cost", "end_energy_wh", "wear_cost", "unserved_wh"):
             assert _bits([getattr(plan, name)]) == _bits([getattr(full, name)]), name
+
+
+def _every_schedule(problem, levels, start_wh):
+    """``(unserved Wh, objective)`` of each schedule of ``levels``, from production dispatch, with a free end."""
+    rows = {}
+    for targets in itertools.product(levels, repeat=problem.n_days):
+        instructions = daily_target_instructions(problem.instructions, problem.day_starts, list(targets))
+        results, cost = _priced_run(problem, instructions, initial_energy_wh=start_wh)
+        rows[targets] = (results["Site_Load_Unserved"].sum(), cost)
+    return rows
+
+
+def test_a_plan_under_a_site_import_limit_serves_the_load_first_and_then_saves():
+    # Dear off-peak energy: on cost alone it never pays to charge.
+    problem = _short_problem()
+    problem = replace(problem, import_price_per_kwh=np.where(problem.import_price_per_kwh == OFF_PEAK, 0.35, PEAK))
+    levels = (0.0, 0.5, 1.0)
+    rows = _every_schedule(problem, levels, 1200.0)
+    least = min(unserved for unserved, _ in rows.values())
+    cheapest = min(cost for unserved, cost in rows.values() if unserved <= least + 1e-6)
+    assert least < rows[0.0, 0.0, 0.0][0] and rows[0.0, 0.0, 0.0][1] < cheapest
+    plan = solve_daily_targets(
+        problem, initial_energy_wh=1200.0, target_levels=levels, soc_states=81, free_terminal=True
+    )
+    unserved, cost = rows[tuple(plan.targets)]
+    assert unserved == pytest.approx(least, abs=1e-6) and plan.unserved_wh == pytest.approx(unserved, rel=1e-3)
+    assert cost == pytest.approx(cheapest, rel=1e-9)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_a_two_day_plan_leaves_no_load_unserved_that_a_schedule_can_serve(backend):
+    # 1410 Wh above the minimum cover 1010 Wh late on day 0 and the 400 Wh that
+    # day 1 needs above the limit. Day 0 ends between two points of the 800 Wh
+    # grid; interpolated there, day 1 seemed to miss 200 Wh, and the plan held
+    # the battery and left 10 Wh of day 0 unserved.
+    hours = np.arange(48)
+    load = np.zeros(48)
+    load[23], load[24] = 1010.0, 1400.0
+    problem = DailyTargetProblem(
+        pv_dc_w=np.zeros(48),
+        load_w=load,
+        temperature_c=np.full(48, 25.0),
+        import_price_per_kwh=np.full(48, 0.2),
+        export_price_per_kwh=np.zeros(48),
+        day_starts=(0, 24, 48),
+        instructions=DispatchInstructions(
+            discharge_allowed=hours >= 23,
+            reserve_fraction=np.zeros(48),
+            grid_target_fraction=np.where(hours == 23, 0.0, np.nan),
+            grid_charge_efficiency=1.0,
+            grid_import_limit_w=math.inf,
+        ),
+        battery_config=_pack(
+            nominal_energy_wh=20000.0,
+            charge_efficiency=1.0,
+            discharge_efficiency=1.0,
+            standby_loss_wh=0.0,
+            inverter_efficiency=1.0,
+            site_import_limit_w=1000.0,
+        ),
+        hours_per_step=1.0,
+    )
+    plan = solve_daily_targets(problem, initial_energy_wh=3410.0, execution_backend=backend)
+    assert plan.targets[0] == 0.0 and plan.unserved_wh == pytest.approx(0.0, abs=1e-6)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_a_site_import_limit_that_does_not_bind_moves_no_plan(backend):
+    free = solve_daily_targets(_problem(3), initial_energy_wh=1200.0, execution_backend=backend)
+    slack = solve_daily_targets(_short_problem(50000.0), initial_energy_wh=1200.0, execution_backend=backend)
+    assert _bits(slack.targets) == _bits(free.targets) and slack.unserved_wh == 0.0
+    for name in ("objective", "stage_cost", "terminal_cost", "end_energy_wh"):
+        assert getattr(slack, name) == getattr(free, name), name

@@ -2656,6 +2656,7 @@ def _dispatch_day_candidates(
     out_import: np.ndarray,
     out_export: np.ndarray,
     out_discharge: np.ndarray,
+    out_unserved: np.ndarray,
     out_end: np.ndarray,
 ) -> None:
     """Run :func:`_dispatch_day` once per candidate of one planner day.
@@ -2666,9 +2667,10 @@ def _dispatch_day_candidates(
     instructions per target level, ``candidate_levels`` naming each
     candidate's row. Every candidate dispatches steps ``[lo, hi)`` of
     *matrix* from scratch, as one call of :func:`_dispatch_day` would, and
-    leaves its grid import, PV export and battery DC discharge rows in row
-    ``c`` of ``out_import``, ``out_export`` and ``out_discharge`` (columns
-    ``[0, hi - lo)``) and its end energy in ``out_end[c]``.
+    leaves its grid import, PV export, battery DC discharge and unserved load
+    rows in row ``c`` of ``out_import``, ``out_export``, ``out_discharge`` and
+    ``out_unserved`` (columns ``[0, hi - lo)``) and its end energy in
+    ``out_end[c]``.
 
     One call per planner day instead of one per candidate is the point: the
     day's inputs are packed and handed over once. The day loop is the same
@@ -2677,6 +2679,9 @@ def _dispatch_day_candidates(
     n = hi - lo
     for c in range(len(start_energies)):
         level = candidate_levels[c]
+        # Written only on a step the site import limit leaves short, so the
+        # last candidate's entries would stay.
+        matrix[L_SITE_LOAD_UNSERVED, lo:hi] = 0.0
         _dispatch_day(
             matrix,
             pv_dc_vals,
@@ -2764,6 +2769,7 @@ def _dispatch_day_candidates(
         out_import[c, :n] = matrix[R_GRID_IMPORT, lo:hi]
         out_export[c, :n] = matrix[L_PV_AC_EXPORT, lo:hi]
         out_discharge[c, :n] = matrix[L_BATTERY_DISCHARGE_DC, lo:hi]
+        out_unserved[c, :n] = matrix[L_SITE_LOAD_UNSERVED, lo:hi]
         out_end[c] = matrix[R_BATTERY_ENERGY, hi - 1]
 
 
@@ -2981,7 +2987,7 @@ def _candidate_arguments(
     reserve_levels: np.ndarray,
     target_levels: np.ndarray,
     candidate_levels: np.ndarray,
-    outputs: Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray],
+    outputs: Tuple[np.ndarray, ...],
 ) -> Tuple[Any, ...]:
     """The arguments of :func:`_dispatch_day_candidates`, from one packing of :func:`_day_arguments`.
 

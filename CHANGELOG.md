@@ -48,6 +48,11 @@ site whose export limit binds. A home battery or vehicle must also have
 - PV that a zero site export limit curtails whole no longer blocks grid charging
   of an AC-coupled battery beside an inverter with `charges_battery = false`
   (#627).
+- `daily_persistence` charges the battery for load that a site import limit
+  cannot serve. It planned on cost alone, where unserved load looked free, so
+  it charged less than it should. It now minimises unserved load first, then
+  cost. Plans change only when `[export].site_import_limit_kva` leaves load
+  unserved in the forecast (#628).
 
 ## [0.9.0] - 2026-12-21
 
