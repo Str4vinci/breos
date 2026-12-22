@@ -11,9 +11,10 @@ import multiprocessing
 import signal
 import threading
 from collections import OrderedDict
+from contextlib import contextmanager, nullcontext
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, Mapping, Optional, Sequence, Tuple, Union, cast
+from typing import Any, Callable, Dict, Iterator, Mapping, Optional, Sequence, Tuple, Union, cast
 
 import numpy as np
 import pandas as pd
@@ -1069,11 +1070,14 @@ class _RestartFileRunner:
     Only the parent process calls it, so only the parent uses the file.
     Workers get and return packed records, and each call stores its new
     designs as one batch. ``pool`` is None for a search without workers.
+    With ``shorter``, the file of a search over a shorter horizon, a design
+    new to ``file`` starts from its record there.
     """
 
-    def __init__(self, file: RestartFile, pool: Any) -> None:
+    def __init__(self, file: RestartFile, pool: Any, shorter: RestartFile | None = None) -> None:
         self.file = file
         self.pool = pool
+        self.shorter = shorter
         self.saved = set(file.names())
         self.n_restarted = 0
 
@@ -1082,7 +1086,11 @@ class _RestartFileRunner:
         names = [",".join(repr(float(value)) for value in x) for x in X]
         tasks = []
         for name, x in zip(names, X, strict=True):
-            restart = {"saved_record": self.file.read_packed(name)} if name in self.saved else {"record_restart": True}
+            source = self.file if name in self.saved else self.shorter
+            restart = {
+                "saved_record": None if source is None else source.read_packed(name),
+                "record_restart": name not in self.saved,
+            }
             tasks.append((x, f.args, {**f.kwargs, **restart}))
         if self.pool is None:
             records = [_score_design(f.problem, task) for task in tasks]
@@ -1097,6 +1105,30 @@ class _RestartFileRunner:
         self.file.write(new)
         self.n_restarted += len(names) - len(new)
         return records
+
+
+@contextmanager
+def _search_workers(problem: Any, n_procs: int) -> Iterator[Any]:
+    """The pool that scores ``problem``'s designs, or None for one process. An error stops it at once."""
+    pool = None
+    if n_procs > 1:
+        from multiprocessing import Pool
+
+        pool = Pool(n_procs, initializer=_initialize_search_worker, initargs=(problem,))
+        problem.elementwise_runner = _WorkerPoolRunner(pool)
+    runner = problem.elementwise_runner
+    try:
+        yield pool
+    except BaseException:
+        if pool is not None:
+            # close() and join() would first wait for the designs still in work.
+            pool.terminate()
+        raise
+    finally:
+        problem.elementwise_runner = runner
+        if pool is not None:
+            pool.close()
+            pool.join()
 
 
 # eq=False: a study is compared by identity; its frames have no truth value.
@@ -2045,14 +2077,10 @@ def _polish_front(problem: Any, genes: Sequence[int]) -> dict[str, int]:
     return record
 
 
-def _open_restart_file(
-    path: str | Path,
-    problem: Any,
-    settings: Mapping[str, Any],
-    tmy_data: pd.DataFrame,
-    houseload: Union[pd.DataFrame, pd.Series],
-) -> RestartFile:
-    """A search's restart file: a new one, or the one an earlier run of the same search left."""
+def _restart_header(
+    problem: Any, settings: Mapping[str, Any], tmy_data: pd.DataFrame, houseload: Union[pd.DataFrame, pd.Series]
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """The settings and the inputs that a search's restart file is compared by."""
     config = {
         **problem.config,
         # An argument and its [optimization] key are the same setting.
@@ -2066,9 +2094,27 @@ def _open_restart_file(
     if isinstance(temperature, Path) or (isinstance(temperature, str) and temperature.lower() != "weather"):
         # What the search read, not the file, which can change after that.
         inputs["battery.temperature"] = problem.study.temperature_series
+    return config, inputs
+
+
+def _open_restart_file(path: str | Path, config: Mapping[str, Any], inputs: Mapping[str, Any]) -> RestartFile:
+    """A new restart file, or the one an earlier run of the same study left."""
     if Path(path).exists():
         return RestartFile.open(path, config, inputs, writable=True)
     return RestartFile.create(path, config, inputs)
+
+
+def _require_pymoo(function: str) -> None:
+    if _PYMOO_IMPORT_ERROR is not None:
+        raise ImportError(
+            f"pymoo is required for {function}(). Install with: pip install 'breos[optimization]'"
+        ) from _PYMOO_IMPORT_ERROR
+
+
+def _worker_count(n_procs: Any) -> int:
+    if isinstance(n_procs, bool) or int(n_procs) < 1:
+        raise ValueError("n_procs must be a positive integer")
+    return int(n_procs)
 
 
 def optimize_system_multi_objective(
@@ -2166,10 +2212,7 @@ def optimize_system_multi_objective(
             is a ``RuntimeError``; its message names the constraints the scored
             designs break, and its ``evaluated`` attribute holds them.
     """
-    if _PYMOO_IMPORT_ERROR is not None:
-        raise ImportError(
-            "pymoo is required for optimize_system_multi_objective(). Install with: pip install 'breos[optimization]'"
-        ) from _PYMOO_IMPORT_ERROR
+    _require_pymoo("optimize_system_multi_objective")
 
     from pymoo.algorithms.moo.nsga2 import NSGA2
     from pymoo.operators.crossover.sbx import SBX
@@ -2191,9 +2234,7 @@ def optimize_system_multi_objective(
     if n_offsprings is not None:
         algorithm_kwargs["n_offsprings"] = n_offsprings
 
-    if isinstance(n_procs, bool) or int(n_procs) < 1:
-        raise ValueError("n_procs must be a positive integer")
-    n_procs = int(n_procs)
+    n_procs = _worker_count(n_procs)
     if restart_file is not None and config["battery"].get("replacement_decision") == "economic":
         raise ValueError(
             "restart_file cannot save a search with battery.replacement_decision = 'economic'; "
@@ -2218,18 +2259,15 @@ def optimize_system_multi_objective(
     termination, early_stop_metadata = _build_multi_objective_termination(n_gen, config["optimization"]["early_stop"])
     pareto_front, polish = config["optimization"]["pareto_front"], config["optimization"]["polish"]
     polish_record = None
-    pool = None
-    file = saved_designs = None
-    if n_procs > 1:
-        from multiprocessing import Pool
-
-        pool = Pool(n_procs, initializer=_initialize_search_worker, initargs=(problem,))
-        problem.elementwise_runner = _WorkerPoolRunner(pool)
-    runner = problem.elementwise_runner
-    try:
-        if restart_file is not None:
-            # After the pool: a worker process must not inherit an open SQLite file.
-            file = _open_restart_file(restart_file, problem, settings, tmy_data, houseload)
+    saved_designs = None
+    # The file opens after the pool: a worker process must not inherit an open SQLite file.
+    with (
+        _search_workers(problem, n_procs) as pool,
+        nullcontext()
+        if restart_file is None
+        else _open_restart_file(restart_file, *_restart_header(problem, settings, tmy_data, houseload)) as file,
+    ):
+        if file is not None:
             problem.elementwise_runner = saved_designs = _RestartFileRunner(file, pool)
         result = minimize(
             problem,
@@ -2242,18 +2280,6 @@ def optimize_system_multi_objective(
         if polish != "off" and result.X is not None:
             genes = (1,) if polish == "battery" else tuple(range(problem.n_var))
             polish_record = {"genes": polish, **_polish_front(problem, genes)}
-    except BaseException:
-        if pool is not None:
-            # close() and join() would first wait for the designs still in work.
-            pool.terminate()
-        raise
-    finally:
-        problem.elementwise_runner = runner
-        if file is not None:
-            file.close()
-        if pool is not None:
-            pool.close()
-            pool.join()
 
     evaluated = _evaluated_designs(problem)
     if result.X is None or result.F is None:
@@ -2302,6 +2328,158 @@ def optimize_system_multi_objective(
             "early_stop": early_stop_metadata,
             "pareto_front": pareto_front,
             "polish": polish_record,
+            "n_procs": n_procs,
+            "battery_replacement_treatment": problem.battery_replacement_treatment,
+            "provenance": provenance,
+        },
+    )
+
+
+def extend_search_horizon(
+    tmy_data: pd.DataFrame,
+    houseload: pd.DataFrame,
+    config: Dict[str, Any],
+    *,
+    saved_search: str | Path,
+    restart_file: str | Path,
+    n_procs: int = 1,
+    execution_backend: str = DEFAULT_EXECUTION_BACKEND,
+) -> OptimizationResult:
+    """Score the designs of a saved NSGA-II search again, over a longer horizon.
+
+    This is not a search: no design is new. It takes every design in
+    ``saved_search``, simulates the years that the longer horizon changes or
+    adds, prices all of them again over the full new horizon and checks the
+    constraints again. Each design's values are bit for bit those of a new
+    projection over that horizon. The front is the best of these designs. A
+    new search with the longer horizon can find others, because NSGA-II would
+    choose its designs by the new values.
+
+    A design restarts at the last year of the old horizon, or earlier with
+    ``battery.replacement_min_remaining_years`` above 1: from 20 to 30 years
+    it simulates 11 years and not 30.
+
+    Args:
+        tmy_data: The weather of the saved search.
+        houseload: The load of the saved search.
+        config: The config of the saved search with a longer
+            ``simulation.years_projection`` (or ``financials.project_lifespan``).
+            Every other setting must be the same. ``pop_size``, ``n_gen``,
+            ``n_offsprings`` and ``seed`` can be left out.
+        saved_search: The ``restart_file`` of an
+            :func:`optimize_system_multi_objective` call, or of an earlier
+            extension. It is only read. If that search was interrupted, the
+            file holds the designs scored until then, and only those are
+            extended.
+        restart_file: Path of the extension's own file, which saves the
+            designs over the longer horizon. Make the same call again to
+            continue an interrupted extension, or give the file as
+            ``saved_search`` to extend it once more.
+        n_procs: Worker processes. Default 1.
+        execution_backend: As in :func:`optimize_system_multi_objective`. The
+            backend that runs must be the one of the saved search.
+
+    Returns:
+        :class:`OptimizationResult` with ``iterations`` 0, since no generation
+        runs. ``details["evaluated"]`` holds every design in the order first
+        scored, without the ``Evaluations`` column, and ``details["pareto"]``
+        the feasible non-dominated ones, whatever ``optimization.pareto_front``
+        says. ``details["extension"]``, also in the provenance, records
+        ``from_years``, ``to_years`` and ``designs``, and says that the designs
+        come from the saved search. ``details["provenance"]["run_settings"]``
+        holds the saved search's own settings.
+
+    Raises:
+        ImportError: If pymoo is not installed.
+        ValueError: If the horizon is not longer than the saved one, a file
+            does not belong to this study, or it holds no design.
+        NoFeasibleDesignError: If no design meets the constraints over the new
+            horizon.
+    """
+    _require_pymoo("extend_search_horizon")
+    config = resolve_optimization_config(config)
+    n_procs = _worker_count(n_procs)
+    if Path(saved_search).resolve() == Path(restart_file).resolve():
+        raise ValueError("restart_file must be another file than saved_search, which an extension only reads")
+    requested_backend = execution_backend
+    execution_backend = require_backend(requested_backend)
+    problem = SolarDesignProblem(tmy_data, houseload, config, execution_backend=execution_backend)
+
+    settings = resolve_run_settings(config)
+    header, inputs = _restart_header(problem, settings, tmy_data, houseload)
+    # simulation.years_projection holds the horizon, whichever key set it.
+    header["financials"] = {key: value for key, value in header["financials"].items() if key != "project_lifespan"}
+    # A run setting that the config leaves out is the saved search's.
+    unset = [f"optimization.{key}" for key in settings if config["optimization"].get(key) is None]
+    horizon = ["simulation.years_projection", "financials.project_lifespan", "extended_from_years"]
+    years = int(config["simulation"]["years_projection"])
+    with (
+        _search_workers(problem, n_procs) as pool,
+        RestartFile.open(saved_search, header, inputs, may_differ=[*horizon, *unset]) as saved,
+    ):
+        saved_years = saved.config["simulation.years_projection"]
+        if years <= saved_years:
+            raise ValueError(f"{saved_search} covers {saved_years} years; set simulation.years_projection above that")
+        names = saved.names()
+        designs = np.array([[float(value) for value in name.split(",")] for name in names])
+        if not names:
+            raise ValueError(f"{saved_search} holds no design: the search was interrupted in its first generation")
+        settings = {key: saved.config[f"optimization.{key}"] for key in settings}
+        header["optimization"].update(settings)
+        # Keeps the file apart from one of a search over the new horizon.
+        header["extended_from_years"] = saved_years
+        with _open_restart_file(restart_file, header, inputs) as file:
+            stored = file.names()
+            if stored != names[: len(stored)]:
+                raise ValueError(f"{restart_file} extends other designs than those in {saved_search}; use a new file")
+            problem.elementwise_runner = runner = _RestartFileRunner(file, pool, shorter=saved)
+            # Small batches, since an interruption loses the one that was running.
+            size = 8 * n_procs
+            for start in range(0, len(designs), size):
+                problem.evaluate(designs[start : start + size])
+
+    extension = {
+        "from_years": saved_years,
+        "to_years": years,
+        "designs": len(designs),
+        "description": (
+            "The designs of a saved search, scored again over a longer horizon. No design is new, so a new "
+            "search over this horizon can find others."
+        ),
+    }
+    provenance = problem.study.provenance(
+        constraints=dict(config["constraints"]),
+        mode={**config["mode"], "layouts": list(config["mode"]["layouts"])},
+        run_settings=settings,
+        pareto_front="all_evaluated",
+        extension=dict(extension),
+        execution=backend_provenance(execution_backend, requested=requested_backend),
+    )
+    # How often the saved search asked for each design is not in its file.
+    evaluated = _evaluated_designs(problem).drop(columns="Evaluations")
+    evaluated.attrs["currency"] = provenance["currency"]
+    front = _scored_front(problem)
+    if not front:
+        raise NoFeasibleDesignError(_no_feasible_message(evaluated), evaluated)
+    pareto = _design_table(problem, np.array(front, dtype=float), [problem.scored[x] for x in front])
+    pareto.attrs["currency"] = provenance["currency"]
+    return OptimizationResult(
+        iterations=0,
+        details={
+            "pareto": pareto,
+            "evaluated": evaluated,
+            "evaluation_counts": {
+                "simulations": len(designs),
+                "distinct_designs": len(designs),
+                "from_restart_file": runner.n_restarted,
+            },
+            "extension": extension,
+            "problem": problem,
+            "objective_basis": problem.objective_basis,
+            "objective_names": ["Projected_Grid_Independence_%", "Projected_NPV"],
+            "early_stop": None,
+            "pareto_front": "all_evaluated",
+            "polish": None,
             "n_procs": n_procs,
             "battery_replacement_treatment": problem.battery_replacement_treatment,
             "provenance": provenance,

@@ -1,12 +1,15 @@
-"""An NSGA-II search continued from its restart file is the uninterrupted search, bit for bit."""
+"""A search continued from its restart file is the uninterrupted one, and an extended one its designs scored anew."""
 
 import os
 import signal
+import sqlite3
 import subprocess
 import sys
 import time
+from contextlib import closing
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -15,7 +18,7 @@ pytest.importorskip("pymoo")
 from breos import optimization  # noqa: E402
 from breos._restart_file import RestartFile  # noqa: E402
 from breos.load_profiles import load_profile  # noqa: E402
-from breos.optimization import optimize_system_multi_objective  # noqa: E402
+from breos.optimization import extend_search_horizon, optimize_system_multi_objective  # noqa: E402
 
 RUN = {"pop_size": 4, "n_gen": 3, "seed": 2}
 CONFIG = {
@@ -149,3 +152,109 @@ def test_an_economic_search_is_refused_before_it_makes_a_file(inputs, tmp_path):
     with pytest.raises(ValueError, match="restart_file cannot save a search with battery.replacement_decision"):
         _search(inputs, tmp_path / "search.db", battery={"replacement_decision": "economic"})
     assert not list(tmp_path.iterdir())
+
+
+def _years(years):
+    return {"simulation": {"resolution": "h", "years_projection": years}}
+
+
+def _extend(inputs, old, new, years, *, n_procs=1, **tables):
+    config = {**CONFIG, **tables, **_years(years)}
+    return extend_search_horizon(*inputs, config, saved_search=old, restart_file=new, n_procs=n_procs)
+
+
+def _assert_designs_scored_anew(extended, scored, years, inputs, **tables):
+    """``extended`` holds the ``scored`` designs with the values, constraints and front of a new projection."""
+    anew = optimization.SolarDesignProblem(*inputs, {**CONFIG, **tables, **_years(years)})
+    anew.evaluate(np.array(list(scored)))
+    evaluated = optimization._evaluated_designs(anew).drop(columns="Evaluations")
+    pd.testing.assert_frame_equal(extended.details["evaluated"], evaluated, check_exact=True)
+    front = optimization._scored_front(anew)
+    pareto = optimization._design_table(anew, np.array(front), [anew.scored[x] for x in front])
+    pd.testing.assert_frame_equal(extended.details["pareto"], pareto, check_exact=True)
+    assert 0 < evaluated["Feasible"].sum() < len(evaluated)
+
+
+@pytest.mark.parametrize(
+    ("tables", "n_procs", "first_year"),
+    [({"battery": NATIVE}, 2, 2), ({"battery": BLAST, "optimization": {}}, 1, 3)],
+    ids=["native-polished-workers", "blast-serial"],
+)
+def test_an_extended_search_scores_its_designs_as_new_projections(
+    inputs, tmp_path, monkeypatch, tables, n_procs, first_year
+):
+    old, new = tmp_path / "search.db", tmp_path / "longer.db"
+    # The one constraint that a longer horizon changes.
+    tables = {**tables, "constraints": {**CONFIG["constraints"], "enforce_zeb": True}}
+    scored = _search(inputs, old, **tables).details["problem"].scored
+    before = old.read_bytes()
+
+    written, write = [], RestartFile.write
+
+    def interrupted(file, packed):
+        if written:
+            raise KeyboardInterrupt
+        written.extend(packed)
+        write(file, packed)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(RestartFile, "write", interrupted)
+        with pytest.raises(KeyboardInterrupt):
+            _extend(inputs, old, new, 5, n_procs=n_procs, **tables)
+    extended = _extend(inputs, old, new, 5, n_procs=n_procs, **tables)
+    _assert_designs_scored_anew(extended, scored, 5, inputs, **tables)
+    assert extended.details["evaluation_counts"]["from_restart_file"] == len(written)
+    assert old.read_bytes() == before
+
+    # Extended once more, from the file of the extension, by one process.
+    starts, project_years = set(), optimization.project_years
+
+    def recorded(*args, restart_from, **kwargs):
+        starts.add(restart_from[1])
+        return project_years(*args, restart_from=restart_from, **kwargs)
+
+    monkeypatch.setattr(optimization, "project_years", recorded)
+    again = _extend(inputs, new, tmp_path / "longest.db", 6, **tables)
+    monkeypatch.undo()
+    _assert_designs_scored_anew(again, scored, 6, inputs, **tables)
+    assert starts == {first_year + 2}
+    assert again.details["provenance"]["run_settings"] == {**RUN, "n_offsprings": None}
+
+
+def test_an_extension_refuses_another_study_and_its_file_is_not_a_search(inputs, tmp_path):
+    old, new = tmp_path / "search.db", tmp_path / "longer.db"
+    run = {"pop_size": 2, "n_gen": 1, "seed": 2}
+    tables = {"optimization": {}, **_years(1)}
+    _search(inputs, old, run=run, **tables)
+
+    def extend(years=2, path=new, **changed):
+        return _extend(inputs, old, path, years, **{"optimization": {}, **changed})
+
+    with pytest.raises(ValueError, match="covers 1 years; set simulation.years_projection above that"):
+        extend(years=1)
+    with pytest.raises(ValueError, match=r"optimization\.seed was 2 and is now 3"):
+        extend(optimization={"seed": 3})
+    with pytest.raises(ValueError, match=r"constraints\.budget was 100000\.0 and is now 9000\.0"):
+        extend(constraints={**CONFIG["constraints"], "budget": 9000.0})
+    with pytest.raises(ValueError, match="must be another file"):
+        extend(path=old)
+    assert not new.exists()
+    assert extend().details["extension"]["designs"] == 2
+    # The file of a search that was interrupted after its first design.
+    first = tmp_path / "first.db"
+    first.write_bytes(old.read_bytes())
+    with closing(sqlite3.connect(first)) as connection, connection:
+        connection.execute("DELETE FROM records WHERE rowid > 1")
+    with pytest.raises(ValueError, match="extends other designs than those in"):
+        _extend(inputs, first, new, 2, optimization={})
+    with pytest.raises(ValueError, match="extended_from_years was 1 and is now not set"):
+        _search(inputs, new, run=run, **{**tables, **_years(2)})
+
+
+def test_an_extension_without_a_feasible_design_raises_with_its_designs(inputs, tmp_path):
+    tables = {"optimization": {}, "constraints": {**CONFIG["constraints"], "budget": 1.0}}
+    with pytest.raises(optimization.NoFeasibleDesignError):
+        _search(inputs, tmp_path / "search.db", run={"pop_size": 2, "n_gen": 1, "seed": 2}, **{**tables, **_years(1)})
+    with pytest.raises(optimization.NoFeasibleDesignError, match="constraints.budget by every design") as error:
+        _extend(inputs, tmp_path / "search.db", tmp_path / "longer.db", 2, **tables)
+    assert len(error.value.evaluated) == 2
