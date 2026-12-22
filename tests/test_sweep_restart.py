@@ -10,6 +10,7 @@ import pytest
 
 from breos import cli, projection
 from breos._restart_file import RestartFile
+from breos.app import App
 from breos.pv_modules import MODULES
 from tests.conftest import _patch_tmy_weather
 
@@ -203,7 +204,7 @@ def test_another_sweep_or_input_is_refused(sweep, tmp_path, monkeypatch, synthet
     assert _records(tmp_path / "20.db") == saved and not (tmp_path / "new.db").exists()
 
 
-def test_a_changed_input_file_is_refused_by_name(sweep, tmp_path, synthetic_weather):
+def test_a_changed_input_file_is_refused_by_name(sweep, tmp_path, monkeypatch, synthetic_weather):
     hours = synthetic_weather.index
     tables = {
         "weather": synthetic_weather,
@@ -226,6 +227,18 @@ def test_a_changed_input_file_is_refused_by_name(sweep, tmp_path, synthetic_weat
         assert f"cannot restart run 1 from its record: the input '{name}' has" in sweep(base, grid, 1, "1.db")
         table.to_csv(tmp_path / f"{name}.csv", index_label="date")
     assert sweep(base, grid, 1, "1.db")[0] == new[0]
+
+    # Not saved under the digest of a file that the run did not read.
+    simulate = App._simulate
+
+    def with_a_new_file(app, **restart):
+        with (tmp_path / "weather.csv").open("a") as file:
+            file.write("\n")
+        simulate(app, **restart)
+
+    monkeypatch.setattr(App, "_simulate", with_a_new_file)
+    assert "changed while run 1 read it" in sweep(base, grid, 1, "new.db")
+    assert not _records(tmp_path / "new.db")
 
 
 @pytest.mark.parametrize(

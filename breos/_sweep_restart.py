@@ -81,9 +81,12 @@ class SweepRecords:
         """Simulate ``app``, the sweep's run number ``run``, from its record if there is one, and save a new one."""
         source, saved_name = self._saved.get(run, (None, ""))
         name = ""
+        weather_files = _weather_files_fingerprint(app._resolved.cfg, app._resolved)
 
         def saved_record(inputs: PreparedSimulationInputs) -> tuple[RestartRecord, bool] | None:
             nonlocal name
+            if _weather_files_fingerprint(app._resolved.cfg, app._resolved) != weather_files:
+                raise ValueError(f"a weather file or its metadata changed while run {run} read it; run the sweep again")
             contents = _input_contents(app._resolved, inputs)
             name = json.dumps([run, contents])
             if source is None:

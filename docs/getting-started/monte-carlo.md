@@ -298,11 +298,13 @@ result is the same, to the last digit, as that of a new study with the new rule.
 
 The two files are arguments of
 {py:func}`~breos.montecarlo.run_montecarlo`, for a longer horizon and for another
-end-of-life rule:
+end-of-life rule. With `settings` those of the 20-year study:
 
 ```python
-settings = MonteCarloSettings(weather_file=weather, n_runs=1000, years_per_run=30, seed=42)
-result = run_montecarlo(config, settings, restart_file="mc_30y.breos", extend_from="mc_20y.breos")
+from dataclasses import replace
+
+longer = replace(settings, years_per_run=30)
+result = run_montecarlo(config, longer, restart_file="mc_30y.breos", extend_from="mc_20y.breos")
 ```
 
 With a restart file, `provenance["restart"]`, also in the provenance file and the
