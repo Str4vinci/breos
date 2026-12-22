@@ -157,8 +157,9 @@ breos sweep --config config.toml --output sweep_rule.csv --restart-file sweep_ru
 
 The CSV is the same as that of a new sweep with the new rule. Each saved run
 simulates the first year, and every year from the first one in which its battery
-reaches the old or the new `battery_eol_percentage`. If the battery reaches
-neither, the run restarts as for a longer horizon.
+reaches the old or the new `battery_eol_percentage`. If that is later
+than its restart for a longer horizon, or if the battery reaches neither, the run
+restarts as for a longer horizon.
 
 The values in `[sweep]` must stay the same, even if one of these settings is
 varied there. A sweep that varies `projection_years` cannot start from saved runs

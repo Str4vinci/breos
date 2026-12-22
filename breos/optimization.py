@@ -2106,8 +2106,12 @@ def _restart_header(
         "pv_module_values": asdict(problem.study.pv_params),
         "execution_backend": problem.study.execution_backend,
     }
+    battery = config["battery"]
+    if battery.get("eol_percentage") is None:
+        # The only setting of the end-of-life rule that a resolved config can leave out.
+        config["battery"] = {**battery, "eol_percentage": DEFAULT_EOL_PERCENTAGE}
     inputs: Dict[str, Any] = {"tmy_data": tmy_data, "houseload": houseload}
-    temperature = config["battery"]["temperature"]
+    temperature = battery["temperature"]
     if isinstance(temperature, Path) or (isinstance(temperature, str) and temperature.lower() != "weather"):
         # What the search read, not the file, which can change after that.
         inputs["battery.temperature"] = problem.study.temperature_series
@@ -2405,11 +2409,6 @@ def _open_earlier_file(
     )
 
 
-def _end_of_life_rule(battery: Mapping[str, Any]) -> list[Tuple[str, Any]]:
-    """The settings of a battery's end-of-life rule, by name. A config can leave only the threshold out."""
-    return [(name, DEFAULT_EOL_PERCENTAGE if battery.get(name) is None else battery[name]) for name in END_OF_LIFE_RULE]
-
-
 def _score_in_batches(problem: Any, designs: np.ndarray, n_procs: int) -> None:
     """Score each design. The batches are small, since an interruption loses the one that was running."""
     size = 8 * n_procs
@@ -2555,9 +2554,9 @@ def extend_search_horizon(
         settings = {key: saved.config[f"optimization.{key}"] for key in settings}
         header["optimization"].update(settings)
         header["search_years"] = search_years = saved.config.get("search_years", saved_years)
-        saved_battery = {name: saved.config.get(f"battery.{name}") for name in END_OF_LIFE_RULE}
         # The rule that chose the designs, which an extension of an extension keeps. A list, so that it is one setting.
-        search_rule = dict(saved.config.get("search_end_of_life_rule", _end_of_life_rule(saved_battery)))
+        saved_rule = [(name, saved.config[f"battery.{name}"]) for name in END_OF_LIFE_RULE]
+        search_rule = dict(saved.config.get("search_end_of_life_rule", saved_rule))
         header["search_end_of_life_rule"] = [list(item) for item in search_rule.items()]
         with _open_restart_file(restart_file, header, inputs) as file:
             stored = file.used()
@@ -2567,9 +2566,9 @@ def extend_search_horizon(
             _score_in_batches(problem, designs, n_procs)
 
     changed = [
-        f"{name} {value!r} instead of {search_rule[name]!r}"
-        for name, value in _end_of_life_rule(config["battery"])
-        if value != search_rule[name]
+        f"{name} {header['battery'][name]!r} instead of {value!r}"
+        for name, value in search_rule.items()
+        if value != header["battery"][name]
     ]
     new_rule = f" with another end-of-life rule ({', '.join(changed)})" if changed else ""
     extension = {

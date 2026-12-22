@@ -289,8 +289,9 @@ breos montecarlo --config study.toml --output mc_rule.csv --restart-file mc_rule
 ```
 
 Each run keeps its draws. It simulates again from the first year in which its
-battery reaches the old or the new `battery_eol_percentage`. If the battery
-reaches neither, the run restarts as for a longer horizon. With a `seed`, the
+battery reaches the old or the new `battery_eol_percentage`. If that is
+later than its restart for a longer horizon, or if the battery reaches neither,
+the run restarts as for a longer horizon. With a `seed`, the
 result is the same, to the last digit, as that of a new study with the new rule.
 
 ## Extend or change a study in Python

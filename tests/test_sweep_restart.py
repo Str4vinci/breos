@@ -175,6 +175,9 @@ def test_another_sweep_or_input_is_refused(sweep, tmp_path, monkeypatch, synthet
     sweep(base, grid, None, "20.db")
     # The horizon that a config leaves out is saved as the default that ran.
     assert "has a horizon of 20 year(s) and this end-of-life rule" in sweep(base, grid, 20, "new.db", "20.db")
+    # Neither a default written out nor a value that every run replaces is another rule.
+    for same in ('battery_skipped_replacement_action = "keep"\n', "battery_eol_percentage = 0.9\n"):
+        assert "and this end-of-life rule" in sweep(same + base, grid, 20, "new.db", "20.db")
     assert "projection_years was 20 and is now 3" in sweep(base, grid, 3, "20.db")
     assert "sweep.tilt was [20, 35] and is now [20, 30]" in sweep(base, grid.replace("35", "30"), 20, "20.db")
     # The same grid in another order gives the runs other numbers.

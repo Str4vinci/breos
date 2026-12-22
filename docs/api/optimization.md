@@ -381,9 +381,9 @@ settings make up the rule, and any of them can change:
 
 The rule has no effect until the battery's health reaches the threshold,
 `eol_percentage`. A design therefore restarts at the first year in which its
-battery reaches the old or the new threshold. If it reaches neither, or has no
-battery, it restarts as for a [longer horizon](#extending-the-horizon): at the
-last saved year, or earlier with `replacement_min_remaining_years` above 1. An
+battery reaches the old or the new threshold, or as for a
+[longer horizon](#extending-the-horizon) if that is earlier or if it has no
+battery: at the last saved year, or earlier with `replacement_min_remaining_years` above 1. An
 early end of life leaves little to save: a battery that is replaced in year 3
 runs again from year 3.
 

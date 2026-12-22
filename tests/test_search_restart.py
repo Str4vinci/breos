@@ -313,6 +313,8 @@ def test_an_extension_refuses_another_study_and_its_file_is_not_a_search(inputs,
 
     with pytest.raises(ValueError, match="has a horizon of 1 year.* and this end-of-life rule"):
         extend(years=1)
+    with pytest.raises(ValueError, match="and this end-of-life rule"):
+        extend(years=1, battery={"eol_percentage": 0.7})  # the default, written out
     with pytest.raises(ValueError, match=r"optimization\.seed was 2 and is now 3"):
         extend(optimization={"seed": 3})
     with pytest.raises(ValueError, match=r"constraints\.budget was 100000\.0 and is now 9000\.0"):

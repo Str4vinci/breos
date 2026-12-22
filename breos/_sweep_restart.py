@@ -12,10 +12,10 @@ from typing import Any
 
 from breos._restart_file import RestartFile, content_hash, pack_record
 from breos.app import App
-from breos.app_config import ResolvedAppConfig
+from breos.app_config import APP_CONFIG_FIELDS, ResolvedAppConfig
 from breos.app_inputs import PreparedSimulationInputs, _weather_files_fingerprint
 from breos.load_profiles import LOAD_PROFILE_METADATA_KEY
-from breos.projection import RestartRecord
+from breos.projection import END_OF_LIFE_RULE, RestartRecord
 from breos.smart_charging import PLANNER_MODES
 from breos.weather import WEATHER_METADATA_KEY
 
@@ -118,6 +118,12 @@ def open_sweep_records(
         # A run's number depends on it.
         "order of the [sweep] keys": list(grid),
     }
+    # The rule that ran: no run has the config's value of a setting that the sweep varies, or misses a default.
+    for name in (f"battery_{name}" for name in END_OF_LIFE_RULE):
+        if name in grid:
+            header.pop(name, None)
+        else:
+            header.setdefault(name, APP_CONFIG_FIELDS[name].default)
     if extend_from is None:
         earlier = None
     elif "projection_years" in grid:
