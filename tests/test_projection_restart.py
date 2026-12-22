@@ -21,7 +21,7 @@ NATIVE_EOL, BLAST_EOL, EVERY_DAY = 0.9955, 0.975, 0.99999
 pytestmark = pytest.mark.filterwarnings("ignore::breos.degradation.validation.BlastExperimentalRangeWarning")
 
 
-def _project(years, *, battery, summary=False, backend="numba", engine=None, **kwargs):
+def _project(years, *, battery, summary=False, backend="python", engine=None, **kwargs):
     pv, load, temperature = SCENARIO.pv, SCENARIO.load, SCENARIO.temperature
     aligned = align_simulation_inputs(pv, load, temperature, freq="h")
 
