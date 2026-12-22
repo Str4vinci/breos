@@ -11,13 +11,16 @@ import hashlib
 import itertools
 import json
 import shlex
+import sqlite3
 import sys
 import tomllib
 import warnings
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any, Sequence
 
 from breos._run_summary import format_run_summary
+from breos._sweep_restart import open_sweep_records, refuse_unsaved_run
 from breos._weather_cache import CACHE_DIR_VARIABLE, cache_directory, clear_cache
 from breos.app import App, _revalued_config
 from breos.app_config import (
@@ -638,6 +641,12 @@ def _sweep(args: argparse.Namespace) -> int:
     raw_grid = config.pop("sweep", None)
     if raw_grid is None:
         raise ValueError("Sweep config must include a [sweep] section.")
+    restart_file, extend_from = args.restart_file, args.extend_from
+    if restart_file is not None:
+        inputs = [args.config] if extend_from is None else [args.config, extend_from]
+        _check_output_paths(inputs, [restart_file, args.output], "sweep output")
+    elif extend_from is not None:
+        raise ValueError("--extend-from also needs --restart-file, a new file for the longer sweep")
 
     grid = _normalise_sweep_grid(raw_grid)
     # Every grid point is resolved before the first one runs, so a bad
@@ -650,8 +659,14 @@ def _sweep(args: argparse.Namespace) -> int:
     # They run grouped by input configuration, so the one-entry cache serves
     # each group; the CSV keeps the grid order.
     input_keys: list[str | None] = []
+    backends: set[str] = set()
+    years = 0
     for varied, run_config in _sweep_run_configs(config, grid):
         resolved = resolve_app_config(run_config)
+        if restart_file is not None:
+            refuse_unsaved_run(len(runs) + 1, resolved)
+        backends.add(resolved.cfg["execution_backend"])
+        years = years or resolved.cfg["projection_years"]
         runs.append((varied, run_config, _config_summary(resolved)))
         input_keys.append(_input_cache_key(resolved.cfg, resolved))
     # Runs that differ only in money keys whose re-pricing gives the same
@@ -680,7 +695,12 @@ def _sweep(args: argparse.Namespace) -> int:
     )
     by_index: dict[int, dict[str, Any]] = {}
     base: tuple[int, App] | None = None
-    with reuse_prepared_inputs():
+    opened: Any = nullcontext()
+    if restart_file is not None:
+        # What ran, not "auto" or a default that the file leaves out.
+        ran = _dates_as_text({**config, "execution_backend": ", ".join(sorted(backends))})
+        opened = open_sweep_records(restart_file, extend_from, ran, _dates_as_text(grid), years)
+    with reuse_prepared_inputs(), opened as records:
         for index in order:
             varied, run_config, summary = runs[index]
             if index in changes_for:
@@ -690,7 +710,10 @@ def _sweep(args: argparse.Namespace) -> int:
                 # One finished run is kept at a time; the order keeps each group together.
                 base = None
                 app = App(run_config)
-                app.simulate()
+                if records is None:
+                    app.simulate()
+                else:
+                    records.simulate(app, index + 1)
                 result = app.result()
                 base = (index, app)
             by_index[index] = _sweep_row(index + 1, varied, summary, result)
@@ -700,20 +723,24 @@ def _sweep(args: argparse.Namespace) -> int:
 
     if args.json:
         payload = {"runs": len(rows), "results_csv": str(args.output), "rows": nonfinite_to_none(rows)}
+        if records is not None:
+            payload["from_restart_file"] = records.n_restarted
         print(_json_text(payload, "the sweep summary", indent=2))
     else:
         print(f"Sweep: {len(rows)} runs written to {args.output}")
+        if records is not None:
+            print(f"{records.n_restarted} of the simulated runs were already in {restart_file}")
     return 0
 
 
-def _check_montecarlo_paths(inputs: list[Path], outputs: list[Path]) -> None:
+def _check_output_paths(inputs: list[Path], outputs: list[Path], what: str = "Monte Carlo output") -> None:
     """Check all destinations before writing any file, including links to existing files."""
     protected = [path.resolve() for path in inputs]
     for output in outputs:
         path = output.resolve()
         for other in protected:
             if path == other or (path.exists() and other.exists() and path.samefile(other)):
-                raise ValueError(f"Monte Carlo output {output} conflicts with an input or another output ({other})")
+                raise ValueError(f"{what} {output} conflicts with an input or another output ({other})")
         protected.append(path)
 
 
@@ -775,7 +802,7 @@ def _montecarlo(args: argparse.Namespace) -> int:
     sidecar = _weather_metadata_sidecar_path(weather_path)
     if sidecar.exists():
         inputs.append(sidecar)
-    _check_montecarlo_paths(inputs, outputs)
+    _check_output_paths(inputs, outputs)
     if args.plots:
         # Fail before the run, not after it, when the plots extra is missing.
         import breos.plotting  # noqa: F401
@@ -795,7 +822,7 @@ def _montecarlo(args: argparse.Namespace) -> int:
         temperature = section.get("battery_temperature")
         if isinstance(temperature, str) and temperature.lower() != "weather":
             inputs.append(Path(temperature))
-    _check_montecarlo_paths(inputs, outputs)
+    _check_output_paths(inputs, outputs)
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     # A CSV keeps no attrs, so each row names the currency of its money.
@@ -845,7 +872,7 @@ def _montecarlo(args: argparse.Namespace) -> int:
         with ExitStack() as stack:
             for figure in figures.values():
                 stack.callback(plt.close, figure)
-            _check_montecarlo_paths(inputs + outputs, [plots_dir / f"{name}.png" for name in figures])
+            _check_output_paths(inputs + outputs, [plots_dir / f"{name}.png" for name in figures])
             for name, figure in figures.items():
                 _finish(figure, str(plots_dir), f"{name}.png")
         if not args.json:
@@ -1015,6 +1042,18 @@ def build_parser() -> argparse.ArgumentParser:
     sweep = subparsers.add_parser("sweep", help="Run a parameter-grid sweep from a config [sweep] section.")
     sweep.add_argument("--config", type=Path, required=True, help="TOML or JSON config file with a [sweep] section.")
     sweep.add_argument("--output", type=Path, default=Path("sweep_results.csv"), help="Combined results CSV path.")
+    sweep.add_argument(
+        "--restart-file",
+        type=Path,
+        metavar="FILE",
+        help="Save every simulated run to this file. The same command given again continues an interrupted sweep.",
+    )
+    sweep.add_argument(
+        "--extend-from",
+        type=Path,
+        metavar="FILE",
+        help="The --restart-file of the same sweep over fewer projection_years, to simulate only the years that change.",
+    )
     sweep.add_argument("--json", action="store_true", help="Print machine-readable summary to stdout.")
     sweep.set_defaults(func=_sweep)
 
@@ -1120,7 +1159,7 @@ def _dispatch(args: argparse.Namespace) -> int:
         return args.func(args)
     # ImportError covers a missing optional extra, such as numba for
     # execution_backend="numba".
-    except (ImportError, OSError, TypeError, ValueError, RuntimeError) as exc:
+    except (ImportError, OSError, TypeError, ValueError, RuntimeError, sqlite3.Error) as exc:
         print(f"breos: error: {exc}", file=sys.stderr)
         return 1
 
