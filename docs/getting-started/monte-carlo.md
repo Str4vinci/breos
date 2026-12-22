@@ -272,10 +272,28 @@ The file of `--extend-from` is only read. A run that is not in it, because that
 study was interrupted, is simulated in full. The new file of `--restart-file`
 holds the longer study: the same command given again continues an interrupted
 extension, and the new file can be extended in turn. The options in the first row
-of the table above can change. Every other setting and input must be the same as
-in the first study.
+of the table above can change, and so can the battery's end-of-life rule, as
+below. Every other setting and input must be the same as in the first study.
 
-In Python, the two files are arguments of
+### Change the battery's end-of-life rule
+
+The same options start a study with another end-of-life rule from the saved runs,
+over the same number of years or more. Change the rule in the config file, for
+example `battery_eol_percentage`, and give both files:
+
+```bash
+breos montecarlo --config study.toml --output mc_rule.csv --restart-file mc_rule.breos --extend-from mc_20y.breos
+```
+
+Each run keeps its draws. It simulates again from the first year in which its
+battery reaches the old or the new threshold. With a `seed`, the result is the
+same, to the last digit, as that of a new study with the new rule.
+[Changing the end-of-life rule](../api/optimization.md#changing-the-end-of-life-rule)
+lists the settings that can change.
+
+### Extend a study in Python
+
+The two files are arguments of
 {py:func}`~breos.montecarlo.run_montecarlo`:
 
 ```python
@@ -285,7 +303,7 @@ result = run_montecarlo(config, settings, restart_file="mc_30y.breos", extend_fr
 
 With a restart file, `provenance["restart"]`, also in the provenance file and the
 `--json` output, counts the runs that started from each file: `from_restart_file`
-from `restart_file` and `from_shorter_study` from `extend_from`.
+from `restart_file` and `from_earlier_study` from `extend_from`.
 
 ## The optional Numba backend
 

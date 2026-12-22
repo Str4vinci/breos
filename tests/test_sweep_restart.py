@@ -158,6 +158,17 @@ def test_a_sweep_continued_and_extended_from_its_file_is_a_new_one(
     assert f"Simulated runs: {simulated}, of which {started}" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize(("base", "grid"), [(NATIVE, NATIVE_GRID), (EXPORT, EXPORT_GRID)], ids=["native", "export"])
+def test_a_saved_sweep_takes_another_end_of_life_rule(sweep, tmp_path, base, grid):
+    old = sweep(base, grid, 3, "old.db")[0]
+    changed = "battery_eol_percentage = 0.97\nbattery_skipped_replacement_action = 'retire'\n" + base.replace(
+        "battery_eol_percentage = 0.98\n", ""
+    )
+    new = sweep(changed, grid, 3, "new.db")[0]
+    assert sweep(changed, grid, 3, "rule.db", "old.db")[0] == new != old
+    assert _records(tmp_path / "rule.db") == _records(tmp_path / "new.db")
+
+
 def test_another_sweep_or_input_is_refused(sweep, tmp_path, monkeypatch, synthetic_weather):
     base = BLAST + "battery_kwh = 5.0\n"
     grid = "tilt = [20, 35]\nbattery_eol_percentage = [0.7, 0.8]\n"

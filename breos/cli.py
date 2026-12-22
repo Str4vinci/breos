@@ -646,7 +646,7 @@ def _sweep(args: argparse.Namespace) -> int:
         inputs = [args.config] if extend_from is None else [args.config, extend_from]
         _check_output_paths(inputs, [restart_file, args.output], "sweep output")
     elif extend_from is not None:
-        raise ValueError("--extend-from also needs --restart-file, a new file for the longer sweep")
+        raise ValueError("--extend-from also needs --restart-file, a new file for the changed sweep")
 
     grid = _normalise_sweep_grid(raw_grid)
     # Every grid point is resolved before the first one runs, so a bad
@@ -795,7 +795,7 @@ def _montecarlo(args: argparse.Namespace) -> int:
     out_path = args.output or Path("monte_carlo_results.csv")
     provenance_path = args.provenance_output or out_path.with_name(f"{out_path.stem}.provenance.json")
     if args.extend_from is not None and args.restart_file is None:
-        raise ValueError("--extend-from also needs --restart-file, a new file for the longer study")
+        raise ValueError("--extend-from also needs --restart-file, a new file for the changed study")
     outputs = [out_path, provenance_path, *([] if args.restart_file is None else [args.restart_file])]
     yearly_path = None
     if settings.collect_yearly:
@@ -913,7 +913,7 @@ def _montecarlo(args: argparse.Namespace) -> int:
         counts = result.provenance["restart"]
         started = f"{counts['from_restart_file']} continued from {args.restart_file}"
         if args.extend_from is not None:
-            started += f" and {counts['from_shorter_study']} extended from {args.extend_from}"
+            started += f" and {counts['from_earlier_study']} extended from {args.extend_from}"
         print(f"Runs: {settings.n_runs}, of which {started}")
     print(f"Per-run results written to: {out_path}")
     if yearly_path is not None:
@@ -1065,8 +1065,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--extend-from",
         type=Path,
         metavar="FILE",
-        help="Start from the saved runs of the same sweep over fewer projection_years. This file is only read; "
-        "--restart-file must name a new one for the longer sweep.",
+        help="Start from the saved runs of the same sweep over fewer projection_years, or with another end-of-life "
+        "rule for the battery. This file is only read; --restart-file must name a new one for the changed sweep.",
     )
     sweep.add_argument("--json", action="store_true", help="Print machine-readable summary to stdout.")
     sweep.set_defaults(func=_sweep)
@@ -1141,8 +1141,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--extend-from",
         type=Path,
         metavar="FILE",
-        help="Start from the saved runs of the same study over fewer years. This file is only read; "
-        "--restart-file must name a new one for the longer study.",
+        help="Start from the saved runs of the same study over fewer years, or with another end-of-life rule for "
+        "the battery. This file is only read; --restart-file must name a new one for the changed study.",
     )
     mc.add_argument("--plots", action="store_true", help="Generate Monte Carlo distribution plots next to the CSV.")
     mc.add_argument("--json", action="store_true", help="Write machine-readable JSON summary to stdout.")

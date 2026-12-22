@@ -275,6 +275,33 @@ def test_an_extended_search_scores_its_designs_as_new_projections(
     assert again.details["provenance"]["run_settings"] == {**RUN, "n_offsprings": None}
 
 
+@pytest.mark.parametrize("battery", [NATIVE, BLAST], ids=["native", "blast"])
+def test_a_saved_search_takes_another_end_of_life_rule(inputs, tmp_path, monkeypatch, battery):
+    old, new = tmp_path / "search.db", tmp_path / "rule.db"
+    tables = {"optimization": {}, "battery": battery}
+    scored = _search(inputs, old, **tables).details["problem"].scored
+    starts, project_years = set(), optimization.project_years
+
+    def recorded(*args, restart_from, **kwargs):
+        starts.add(restart_from[1])
+        return project_years(*args, restart_from=restart_from, **kwargs)
+
+    # Stricter, over the same years, and then the horizon of that file.
+    tables["battery"] = {**battery, "eol_percentage": battery["eol_percentage"] + 0.008}
+    monkeypatch.setattr(optimization, "project_years", recorded)
+    changed = _extend(inputs, old, new, 3, **tables)
+    longer = _extend(inputs, new, tmp_path / "longer.db", 5, **tables)
+    monkeypatch.undo()
+    assert {1, 2} <= starts
+    for result, years in ((changed, 3), (longer, 5)):
+        _assert_designs_scored_anew(result, scored, years, inputs, all_feasible=True, **tables)
+        extension = result.details["extension"]
+        # The rule that chose the designs, not the one of the file.
+        assert extension["search_end_of_life_rule"]["eol_percentage"] == battery["eol_percentage"]
+        assert f"eol_percentage {tables['battery']['eol_percentage']} instead of" in extension["description"]
+    assert changed.details["evaluated"]["Projected_Total_Replacements"].max() > 0
+
+
 def test_an_extension_refuses_another_study_and_its_file_is_not_a_search(inputs, tmp_path):
     old, new = tmp_path / "search.db", tmp_path / "longer.db"
     run = {"pop_size": 2, "n_gen": 1, "seed": 2}

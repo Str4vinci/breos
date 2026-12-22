@@ -60,16 +60,17 @@ class SweepRecords:
     """The records of a sweep's simulated runs, each named by its run number and its inputs' content.
 
     A run's inputs are compared when it starts, since a sweep prepares them
-    one design at a time. With ``shorter``, the file of the same sweep over
-    fewer years, a run new to ``file`` starts from its record there.
+    one design at a time. With ``earlier``, the file of the same sweep over
+    fewer years or with another end-of-life rule, a run new to ``file``
+    starts from its record there.
     """
 
-    def __init__(self, file: RestartFile, shorter: RestartFile | None) -> None:
+    def __init__(self, file: RestartFile, earlier: RestartFile | None) -> None:
         self._file = file
-        # This sweep's own records replace those of the shorter one.
+        # This sweep's own records replace those of the earlier one.
         self._saved: dict[int, tuple[RestartFile, str]] = {
             json.loads(name)[0]: (source, name)
-            for source in (shorter, file)
+            for source in (earlier, file)
             if source is not None
             for name in source.names()
         }
@@ -81,7 +82,7 @@ class SweepRecords:
         source, saved_name = self._saved.get(run, (None, ""))
         name = ""
 
-        def saved_record(inputs: PreparedSimulationInputs) -> RestartRecord | None:
+        def saved_record(inputs: PreparedSimulationInputs) -> tuple[RestartRecord, bool] | None:
             nonlocal name
             contents = _input_contents(app._resolved, inputs)
             name = json.dumps([run, contents])
@@ -91,7 +92,7 @@ class SweepRecords:
             for key, content in contents.items():
                 if content != saved_contents[key]:
                     raise ValueError(f"cannot restart run {run} from its record: the input {key!r} has other content")
-            return source.read(saved_name)
+            return source.read(saved_name), source.new_end_of_life_rule
 
         app._simulate(restart=saved_record)
         if source is self._file:
@@ -118,19 +119,24 @@ def open_sweep_records(
         "order of the [sweep] keys": list(grid),
     }
     if extend_from is None:
-        shorter = None
+        earlier = None
     elif "projection_years" in grid:
         raise ValueError("--extend-from cannot extend a sweep that varies projection_years")
     else:
-        shorter = RestartFile.open(extend_from, header, {}, may_differ=["projection_years"])
+        earlier = RestartFile.open_earlier(
+            extend_from,
+            header,
+            {},
+            horizon="projection_years",
+            horizon_label="projection_years",
+            battery_prefix="battery_",
+        )
     try:
-        if shorter is not None and years <= (saved_years := shorter.config["projection_years"]):
-            raise ValueError(f"{extend_from} has a horizon of {saved_years} year(s); set projection_years above that")
         opened = (
             RestartFile.open(path, header, {}, writable=True) if path.exists() else RestartFile.create(path, header, {})
         )
         with opened as file:
-            yield SweepRecords(file, shorter)
+            yield SweepRecords(file, earlier)
     finally:
-        if shorter is not None:
-            shorter.close()
+        if earlier is not None:
+            earlier.close()

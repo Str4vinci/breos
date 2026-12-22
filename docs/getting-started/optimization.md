@@ -210,6 +210,11 @@ chose, and the front holds the best of them over 30 years. A new search over
 `optimize_system_multi_objective` with the longer horizon. See
 [Extending the horizon](../api/optimization.md#extending-the-horizon).
 
+The same function scores the saved designs with another end-of-life rule for the
+battery, for example `config["battery"]["eol_percentage"] = 0.8` after 0.7. The
+horizon can stay the same or become longer. See
+[Changing the end-of-life rule](../api/optimization.md#changing-the-end-of-life-rule).
+
 ### A front from every evaluated design
 
 By default the front is the non-dominated part of NSGA-II's last population,
@@ -320,7 +325,10 @@ longer = evaluate_design_list(
 
 The result is the same, to the last digit, as that of a new 30-year list. Each
 saved design simulates 11 years instead of 30, or more with
-`battery.replacement_min_remaining_years` above 1. See
+`battery.replacement_min_remaining_years` above 1. `extend_from` also takes the
+file of the same list with
+[another end-of-life rule](../api/optimization.md#changing-the-end-of-life-rule)
+for the battery. See
 [Scoring a list of designs](../api/optimization.md#scoring-a-list-of-designs).
 
 ## Score designs over their projected lifetime

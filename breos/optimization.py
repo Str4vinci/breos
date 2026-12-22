@@ -25,6 +25,7 @@ from breos.battery import AlignedSimulationInputs, BatteryConfig, align_simulati
 from breos.constants import (
     DEFAULT_CHARGE_EFFICIENCY,
     DEFAULT_DISCHARGE_EFFICIENCY,
+    DEFAULT_EOL_PERCENTAGE,
     DEFAULT_MAX_SOC,
     DEFAULT_MIN_SOC,
     default_power_limit_c_rate,
@@ -62,6 +63,7 @@ from breos.optimization_config import (
     resolve_run_settings,
 )
 from breos.projection import (
+    END_OF_LIFE_RULE,
     CarryState,
     ProjectionRun,
     ProjectionYear,
@@ -69,8 +71,8 @@ from breos.projection import (
     YearBoundary,
     decide_replacements,
     first_end_of_life_metrics,
-    horizon_restart_year,
     project_years,
+    restart_year,
     site_demand_kwh,
 )
 from breos.pv.decomposition import decompose_ghi, needs_decomposition, weather_step
@@ -465,7 +467,7 @@ def _evaluate_projected_design_metrics(
     align_year: Optional[Callable[[pd.Series, bool], AlignedSimulationInputs]] = None,
     storage_export: ExportSpec | None = None,
     record_restart: bool = False,
-    restart_from: RestartRecord | None = None,
+    restart_from: tuple[RestartRecord, bool] | None = None,
 ) -> Dict[str, Any]:
     """Evaluate one design over the projected horizon using production engines.
 
@@ -489,8 +491,8 @@ def _evaluate_projected_design_metrics(
 
     ``record_restart`` adds the projection's restart record to the metrics, as
     ``_restart_record``. ``restart_from``, the record of an earlier run of the
-    same design, simulates only the years a longer horizon could change: the
-    last one, or more with ``replacement_min_remaining_years``.
+    same design and whether this run has another end-of-life rule, simulates
+    only the years that :func:`~breos.projection.restart_year` names.
     """
     if years_projection < 1:
         raise ValueError("projected optimization requires at least one project year")
@@ -566,8 +568,16 @@ def _evaluate_projected_design_metrics(
     boundaries: Optional[list[YearBoundary]] = [] if economic else None
     restart = None
     if restart_from is not None:
-        min_remaining_years = float(batt_spec.get("replacement_min_remaining_years", 0.0))
-        restart = (restart_from, horizon_restart_year(len(restart_from.states), min_remaining_years))
+        saved, new_rule = restart_from
+        # Built, because the spec can leave the threshold out.
+        battery = battery_config(100.0)
+        year = restart_year(
+            saved,
+            min_remaining_years=battery.replacement_min_remaining_years,
+            eol_percentage=battery.eol_percentage,
+            new_end_of_life_rule=new_rule,
+        )
+        restart = (saved, year)
 
     def run(replacement_limit: tuple[int, str] | None) -> ProjectionRun:
         return project_years(
@@ -1071,16 +1081,16 @@ class _RestartFileRunner:
     Only the parent process calls it, so only the parent uses the file.
     Workers get and return packed records, and each call stores its new
     designs as one batch. ``pool`` is None for a search without workers.
-    With ``shorter``, the file of a search over a shorter horizon, a design
-    new to ``file`` starts from its record there.
+    With ``earlier``, the file of a study with a shorter horizon or another
+    end-of-life rule, a design new to ``file`` starts from its record there.
     """
 
-    def __init__(self, file: RestartFile, pool: Any, shorter: RestartFile | None = None) -> None:
+    def __init__(self, file: RestartFile, pool: Any, earlier: RestartFile | None = None) -> None:
         self.file = file
         self.pool = pool
-        self.shorter = shorter
+        self.earlier = earlier
         self.saved = set(file.names())
-        self.saved_shorter = set() if shorter is None else set(shorter.names())
+        self.saved_earlier = set() if earlier is None else set(earlier.names())
         self.n_restarted = 0
 
     def __call__(self, f: Any, X: np.ndarray) -> list[Dict[str, Any]]:
@@ -1088,10 +1098,11 @@ class _RestartFileRunner:
         names = [",".join(repr(float(value)) for value in x) for x in X]
         tasks = []
         for name, x in zip(names, X, strict=True):
-            source = self.file if name in self.saved else self.shorter if name in self.saved_shorter else None
+            source = self.file if name in self.saved else self.earlier if name in self.saved_earlier else None
             restart = {
                 "saved_record": None if source is None else source.read_packed(name),
                 "record_restart": name not in self.saved,
+                "new_end_of_life_rule": source is not None and source.new_end_of_life_rule,
             }
             tasks.append((x, f.args, {**f.kwargs, **restart}))
         if self.pool is None:
@@ -1335,7 +1346,7 @@ class _DesignStudy:
         battery_kwh: float,
         return_tables: bool = False,
         record_restart: bool = False,
-        restart_from: RestartRecord | None = None,
+        restart_from: tuple[RestartRecord, bool] | None = None,
     ) -> Dict[str, Any]:
         """The projected metrics of one design: its arrays, module count and battery."""
         config = self.config
@@ -1777,7 +1788,9 @@ try:
                 return self.layouts[0]
             return self.layouts[int(round(x[self.layout_gene]))]
 
-        def _evaluate(self, x, out, *args, record_restart=False, saved_record=None, **kwargs):
+        def _evaluate(
+            self, x, out, *args, record_restart=False, saved_record=None, new_end_of_life_rule=False, **kwargs
+        ):
             n_modules = int(round(x[0]))
             battery_kwh = float(x[1])
             layout = self.design_layout(x)
@@ -1793,7 +1806,7 @@ try:
                 n_modules=n_modules,
                 battery_kwh=battery_kwh,
                 record_restart=record_restart,
-                restart_from=None if saved_record is None else unpack_record(saved_record),
+                restart_from=None if saved_record is None else (unpack_record(saved_record), new_end_of_life_rule),
             )
             out.update(projected_metrics)
             if record_restart:
@@ -2107,14 +2120,15 @@ def _open_restart_file(
     """A new restart file, or the one an earlier run of the same study left."""
     if not Path(path).exists():
         return RestartFile.create(path, config, inputs)
-    file = RestartFile.open(path, config, inputs, may_differ=["search_years", *may_differ], writable=True)
-    # Only the file of an extension has search_years: the horizon of the search that chose its designs.
-    kinds = [
-        "a search" if years is None else f"an extension of a {years}-year search"
-        for years in (file.config.get("search_years"), config.get("search_years"))
-    ]
-    if kinds[0] != kinds[1]:
+    origin = ("search_years", "search_end_of_life_rule")
+    file = RestartFile.open(path, config, inputs, may_differ=[*origin, *may_differ], writable=True)
+    # Only the file of an extension has them: the horizon and the rule of the search that chose its designs.
+    origins = [[side.get(name) for name in origin] for side in (file.config, config)]
+    if origins[0] != origins[1]:
         file.close()
+        kinds = ["a search" if years is None else f"an extension of a {years}-year search" for years, _rule in origins]
+        if kinds[0] == kinds[1]:
+            kinds[1] += " with another end-of-life rule"
         raise ValueError(f"{path} is the file of {kinds[0]}, not of {kinds[1]}; use a new file")
     return file
 
@@ -2375,17 +2389,25 @@ def optimize_system_multi_objective(
     )
 
 
-def _open_shorter_file(
+def _open_earlier_file(
     path: str | Path, header: Mapping[str, Any], inputs: Mapping[str, Any], may_differ: Sequence[str]
 ) -> RestartFile:
-    """The file of the same study over fewer years than ``header`` has."""
-    years = header["simulation"]["years_projection"]
-    file = RestartFile.open(path, header, inputs, may_differ=["simulation.years_projection", *may_differ])
-    saved_years = file.config["simulation.years_projection"]
-    if years <= saved_years:
-        file.close()
-        raise ValueError(f"{path} has a horizon of {saved_years} year(s); set simulation.years_projection above that")
-    return file
+    """The file of the same study over fewer years than ``header`` has, or with another end-of-life rule."""
+    horizon = "simulation.years_projection"
+    return RestartFile.open_earlier(
+        path,
+        header,
+        inputs,
+        horizon=horizon,
+        horizon_label=horizon,
+        battery_prefix="battery.",
+        may_differ=may_differ,
+    )
+
+
+def _end_of_life_rule(battery: Mapping[str, Any]) -> list[Tuple[str, Any]]:
+    """The settings of a battery's end-of-life rule, by name. A config can leave only the threshold out."""
+    return [(name, DEFAULT_EOL_PERCENTAGE if battery.get(name) is None else battery[name]) for name in END_OF_LIFE_RULE]
 
 
 def _score_in_batches(problem: Any, designs: np.ndarray, n_procs: int) -> None:
@@ -2440,33 +2462,40 @@ def extend_search_horizon(
     n_procs: int = 1,
     execution_backend: str = DEFAULT_EXECUTION_BACKEND,
 ) -> OptimizationResult:
-    """Score the designs of a saved NSGA-II search again, over a longer horizon.
+    """Score the designs of a saved NSGA-II search again, over a longer horizon or with another end-of-life rule.
 
     This is not a search: no design is new. It takes every design that the
-    search of ``saved_search`` scored, simulates the years that the longer
-    horizon changes or adds, prices every year again over the full new horizon
-    and checks the constraints again. Each design's values are bit for bit
-    those of a new projection over that horizon. The front is the best of
-    these designs. A new search with the longer horizon can find others,
-    because NSGA-II would choose its designs by the new values.
+    search of ``saved_search`` scored, simulates the years that the change
+    can affect, prices every year again and checks the constraints again.
+    Each design's values are bit for bit those of a new projection with the
+    new settings. The front is the best of these designs. A new search with
+    the new settings can find others, because NSGA-II would choose its
+    designs by the new values.
 
     A design restarts at the last year of the old horizon, so from 20 to 30
     years it simulates 11 years and not 30. It restarts earlier with
-    ``battery.replacement_min_remaining_years`` above 1.
+    ``battery.replacement_min_remaining_years`` above 1. With another
+    end-of-life rule, it restarts at the first year in which the battery
+    reaches its end of life under the old or the new rule.
 
     Args:
         tmy_data: The weather of the saved search.
         houseload: The load of the saved search.
         config: The config of the saved search with a longer
-            ``simulation.years_projection`` (or ``financials.project_lifespan``).
-            Every other setting must be the same. ``pop_size``, ``n_gen``,
-            ``n_offsprings`` and ``seed`` can be left out.
+            ``simulation.years_projection`` (or ``financials.project_lifespan``),
+            another end-of-life rule, or both. The rule is
+            ``battery.eol_percentage``, ``battery.enable_replacement``,
+            ``battery.allow_terminal_replacement``,
+            ``battery.replacement_min_remaining_years`` and
+            ``battery.skipped_replacement_action``. Every other setting must
+            be the same. ``pop_size``, ``n_gen``, ``n_offsprings`` and
+            ``seed`` can be left out.
         saved_search: The ``restart_file`` of an
             :func:`optimize_system_multi_objective` call, or of an earlier
             extension. It is only read. If that run was interrupted, the file
             holds the designs scored until then, and only those are extended.
         restart_file: Path of the extension's own file, which saves the
-            designs over the longer horizon. Make the same call again to
+            designs with the new settings. Make the same call again to
             continue an interrupted extension, or give the file as
             ``saved_search`` to extend it once more.
         n_procs: Worker processes. Default 1.
@@ -2479,9 +2508,10 @@ def extend_search_horizon(
         scored, without the ``Evaluations`` column, and ``details["pareto"]``
         the feasible non-dominated ones, whatever ``optimization.pareto_front``
         says. ``details["extension"]``, also in the provenance, records
-        ``search_years`` (the horizon of the search that chose the designs),
-        ``from_years`` (the horizon of ``saved_search``), ``to_years`` and
-        ``designs``, with a ``description`` that says that no design is new.
+        ``search_years`` and ``search_end_of_life_rule`` (the horizon and the
+        rule of the search that chose the designs), ``from_years`` (the
+        horizon of ``saved_search``), ``to_years`` and ``designs``, with a
+        ``description`` that says that no design is new.
         ``details["evaluation_counts"]["from_restart_file"]`` counts the
         designs that were already in ``restart_file``.
         ``details["provenance"]["run_settings"]`` holds the saved search's own
@@ -2489,9 +2519,10 @@ def extend_search_horizon(
 
     Raises:
         ImportError: If pymoo is not installed.
-        ValueError: If the horizon is not longer than the saved one, a file
-            does not belong to this study, ``saved_search`` holds no designs,
-            ``restart_file`` holds other designs, or both name the same file.
+        ValueError: If the horizon is shorter than the saved one, or the same
+            with the same end-of-life rule, a file does not belong to this
+            study, ``saved_search`` holds no designs, ``restart_file`` holds
+            other designs, or both name the same file.
         NoFeasibleDesignError: If no design meets the constraints over the new
             horizon.
     """
@@ -2510,11 +2541,11 @@ def extend_search_horizon(
     header["financials"] = {key: value for key, value in header["financials"].items() if key != "project_lifespan"}
     # A run setting that the config leaves out is the saved search's.
     unset = [f"optimization.{key}" for key in settings if config["optimization"].get(key) is None]
-    may_differ = ["financials.project_lifespan", "search_years", *unset]
+    may_differ = ["financials.project_lifespan", "search_years", "search_end_of_life_rule", *unset]
     years = config["simulation"]["years_projection"]
     with (
         _search_workers(problem, n_procs) as pool,
-        _open_shorter_file(saved_search, header, inputs, may_differ) as saved,
+        _open_earlier_file(saved_search, header, inputs, may_differ) as saved,
     ):
         saved_years = saved.config["simulation.years_projection"]
         names = saved.used()
@@ -2524,21 +2555,32 @@ def extend_search_horizon(
         settings = {key: saved.config[f"optimization.{key}"] for key in settings}
         header["optimization"].update(settings)
         header["search_years"] = search_years = saved.config.get("search_years", saved_years)
+        saved_battery = {name: saved.config.get(f"battery.{name}") for name in END_OF_LIFE_RULE}
+        # The rule that chose the designs, which an extension of an extension keeps. A list, so that it is one setting.
+        search_rule = dict(saved.config.get("search_end_of_life_rule", _end_of_life_rule(saved_battery)))
+        header["search_end_of_life_rule"] = [list(item) for item in search_rule.items()]
         with _open_restart_file(restart_file, header, inputs) as file:
             stored = file.used()
             if stored != names[: len(stored)]:
                 raise ValueError(f"{restart_file} does not match the designs in {saved_search}; use a new file")
-            problem.elementwise_runner = runner = _RestartFileRunner(file, pool, shorter=saved)
+            problem.elementwise_runner = runner = _RestartFileRunner(file, pool, earlier=saved)
             _score_in_batches(problem, designs, n_procs)
 
+    changed = [
+        f"{name} {value!r} instead of {search_rule[name]!r}"
+        for name, value in _end_of_life_rule(config["battery"])
+        if value != search_rule[name]
+    ]
+    new_rule = f" with another end-of-life rule ({', '.join(changed)})" if changed else ""
     extension = {
         "search_years": search_years,
+        "search_end_of_life_rule": search_rule,
         "from_years": saved_years,
         "to_years": years,
         "designs": len(designs),
         "description": (
-            f"The designs of a {search_years}-year search, scored again over {years} years. No design is new, "
-            f"so a new search over {years} years can find others."
+            f"The designs of a {search_years}-year search, scored again over {years} years{new_rule}. "
+            "No design is new, so a new search with these settings can find others."
         ),
     }
     provenance = problem.study.provenance(
@@ -2639,10 +2681,12 @@ def evaluate_design_list(
             same call again to continue an interrupted one, as in
             :func:`optimize_system_multi_objective`.
         extend_from: The ``restart_file`` of the same list over a shorter
-            horizon. Each design in it simulates only the years that the
-            longer horizon changes or adds, and the others are simulated in
-            full. The result is bit for bit that of a call without it. The
-            file is only read, and ``restart_file`` must name another one.
+            horizon, with another end-of-life rule for the battery (see
+            :func:`extend_search_horizon`), or both. Each design in it
+            simulates only the years that the change can affect, and the
+            others are simulated in full. The result is bit for bit that of a
+            call without it. The file is only read, and ``restart_file`` must
+            name another one.
         n_procs: Worker processes. Default 1.
         execution_backend: As in :func:`optimize_system_multi_objective`.
 
@@ -2659,15 +2703,16 @@ def evaluate_design_list(
         ValueError: If a row of ``designs`` is not a design, or a file belongs
             to another list or study; the message names the row or the first
             difference. Also if ``extend_from`` is given without another file
-            as ``restart_file`` or does not cover fewer years, or if a file is
-            given with ``battery.replacement_decision = "economic"``.
+            as ``restart_file``, or covers more years, or as many with the
+            same end-of-life rule, or if a file is given with
+            ``battery.replacement_decision = "economic"``.
     """
     _require_pymoo("evaluate_design_list")
     n_procs = _worker_count(n_procs)
     if extend_from is not None and (
         restart_file is None or Path(restart_file).resolve() == Path(extend_from).resolve()
     ):
-        raise ValueError("extend_from also needs restart_file, a different file for the longer horizon")
+        raise ValueError("extend_from also needs restart_file, a different file for the changed list")
     x = _design_list_vectors(designs)
     largest_kwh = float(x[:, 1].max())
     # Refuses a wrong key also in the tables that a list does not read.
@@ -2702,11 +2747,11 @@ def evaluate_design_list(
     runner = None
     with (
         _search_workers(problem, n_procs) as pool,
-        nullcontext() if extend_from is None else _open_shorter_file(extend_from, header, inputs, ()) as shorter,
+        nullcontext() if extend_from is None else _open_earlier_file(extend_from, header, inputs, ()) as earlier,
         nullcontext() if restart_file is None else _open_restart_file(restart_file, header, inputs) as file,
     ):
         if file is not None:
-            problem.elementwise_runner = runner = _RestartFileRunner(file, pool, shorter=shorter)
+            problem.elementwise_runner = runner = _RestartFileRunner(file, pool, earlier=earlier)
         _score_in_batches(problem, x, n_procs)
     provenance = problem.study.provenance(
         constraints=dict(constraints),
