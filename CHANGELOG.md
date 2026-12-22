@@ -27,8 +27,8 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 - `evaluate_design_list` scores a table of designs without a search, for example
   a whole design grid or a few product combinations. The values are those that a
   search gives the same designs. With `restart_file` an interrupted list can
-  continue, and with `extend_from` it can start from the saved file of the same
-  list over fewer years.
+  continue and a saved list can take more designs, and with `extend_from` it can
+  start from the saved file of a list over fewer years.
 
 ### Changed
 
