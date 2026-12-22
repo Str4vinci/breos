@@ -103,10 +103,9 @@ class BlastEngine:
 
     The vendored models append each update to NumPy arrays and read back only
     the newest element, so a long run spent its time copying ever longer
-    arrays. After each update the engine moves all but the newest element of
-    every array into its own lists; ``model`` holds the newest values, and
-    :meth:`state_snapshot` returns the full history, as before. A vendored
-    method that reads older elements of ``model`` directly, such as
+    arrays. After each update the engine drops all but the newest element of
+    every array, which is all a continued run needs. A vendored method that
+    reads older elements of ``model``, such as
     ``update_battery_state_repeating``, is not available through the engine.
     """
 
@@ -119,7 +118,6 @@ class BlastEngine:
         self.blast_model_key = blast_model_key
         self._model_kwargs = dict(model_kwargs)
         self.model = self._new_model()
-        self._history: dict[tuple[str, str], list[float]] = {}
         self._warning_collector = BlastWarningCollector(blast_model_key)
 
     def _new_model(self):
@@ -141,26 +139,17 @@ class BlastEngine:
         self.model.update_battery_state(t_secs, soc, temperature_c)
         self._warning_collector.check_aging_horizon(float(self.model.stressors["t_days"][-1]))
         self._check_finite_update()
-        self._retire_history()
+        self._drop_history()
         return self.soh()
 
-    def _retire_history(self) -> None:
-        """Keep each model array's newest element; move the rest to ``_history``."""
+    def _drop_history(self) -> None:
+        """Keep only the newest element of each model array."""
 
         for group_name in self._ARRAY_GROUPS:
             group = getattr(self.model, group_name)
             for key, values in group.items():
                 if len(values) > 1:
-                    self._history.setdefault((group_name, key), []).extend(values[:-1].tolist())
                     group[key] = values[-1:].copy()
-
-    def _full_history(self, group_name: str, key: str, values: np.ndarray) -> np.ndarray:
-        """``values`` with the elements :meth:`_retire_history` moved out put back in front."""
-
-        retired = self._history.get((group_name, key))
-        if not retired:
-            return values
-        return np.concatenate((np.asarray(retired, dtype=values.dtype), values))
 
     def _check_finite_update(self) -> None:
         """Raise ``BlastNumericalError`` if the update produced a non-finite value.
@@ -201,10 +190,9 @@ class BlastEngine:
         """Reset to a fresh beginning-of-life model instance."""
 
         self.model = self._new_model()
-        self._history = {}
 
     def state_snapshot(self, *, serializable: bool = True) -> dict[str, Any]:
-        """Copy the model state required for cross-year threading."""
+        """Copy the model state a later run continues from: the newest value of each array."""
 
         snapshot: dict[str, Any] = {
             "schema_version": BLAST_STATE_SCHEMA_VERSION,
@@ -213,10 +201,9 @@ class BlastEngine:
             "warnings": self.warning_records(),
         }
         for group_name in self._ARRAY_GROUPS:
-            group = getattr(self.model, group_name)
-            full = {key: self._full_history(group_name, key, np.asarray(value)) for key, value in group.items()}
+            newest = {key: np.asarray(value)[-1:] for key, value in getattr(self.model, group_name).items()}
             snapshot[group_name] = {
-                key: (value.tolist() if serializable else value.copy()) for key, value in full.items()
+                key: (value.tolist() if serializable else value.copy()) for key, value in newest.items()
             }
         return snapshot
 

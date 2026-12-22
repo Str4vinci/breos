@@ -2,6 +2,17 @@
 
 All notable changes to BREOS are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased]
+
+### Changed
+
+- The BLAST state that `return_degradation_state=True` returns holds only the
+  newest value of each model array, as the native state does. It held one value
+  per simulated day, 1.6 to 3.5 MB as JSON after 19 years, and is now about
+  1 kB. Results do not change, and states saved by earlier versions still load.
+  Code that read the daily history from the state can use the `SOH` and
+  `Cumulative_FEC` columns of the daily degradation table.
+
 ## [0.9.1] - 2026-12-22
 
 BREOS 0.9.1 is a bug-fix release. It fixes wrong results and crashes found in
