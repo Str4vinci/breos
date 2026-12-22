@@ -3,6 +3,7 @@
 import dataclasses
 import hashlib
 import math
+import sys
 
 import numpy as np
 import pandas as pd
@@ -288,6 +289,9 @@ def test_overlap_controller_carries_exact_instructions_across_the_year_seam(freq
 # again when the default thermal resistance began to scale with the pack (#492),
 # when resistance fade began to grow the losses, not divide the efficiency (#524),
 # and when the rainflow count began to take swings within 1e-9 of SOC as equal (#583).
+# The digest holds the last digits of Linux's maths library; macOS rounds some of them
+# differently (#637), so the test runs on Linux only.
+@pytest.mark.skipif(sys.platform != "linux", reason="the digest is pinned to Linux's last digits")
 @pytest.mark.parametrize(
     ("name", "freq", "digest"),
     [

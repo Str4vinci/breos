@@ -849,3 +849,39 @@ def test_a_retained_year_on_other_intervals_gets_its_own_prices():
     pd.testing.assert_frame_equal(priced.ledgers[2], own, check_exact=True)
     first = priced.ledgers[1]["Shared_Energy_Payment"].sum()
     assert priced.ledgers[2]["Shared_Energy_Payment"].sum() != first
+
+
+def test_grid_charge_cost_covers_only_the_import_left_after_sharing(limited_case, offline_deps):
+    # The battery charges in the daytime period, when the shared roof covers most of the import (#631).
+    del limited_case["participants"][0]["export"]
+    limited_case["participants"][0].update(
+        n_modules=1,
+        battery_kwh=10,
+        tariff=deepcopy(TOU),
+        smart_charging={
+            "mode": "fixed_target",
+            "charge_periods": ["peak"],
+            "discharge_periods": ["off_peak"],
+            "target_usable_fraction": 1.0,
+            "grid_charge_efficiency": 0.95,
+        },
+    )
+    parsed = parse_community_config(limited_case)
+    alone = price_community(run_community(parsed, deps=offline_deps)).participants["home"].yearly
+    limited_case["assets"] = [
+        {"id": "roof", "n_modules": 20, "costs": deepcopy(ZERO_PV_COSTS), "ownership": "external"}
+    ]
+    run = run_community(parse_community_config(limited_case), deps=offline_deps)
+    result = price_community(run)
+    bills = result.participants["home"].yearly
+    site = run.sites["home"]
+    for year, settlement in result.settlements.items():
+        supplier_wh = settlement.xs("home", level="site_id")["Supplier_Import"].to_numpy()
+        metered_wh = np.asarray(site.meters[year - 1].import_wh)
+        charge_w = site.projection.priced_flows[year - 1]["Grid_AC_To_Battery"]
+        share = np.divide(supplier_wh, metered_wh, out=np.zeros_like(metered_wh), where=metered_wh > 0)
+        expected = (charge_w * share * site.tariff.import_price_per_kwh).sum() / 4000
+        row = bills.iloc[year - 1]
+        assert row["Grid_Charge_Cost"] == pytest.approx(expected, rel=1e-9)
+        assert 0 < row["Grid_Charge_Cost"] <= row["Import_Cost"]
+        assert row["Grid_Charge_Cost"] < alone["Grid_Charge_Cost"].iloc[year - 1]

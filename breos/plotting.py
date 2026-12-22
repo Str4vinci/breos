@@ -1227,7 +1227,9 @@ def plot_breakeven(
     # Second panel: annual savings
     fig2, ax2 = plt.subplots(figsize=(12, 6))
 
-    annual_savings = no_sys.diff().fillna(no_sys.iloc[0]) - with_sys.diff().fillna(with_sys.iloc[0])
+    # The cumulative system cost starts from the investment, which is not a cost of year 1.
+    first_system_cost = with_sys.iloc[0] - (initial_investment or 0.0)
+    annual_savings = no_sys.diff().fillna(no_sys.iloc[0]) - with_sys.diff().fillna(first_system_cost)
 
     colors = ["#2ecc71" if s > 0 else "#e74c3c" for s in annual_savings]
     ax2.bar(years, annual_savings, color=colors, alpha=0.8, edgecolor="black", linewidth=0.5)

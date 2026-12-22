@@ -53,6 +53,18 @@ site whose export limit binds. A home battery or vehicle must also have
   it charged less than it should. It now minimises unserved load first, then
   cost. Plans change only when `[export].site_import_limit_kva` leaves load
   unserved in the forecast (#628).
+- `breos sweep` accepts unquoted TOML dates in a swept value, such as
+  `study_date = 2026-07-01`. It failed after all runs had finished and left a
+  CSV with only its header. The CSV and `--json` now hold the date as ISO text,
+  and a value that cannot be written leaves no partial file (#629).
+- The annual figure of `plot_breakeven` leaves the investment out of the first
+  year's saving, which it drew as a large loss (#630).
+- `Grid_Charge_Cost` of a community participant counts only the grid charge
+  bought from the supplier, not the part that shared energy covers. It could
+  exceed the supplier bill. Bills and benefits do not change (#631).
+- The LCOE of a system that produces nothing is infinite in Monte Carlo and
+  `calculate_lcoe_from_projection`, and `None` in App. A rounding residue in the
+  battery's discharge could give an LCOE near 1e20 (#632).
 
 ## [0.9.0] - 2026-12-21
 
