@@ -9,11 +9,12 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from copy import deepcopy
-from typing import Any
+from typing import Any, Callable
 
 import numpy as np
 
 from breos.degradation.blast import models
+from breos.degradation.blast.degradation_model import BatteryDegradationModel
 from breos.degradation.profiles import BATTERY_MODEL_REGISTRY, BLAST_STATE_SCHEMA_VERSION
 from breos.degradation.validation import BlastWarningCollector
 
@@ -109,6 +110,125 @@ def check_snapshot(blast_model_key: str, snapshot: Mapping[str, Any]) -> None:
         raise ValueError(f"Unsupported BLAST state schema {schema_version!r}; expected {BLAST_STATE_SCHEMA_VERSION!r}")
 
 
+def _is_plain(values: Any) -> bool:
+    """Whether the compiled day can read ``values``: a contiguous one-dimensional float64 array."""
+    return (
+        isinstance(values, np.ndarray)
+        and values.ndim == 1
+        and values.dtype == np.float64
+        and values.flags.c_contiguous
+        and values.flags.aligned
+    )
+
+
+class CompiledBlastDay:
+    """The compiled day of one BLAST model, with the state it advances.
+
+    ``load`` takes the newest values from a vendored model and ``store``
+    writes them back, so a run can change between the two at any day.
+    :mod:`breos.degradation._blast_kernel` holds the equations and explains
+    how they keep the vendored model's bits.
+    """
+
+    def __init__(self, blast_model_key: str) -> None:
+        from breos.degradation import _blast_kernel as kernel
+
+        self._layout = kernel
+        self._run: Callable[..., int] = kernel.DAY_KERNELS[blast_model_key]
+        self._loops = kernel.loop_table()
+        self._cell = np.zeros(kernel.CELL_SIZE)
+        self._next = np.zeros(kernel.CELL_SIZE)
+        self._limits = np.empty(kernel.N_LIMITS)
+
+    def load(self, model: Any, collector: BlastWarningCollector) -> None:
+        layout = self._layout
+        self._cell[:] = 0.0
+        # The kernels read only the running totals; the rest is one day's own.
+        for field, position in (("t_days", layout.T_DAYS), ("efc", layout.EFC)):
+            self._cell[position] = model.stressors[field][-1]
+        for start, group in ((layout.STATES, model.states), (layout.OUTPUTS, model.outputs)):
+            for offset, values in enumerate(group.values()):
+                self._cell[start + offset] = values[-1]
+        parameters = [*model._params_life.values()]
+        curve = np.empty((2, 0))
+        if hasattr(model, "_ocv"):
+            parameters.append(model.cap)
+            curve = np.array([model._soc_index, model._ocv], dtype=float)
+        self._parameters = tuple(float(value) for value in parameters)
+        self._scalar = float(model._degradation_scalar)
+        self._curve = curve
+        self._limits[:] = collector.pending_limits()
+
+    def store(self, model: Any) -> None:
+        layout = self._layout
+        cell = self._cell
+        for position, field in enumerate(layout.STRESSOR_FIELDS):
+            if field in model.stressors:
+                model.stressors[field] = cell[position : position + 1].copy()
+        for start, group in (
+            (layout.RATES, model.rates),
+            (layout.STATES, model.states),
+            (layout.OUTPUTS, model.outputs),
+        ):
+            for offset, field in enumerate(group):
+                group[field] = cell[start + offset : start + offset + 1].copy()
+
+    def step(
+        self,
+        step_seconds: float,
+        soc: np.ndarray,
+        temperature_c: np.ndarray,
+        start_soc: float,
+        start_temperature_c: float,
+        collector: BlastWarningCollector,
+    ) -> bool:
+        """Advance one day; False leaves the state as it was, for the vendored model to run the day."""
+        layout = self._layout
+        # Twice when an input is outside a limit: recording the warning lifts
+        # that limit, as the check reports each field once.
+        for _ in range(2):
+            status = self._run(
+                step_seconds,
+                start_soc,
+                start_temperature_c,
+                soc,
+                temperature_c,
+                self._limits,
+                self._parameters,
+                self._scalar,
+                self._curve,
+                self._loops,
+                self._cell,
+                self._next,
+            )
+            if status != layout.DAY_OUT_OF_RANGE:
+                break
+            collector.check_experimental_range(
+                *build_endpoint_day(step_seconds, soc, temperature_c, start_soc, start_temperature_c)
+            )
+            self._limits[:] = collector.pending_limits()
+        if status != layout.DAY_DONE:
+            return False
+        for _ in range(int(self._next[layout.ZERO_RATES])):
+            # Divides a state by a zero rate, for numpy's warning at the
+            # vendored line. The compiled day has the result already.
+            BatteryDegradationModel._update_power_state(np.float64(1.0), 1.0, np.float64(0.0), 0.5)
+        self._cell, self._next = self._next, self._cell
+        return True
+
+    @property
+    def t_days(self) -> float:
+        return float(self._cell[self._layout.T_DAYS])
+
+    @property
+    def efc(self) -> float:
+        return float(self._cell[self._layout.EFC])
+
+    @property
+    def capacity(self) -> float:
+        return float(self._cell[self._layout.OUTPUTS])
+
+
 class BlastEngine:
     """Thin wrapper around one vendored BLAST model instance.
 
@@ -118,6 +238,10 @@ class BlastEngine:
     every array, which is all a continued run needs. A vendored method that
     reads older elements of ``model``, such as
     ``update_battery_state_repeating``, is not available through the engine.
+
+    After :meth:`compile_days`, :meth:`step_day` advances the state in
+    compiled code. ``model`` stays the way to read and write the state: it is
+    brought up to date when it is asked for.
     """
 
     _ARRAY_GROUPS = ("states", "outputs", "stressors", "rates")
@@ -128,8 +252,45 @@ class BlastEngine:
             raise KeyError(f"Unknown BLAST model key {blast_model_key!r}. Available: {available}")
         self.blast_model_key = blast_model_key
         self._model_kwargs = dict(model_kwargs)
+        self._compiled: CompiledBlastDay | None = None
+        # Which of the two holds the newest state. Both may, right after a load.
+        self._model_is_current = True
+        self._compiled_is_current = False
         self.model = self._new_model()
         self._warning_collector = BlastWarningCollector(blast_model_key)
+
+    @property
+    def model(self) -> Any:
+        if not self._model_is_current:
+            assert self._compiled is not None
+            self._compiled.store(self._model)
+            self._model_is_current = True
+        # The caller may change the model it receives.
+        self._compiled_is_current = False
+        return self._model
+
+    @model.setter
+    def model(self, model: Any) -> None:
+        self._model = model
+        self._model_is_current = True
+        self._compiled_is_current = False
+
+    def compile_days(self) -> None:
+        """Run :meth:`step_day` in compiled code from here on, where possible.
+
+        Needs Numba. With compilation switched off (``NUMBA_DISABLE_JIT``), or
+        a numpy whose ufuncs do not look as expected, the vendored model
+        keeps running each day; the results are the same.
+        """
+        from breos._numba_dispatch import numba_jit_enabled
+
+        if not numba_jit_enabled():
+            return
+        try:
+            self._compiled = CompiledBlastDay(self.blast_model_key)
+        except RuntimeError:
+            return
+        self._compiled_is_current = False
 
     def _new_model(self):
         return BLAST_MODEL_CLASSES[self.blast_model_key](**self._model_kwargs)
@@ -138,6 +299,38 @@ class BlastEngine:
         """Update by one time chunk and return current SoH fraction."""
 
         return self.step_normalized(*normalize_step_inputs(t_secs_day, soc_abs_day, t_cell_day_c))
+
+    def step_day(
+        self,
+        step_seconds: float,
+        soc_samples: np.ndarray,
+        temperature_c_samples: np.ndarray,
+        start_soc: float,
+        start_temperature_c: float,
+    ) -> float:
+        """Update by one day of post-step samples and return the current SoH fraction.
+
+        The arguments are those of :func:`build_endpoint_day`.
+        """
+        compiled = self._compiled
+        if compiled is not None and _is_plain(soc_samples) and _is_plain(temperature_c_samples):
+            if not self._compiled_is_current:
+                compiled.load(self._model, self._warning_collector)
+                self._compiled_is_current = True
+            if compiled.step(
+                step_seconds,
+                soc_samples,
+                temperature_c_samples,
+                start_soc,
+                start_temperature_c,
+                self._warning_collector,
+            ):
+                self._model_is_current = False
+                self._warning_collector.check_aging_horizon(compiled.t_days)
+                return compiled.capacity
+        return self.step_normalized(
+            *build_endpoint_day(step_seconds, soc_samples, temperature_c_samples, start_soc, start_temperature_c)
+        )
 
     def step_normalized(self, t_secs: np.ndarray, soc: np.ndarray, temperature_c: np.ndarray) -> float:
         """:meth:`step` for arrays :func:`normalize_step_inputs` already returned.
@@ -195,7 +388,18 @@ class BlastEngine:
     def soh(self) -> float:
         """Return current BLAST capacity fraction."""
 
-        return float(self.model.outputs["q"][-1])
+        if not self._model_is_current:
+            assert self._compiled is not None
+            return self._compiled.capacity
+        return float(self._model.outputs["q"][-1])
+
+    def efc(self) -> float:
+        """Return the equivalent full cycles so far."""
+
+        if not self._model_is_current:
+            assert self._compiled is not None
+            return self._compiled.efc
+        return float(self._model.stressors["efc"][-1])
 
     def reset(self, snapshot: Mapping[str, Any] | None = None) -> None:
         """Reset to a fresh beginning-of-life model instance, or to the pack of ``snapshot``.
