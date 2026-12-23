@@ -169,10 +169,9 @@ def _best(string, limits, v_min, v_max, current_limit):
         if reached:
             # At a limit the voltage falls by the diode's switching, and can stop anywhere on the way. This also
             # holds where rounding leaves no interval: the limit below is then the current limit itself.
-            top = v_high if high == limits[k] else _string(limits[k], *string)[0]
-            voltage = min(top, v_max)
+            voltage = min(v_high, v_max)
             if voltage >= v_min and high * voltage > best_power:
-                if top <= v_max or _string(np.nextafter(limits[k], math.inf), *string)[0] <= v_max:
+                if v_high <= v_max or _string(np.nextafter(limits[k], math.inf), *string)[0] <= v_max:
                     best_power, best_current = high * voltage, high
         if low > high:
             continue
