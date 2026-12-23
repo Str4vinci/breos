@@ -34,6 +34,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 import numpy as np
 
 from breos.pv import _solver
+from breos.pv._shared_input import KernelString, solve_shared
 from breos.pv.shading import ModuleShading
 
 if TYPE_CHECKING:
@@ -105,6 +106,13 @@ class _CompiledSteps(NamedTuple):
     diode: np.ndarray
 
 
+def compiled_solver_applies(parts: IrradianceParts | None) -> bool:
+    """Whether the compiled solvers can take an array's module: one or two cell strings and no breakdown voltage."""
+    if parts is None:
+        return False
+    return parts.pv_params.cell_strings_in_parallel <= 2 and parts.pv_params.breakdown_voltage_v is None
+
+
 class ShadedStringCurve:
     """One string's power and current from its modules' own shading, at each step.
 
@@ -122,10 +130,12 @@ class ShadedStringCurve:
         cable_ohm: float = 0.0,
         bypass_diode_voltage_v: float = DEFAULT_BYPASS_DIODE_VOLTAGE_V,
         compiled: bool = False,
+        shared: bool = False,
     ) -> None:
-        """``compiled`` solves the mismatched steps with Numba where it can: one or two cell
-        strings per module and no breakdown voltage. Such a curve gives its power and limits
-        but not its current at a voltage, so it is for a string alone on its input."""
+        """``compiled`` solves the mismatched steps with Numba where :func:`compiled_solver_applies`.
+        Such a curve gives its power, but not its current at a voltage: a string alone on its
+        input also gives its best points within limits, and a ``shared`` one, with other strings
+        in parallel, goes to :func:`breos.pv._shared_input.solve_shared` as :meth:`kernel_string`."""
         if len(shading.modules) != modules:
             raise ValueError(f"module_shading has {len(shading.modules)} modules for a string of {modules}")
         diodes = parts.pv_params.bypass_diodes
@@ -205,7 +215,8 @@ class ShadedStringCurve:
         self.dark = np.flatnonzero(~lit & (self.scale > 0))
         self._uniform_curve()
         self._compiled: _CompiledSteps | None = None
-        if self.mismatched.size and compiled and self.strings <= 2 and self.breakdown_v == -np.inf:
+        self._shared = shared
+        if self.mismatched.size and compiled and compiled_solver_applies(parts):
             self._compiled = self._compiled_steps(e_mean, e_parts, counts, limited, per_substring)
             self._compiled_curve(self._compiled)
         elif self.mismatched.size:
@@ -305,7 +316,44 @@ class ShadedStringCurve:
             )
         return scale * power, current, open_circuit
 
+    def kernel_string(self) -> KernelString:
+        """This string for the compiled solver of strings in parallel."""
+        even: list[tuple[np.ndarray, Sequence[np.ndarray]]] = []
+        if self.uniform.size:
+            even.append((self.uniform, self._uniform_params))
+        if self.dark.size:
+            even.append((self.dark, self._dark_params))
+        with np.errstate(divide="ignore", invalid="ignore"):
+            best_i = np.where(self.scale > 0, self.i_mp / self.scale, 0.0)
+        return KernelString(
+            1,
+            self.modules,
+            self.scale,
+            even,
+            self.mismatched,
+            self._compiled,
+            self.cable_ohm,
+            self.v_mp,
+            best_i,
+        )
+
+    def _shared_curve(self) -> None:
+        """The mismatched steps' maximum power points, from the solver that also takes the string's input."""
+        rows = self.mismatched
+        for cable_ohm in dict.fromkeys((0.0, self.cable_ohm)):
+            string = self.kernel_string()._replace(even=[], cable_ohm=cable_ohm)
+            solved = solve_shared([string], rows, self.bypass_v, location=self._solver_location)
+            if cable_ohm == 0.0:
+                self.mpp_bare[rows] = solved.free
+            # The second solve starts from the first one's point.
+            self.mpp[rows], self.v_mp[rows], self.v_oc[rows] = solved.free, solved.free_v, solved.open_circuit
+            with np.errstate(divide="ignore", invalid="ignore"):
+                self.i_mp[rows] = np.where(solved.free_v > 0, solved.free / solved.free_v, 0.0)
+
     def _compiled_curve(self, steps: _CompiledSteps) -> None:
+        if self._shared:
+            self._shared_curve()
+            return
         rows = self.mismatched
         scale = self.scale[rows]
         unlimited = np.full(rows.size, np.inf)
