@@ -65,3 +65,5 @@ def test_pv_exported_through_both_stores_reaches_the_waterfall(two_stores):
     total = sum(value for *_, value in plotting._flow_end_uses(ac))
     expected = ac["usable_system_production_kwh"] + plotting._flow_vehicle_charging(ac)
     assert total == pytest.approx(expected, abs=0.05)
+    # The last row is the total that the figure shows.
+    assert plotting._flow_rows(waterfall, waterfall["stages"])[-1][2] == pytest.approx(total, abs=0.05)

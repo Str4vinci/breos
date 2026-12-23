@@ -26,6 +26,7 @@ from breos._daily_persistence import (
     preserve_start_energy,
 )
 from breos._dispatch import _ROW_COLUMNS, lfp_capacity_factor
+from breos.app_config import resolve_app_config
 from breos.montecarlo import MonteCarloSettings, run_montecarlo
 from breos.optimization_config import resolve_optimization_config
 from breos.smart_charging import SmartChargingSpec
@@ -372,6 +373,12 @@ def test_revalue_simulates_again_when_the_planner_prices_change():
         }
     )
     assert priced["provenance"]["smart_charging"] == fresh.result()["provenance"]["smart_charging"]
+
+
+def test_one_target_level_and_two_battery_levels_are_accepted():
+    given = {**DAILY, "forecast_horizon_days": 1, "target_levels": 1, "soc_states": 2}
+    spec = resolve_app_config({**BASE, "smart_charging": given}).smart_charging
+    assert (spec.forecast_horizon_days, spec.target_levels, spec.soc_states) == (1, 1, 2)
 
 
 def test_a_high_wear_cost_stops_grid_charging():
