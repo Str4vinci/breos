@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import re
+import warnings
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -54,6 +55,8 @@ class MeterYear:
 
 _EREDES_ZONE = "Europe/Lisbon"
 _EREDES_SHEET = "Dados de Energia"
+# No low-voltage or factory supply comes near this; a larger number is a damaged cell.
+_LARGEST_KW = 1e6
 # The pair that is net in each quarter-hour. The "registado" pair of the same
 # file can have import and export at once.
 _EREDES_COLUMNS = {
@@ -92,14 +95,16 @@ def read_eredes(file: str | os.PathLike[str]) -> MeterYear:
         starts.isin(year) & (rows["import_kw"] > 0) & (rows["export_kw"] > 0),
         "has import and export at once, which is not a net balance",
     )
-    rows = rows.set_axis(starts).reindex(year.tz_convert("UTC")).set_axis(year)
+    every = rows.set_axis(starts)
+    rows = every.reindex(year.tz_convert("UTC")).set_axis(year)
 
     # The label of an interval that the export leaves out is the clock time of the interval one hour before.
     readings = rows[list(_EREDES_COLUMNS)].astype(float)
     labels, hour = year + STEP, pd.Timedelta(hours=1)
     repeated = np.asarray(labels.tz_localize(None) == (labels - hour).tz_localize(None))
     filled = year[repeated & ~listed]
-    readings.loc[filled] = readings.reindex(filled - hour).to_numpy()
+    # The interval before can lie just outside the year, so it is read from the whole file.
+    readings.loc[filled] = every.reindex((filled - hour).tz_convert("UTC"))[list(_EREDES_COLUMNS)].to_numpy(dtype=float)
     missing = year[readings.isna().any(axis=1)]
     if len(missing):
         raise ValueError(
@@ -124,7 +129,9 @@ def _eredes_rows(file: str | os.PathLike[str]) -> pd.DataFrame:
     except ImportError as exc:
         raise ImportError('Reading an Excel file needs openpyxl: pip install "breos[excel]"') from exc
     try:
-        with open(file, "rb") as handle:
+        # The warnings of openpyxl can quote a cell.
+        with open(file, "rb") as handle, warnings.catch_warnings():
+            warnings.simplefilter("ignore")
             workbook = load_workbook(handle, read_only=True, data_only=True)
             found = _EREDES_SHEET in workbook.sheetnames
             sheet = list(workbook[_EREDES_SHEET].iter_rows(values_only=True)) if found else []
@@ -168,8 +175,10 @@ def _eredes_rows(file: str | os.PathLike[str]) -> pd.DataFrame:
 def _eredes_power(cell: Any) -> float:
     """A power written as a number or as text with a decimal comma; NaN for anything else."""
     if isinstance(cell, str) and re.fullmatch(r"[0-9]+(,[0-9]+)?", cell.strip()):
-        return float(cell.replace(",", "."))
-    return float(cell) if isinstance(cell, (int, float)) and 0 <= cell < np.inf else np.nan
+        cell = float(cell.replace(",", "."))
+    if isinstance(cell, bool) or not isinstance(cell, (int, float)) or not 0 <= cell <= _LARGEST_KW:
+        return np.nan
+    return float(cell)
 
 
 METER_SOURCES: dict[str, Callable[[str | os.PathLike[str]], MeterYear]] = {"eredes": read_eredes}
