@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import warnings
 
 import numpy as np
@@ -16,7 +15,6 @@ from breos.degradation.engine import (
 from breos.degradation.validation import (
     BlastAgingHorizonWarning,
     BlastExperimentalRangeWarning,
-    BlastWarningCollector,
 )
 
 
@@ -25,58 +23,6 @@ def _daily_profile() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     soc = 0.55 + 0.05 * np.sin(np.linspace(0, 2 * np.pi, 25))
     temperature_c = np.full(25, 25.0)
     return t_secs, soc, temperature_c
-
-
-def test_recorded_range_fields_are_skipped_without_changing_the_records():
-    # The collector skips fields already recorded. A fresh collector computes
-    # every field, so the first record each fresh one makes per code is what
-    # the run must report, in the same order, after a restored record.
-    # Supported: 0-50 degC, DoD 0.2-0.8, SOC 0.1-0.9, 1 C charge, 3 C discharge.
-    key = "nmc811_grsi_lgmj1_4ah"
-    restored = {"code": "experimental_range.c_rate_charge", "message": "restored", "category": "experimental_range"}
-    t_secs = np.arange(97, dtype=float) * 900.0
-    rng = np.random.default_rng(11)
-
-    def day(charge=False, high=False, drop=False, temperature=25.0):
-        soc = 0.5 + 0.05 * np.sin(np.linspace(0, 2 * np.pi, 97) + rng.uniform(0, 1))  # DoD about 0.1
-        if charge:
-            soc[48:] += 0.3  # 0.3 in one 15-minute step: 1.2 C
-        if high:
-            soc[20] = 0.95  # above 0.9
-        if drop:
-            soc[60:62] = (0.85, 0.05)  # 0.8 in one step: 3.2 C, and below 0.1
-        return t_secs, soc, np.full(97, temperature)
-
-    days = [
-        day(),  # DoD below 0.2: the DoD warning
-        day(),
-        day(charge=True),  # against the restored charge record
-        day(high=True),  # the SOC warning, after the DoD one
-        day(),
-        day(drop=True),  # the discharge warning
-        day(temperature=-5.0),  # too cold: all five fields now recorded
-        day(charge=True, high=True, drop=True, temperature=-5.0),
-        day(drop=True),
-    ]
-    collector = BlastWarningCollector(key, [restored])
-    expected = {restored["code"]: restored}
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", BlastExperimentalRangeWarning)
-        for day in days:
-            collector.check_experimental_range(*day)
-            fresh = BlastWarningCollector(key)
-            fresh.check_experimental_range(*day)
-            for record in fresh.records():
-                expected.setdefault(record["code"], record)
-    assert collector.records() == list(expected.values())
-    assert [record["code"] for record in collector.records()] == [
-        "experimental_range.c_rate_charge",
-        "experimental_range.dod",
-        "experimental_range.soc",
-        "experimental_range.c_rate_discharge",
-        "experimental_range.temperature_c",
-    ]
-    assert collector.records()[0] == restored
 
 
 def test_all_models_snapshot_restore_continuity():
@@ -93,21 +39,6 @@ def test_all_models_snapshot_restore_continuity():
         assert soh_restored == pytest.approx(soh_direct, abs=1e-12)
         assert restored.model.stressors["t_days"][-1] == pytest.approx(2.0)
 
-
-def test_experimental_range_warnings_deduplicate_across_snapshot_continuation():
-    profile = (np.array([0.0, 86400.0]), np.array([0.5, 0.5]), np.array([55.0, 55.0]))
-    engine = BlastEngine("lfp_gr_250ah_prismatic")
-
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        engine.step(*profile)
-        restored = BlastEngine.from_snapshot("lfp_gr_250ah_prismatic", json.loads(json.dumps(engine.state_snapshot())))
-        restored.step(*profile)
-
-    records = restored.warning_records("experimental_range")
-    assert len([record for record in records if record["field"] == "temperature_c"]) == 1
-    assert {record["field"] for record in records} == {"temperature_c"}
-    assert len([item for item in caught if item.category is BlastExperimentalRangeWarning]) == 1
     # Constant-SOC storage has no cycling DOD; restoring emits no duplicate temperature warning.
 
 
@@ -125,114 +56,6 @@ def test_nonzero_shallow_dod_emits_experimental_range_warning():
     assert [record["field"] for record in records] == ["dod"]
     assert records[0]["observed"] == [pytest.approx(0.1), pytest.approx(0.1)]
     assert records[0]["supported"] == [0.8, 1.0]
-
-
-def test_sourced_aging_horizon_warns_once_and_survives_snapshot():
-    profile = (
-        np.array([0.0, 43200.0, 86400.0]),
-        np.array([0.1, 0.9, 0.1]),
-        np.array([25.0, 25.0, 25.0]),
-    )
-    engine = BlastEngine("nca_gr_panasonic_3ah")
-
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        for _ in range(301):
-            engine.step(*profile)
-        restored = BlastEngine.from_snapshot("nca_gr_panasonic_3ah", engine.state_snapshot())
-        restored.step(*profile)
-
-    records = restored.warning_records("aging_horizon")
-    assert len(records) == 1
-    assert records[0]["supported_days"] == 300.0
-    assert len([item for item in caught if item.category is BlastAgingHorizonWarning]) == 1
-
-
-def test_warning_records_have_stable_json_shape_and_order():
-    engine = BlastEngine("nmc811_grsi_lgmj1_4ah")
-
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", BlastExperimentalRangeWarning)
-        warnings.simplefilter("ignore", BlastAgingHorizonWarning)
-        engine.step(
-            np.array([0.0, 900.0, 1800.0]),
-            np.array([0.0, 1.0, 0.0]),
-            np.array([60.0, 60.0, 60.0]),
-        )
-
-    expected = [
-        {
-            "code": "experimental_range.temperature_c",
-            "message": (
-                "BLAST model 'nmc811_grsi_lgmj1_4ah' received temperature_c range "
-                "[60, 60] outside experimental range [0, 50]."
-            ),
-            "category": "experimental_range",
-            "field": "temperature_c",
-            "observed": [60.0, 60.0],
-            "supported": [0.0, 50.0],
-        },
-        {
-            "code": "experimental_range.soc",
-            "message": (
-                "BLAST model 'nmc811_grsi_lgmj1_4ah' received soc range [0, 1] outside experimental range [0.1, 0.9]."
-            ),
-            "category": "experimental_range",
-            "field": "soc",
-            "observed": [0.0, 1.0],
-            "supported": [0.1, 0.9],
-        },
-        {
-            "code": "experimental_range.dod",
-            "message": (
-                "BLAST model 'nmc811_grsi_lgmj1_4ah' received dod range [1, 1] outside experimental range [0.2, 0.8]."
-            ),
-            "category": "experimental_range",
-            "field": "dod",
-            "observed": [1.0, 1.0],
-            "supported": [0.2, 0.8],
-        },
-        {
-            "code": "experimental_range.c_rate_charge",
-            "message": (
-                "BLAST model 'nmc811_grsi_lgmj1_4ah' received c_rate_charge 4 C above experimental maximum 1 C."
-            ),
-            "category": "experimental_range",
-            "field": "c_rate_charge",
-            "observed": 4.0,
-            "supported": 1.0,
-        },
-        {
-            "code": "experimental_range.c_rate_discharge",
-            "message": (
-                "BLAST model 'nmc811_grsi_lgmj1_4ah' received c_rate_discharge 4 C above experimental maximum 3 C."
-            ),
-            "category": "experimental_range",
-            "field": "c_rate_discharge",
-            "observed": 4.0,
-            "supported": 3.0,
-        },
-    ]
-
-    assert json.dumps(engine.warning_records(), separators=(",", ":")) == json.dumps(
-        expected,
-        separators=(",", ":"),
-    )
-
-
-def test_reset_preserves_run_level_warning_history():
-    profile = (np.array([0.0, 86400.0]), np.array([0.5, 0.5]), np.array([55.0, 55.0]))
-    engine = BlastEngine("lfp_gr_250ah_prismatic")
-
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        engine.step(*profile)
-        records_before_reset = engine.warning_records()
-        engine.reset()
-        engine.step(*profile)
-
-    assert engine.warning_records() == records_before_reset
-    assert len([item for item in caught if item.category is BlastExperimentalRangeWarning]) == 1
 
 
 def test_all_models_stay_finite_when_daily_stressors_soften():

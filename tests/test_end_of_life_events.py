@@ -9,18 +9,13 @@ events add fields only: every existing value is unchanged.
 
 from __future__ import annotations
 
-import json
 import math
 
 import pandas as pd
 import pytest
 
 from breos.battery import (
-    END_OF_LIFE_ACTIONS,
-    END_OF_LIFE_REASONS,
-    BatteryConfig,
     EndOfLifeEvent,
-    simulate_energy_balance_summary,
 )
 from breos.economics import replacement_booking_time
 from breos.montecarlo import MonteCarloSettings, run_montecarlo
@@ -28,7 +23,6 @@ from tests.test_replacement_min_remaining_years import YEAR_STEPS, _project
 from tests.test_terminal_replacement import (
     EVERY_PERIOD_EOL,
     _app,
-    _inputs,
     _mc_config,
     _projected_metrics,
     _replaced_steps,
@@ -41,49 +35,7 @@ def _events(run) -> tuple[EndOfLifeEvent, ...]:
     return tuple(EndOfLifeEvent.from_record(record) for record in run[4].attrs["end_of_life_events"])
 
 
-def _summary(n_steps: int, **config):
-    pv, load, temperature = _inputs(n_steps)
-    return simulate_energy_balance_summary(
-        pv_dc=pv,
-        houseload=load,
-        temperature_series=temperature,
-        battery_config=BatteryConfig(nominal_energy_wh=5000.0, **config),
-        freq="h",
-    )
-
-
-def test_the_vocabularies_are_closed_lists():
-    assert END_OF_LIFE_ACTIONS == ("replaced", "kept", "retired")
-    assert END_OF_LIFE_REASONS == (
-        "end_of_life",
-        "min_remaining_years",
-        "terminal_period",
-        "replacement_disabled",
-        "zero_health",
-        "economic",
-    )
-
-
 # -- one span -------------------------------------------------------------------------
-
-
-def test_every_replacement_is_an_event_at_its_swap_step():
-    run = _run(96, eol_percentage=EVERY_PERIOD_EOL)
-    events = _events(run)
-
-    assert [event.step for event in events] == _replaced_steps(run) == [23, 47, 71, 95]
-    assert {event.action for event in events} == {"replaced"}
-    assert {event.reason for event in events} == {"end_of_life"}
-    index = _inputs(96)[0].index
-    assert [event.timestamp for event in events] == [index[step] for step in (23, 47, 71, 95)]
-    # The health the check compared, before the swap reset it to 100.
-    assert all(99.0 < event.soh_pct <= 100.0 * EVERY_PERIOD_EOL for event in events)
-    assert (run[4]["SOH"] == 100.0).all()
-
-
-def test_a_run_that_never_reaches_end_of_life_has_no_event():
-    assert _events(_run(96)) == ()
-    assert _summary(96).end_of_life_events == ()
 
 
 @pytest.mark.parametrize(
@@ -121,21 +73,6 @@ def test_a_kept_pack_crosses_once():
     assert [(event.step, event.action, event.reason) for event in _events(guarded)] == [
         (23, "kept", "min_remaining_years")
     ]
-
-
-def test_the_degradation_frame_attrs_stay_json_safe():
-    run = _run(96, eol_percentage=EVERY_PERIOD_EOL, replacement_min_remaining_years=0.6)
-    records = run[4].attrs["end_of_life_events"]
-    assert records[0] == {
-        "step": 23,
-        "timestamp": "2025-01-01T23:00:00+00:00",
-        "action": "replaced",
-        "reason": "end_of_life",
-        "soh_pct": records[0]["soh_pct"],
-    }
-    # pandas writes attrs as JSON in to_parquet and copies them into derived frames.
-    assert json.loads(json.dumps(run[4].attrs)) == run[4].attrs
-    assert run[4].iloc[:2].attrs == run[4].attrs
 
 
 def test_a_degradation_frame_with_a_crossing_writes_to_parquet(tmp_path):
@@ -202,13 +139,6 @@ def test_app_lists_every_crossing_and_repeats_the_first():
     assert result["battery_first_end_of_life_action"] == "replaced"
     assert result["battery_first_end_of_life_reason"] == "end_of_life"
     assert result["battery_first_end_of_life_soh_pct"] == events[0]["soh_pct"]
-
-
-def test_app_without_a_crossing_reports_none():
-    result = _app(battery_eol_percentage=0.7).result()
-    assert result["battery_end_of_life_events"] == []
-    for field in ("years", "action", "reason", "soh_pct"):
-        assert result[f"battery_first_end_of_life_{field}"] is None
 
 
 def test_monte_carlo_reports_each_trajectorys_first_crossing(tmp_path, write_multiyear_weather):

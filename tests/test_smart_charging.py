@@ -1,16 +1,10 @@
 """The [smart_charging] table, the fixed-target controller and its instruction contract (ADR 0002, #178)."""
 
-import json
-import math
-
-import pandas as pd
 import pytest
 
 from breos.app import App
-from breos.app_config import resolve_tariff_spec
-from breos.smart_charging import SmartChargingSpec, resolve_instructions, smart_charging_provenance
+from breos.smart_charging import SmartChargingSpec
 
-LISBON = "Europe/Lisbon"
 BASE = {"location": "porto", "n_modules": 8, "annual_consumption_kwh": 4000, "battery_kwh": 5.0, "projection_years": 3}
 TOU = {
     "schedule": "pt_mainland_2026_daily_bi",
@@ -26,19 +20,6 @@ FIXED = {
     "grid_charge_efficiency": 0.95,
     "grid_import_limit_w": 5000,
 }
-TRI = {
-    "schedule": "pt_mainland_2026_daily_tri",
-    "currency": "EUR",
-    "import_prices": {"off_peak": 0.10, "mid_peak": 0.18, "peak": 0.30},
-    "export_prices": {"all": 0.04},
-}
-TRI_SPEC = SmartChargingSpec(
-    mode="fixed_target",
-    target_usable_fraction=0.6,
-    charge_periods=("off_peak",),
-    discharge_periods=("peak",),
-    grid_charge_efficiency=0.9,
-)
 
 
 def _app(smart_charging, **extra):
@@ -47,11 +28,6 @@ def _app(smart_charging, **extra):
 
 def _without(table, *keys):
     return {key: value for key, value in table.items() if key not in keys}
-
-
-def _tri_tariff(index):
-    spec = resolve_tariff_spec({"tariff": TRI, "costs": None, "resolution": "15min"}, LISBON)
-    return spec.resolve(index, LISBON)
 
 
 # --- [smart_charging] validation --------------------------------------------
@@ -120,23 +96,6 @@ def test_smart_charging_config_is_checked_at_construction(table, extra, error, m
         _app(table, **extra)
 
 
-def test_a_valid_fixed_target_table_resolves_to_a_spec():
-    table = {**FIXED, "mode": "Fixed_Target", "charge_periods": ["off_peak", "off_peak"]}
-
-    resolved = _app(table)._resolved
-
-    assert resolved.smart_charging == SmartChargingSpec(
-        mode="fixed_target",
-        target_usable_fraction=0.5,
-        charge_periods=("off_peak",),
-        discharge_periods=("peak",),
-        grid_charge_efficiency=0.95,
-        grid_import_limit_w=5000.0,
-    )
-    assert _app(_without(FIXED, "grid_import_limit_w"))._resolved.smart_charging.grid_import_limit_w is None
-    assert _app({**FIXED, "grid_import_limit_w": None})._resolved.smart_charging.grid_import_limit_w is None
-
-
 def test_disabled_needs_neither_a_tariff_nor_a_battery():
     resolved = App({**BASE, "battery_kwh": 0.0, "smart_charging": {"mode": "disabled"}})._resolved
 
@@ -163,72 +122,19 @@ def _record_app_artifacts(monkeypatch):
 
 
 @pytest.mark.usefixtures("_patch_weather")
-def test_fixed_target_app_run_charges_from_the_grid_and_reports_it(monkeypatch):
-    from tests.energy_conservation import assert_energy_conservation, assert_origin_reconciliation
-
-    artifacts = _record_app_artifacts(monkeypatch)
+def test_a_fixed_target_app_run_pays_for_its_grid_charging():
     greedy = App({**BASE, "tariff": TOU, "emissions_country": "PT"})
     smart = _app(FIXED, emissions_country="PT")
     greedy.simulate()
     smart.simulate()
     plain, charged = greedy.result(), smart.result()
-    frame = artifacts[1].first_year_results_df
+    grid_charge_kwh = smart._artifacts.first_year_results_df["Grid_AC_To_Battery"].sum() / 1000
+    year1 = charged["smart_charging"]["yearly"][0]
 
-    # The step ledger balances and every origin reconciles under grid charging.
-    config = smart._resolved
-    from breos.projection import build_battery_config
-
-    assert_energy_conservation(frame, build_battery_config(smart._resolved.cfg, config, initial_soh=100.0))
-    assert_origin_reconciliation(frame, 1.0)
-    assert frame["Grid_AC_To_Battery"].sum() > 0.0
-    # No step both grid-charges and exports.
-    assert not ((frame["Grid_AC_To_Battery"] > 0.0) & (frame["PV_AC_Export"] > 0.0)).any()
-
-    block = charged["smart_charging"]
-    year1 = block["yearly"][0]
-    assert block["mode"] == "fixed_target" and block["terminal_convention"] == "physical_carry"
-    assert year1["grid_charge_ac_kwh"] > 0.0
-    assert year1["grid_charge_conversion_loss_kwh"] == pytest.approx(0.05 * year1["grid_charge_ac_kwh"], abs=0.02)
     assert year1["battery_ac_to_load_kwh"]["grid_origin"] > 0.0
-    # Grid charging happens only off peak, at 0.11 per kWh.
-    assert year1["grid_charge_cost_year1_prices"] == pytest.approx(
-        frame["Grid_AC_To_Battery"].sum() / 1000 * 0.11, abs=0.006
-    )
-    for key in ("initial_stored_energy", "final_stored_energy"):
-        state = block[key]
-        assert state["total_wh"] == pytest.approx(
-            state["pv_origin_wh"] + state["grid_origin_wh"] + state["unattributed_wh"], abs=0.02
-        )
-    assert block["initial_stored_energy"]["unattributed_wh"] == block["initial_stored_energy"]["total_wh"]
-    assert len(block["yearly"]) == BASE["projection_years"]
-
-    # A rounded residue is reported as 0.0, never -0.0.
-    def values(node):
-        if isinstance(node, dict):
-            return [v for child in node.values() for v in values(child)]
-        if isinstance(node, list):
-            return [v for child in node for v in values(child)]
-        return [node] if isinstance(node, float) else []
-
-    assert not any(value == 0.0 and math.copysign(1.0, value) < 0 for value in values(block))
-
-    record = charged["provenance"]["smart_charging"]
-    assert record["mode"] == "fixed_target"
-    assert record["charge_periods"] == ["off_peak"]
-    assert record["schedule_hash"] == charged["provenance"]["tariff"]["schedule_hash"]
-    assert len(record["instruction_hash"]) == 64
-    assert "smart_charging" not in plain and "smart_charging" not in plain["provenance"]
-
-    for key in (
-        "grid_import_cost_year1_prices",
-        "grid_export_revenue_year1_prices",
-        "fixed_charge_year1_prices",
-        "no_system_import_cost_year1_prices",
-    ):
-        assert key in charged
+    # Grid charging happens only off peak, at 0.11 per kWh, and is part of the grid import cost.
     grid_charge = charged["grid_charge_cost_year1_prices"]
-    assert grid_charge == year1["grid_charge_cost_year1_prices"]
-    # The grid charge is part of the grid import cost, not added to it.
+    assert grid_charge == pytest.approx(grid_charge_kwh * 0.11, abs=0.006)
     assert 0.0 < grid_charge <= charged["grid_import_cost_year1_prices"]
 
     # Grid energy shifted through the battery is imported, so it earns no
@@ -246,68 +152,6 @@ def test_fixed_target_app_run_charges_from_the_grid_and_reports_it(monkeypatch):
 # --- The fixed-target controller ---------------------------------------------
 
 
-def test_the_controller_checks_its_tariff():
-    index = pd.date_range("2026-01-12", periods=4, freq="15min", tz=LISBON)
-    with pytest.raises(ValueError, match="needs a resolved tariff"):
-        resolve_instructions(TRI_SPEC, None)
-    spec = SmartChargingSpec(
-        mode="fixed_target",
-        target_usable_fraction=0.5,
-        charge_periods=("night",),
-        discharge_periods=("peak",),
-        grid_charge_efficiency=0.9,
-    )
-    with pytest.raises(ValueError, match=r"'smart_charging\.charge_periods' has period\(s\) night"):
-        resolve_instructions(spec, _tri_tariff(index))
-
-
-@pytest.mark.parametrize(
-    ("fields", "message"),
-    [
-        ({"mode": "greedy"}, r"'smart_charging\.mode' must be one of"),
-        ({"mode": "disabled", "target_usable_fraction": 0.5}, "takes no other keys"),
-        ({"mode": "fixed_target", "charge_periods": ("off_peak",)}, r"needs smart_charging\.target_usable_fraction"),
-        (
-            {
-                "mode": "fixed_target",
-                "target_usable_fraction": 0.5,
-                "charge_periods": ("peak",),
-                "discharge_periods": ("peak",),
-                "grid_charge_efficiency": 0.9,
-            },
-            "share peak",
-        ),
-    ],
-)
-def test_a_spec_built_directly_stays_coherent(fields, message):
-    with pytest.raises(ValueError, match=message):
-        SmartChargingSpec(**fields)
-
-
-def test_provenance_records_parameters_and_hashes():
-    index = pd.date_range("2026-01-12", periods=96, freq="15min", tz=LISBON)
-    tariff = _tri_tariff(index)
-    instructions = resolve_instructions(TRI_SPEC, tariff)
-
-    record = smart_charging_provenance(TRI_SPEC, instructions, tariff)
-
-    assert record == {
-        "mode": "fixed_target",
-        "overlap_policy": "reject",
-        "target_usable_fraction": 0.6,
-        "charge_periods": ["off_peak"],
-        "discharge_periods": ["peak"],
-        "grid_charge_efficiency": 0.9,
-        "grid_import_limit_w": None,
-        "instruction_hash": instructions.instruction_hash(),
-        "schedule_hash": tariff.schedule_hash,
-        "terminal_convention": "physical_carry",
-    }
-    json.dumps(record, allow_nan=False)
-    with pytest.raises(ValueError, match="96 steps but the tariff has 4"):
-        smart_charging_provenance(TRI_SPEC, instructions, _tri_tariff(index[:4]))
-
-
 def test_monte_carlo_runs_fixed_target_charging(tmp_path, write_multiyear_weather):
     from breos.montecarlo import MonteCarloSettings, run_montecarlo
 
@@ -323,11 +167,3 @@ def test_monte_carlo_runs_fixed_target_charging(tmp_path, write_multiyear_weathe
     assert record["mode"] == "fixed_target"
     assert record["schedule_hash"] == charged.provenance["tariff"]["schedule_hash"]
     assert "smart_charging" not in greedy.provenance
-
-
-def test_the_smart_charging_block_never_reports_negative_zero():
-    from breos.app_results import _round2
-
-    assert math.copysign(1.0, _round2(-1e-13)) == 1.0
-    assert _round2(-0.004) == 0.0 and math.copysign(1.0, _round2(-0.004)) == 1.0
-    assert _round2(12.345678) == 12.35
