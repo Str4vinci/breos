@@ -257,13 +257,13 @@ def test_optimizer_honours_an_explicit_replacement_cost(monkeypatch):
     import breos.optimization as optimization
 
     priced_at = []
-    real_projection = optimization.cost_analysis_projection
+    real_money = optimization.projected_money
 
-    def spy(*args, **kwargs):
-        priced_at.append(kwargs["costs"]["replacement_cost_each"])
-        return real_projection(*args, **kwargs)
+    def spy(year_rows, costs, **kwargs):
+        priced_at.append(costs["replacement_cost_each"])
+        return real_money(year_rows, costs, **kwargs)
 
-    monkeypatch.setattr(optimization, "cost_analysis_projection", spy)
+    monkeypatch.setattr(optimization, "projected_money", spy)
     _run_evaluate(monkeypatch, _problem_config(), houseload, idx)
     config = _problem_config()
     config["battery"]["replacement_cost"] = 1234.0
