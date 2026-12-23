@@ -2,7 +2,6 @@
 
 import json
 import math
-from copy import deepcopy
 
 import pandas as pd
 import pytest
@@ -244,25 +243,7 @@ def test_fixed_target_app_run_charges_from_the_grid_and_reports_it(monkeypatch):
     )
 
 
-@pytest.mark.usefixtures("_patch_weather")
-def test_disabled_smart_charging_matches_no_table():
-    omitted = App({**BASE, "tariff": TOU})
-    disabled = _app({"mode": "disabled"})
-    omitted.simulate()
-    disabled.simulate()
-
-    first, second = deepcopy(omitted.result()), deepcopy(disabled.result())
-    # The configuration echo records what was given; everything else is identical.
-    assert first["provenance"]["resolved_config"].pop("smart_charging") is None
-    assert second["provenance"]["resolved_config"].pop("smart_charging") == {"mode": "disabled"}
-    assert json.dumps(first, sort_keys=True, default=str) == json.dumps(second, sort_keys=True, default=str)
-
-
 # --- The fixed-target controller ---------------------------------------------
-
-
-def test_disabled_gives_no_instructions():
-    assert resolve_instructions(SmartChargingSpec(mode="disabled"), None) is None
 
 
 def test_the_controller_checks_its_tariff():

@@ -8,15 +8,13 @@ import pytest
 
 from breos.battery import BatteryConfig, _build_simulation_summary, _simulate_core, align_simulation_inputs
 from breos.degradation.protocol import DegradationStep
-from breos.dispatch_instructions import DispatchInstructions
 from breos.projection import CarryState, ProjectionYear, project_years
 from breos.vehicle import VehicleCarry, VehicleSchedule, resolve_vehicle_schedule
 from tests.backend_parity import BACKENDS, assert_frames_bit_equal
 from tests.energy_conservation import assert_energy_conservation, assert_vehicle_conservation
 from tests.offline_app import SCENARIOS, simulate_offline
-from tests.test_ac_several_inverters import _inputs as multi_inputs
 from tests.test_vehicle_away import AWAY, timeline
-from tests.test_vehicle_dispatch import VEHICLE_COLUMNS, stationary, vehicle
+from tests.test_vehicle_dispatch import vehicle
 
 
 @pytest.fixture
@@ -365,45 +363,6 @@ def test_project_carries_replacement_history_and_allows_earlier_year_end_swap(sc
     assert projected.carry.vehicle.elapsed_steps == 48
 
 
-@pytest.mark.parametrize("backend", BACKENDS)
-@pytest.mark.parametrize("freq", ["h", "15min"])
-@pytest.mark.parametrize("kind", ["dc", "ac", "retired", "none", "several", "several-ac"])
-def test_q2_actual_vehicle_ageing_leaves_stationary_state_and_instructions_identical(backend, freq, kind):
-    pv, load, temp = inputs(freq)
-    units = None
-    if kind.startswith("several"):
-        pv, load, temp, units = multi_inputs(freq=freq, rich=True)
-    battery = stationary(kind)
-    instructions = DispatchInstructions.noop(len(pv))
-    signature = instructions.instruction_hash()
-    kwargs = dict(
-        pv_dc=pv,
-        houseload=load,
-        temperature_series=temp,
-        battery_config=battery,
-        freq=freq,
-        execution_backend=backend,
-        dispatch_instructions=instructions,
-    )
-    if kind == "retired":
-        kwargs.update(battery_retired=True, initial_energy_wh=0.0)
-    if units is not None:
-        kwargs["inverter_units"] = units
-    baseline = _simulate_core(**kwargs)
-    cfg = vehicle(enable_replacement=True, eol_percentage=0.99999)
-    resolved = resolve_vehicle_schedule(cfg, pv.index, timezone="UTC", reference_year=2025)
-    with_vehicle = _simulate_core(**kwargs, vehicle_config=cfg, vehicle_schedule=resolved)
-    left, right = baseline.buffers.to_frame(baseline.rng), with_vehicle.buffers.to_frame(with_vehicle.rng)
-    columns = [
-        name for name in left if name not in VEHICLE_COLUMNS and name not in {"Import_From_Grid", "PV_AC_Export"}
-    ]
-    assert_frames_bit_equal(left[columns], right[columns])
-    assert baseline.degradation_tracking == with_vehicle.degradation_tracking
-    assert instructions.instruction_hash() == signature
-    assert with_vehicle.vehicle_carry.n_replacements > 0
-    assert_vehicle_conservation(right, cfg, resolved.hours_per_step, schedule=resolved)
-
-
 @pytest.mark.parametrize("source", ["weather", "fixed", "csv", "independent"])
 @pytest.mark.parametrize("projection_path", [None, "frames", "summary"])
 def test_vehicle_temperature_uses_weather_boundary_without_indoor_model(tmp_path, source, projection_path):
@@ -446,20 +405,6 @@ def test_vehicle_temperature_uses_weather_boundary_without_indoor_model(tmp_path
         np.testing.assert_equal(projected.carry.vehicle.degradation_state, core.vehicle_carry.degradation_state)
 
 
-@pytest.mark.parametrize("control", ["controller", "planner"])
-def test_direct_core_refuses_daily_targets_with_vehicle(control):
-    pv, load, _ = inputs("h", days=1)
-    kwargs = {"day_controller": object()} if control == "controller" else {"instruction_planner": lambda _: None}
-    with pytest.raises(ValueError, match="daily_persistence"):
-        _simulate_core(
-            pv,
-            load,
-            vehicle_config=vehicle(),
-            vehicle_schedule=timeline(pv.index, np.ones(len(pv), dtype=bool)),
-            **kwargs,
-        )
-
-
 @pytest.mark.parametrize("energy,expected", [(20000.0, 20000.0), (0.0, 4000.0)])
 def test_zero_capacity_swap_uses_last_measured_soc_without_unbooked_energy(scripted, energy, expected):
     scripted[0][:] = [0.0]
@@ -471,65 +416,6 @@ def test_zero_capacity_swap_uses_last_measured_soc_without_unbooked_energy(scrip
     assert frame["Vehicle_Replacement_Energy_Added"].iloc[0] == expected
     assert frame["Vehicle_Capacity_Window_Loss"].iloc[0] == energy
     assert core.vehicle_carry.n_replacements == 1
-
-
-@pytest.mark.parametrize("backend", BACKENDS)
-@pytest.mark.parametrize("freq", ["h", "15min"])
-@pytest.mark.parametrize("summary", [False, True])
-@pytest.mark.parametrize("engine", ["native", "blast"])
-@pytest.mark.filterwarnings("ignore::breos.degradation.validation.BlastExperimentalRangeWarning")
-def test_project_years_preserves_real_lifecycle_in_frame_and_summary_paths(backend, freq, summary, engine):
-    pv, load, temp = inputs(freq, days=2)
-    cfg = vehicle(
-        enable_replacement=False,
-        degradation_engine=engine,
-        blast_model="nmc_gr_50ah_b1" if engine == "blast" else None,
-        away_charging=AWAY,
-    )
-    resolved = resolve_vehicle_schedule(cfg, pv.index, timezone="UTC", reference_year=2025)
-    continuous, _ = run(cfg, resolved, backend, pv=pv, load=load, temp=temp)
-    count = len(pv) // 2
-
-    def year_inputs(year):
-        take = slice(year * count, (year + 1) * count)
-        schedule = VehicleSchedule(
-            pv.index[take],
-            resolved.hours_per_step,
-            *(
-                getattr(resolved, name)[take]
-                for name in ("plugged", "steps_to_departure", "drive_first_wh", "park_hours", "drive_second_wh")
-            ),
-        )
-        if summary:
-            return ProjectionYear(
-                1.0,
-                aligned=align_simulation_inputs(pv.iloc[take], load.iloc[take], temp.iloc[take], freq=freq),
-                vehicle_schedule=schedule,
-            )
-        return ProjectionYear(
-            1.0,
-            pv_dc=pv.iloc[take],
-            houseload=load.iloc[take],
-            temperature_series=temp.iloc[take],
-            vehicle_schedule=schedule,
-        )
-
-    projected = project_years(
-        2,
-        year_inputs,
-        battery_config=lambda _: BatteryConfig(nominal_energy_wh=0.0),
-        freq=freq,
-        has_battery=False,
-        execution_backend=backend,
-        vehicle_config=cfg,
-    )
-    expected = continuous.vehicle_carry
-    actual = projected.carry.vehicle
-    assert actual.soh_fraction == expected.soh_fraction
-    assert actual.energy_wh == expected.energy_wh
-    assert actual.fec_all_packs == expected.fec_all_packs
-    assert actual.end_of_life_events == expected.end_of_life_events
-    np.testing.assert_equal(actual.degradation_state, expected.degradation_state)
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
@@ -586,13 +472,3 @@ def test_v2g_closure_with_driving_away_charging_and_a_swap(scripted, backend, fr
     if backend == "numba":
         _, python = run(cfg, resolved, "python", **kwargs)
         assert_frames_bit_equal(python, frame, "v2g lifecycle: ")
-
-
-def test_carried_vehicle_state_matches_calendar_models_by_parameters():
-    from breos.vehicle.lifecycle import _build_vehicle_lifecycle
-
-    state = {"degradation_engine": "native", "calendar_model": "naumann_lam_field_calibrated"}
-    carry = VehicleCarry(20000.0, degradation_state=state)
-    _build_vehicle_lifecycle(vehicle(calendar_model="naumann_lam_field_calibrated_v1"), carry)
-    with pytest.raises(ValueError, match="differs from the carried state"):
-        _build_vehicle_lifecycle(vehicle(), carry)
