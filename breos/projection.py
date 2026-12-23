@@ -37,6 +37,7 @@ from breos.battery import (
     _CoreRun,
     _simulate_core,
     _simulate_detailed_run,
+    align_simulation_inputs,
     frame_replaced_capacity_wh,
     retiring_step,
     simulate_energy_balance,
@@ -1150,6 +1151,50 @@ def _summary_outcome(
     )
 
 
+class _SharedAlignment:
+    """The per-step inputs of a projection's years, aligned once for as long as only the PV changes.
+
+    App's years repeat the same load, temperature and inverter series object
+    by object, and only the PV output ages. Those years take the calendar and
+    those series from the first year that aligned them; each year's PV is
+    aligned and checked as before.
+    """
+
+    def __init__(self) -> None:
+        self._sources: tuple[Any, ...] = ()
+        self._aligned: AlignedSimulationInputs | None = None
+
+    def align(self, year: ProjectionYear, temperature_series: pd.Series | None, freq: str) -> AlignedSimulationInputs:
+        assert year.pv_dc is not None and year.houseload is not None
+        pv_index = year.pv_dc.index
+        sources = (
+            year.houseload,
+            temperature_series,
+            year.inverter_ac_derate,
+            year.inverter_curve_row,
+            year.inverter_units,
+        )
+        known = self._aligned
+        if (
+            known is not None
+            and all(new is old for new, old in zip(sources, self._sources, strict=True))
+            and (pv_index[0], pv_index[-1]) == (known.index[0], known.index[-1])
+        ):
+            return known.with_pv_dc(year.pv_dc)
+        aligned = align_simulation_inputs(
+            year.pv_dc,
+            year.houseload,
+            temperature_series,
+            freq=freq,
+            inverter_ac_derate=year.inverter_ac_derate,
+            inverter_curve_row=year.inverter_curve_row,
+        )
+        if year.inverter_units is not None:
+            aligned = replace(aligned, inverter_units=year.inverter_units.aligned(aligned.index))
+        self._sources, self._aligned = sources, aligned
+        return aligned
+
+
 def _run_frame_year(
     year: ProjectionYear,
     year_idx: int,
@@ -1163,13 +1208,15 @@ def _run_frame_year(
     tariff: ResolvedTariff | None,
     replay_seam: bool,
     keep_frame: bool = True,
+    shared: _SharedAlignment | None = None,
 ) -> _YearOutcome:
     """Run one year step by step: greedy or on static instructions, from a year planner, or day by day.
 
     With ``keep_frame`` false the year is reduced from the core's arrays as a
     summary year is, without building its per-step frame: only the first
     year's frame is kept, and building one costs about a fifth of a 15-minute
-    battery year. Both reductions report the same floats.
+    battery year. Both reductions report the same floats. ``shared`` keeps
+    what those years align once.
     """
     assert year.pv_dc is not None and year.houseload is not None
     step_inputs: dict[str, Any] = {
@@ -1209,7 +1256,10 @@ def _run_frame_year(
     else:
         run_kwargs = {}
     if not keep_frame:
-        core = _simulate_core(**step_inputs, **run_kwargs, **core_kwargs, summary_only=True)
+        aligned = (shared or _SharedAlignment()).align(year, step_inputs["temperature_series"], common["freq"])
+        if "vehicle_temperature_series" in step_inputs:
+            run_kwargs["vehicle_temperature_series"] = step_inputs["vehicle_temperature_series"]
+        core = _simulate_core(aligned=aligned, **run_kwargs, **core_kwargs, summary_only=True)
         outcome = _summary_outcome(
             core,
             _build_simulation_summary(core, return_degradation_state=True, weights=weights),
@@ -1533,6 +1583,7 @@ def project_years(
             record.extend(saved)
     states: list[CarryState] = []
     lowest_soh_pct: list[float | None] = []
+    shared_alignment = _SharedAlignment()
     if restart_from is not None:
         saved_run, restart_year = restart_from
         if not 1 <= restart_year <= min(years, len(saved_run.states)):
@@ -1649,6 +1700,7 @@ def project_years(
                 # one a restarted run simulates; later years are reduced from
                 # the core's arrays.
                 keep_frame=year_idx == 0,
+                shared=shared_alignment,
             )
             if first_year_results_df is None:
                 first_year_results_df = outcome.results_df

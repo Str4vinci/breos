@@ -517,8 +517,19 @@ def _align_curve_rows(inverter_curve_row: Optional[pd.Series], rng: pd.DatetimeI
     return array
 
 
+def _aligned_values(values: pd.Series, rng: pd.DatetimeIndex) -> Optional[np.ndarray]:
+    """A copy of ``values`` that are already finite float64 on ``rng``, or None when they need the full alignment."""
+    if values.dtype != np.float64 or not values.index.equals(rng):
+        return None
+    array = values.to_numpy(copy=True)
+    return array if np.isfinite(array).all() else None
+
+
 def _align_pv_dc(pv_dc: pd.Series, rng: pd.DatetimeIndex) -> np.ndarray:
     """Reindex PV DC power onto ``rng`` as float64, refusing a step without a finite value."""
+    ready = _aligned_values(pv_dc, rng)
+    if ready is not None:
+        return ready
     pv_values = pv_dc.reindex(rng)
     _require_complete_series(pv_values, "pv_dc")
     return cast(np.ndarray, pv_values.values.astype(np.float64))
@@ -632,6 +643,8 @@ class AlignedSimulationInputs:
             of its nameplate, from temperature derating; None for none.
         inverter_curve_row: The efficiency curve's row position per step,
             from the operating DC voltage; None reads the conversion's own row.
+        inverter_units: Several inverters on this calendar, as a projection
+            aligns them once for its years; None for none.
     """
 
     index: pd.DatetimeIndex
@@ -643,6 +656,7 @@ class AlignedSimulationInputs:
     pv_chain_key: Optional[Tuple[Any, ...]] = None
     inverter_ac_derate: Optional[np.ndarray] = None
     inverter_curve_row: Optional[np.ndarray] = None
+    inverter_units: Optional[InverterUnits] = None
 
     def resolve_freq(self, freq: Optional[str]) -> str:
         """Return the inputs' own step, refusing a ``freq`` that disagrees with it."""
@@ -668,6 +682,7 @@ class AlignedSimulationInputs:
             pv_chain_key=self.pv_chain_key if pv_factor == 1.0 else None,
             inverter_ac_derate=self.inverter_ac_derate,
             inverter_curve_row=self.inverter_curve_row,
+            inverter_units=self.inverter_units,
         )
 
     def with_pv_dc(self, pv_dc: pd.Series) -> "AlignedSimulationInputs":
@@ -689,6 +704,7 @@ class AlignedSimulationInputs:
             freq=self.freq,
             inverter_ac_derate=self.inverter_ac_derate,
             inverter_curve_row=self.inverter_curve_row,
+            inverter_units=self.inverter_units,
         )
 
     def _pv_chain_cache_key(
@@ -2571,7 +2587,7 @@ def _simulate_core(
             )
         if inverter_units is not None:
             raise ValueError("inverter_units need the per-step series, not aligned inputs")
-        _units = None
+        _units = aligned.inverter_units
         rng = aligned.index
         _pv_dc_vals = aligned.pv_dc_w
         _load_vals = aligned.load_w
