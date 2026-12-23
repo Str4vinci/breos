@@ -980,11 +980,13 @@ def restart_year(
     if not new_end_of_life_rule:
         return year
     events = [event["year"] for event in saved.end_of_life_events]
-    # In percent, as saved. Rounding can only make a year count that did not reach the threshold.
+    # A double, as BatteryConfig holds it, and in percent, as saved. Rounding can
+    # only make a year count that did not reach the threshold.
+    threshold_pct = float(eol_percentage) * 100.0
     reached = [
         number
         for number, lowest in enumerate(saved.lowest_soh_pct, start=1)
-        if lowest is not None and lowest <= eol_percentage * 100.0
+        if lowest is not None and lowest <= threshold_pct
     ]
     return min([year, *events, *reached])
 

@@ -4,6 +4,7 @@ import json
 import pickle
 from dataclasses import asdict
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -131,6 +132,9 @@ def test_a_threshold_that_a_year_just_reaches_counts():
     # From the percentage, so rounding decides whether the check of year 3 reaches this threshold or just misses it.
     eol = {"eol_percentage": old.lowest_soh_pct[2] / 100.0}
     assert restart_year(old, min_remaining_years=0.0, **eol, new_end_of_life_rule=True) == 3
+    # The battery holds a double, so a threshold with more digits must not miss a year that it reaches.
+    lower = np.nextafter(np.longdouble(eol["eol_percentage"]), 0)
+    assert restart_year(old, min_remaining_years=0.0, eol_percentage=lower, new_end_of_life_rule=True) == 3
     full = _project(OLD_YEARS, battery=eol, record_restart=True)
     assert _saved(_project(OLD_YEARS, battery=eol, record_restart=True, restart_from=(old, 3))) == _saved(full)
 
