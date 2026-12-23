@@ -79,6 +79,23 @@ def test_a_chain_at_its_limit_leaves_the_voltage_to_the_other():
         assert (voltage, slope) == pytest.approx(swapped, rel=1e-9)
 
 
+def test_the_stronger_chain_at_its_limit_leaves_the_voltage_to_the_weaker():
+    # The stronger chain's darker cell carries more than the weaker chain, and its other cells still give voltage.
+    lit, dark, weak = _module(1000.0, 40.0), _module(500.0, 40.0), _module(400.0, 40.0)
+    _, saturation, series, _, diode = lit
+    share = np.array([[24 / 96, 0.0], [23 / 96, 1 / 96]])
+    photo = np.array([[weak[0], 0.0], [lit[0], dark[0]]])
+    shunt = np.array([[weak[3], np.inf], [lit[3], dark[3]]])
+    limit = np.array([kernel.module_short_circuit(*weak), kernel.module_short_circuit(*dark)])
+    assert limit[0] < limit[1]
+    first = 0.97 * limit[0]
+    voltage, slope = kernel._pair(0.5 * (first + limit[1]), share, photo, shunt, limit, saturation, series, diode)
+    alone, alone_slope = kernel._chain(first, share[0], photo[0], shunt[0], saturation, series, diode)
+    assert kernel._chain(limit[1], share[1], photo[1], shunt[1], saturation, series, diode)[0] > alone
+    assert voltage == pytest.approx(alone, rel=1e-9)
+    assert slope == pytest.approx(2 * alone_slope, rel=1e-6)
+
+
 @pytest.mark.parametrize("saturation", [1e-10, 5e-16, 1e-18])
 @pytest.mark.parametrize("series", [0.0, 0.1])
 def test_without_shunt_leakage_the_voltage_is_exact_to_the_short_circuit_current(saturation, series):

@@ -948,7 +948,7 @@ class StringEnergy:
     inverter_voltage: tuple[pd.Series, ...] = ()
 
 
-def string_limited_dc(setup: ElectricalSetup, arrays: Sequence[Any]) -> StringEnergy:
+def string_limited_dc(setup: ElectricalSetup, arrays: Sequence[Any], *, compiled: bool = False) -> StringEnergy:
     """DC power after the strings' cables, each MPPT input's limits and the inverter's, in W.
 
     ``arrays`` holds one :class:`~breos.solar.PVProductionBreakdown` per PV
@@ -970,6 +970,10 @@ def string_limited_dc(setup: ElectricalSetup, arrays: Sequence[Any]) -> StringEn
     when production does. Static losses scale the current, except availability,
     which applies after the limits, so the unconstrained power equals the
     aggregate model's.
+
+    ``compiled`` solves a string with module shading that is alone on its input
+    with another algorithm, in Numba: its power is close to the tabled
+    solver's, not equal.
 
     A string with a cable has the cable's loop resistance in series: the input
     sees the string's voltage less the cable's drop, so the cable moves the
@@ -1068,6 +1072,7 @@ def string_limited_dc(setup: ElectricalSetup, arrays: Sequence[Any]) -> StringEn
                                 string.modules,
                                 resistance[id(string)],
                                 setup.environment.bypass_diode_v,
+                                compiled=compiled and len(members) == 1,
                             )
                         reference = _StringGroup(breakdown, 1, 0.0, string.modules).power_at_mpp(
                             breakdown.module_operating

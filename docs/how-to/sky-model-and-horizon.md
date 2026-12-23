@@ -216,3 +216,28 @@ or the inverter's power cap binds anyway, a separate input may save less.
 Every string of an array carries `module_shading` or none does, such a string
 has `parallel = 1`, and an array whose strings carry it takes no `shading`
 table of its own.
+
+### Numba and module shading
+
+With Numba (`execution_backend = "numba"`, or `"auto"` with the `breos[fast]`
+extra), a faster solver finds the best operating point of a string that is alone
+on its MPPT input. One-year runs of two test roofs were 2 and 3 times faster.
+
+This is the one case where the two backends give different results. The faster
+solver solves the string's curve directly, and the Python one interpolates a
+table of it, so the faster one can find a slightly better point. For two test
+roofs of 14 and 28 modules, a string's power was up to 0.31 W higher in an hour
+and never lower beyond rounding, and the annual DC energy was less than 0.001 %
+higher.
+
+The difference can be much larger in an hour when the inverter's maximum MPPT
+voltage limits the string, or when the MPPT voltage range is very narrow. There
+the Python solver can miss the best operating point, or find none, because the
+string's voltage drops suddenly when a bypass diode starts to conduct. This
+does not happen where the string stays inside the MPPT voltage range.
+
+Both backends use the same solver, and give the same results, for:
+
+- strings that share an MPPT input;
+- modules that state their cells' breakdown voltage;
+- modules with more than two cell strings in parallel.

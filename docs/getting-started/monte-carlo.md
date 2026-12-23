@@ -339,7 +339,9 @@ API of its own: select it with `execution_backend`, as a config key, with
 
 BREOS works fully without Numba. The Python path remains the numerical
 reference that the backend is checked against, and the results do not depend
-on which one ran. The same compiled
+on which one ran, except for
+[strings with module shading](../how-to/sky-model-and-horizon.md#numba-and-module-shading).
+The same compiled
 dispatch backend is also available to `breos.App` and multi-objective
 optimization through their `execution_backend` option.
 
@@ -384,8 +386,8 @@ cache has two layers:
   reach PV production or battery temperature: battery sizing and dispatch,
   inverter, degradation, cost, tariff, emissions, and demand settings
   (`breos.montecarlo.YEAR_CACHE_INDEPENDENT_KEYS`). Any other change, such as
-  `n_modules`, `tilt`, `battery_temperature`, `battery_indoor_model`, or new
-  contents in a `battery_temperature` CSV, rebuilds the PV layer from the
+  `n_modules`, `tilt`, `battery_temperature`, `battery_indoor_model`, the
+  execution backend, or new contents in a `battery_temperature` CSV, rebuilds the PV layer from the
   cached weather and replaces the old one. Run designs grouped by PV
   configuration to get the most reuse.
 

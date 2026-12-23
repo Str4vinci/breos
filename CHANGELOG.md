@@ -69,6 +69,17 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 - The yearly cost projection takes about a third of the time, 1.6 instead of
   4.9 ms for 25 years. The optimizer runs it once per design and Monte Carlo
   once per run. Results do not change.
+- With Numba, runs with `pv_strings[i].module_shading` are 2 to 5
+  times faster: two one-year test roofs take 3.3 and 3.8 s instead of 6.9 and
+  12.0 s. A new
+  solver finds the best operating point of a string that is alone on its MPPT
+  input. Results change slightly: a string's power is up to 0.31 W higher in an
+  hour on the test roofs, and the annual DC energy less than 0.001 % higher. The
+  gain can be larger where the maximum MPPT voltage limits the string.
+  Runs without Numba, strings that share an input, modules with a stated
+  breakdown voltage and modules with more than two parallel cell strings keep
+  the earlier solver and its results. For a shaded string
+  alone on its input, `execution_backend` can therefore change the results.
 
 ### Fixed
 

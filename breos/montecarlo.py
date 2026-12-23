@@ -67,6 +67,7 @@ from breos.execution import (
     config_has_battery,
     limit_worker_threads,
     observed_jit_cache_state,
+    require_backend,
     reset_jit_cache_observation,
     resolve_execution_backend,
     validate_requested_backend,
@@ -489,6 +490,13 @@ def _pv_cache_key(cfg: dict[str, Any]) -> str | None:
     return json.dumps([key, _weather_file_sha256(temperature)])
 
 
+def _with_study_backend(cfg: dict[str, Any], settings: MonteCarloSettings) -> dict[str, Any]:
+    """``cfg`` with the study's own backend, which also picks the solver of strings with module shading."""
+    if settings.execution_backend is None:
+        return cfg
+    return {**cfg, "execution_backend": resolve_execution_backend(settings.execution_backend)}
+
+
 class MonteCarloYearCache:
     """The per-year weather and PV inputs of a Monte Carlo study, for reuse.
 
@@ -663,8 +671,9 @@ def build_year_cache(config: dict[str, Any], settings: MonteCarloSettings) -> Mo
         config: An App configuration dict, as for :func:`run_montecarlo`.
         settings: Monte Carlo controls. Only the weather settings are read:
             ``weather_file``, ``target_year``, ``weather_start_year`` and
-            ``weather_end_year``. The irradiance policy comes from the App
-            config's ``irradiance_resampling``.
+            ``weather_end_year``, and ``execution_backend``, which picks the
+            solver of strings with module shading. The irradiance policy
+            comes from the App config's ``irradiance_resampling``.
 
     Returns:
         A :class:`MonteCarloYearCache` to pass to :func:`run_montecarlo` as
@@ -673,7 +682,8 @@ def build_year_cache(config: dict[str, Any], settings: MonteCarloSettings) -> Mo
     """
     resolved = resolve_app_config(config)
     _reject_unsupported_vehicle(resolved)
-    cfg = resolved.cfg
+    cfg = _with_study_backend(resolved.cfg, settings)
+    require_backend(cfg["execution_backend"])
     _reject_period(cfg)
     _reject_weather_file(cfg)
     _reject_planned_smart_charging(resolved)
@@ -1485,6 +1495,7 @@ def run_montecarlo(
     else:
         requested_backend = settings.execution_backend
         settings = replace(settings, execution_backend=resolve_execution_backend(settings.execution_backend))
+    cfg = _with_study_backend(cfg, settings)
     if cfg["degradation_engine"] == "blast":
         raise ValueError("degradation_engine='blast' is not supported with Monte Carlo yet")
     _reject_period(cfg)

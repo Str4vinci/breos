@@ -13,7 +13,9 @@ the compiled backend when Numba can be imported, the Python one otherwise. The
 low-level ``simulate_energy_balance`` takes a resolved name and defaults to
 ``"python"``. The Python path stays the numerical
 reference, and the two are bit-identical by test, so the choice changes run
-time and the recorded toolchain, never a result. ``"auto"`` is resolved once,
+time and the recorded toolchain, not a result. The one exception is a string
+with module shading, which Numba solves with another algorithm
+(:mod:`breos.pv._shaded_string_kernel`). ``"auto"`` is resolved once,
 when a run's config is resolved, so the dispatch only ever sees ``"python"``
 or ``"numba"``, and provenance records both what was asked for and what ran.
 """
@@ -35,7 +37,7 @@ EXECUTION_BACKENDS: tuple[str, ...] = ("auto", "python", "numba")
 #: The backends that run. ``"auto"`` resolves to one of these before a run starts.
 RESOLVED_EXECUTION_BACKENDS: tuple[str, ...] = ("python", "numba")
 
-#: Numba when it can be imported, Python otherwise. Results do not depend on it.
+#: Numba when it can be imported, Python otherwise. Results do not depend on it, except with module shading.
 DEFAULT_EXECUTION_BACKEND = "auto"
 
 #: Recorded when the cache outcome could not be classified. Never an error:
@@ -106,7 +108,7 @@ def resolve_execution_backend(execution_backend: Any) -> str:
 
     ``"auto"`` is ``"numba"`` when Numba can be imported and compiles
     (``NUMBA_DISABLE_JIT`` is not set) and ``"python"`` otherwise, without a
-    warning: the two give the same numbers. The other
+    warning: the two give the same numbers, except with module shading. The other
     names are returned as they are, so ``"numba"`` without Numba still fails
     in :func:`require_backend` with the install hint. Called once per run or
     study, where its config is resolved, never per step or per day.
