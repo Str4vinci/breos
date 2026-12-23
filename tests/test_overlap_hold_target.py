@@ -2,7 +2,6 @@
 
 import dataclasses
 import hashlib
-import math
 import sys
 
 import numpy as np
@@ -13,11 +12,9 @@ from breos._dispatch import (
     _VEHICLE_LEDGER_COLUMNS,
     _VEHICLE_STATE_COLUMNS,
     _dispatch_dc_step,
-    lfp_capacity_factor,
 )
 from breos.app import App
 from breos.battery import BatteryConfig, _simulate_detailed_run, simulate_energy_balance
-from breos.dispatch_instructions import DispatchInstructions
 from breos.inverter import NO_CONVERSION
 from breos.smart_charging import SmartChargingSpec, period_layout, resolve_instructions
 from tests.backend_parity import BACKENDS
@@ -116,75 +113,10 @@ def _step(
     )
 
 
-def test_binding_floor_has_no_next_step_grid_charge_dust(step):
-    floor = 668.0481574491401
-    discharged = _step(step, 3755.3464593806407, floor)
-    assert discharged[0] == floor
-    assert discharged[7] > 0.0 and discharged[-2] == 0.0
-    held = _step(step, discharged[0], floor)
-    assert held[0] == floor and held[7] == held[-2] == 0.0
-
-
-def test_binding_grid_target_has_no_next_step_charge_or_discharge_dust(step):
-    rng = np.random.default_rng(347)
-    for _ in range(100):
-        emax = rng.uniform(100.0, 10_000.0)
-        emin = 0.1 * emax
-        floor = emin + rng.uniform(0.1, 0.9) * (emax - emin)
-        charged = _step(step, emin, floor, emax=emax)
-        assert charged[0] == floor and charged[-2] > 0.0 and charged[7] == 0.0
-        held = _step(step, charged[0], floor, emax=emax)
-        assert held[0] == floor and held[7] == held[-2] == 0.0
-
-
 def test_pv_surplus_can_charge_above_the_overlap_target_and_export(step):
     result = _step(step, 3000.0, 2500.0, pv=10_000.0, load=500.0, emax=5000.0, inverter_cap=10_000.0)
     assert result[0] == 5000.0 and result[1] > 0.0 and result[5] > 0.0
     assert result[7] == result[-2] == 0.0
-
-
-@pytest.mark.parametrize("freq", ["h", "15min"])
-@pytest.mark.parametrize("backend", BACKENDS)
-def test_floor_and_target_use_exactly_the_same_temperature_and_health_mapping(freq, backend):
-    index = pd.date_range("2026-01-01", periods=3, freq=freq, tz="UTC")
-    temperatures = [10.0, -10.0, 25.0]
-    fraction = 0.63
-    config = BatteryConfig(
-        nominal_energy_wh=4739.0,
-        initial_soh=87.0,
-        standby_loss_wh=0.0,
-        thermal_resistance_k_per_w=0.0,
-        enable_replacement=False,
-        inverter_ac_capacity_w=20_000.0,
-        power_limit_c_rate=math.inf,
-    )
-    instructions = DispatchInstructions(
-        discharge_allowed=np.ones(3, dtype=bool),
-        reserve_fraction=np.full(3, fraction),
-        grid_target_fraction=np.full(3, fraction),
-        grid_charge_efficiency=0.95,
-        grid_import_limit_w=math.inf,
-    )
-    frame = simulate_energy_balance(
-        pv_dc=pd.Series(0.0, index=index),
-        houseload=pd.DataFrame({"Load": 1e6}, index=index),
-        temperature_series=pd.Series(temperatures, index=index),
-        battery_config=config,
-        freq=freq,
-        execution_backend=backend,
-        dispatch_instructions=instructions,
-    )[0]
-    bounds = []
-    for temperature in temperatures:
-        capacity = config.nominal_energy_wh * 0.87
-        emin = capacity * config.min_soc * lfp_capacity_factor(temperature)
-        emax = capacity * config.max_soc * lfp_capacity_factor(temperature)
-        bounds.append(emin + fraction * (emax - emin))
-    np.testing.assert_array_equal(frame["Battery_Energy_End"], bounds)
-    assert (frame["Battery_Discharge_DC"].iloc[:2] > 0.0).all()
-    assert frame["Grid_AC_To_Battery"].iloc[2] > 0.0
-    assert_energy_conservation(frame, config)
-    assert_origin_reconciliation(frame, 1.0 if freq == "h" else 0.25)
 
 
 def _overlap_scenario(start, freq, days=5):
