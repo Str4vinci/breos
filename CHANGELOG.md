@@ -63,6 +63,13 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   Code that read the daily history from the state can use the `SOH` and
   `Cumulative_FEC` columns of the daily degradation table.
 
+### Fixed
+
+- `breos sweep` refuses an `--output` that is one of its own inputs: the config,
+  or a weather, forecast, load, battery temperature or car trip file that a run
+  reads, also one from the `weather/` directory. It wrote the CSV over that
+  file. `breos montecarlo` now refuses the car trip file too.
+
 ## [0.9.1] - 2026-12-22
 
 BREOS 0.9.1 is a bug-fix release. It fixes wrong results and crashes found in
