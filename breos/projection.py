@@ -1115,6 +1115,82 @@ class _YearOutcome:
     executed: DispatchInstructions | None = None
 
 
+@dataclass(frozen=True)
+class _PvOnlyYear:
+    """One PV-only year whose conversion is memoized, run again for another load.
+
+    The conversion stops at the inverter terminals, so of a year's sums only
+    the load, the PV that serves it, the export and the import change with
+    the load. They are computed as ``_dispatch_no_battery_vectorized`` does.
+    """
+
+    # The memoized conversion, which also keeps its id from being used again.
+    chain: tuple[np.ndarray, np.ndarray, np.ndarray]
+    # The inverter's draw per step while it converts nothing (Wh); None for none.
+    night_wh: np.ndarray | None
+    hours_per_step: float
+    outcome: _YearOutcome
+
+    def run(
+        self, load_w: np.ndarray, carry: CarryState, weights: Mapping[str, tuple[str, np.ndarray]] | None
+    ) -> _YearOutcome:
+        hours = self.hours_per_step
+        ac_wh = self.chain[0]
+        load_wh = load_w * hours
+        to_load_wh = np.minimum(ac_wh, load_wh)
+        export_wh = ac_wh - to_load_wh
+        import_wh = np.maximum(0.0, load_wh - to_load_wh)
+        if self.night_wh is not None:
+            pv_to_night_wh = np.minimum(export_wh, self.night_wh)
+            export_wh = export_wh - pv_to_night_wh
+            import_wh = import_wh + (self.night_wh - pv_to_night_wh)
+        flows = {
+            "Houseload": load_wh / hours,
+            "PV_AC_To_Load": to_load_wh / hours,
+            "PV_AC_Export": export_wh / hours,
+            "Import_From_Grid": import_wh / hours,
+        }
+        weighted = {}
+        if weights:
+            weighted = weighted_column_sums({**flows, "Grid_AC_To_Battery": np.zeros(len(load_w))}, weights)
+        sums = {**self.outcome.sums_w, **{name: float(np.add.reduce(values)) for name, values in flows.items()}}
+        # Follows the load too, and no year row reads it.
+        del sums["PV_Delta"]
+        state = self.outcome.carry.degradation_state
+        return replace(self.outcome, carry=replace(carry, degradation_state=state), sums_w=sums, weighted_w=weighted)
+
+
+# A study's PV-only years, by the id of their memoized conversion.
+PvOnlyYears: TypeAlias = "dict[int, _PvOnlyYear]"
+
+
+def _run_pv_only_year(
+    aligned: AlignedSimulationInputs,
+    common: Mapping[str, Any],
+    carry: CarryState,
+    known_years: PvOnlyYears,
+    *,
+    weights: Mapping[str, tuple[str, np.ndarray]] | None,
+) -> _YearOutcome:
+    """Run a PV-only year whose conversion is memoized; only its first run in a study goes through the simulator."""
+    chain = aligned.pv_chain
+    assert chain is not None
+    known = known_years.get(id(chain))
+    if known is not None:
+        return known.run(aligned.load_w, carry, weights)
+    outcome = _run_summary_year(aligned, common, carry, has_battery=False, weights=weights)
+    hours_per_step = get_hours_per_step(aligned.freq)
+    night_wh = common["battery_config"].conversion.night_consumption_w * hours_per_step
+    pv_dc_wh = np.maximum(0.0, aligned.pv_dc_w * hours_per_step)
+    known_years[id(chain)] = _PvOnlyYear(
+        chain=chain,
+        night_wh=np.where(pv_dc_wh <= 0.0, night_wh, 0.0) if night_wh > 0.0 else None,
+        hours_per_step=hours_per_step,
+        outcome=outcome,
+    )
+    return outcome
+
+
 def _run_summary_year(
     aligned: AlignedSimulationInputs,
     common: Mapping[str, Any],
@@ -1385,6 +1461,7 @@ def project_years(
     restart_from: tuple[RestartRecord, int] | None = None,
     only_first_year: bool = False,
     rows_only: bool = False,
+    pv_only_years: PvOnlyYears | None = None,
 ) -> ProjectionRun:
     """Simulate ``years`` project years, carrying both stores from one to the next.
 
@@ -1428,6 +1505,9 @@ def project_years(
 
     ``rows_only`` leaves ``yearly_df`` empty and returns the rows as
     ``year_rows``, for a study that reads a few columns of many runs.
+    ``pv_only_years``, one dict for all runs of one study, keeps what its
+    PV-only years with a memoized conversion share; every run of the study
+    needs the same battery configuration, tariffs and other arguments.
 
     The battery's ``allow_terminal_replacement`` is the project's policy for
     the final degradation period of its last year. Every earlier year runs a
@@ -1648,7 +1728,16 @@ def project_years(
                 checked_calendar = year.aligned.index
             if vehicle_config is not None:
                 common["vehicle_temperature_series"] = year.vehicle_temperature_series
-            outcome = _run_summary_year(year.aligned, common, carry, has_battery=has_battery, weights=weights)
+            if (
+                pv_only_years is not None
+                and year.aligned.pv_chain is not None
+                and not has_battery
+                and vehicle_config is None
+                and not batt_cfg.has_site_limit
+            ):
+                outcome = _run_pv_only_year(year.aligned, common, carry, pv_only_years, weights=weights)
+            else:
+                outcome = _run_summary_year(year.aligned, common, carry, has_battery=has_battery, weights=weights)
         else:
             if year.pv_dc is None or year.houseload is None:
                 raise ValueError("a projection year needs aligned inputs, or pv_dc and houseload")
@@ -1829,6 +1918,7 @@ def run_projection(
     restart_from: tuple[RestartRecord, int] | None = None,
     only_first_year: bool = False,
     rows_only: bool = False,
+    pv_only_years: PvOnlyYears | None = None,
 ) -> ProjectionRun:
     """Run :func:`project_years` for an App configuration.
 
@@ -1875,6 +1965,7 @@ def run_projection(
             restart_from=restart_from,
             only_first_year=only_first_year,
             rows_only=rows_only,
+            pv_only_years=pv_only_years,
             storage_export=resolved.export,
             site_limited=resolved.export is not None and resolved.export.has_site_limit,
             battery_export=bool(

@@ -76,6 +76,7 @@ from breos.execution import (
 from breos.load_profiles import LOAD_PROFILE_METADATA_KEY
 from breos.projection import (
     ProjectionYear,
+    PvOnlyYears,
     RestartRecord,
     build_pv_only_battery_config,
     first_end_of_life_metrics,
@@ -853,6 +854,8 @@ class _Study:
     reference_tariff: ResolvedTariff | None = None
     vehicle_temperature_by_year: dict[int, pd.Series] | None = None
     vehicle_schedule: VehicleSchedule | None = None
+    # What the study's PV-only years share, filled as trajectories draw them.
+    pv_only_years: PvOnlyYears = field(default_factory=dict)
 
 
 def _vehicle_frame_year(year: ProjectionYear, schedule: VehicleSchedule, temperature: pd.Series) -> ProjectionYear:
@@ -1011,6 +1014,7 @@ def _simulate_trajectory(
             record_restart=record_restart,
             restart_from=restart_from,
             rows_only=not settings.collect_yearly,
+            pv_only_years=study.pv_only_years,
         )
     else:
         # Consume precisely the original year/scale draws, once. Household
