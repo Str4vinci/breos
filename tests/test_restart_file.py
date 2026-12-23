@@ -56,6 +56,20 @@ def test_every_bit_of_a_number_survives():
         pack_record(replace(_record(), rows=({"values": (1, 2)},)))
 
 
+def test_a_study_stopped_while_it_makes_its_file_can_start_again(tmp_path, monkeypatch):
+    path = tmp_path / "study.db"
+
+    def stopped(*args):
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch, pytest.raises(KeyboardInterrupt):
+        patch.setattr(sqlite3, "connect", stopped)
+        RestartFile.create(path, CONFIG, INPUTS)
+    assert path.exists() and not RestartFile.has_study(path)
+    RestartFile.create(path, CONFIG, INPUTS).close()
+    assert RestartFile.has_study(path)
+
+
 def test_an_interrupted_study_keeps_its_whole_batches(tmp_path):
     path = tmp_path / "study.db"
 

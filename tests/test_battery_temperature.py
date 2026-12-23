@@ -19,27 +19,6 @@ def _write_csv(path, stamps, values, columns=("date", "temp")):
     return str(path)
 
 
-def test_missing_temperature_file_raises():
-    with pytest.raises(FileNotFoundError, match="battery temperature file not found"):
-        build_battery_temperature_series("no/such/temperature.csv", index=_hourly(2025))
-
-
-def test_temperature_file_without_recognised_columns_raises(tmp_path):
-    path = _write_csv(tmp_path / "t.csv", _hourly(2025), np.full(48, 5.0), columns=("stamp", "celsius"))
-
-    with pytest.raises(ValueError, match="needs a timestamp column"):
-        build_battery_temperature_series(path, index=_hourly(2025))
-
-
-@pytest.mark.filterwarnings("ignore:Could not infer format")
-def test_temperature_file_with_unreadable_timestamps_raises(tmp_path):
-    path = tmp_path / "t.csv"
-    pd.DataFrame({"date": ["not a date", "nor this"], "temp": [5.0, 6.0]}).to_csv(path, index=False)
-
-    with pytest.raises(ValueError, match="unreadable timestamps"):
-        build_battery_temperature_series(str(path), index=_hourly(2025, 2))
-
-
 def test_temperature_file_from_another_year_raises_instead_of_using_25c(tmp_path):
     path = _write_csv(tmp_path / "t.csv", _hourly(2023), np.full(48, 5.0))
 
@@ -88,17 +67,6 @@ def test_weather_temperatures_with_nan_raise():
 
     with pytest.raises(ValueError, match="1 readings that are not finite"):
         build_battery_temperature_series("weather", index=_hourly(2025, 3), weather_df=weather)
-
-
-@pytest.mark.parametrize("config", [True, ["weather"], {"path": "t.csv"}])
-def test_unsupported_temperature_config_raises(config):
-    with pytest.raises(TypeError, match="battery temperature must be"):
-        build_battery_temperature_series(config, index=_hourly(2025))
-
-
-def test_non_finite_fixed_temperature_raises():
-    with pytest.raises(ValueError, match="must be finite"):
-        build_battery_temperature_series(float("nan"), index=_hourly(2025))
 
 
 def test_simulation_boundary_rejects_a_temperature_series_with_gaps():

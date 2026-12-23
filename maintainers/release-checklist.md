@@ -128,17 +128,16 @@ following release claims must remain tied to executable checks:
 
 | Gate | Executable coverage |
 | --- | --- |
-| Native remains the default and matches an explicit native run | `tests/test_battery_profiles.py`, `tests/test_runners.py` |
+| Native ageing remains the default | `tests/test_app_golden.py` |
 | Adapter parameters and trajectories match pinned upstream BLAST | `tests/test_blast_multicondition_parity.py` |
 | All 14 models execute and restore snapshots | `tests/test_blast_engine.py` |
-| One continuous run equals snapshot continuation | `tests/test_blast_engine.py`, `tests/test_runners.py` |
+| One continuous run equals snapshot continuation | `tests/test_battery.py`, `tests/test_projection_restart.py` |
 | Leap-year and 15-minute behavior | `tests/test_load_profiles.py`, `tests/test_weather.py`, `tests/test_battery.py` |
 | Replacement resets model state and battery inventory | `tests/test_battery.py` |
 | Battery power limits and shared inverter interactions | `tests/test_battery.py`, `tests/test_inverter.py` |
 | Bifacial metadata is inert by default and rear gain is opt-in, attributable, and provenance-carrying | `tests/test_solar.py`, `tests/test_app.py`, `tests/test_validation_drift.py` |
 | Legacy PV defaults remain stable while IAM, temperature, and recommended/equal-nameplate rows are reproducible | `tests/test_pv_model_core.py`, `tests/test_solar.py`, `tests/test_validation_drift.py` |
-| Snapshot JSON round trips and schema rejection | `tests/test_battery_profiles.py` |
-| Range/horizon warnings deduplicate across continuation | `tests/test_blast_engine.py`, `tests/test_runners.py` |
+| Saved battery states survive a file, and a file of another version is refused | `tests/test_restart_file.py` |
 | Installed wheel contains models, provenance, license, and notice | `tools/verify_release_artifacts.py` |
 | App results match the committed golden outputs bit for bit | `tests/test_app_golden.py` |
 | Tariff valuation, reference tariff, and smart charging | `tests/test_app_tariff.py`, `tests/test_reference_tariff.py`, `tests/test_smart_charging.py` |

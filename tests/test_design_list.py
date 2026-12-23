@@ -121,6 +121,19 @@ def test_a_list_continued_and_extended_from_its_file_is_a_new_one(inputs, tmp_pa
     _assert_same(continued, _score(inputs, 3, battery=battery))
 
 
+@pytest.mark.parametrize("battery", [NATIVE, BLAST], ids=["native", "blast"])
+def test_a_saved_list_takes_a_looser_end_of_life_rule_and_a_longer_horizon(inputs, tmp_path, battery):
+    old = tmp_path / "3.db"
+    saved = _score(inputs, 3, battery=battery, restart_file=old).details["evaluated"]
+    assert saved["Projected_Total_Replacements"].max() > 0
+    looser = {**battery, "eol_percentage": battery["eol_percentage"] - 0.02}
+    changed = _score(inputs, 4, battery=looser, restart_file=tmp_path / "4.db", extend_from=old)
+    _assert_same(changed, _score(inputs, 4, battery=looser))
+    # Never fewer years, whatever the rule.
+    with pytest.raises(ValueError, match=r"has a horizon of 3 year\(s\); simulation.years_projection cannot be less"):
+        _score(inputs, 2, battery=looser, restart_file=tmp_path / "2.db", extend_from=old)
+
+
 def test_a_saved_list_takes_other_designs(inputs, tmp_path):
     old, new = tmp_path / "2.db", tmp_path / "3.db"
     # Without a battery first, and then two sizes.

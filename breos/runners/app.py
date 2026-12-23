@@ -38,11 +38,11 @@ from breos.projection import (
     YearInstructions,
     _pv_inverters_charge,
     build_pv_only_battery_config,
-    horizon_restart_year,
     price_reference_year_rows,
     price_tariff_year_rows_by_step,
     reprice_network_credit_year_rows,
     reprice_tariff_year_rows,
+    restart_year,
     run_projection,
     tariff_records,
     value_projection,
@@ -807,8 +807,9 @@ def _build_pv_loss_waterfall(
     }
 
 
-# The restart record that an earlier run on these inputs saved, or None if there is none.
-SavedRecord: TypeAlias = Callable[[PreparedSimulationInputs], RestartRecord | None]
+# The restart record that an earlier run on these inputs saved, and whether this run has another
+# end-of-life rule; None if there is no record.
+SavedRecord: TypeAlias = Callable[[PreparedSimulationInputs], tuple[RestartRecord, bool] | None]
 
 
 # One solar_position = "auto" fallback warning per run, however many times
@@ -834,7 +835,8 @@ def run_app_simulation(
 
     With ``restart``, asked once the inputs are ready, the projection keeps a
     restart record and no step flows. If it returns an earlier record, only
-    year 1 and the years a longer horizon can change are simulated.
+    year 1 and the years that :func:`~breos.projection.restart_year` names are
+    simulated.
     """
     cfg = resolved.cfg
     # Resolve the backend before anything is fetched or computed. Input
@@ -976,7 +978,7 @@ def run_app_simulation(
         vehicle_config=vehicle,
         grid_import_limit_w=grid_limit,
     )
-    saved = None if restart is None else restart(inputs)
+    earlier = None if restart is None else restart(inputs)
     if restart is None:
         projection = project(
             record_priced_flows=(
@@ -986,10 +988,16 @@ def run_app_simulation(
                 or _price_blind(instructions, day_controller)
             )
         )
-    elif saved is None:
+    elif earlier is None:
         projection = project(record_restart=True)
     else:
-        year = horizon_restart_year(len(saved.states), cfg["battery_replacement_min_remaining_years"])
+        saved, new_rule = earlier
+        year = restart_year(
+            saved,
+            min_remaining_years=cfg["battery_replacement_min_remaining_years"],
+            eol_percentage=cfg["battery_eol_percentage"],
+            new_end_of_life_rule=new_rule,
+        )
         # The result reads year 1 step by step, and the record does not hold that table.
         year_one = project(only_first_year=True) if year > 1 else None
         projection = project(record_restart=True, restart_from=(saved, year))

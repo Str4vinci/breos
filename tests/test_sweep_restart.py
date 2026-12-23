@@ -133,6 +133,7 @@ def test_a_sweep_continued_and_extended_from_its_file_is_a_new_one(
     rows = len(new_3[1]["rows"])
     assert rows > simulated and new_3[0] != new_5[0]
 
+    (tmp_path / "3.db").touch()  # As a sweep that stopped while it made the file.
     stop(base, grid, 3, "3.db")
     starts.clear()
     # From the interrupted sweep: only its first run has a shorter record.
@@ -159,12 +160,26 @@ def test_a_sweep_continued_and_extended_from_its_file_is_a_new_one(
     assert f"Simulated runs: {simulated}, of which {started}" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize(("base", "grid"), [(NATIVE, NATIVE_GRID), (EXPORT, EXPORT_GRID)], ids=["native", "export"])
+def test_a_saved_sweep_takes_another_end_of_life_rule(sweep, tmp_path, base, grid):
+    old = sweep(base, grid, 3, "old.db")[0]
+    changed = "battery_eol_percentage = 0.97\nbattery_skipped_replacement_action = 'retire'\n" + base.replace(
+        "battery_eol_percentage = 0.98\n", ""
+    )
+    new = sweep(changed, grid, 3, "new.db")[0]
+    assert sweep(changed, grid, 3, "rule.db", "old.db")[0] == new != old
+    assert _records(tmp_path / "rule.db") == _records(tmp_path / "new.db")
+
+
 def test_another_sweep_or_input_is_refused(sweep, tmp_path, monkeypatch, synthetic_weather):
     base = BLAST + "battery_kwh = 5.0\n"
     grid = "tilt = [20, 35]\nbattery_eol_percentage = [0.7, 0.8]\n"
     sweep(base, grid, None, "20.db")
     # The horizon that a config leaves out is saved as the default that ran.
-    assert "has a horizon of 20 year(s); set projection_years above that" in sweep(base, grid, 20, "new.db", "20.db")
+    assert "has a horizon of 20 year(s) and this end-of-life rule" in sweep(base, grid, 20, "new.db", "20.db")
+    # Neither a default written out nor a value that every run replaces is another rule.
+    for same in ('battery_skipped_replacement_action = "keep"\n', "battery_eol_percentage = 0.9\n"):
+        assert "and this end-of-life rule" in sweep(same + base, grid, 20, "new.db", "20.db")
     assert "projection_years was 20 and is now 3" in sweep(base, grid, 3, "20.db")
     assert "sweep.tilt was [20, 35] and is now [20, 30]" in sweep(base, grid.replace("35", "30"), 20, "20.db")
     # The same grid in another order gives the runs other numbers.

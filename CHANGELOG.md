@@ -36,6 +36,23 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   first year and the years that change, 12 of 30 after 20. The CSV is the same as
   that of a new sweep. A sweep with economic battery replacement, a vehicle or
   `daily_persistence` smart charging cannot be saved.
+- `breos montecarlo --restart-file FILE`, and `run_montecarlo(restart_file=...)`
+  in Python, save the runs of a Monte Carlo study, so that an interrupted study
+  can continue: give the same command again. With `--extend-from FILE`
+  (`extend_from`), the saved file of the same study over fewer years, and a new
+  `--restart-file`, each run simulates only the years that change, 11 of 30 after
+  20, and draws weather and load only for the new years. With a `seed`, the
+  results are bit for bit those of a new study. A study with economic battery
+  replacement or a vehicle cannot be saved.
+- A saved study can start another one with a new end-of-life rule for the
+  battery: `eol_percentage`, `enable_replacement`, `allow_terminal_replacement`,
+  `replacement_min_remaining_years` and `skipped_replacement_action`. Change the
+  config and use `extend_search_horizon`, `extend_from` or `--extend-from`, over
+  the same horizon or a longer one. Each design or run simulates again from the
+  first year in which its battery reaches the old or the new `eol_percentage`,
+  or as for a longer horizon if that is earlier.
+  Its values are bit for bit those of a new projection with the new rule. The
+  designs of a search stay the ones that it chose under its own rule.
 
 ### Changed
 
@@ -48,6 +65,13 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 - The yearly cost projection takes about a third of the time, 1.6 instead of
   4.9 ms for 25 years. The optimizer runs it once per design and Monte Carlo
   once per run. Results do not change.
+
+### Fixed
+
+- `breos sweep` refuses an `--output` that is one of its own inputs: the config,
+  or a weather, forecast, load, battery temperature or car trip file that a run
+  reads, also one from the `weather/` directory. It wrote the CSV over that
+  file. `breos montecarlo` now refuses the car trip file too.
 
 ## [0.9.1] - 2026-12-22
 
