@@ -320,13 +320,13 @@ def test_run_montecarlo_threads_sell_price_inflation(tmp_path, monkeypatch, writ
 
     weather = write_multiyear_weather(tmp_path / "multi.csv")
     seen = {}
-    original = projection_module.cost_analysis_projection
+    original = projection_module.projected_money
 
     def _capture(*args, **kwargs):
         seen["sell_price_inflation"] = kwargs.get("sell_price_inflation")
         return original(*args, **kwargs)
 
-    monkeypatch.setattr(projection_module, "cost_analysis_projection", _capture)
+    monkeypatch.setattr(projection_module, "projected_money", _capture)
     settings = MonteCarloSettings(weather_file=str(weather), n_runs=1, years_per_run=2, seed=0)
     run_montecarlo({**_base_config(), "sell_price_inflation": 0.04}, settings)
 

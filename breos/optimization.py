@@ -645,7 +645,7 @@ def _evaluate_projected_design_metrics(
         money = money_of(projection)
     yearly = money.columns
 
-    def year(name: str, position: int) -> float:
+    def at_year(name: str, position: int) -> float:
         return float(np.asarray(yearly[name])[position])
 
     total_replacements = projection.total_replacements
@@ -675,26 +675,28 @@ def _evaluate_projected_design_metrics(
             _PROJECTED_END_OF_LIFE_METRICS[name]: value
             for name, value in first_end_of_life_metrics(projection.end_of_life_events).items()
         },
-        "Projected_PV_Production_Year1_kWh": year("PV_Production_kWh", 0),
-        "Projected_PV_Production_FinalYear_kWh": year("PV_Production_kWh", -1),
-        "Projected_PV_DC_Year1_kWh": year("PV_DC_Generation_kWh", 0),
-        "Projected_PV_DC_FinalYear_kWh": year("PV_DC_Generation_kWh", -1),
-        "Projected_PV_DC_Curtailed_Year1_kWh": year("Curtailment_DC_kWh", 0),
-        "Projected_Inverter_Loss_Year1_kWh": year("Inverter_Loss_kWh", 0),
+        "Projected_PV_Production_Year1_kWh": at_year("PV_Production_kWh", 0),
+        "Projected_PV_Production_FinalYear_kWh": at_year("PV_Production_kWh", -1),
+        "Projected_PV_DC_Year1_kWh": at_year("PV_DC_Generation_kWh", 0),
+        "Projected_PV_DC_FinalYear_kWh": at_year("PV_DC_Generation_kWh", -1),
+        "Projected_PV_DC_Curtailed_Year1_kWh": at_year("Curtailment_DC_kWh", 0),
+        "Projected_Inverter_Loss_Year1_kWh": at_year("Inverter_Loss_kWh", 0),
         "Projected_LCOE_per_kWh": float(money.lcoe_per_kwh),
     }
     if storage_export is not None:
         metrics.update(
-            Projected_PV_Export_Year1_kWh=year("PV_Export_kWh" if "PV_Export_kWh" in yearly else "Export_kWh", 0),
-            Projected_Battery_Export_Year1_kWh=year("Battery_Export_kWh", 0) if "Battery_Export_kWh" in yearly else 0.0,
+            Projected_PV_Export_Year1_kWh=at_year("PV_Export_kWh" if "PV_Export_kWh" in yearly else "Export_kWh", 0),
+            Projected_Battery_Export_Year1_kWh=at_year("Battery_Export_kWh", 0)
+            if "Battery_Export_kWh" in yearly
+            else 0.0,
             Projected_Battery_Export_Revenue_Year1=(
-                year("Battery_Export_Revenue", 0) if "Battery_Export_Revenue" in yearly else 0.0
+                at_year("Battery_Export_Revenue", 0) if "Battery_Export_Revenue" in yearly else 0.0
             ),
         )
         if site_limited:
             metrics.update(
-                Projected_Site_Load_Unserved_Year1_kWh=year("Site_Load_Unserved_kWh", 0),
-                Projected_Site_PV_DC_Curtailed_Year1_kWh=year("Site_PV_DC_Curtailed_kWh", 0),
+                Projected_Site_Load_Unserved_Year1_kWh=at_year("Site_Load_Unserved_kWh", 0),
+                Projected_Site_PV_DC_Curtailed_Year1_kWh=at_year("Site_PV_DC_Curtailed_kWh", 0),
             )
     if batt_spec.get("replacement_decision", "threshold") == "economic":
         # What the threshold rule would have scored, and the projections the decision ran besides it.

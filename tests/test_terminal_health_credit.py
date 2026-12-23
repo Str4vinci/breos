@@ -241,7 +241,9 @@ def test_montecarlo_enabled_and_disabled_keep_existing_trajectory_values(capacit
                 resolved,
                 np.array([2025]),
                 3,
-                MonteCarloSettings(weather_file="unused.csv", execution_backend="python", load_uncertainty=0),
+                MonteCarloSettings(
+                    weather_file="unused.csv", execution_backend="python", load_uncertainty=0, collect_yearly=True
+                ),
                 {2025: aligned},
             ),
             np.random.default_rng(0),
