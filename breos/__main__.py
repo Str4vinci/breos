@@ -18,6 +18,9 @@ def main() -> int:
         from breos import cli
     finally:
         gc.freeze()
+        # Few of a run's objects are garbage cycles: look for them less often
+        # than after every 700 new objects.
+        gc.set_threshold(5000, 10, 10)
         gc.enable()
     return cli.main()
 
