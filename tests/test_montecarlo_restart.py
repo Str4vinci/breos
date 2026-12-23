@@ -126,6 +126,7 @@ def test_a_study_continued_and_extended_from_its_file_is_a_new_one(
     assert "restart" not in study(config, 1, **settings).provenance
 
     # One batch is saved: a run for each worker.
+    (tmp_path / "3.db").touch()  # As a study that stopped while it made the file.
     stop(config, 3, "3.db")
     assert len(_records(tmp_path / "3.db")) == n_procs
     # From the interrupted study: its missing runs are simulated in full.
