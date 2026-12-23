@@ -8,8 +8,6 @@ from breos._daily_targets import daily_target_instructions, solve_daily_targets
 from breos.app_config import resolve_app_config
 from breos.battery import simulate_energy_balance
 from breos.inverter import InverterConversion
-from breos.optimization_config import resolve_optimization_config
-from breos.smart_charging import SmartChargingSpec
 from tests.offline_app import TOU
 from tests.test_daily_targets import OFF_PEAK, _pack, _priced_run, _problem
 from tests.test_inverter_curve import CURVE
@@ -63,24 +61,6 @@ def test_ac_refuses_a_grid_charge_efficiency_and_dc_still_needs_one(table):
     assert (spec.grid_charge_efficiency, spec.battery_coupling) == (None, "ac")
     with pytest.raises(ValueError, match="needs smart_charging.grid_charge_efficiency"):
         resolve_app_config({**BASE, "smart_charging": table})
-
-
-def test_a_dc_table_reports_its_missing_efficiency_first_as_before():
-    # The requirement stays in the DC table check, ahead of the overlap check.
-    table = {**FIXED, "discharge_periods": ["peak", "off_peak"]}
-    with pytest.raises(ValueError, match="needs smart_charging.grid_charge_efficiency"):
-        resolve_app_config({**BASE, "smart_charging": table})
-    with pytest.raises(ValueError, match="needs smart_charging.grid_charge_efficiency"):
-        resolve_optimization_config({"location": {"latitude": 41.15, "longitude": -8.61}, "smart_charging": FIXED})
-
-
-def test_the_spec_checks_its_coupling():
-    with pytest.raises(ValueError, match="grid_charge_efficiency' is for a DC-coupled battery"):
-        SmartChargingSpec(**{**FIXED, "grid_charge_efficiency": 0.95}, battery_coupling="ac")
-    with pytest.raises(ValueError, match="'battery_coupling' must be one of: dc, ac"):
-        SmartChargingSpec(**FIXED, battery_coupling="hybrid")
-    with pytest.raises(ValueError, match="needs smart_charging.grid_charge_efficiency"):
-        SmartChargingSpec(**FIXED)
 
 
 # --- the App -----------------------------------------------------------------

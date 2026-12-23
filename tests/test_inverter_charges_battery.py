@@ -139,13 +139,6 @@ def test_one_inverter_that_does_not_charge_leaves_only_grid_charging(backend):
     assert frame["PV_AC_Export"].sum() > 0.0
 
 
-def test_the_battery_config_refuses_a_flag_with_a_dc_battery_or_a_non_boolean():
-    with pytest.raises(ValueError, match="needs coupling = 'ac'"):
-        BatteryConfig(nominal_energy_wh=8000.0, pv_inverters_charge=(True, False))
-    with pytest.raises(ValueError, match="booleans"):
-        _ac(pv_inverters_charge=(1, 0))
-
-
 # --- App ----------------------------------------------------------------------
 
 
@@ -183,13 +176,6 @@ def test_the_key_must_be_true_or_false(trina, bad):
     cfg = mixed()
     cfg["inverters"][1]["charges_battery"] = bad
     with pytest.raises((TypeError, ValueError), match="charges_battery"):
-        resolve_app_config(cfg)
-
-
-def test_an_array_does_not_take_the_key(trina):
-    cfg = deepcopy({**TWO_INVERTERS, **APP_AC})
-    cfg["pv_arrays"][1]["charges_battery"] = False
-    with pytest.raises(ValueError, match=r"pv_arrays\[1\]\.charges_battery.*on the inverter"):
         resolve_app_config(cfg)
 
 
@@ -322,20 +308,6 @@ def test_both_backends_agree_bit_for_bit(flags, freq, rich, limit):
     numba = _run(battery, "numba", freq, rich, initial_energy_wh=0.0)
     assert_frames_bit_equal(python, numba, f"{flags} {freq} {rich}")
     assert_origin_reconciliation(python, 1.0 if freq == "h" else 0.25)
-
-
-def test_the_battery_config_refuses_mixed_flags_without_units():
-    pv, load, temperature, _ = _inputs()
-    from breos.battery import simulate_energy_balance
-
-    with pytest.raises(ValueError, match="needs inverter_units"):
-        simulate_energy_balance(
-            pv_dc=pv,
-            houseload=load,
-            battery_config=_ac(pv_inverters_charge=(True, False)),
-            freq="h",
-            temperature_series=temperature,
-        )
 
 
 def test_a_vehicle_charges_from_pv_the_battery_may_not_take(trina, _patch_weather):

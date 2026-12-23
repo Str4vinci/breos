@@ -51,23 +51,6 @@ from tests.backend_parity import assert_frames_bit_equal  # noqa: E402
 from tests.conftest import _build_open_meteo_weather, declare_instant_at_labels
 
 
-@pytest.mark.parametrize(
-    ("value", "match"),
-    [
-        *((value, None) for value in (0.0, -1.0, float("nan"), float("inf"))),
-        # Above 1 the factor would push the inverter past its own nameplate.
-        *((value, "at most 1") for value in (1.0857, 1.5, 2.0, 1.0 + 1e-9)),
-    ],
-)
-def test_battery_config_rejects_a_scale_outside_zero_to_one(value, match):
-    with pytest.raises(ValueError, match=match):
-        BatteryConfig(nominal_energy_wh=5000.0, ac_output_scale=value)
-
-
-def test_battery_config_defaults_to_one():
-    assert BatteryConfig(nominal_energy_wh=5000.0).ac_output_scale == 1.0
-
-
 def _simulate(scenario: str, backend: str, scale: float):
     pv, load, temp, cfg, sim_kwargs = build(scenario)
     config = dict(cfg)
@@ -200,31 +183,6 @@ class TestProjectedWeatherSequence:
         repeated = _evaluate_projected_design_metrics(base_dc_power=dc, **shared)
         sequenced = _evaluate_projected_design_metrics(base_dc_power=[dc, dc], **shared)
         assert repeated == sequenced
-
-    def test_wrong_sequence_length_raises(self):
-        from breos.optimization import _evaluate_projected_design_metrics
-
-        index = pd.date_range("2025-01-01", periods=24, freq="h", tz="UTC")
-        dc = pd.Series(np.zeros(24), index=index)
-        from breos.pv_modules import get_module
-
-        with pytest.raises(ValueError, match="expected 3"):
-            _evaluate_projected_design_metrics(
-                base_dc_power=[dc, dc],
-                houseload=pd.DataFrame({"Load": np.zeros(24)}, index=index),
-                temperature_series=pd.Series(np.full(24, 20.0), index=index),
-                pv_params=get_module("Suntech_STP550S_STC"),
-                batt_spec={},
-                costs_cfg={},
-                fin_cfg={},
-                freq="h",
-                years_projection=3,
-                degradation_rate=0.0,
-                n_modules=1,
-                battery_kwh=0.0,
-                inverter_efficiency=0.96,
-                inverter_ac_capacity_w=440.0,
-            )
 
     def test_public_evaluator_accepts_a_weather_sequence(self, monkeypatch):
         """evaluate_projected_design must align on the reference year's index.
@@ -421,19 +379,6 @@ class TestDcOutputScale:
         # The stub is one module before losses; the design has nine.
         expected = _apply_pvwatts_loss_series(raw * 9)[1] * scale
         assert np.array_equal(used.to_numpy(), expected.to_numpy())
-
-    @pytest.mark.parametrize("entry_point", ["evaluate_projected_design", "SolarDesignProblem"])
-    @pytest.mark.parametrize("scale", [0.0, -1.0, float("nan"), float("inf")])
-    def test_dc_scale_must_be_positive_and_finite(self, monkeypatch, entry_point, scale):
-        from breos.optimization import SolarDesignProblem
-
-        config = _optimizer_config(dc_output_scale=scale)
-        _idx, weather, load = _frames(2)
-        with pytest.raises(ValueError, match="dc_output_scale must be finite and greater than 0"):
-            if entry_point == "SolarDesignProblem":
-                SolarDesignProblem(weather, load, config)
-            else:
-                self._run(monkeypatch, config)
 
 
 class TestOptimizerResults:

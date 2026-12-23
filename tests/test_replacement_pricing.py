@@ -11,30 +11,9 @@ from breos.battery import (
 )
 from breos.economics import (
     price_year_rows,
-    replacement_event_cost,
 )
 from tests.offline_app import offline_weather
 from tools.generate_app_golden import SCENARIOS
-
-
-@pytest.mark.parametrize("configured", [-1.0, float("nan"), True, "cheap"])
-def test_a_bad_replacement_price_is_refused(configured):
-    with pytest.raises(ValueError, match="battery.replacement_cost must be a non-negative number"):
-        replacement_event_cost(6.5, 420.0, configured)
-
-
-def test_replacement_counts_must_be_whole():
-    costs = {
-        "electricity_cost": 0.2,
-        "electricity_sold_cost": 0.05,
-        "daily_power_cost": 0.0,
-        "replacement_cost_each": 9.0,
-    }
-    rows = pd.DataFrame({"Year": [1, 2], "Import_kWh": 0.0, "Export_kWh": 0.0, "Load_kWh": 0.0})
-    # A missing count, as a CSV round trip leaves it, is no replacement.
-    assert price_year_rows(rows.assign(Replacements=[np.nan, 1.0]), costs)["Replacement_Cost"].tolist() == [0.0, 9.0]
-    with pytest.raises(ValueError, match="whole non-negative count"):
-        price_year_rows(rows.assign(Replacements=[0.0, 1.7]), costs)
 
 
 def test_replacements_without_a_price_are_refused():

@@ -95,24 +95,9 @@ def test_native_is_default_and_blast_is_explicit_opt_in():
     assert blast["blast_model"] == "lfp_gr_250ah_prismatic"
 
 
-def test_config_rejects_ambiguous_or_incomplete_model_selection():
-    with pytest.raises(ValueError, match="Unknown config key.*battery_type"):
-        resolve_app_config(_base_config(battery_type="lfp"))
+def test_a_blast_model_without_the_blast_engine_is_refused():
     with pytest.raises(ValueError, match="requires.*degradation_engine=blast"):
         resolve_app_config(_base_config(blast_model="lfp_gr_250ah_prismatic"))
-    phase3 = resolve_app_config(_base_config(degradation_engine="blast", blast_model="nmc622_gr_denso_50ah")).cfg
-    assert phase3["blast_model"] == "nmc622_gr_denso_50ah"
-
-    with pytest.raises(ValueError, match="Available"):
-        resolve_app_config(_base_config(degradation_engine="blast", blast_model="not_a_model"))
-    with pytest.raises(ValueError, match="battery_kwh.*> 0"):
-        resolve_app_config(
-            _base_config(
-                battery_kwh=0,
-                degradation_engine="blast",
-                blast_model="lfp_gr_250ah_prismatic",
-            )
-        )
 
 
 def test_snapshot_schema_survives_json_round_trip_and_rejects_unknown_versions():

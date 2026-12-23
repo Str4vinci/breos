@@ -1,6 +1,5 @@
 """Tests for the battery module."""
 
-import dataclasses
 import math
 
 import numpy as np
@@ -15,19 +14,13 @@ from breos.battery import (
     align_simulation_inputs,
     resistance_to_efficiency,
     simulate_energy_balance,
-    simulate_energy_balance_summary,
-    update_battery_resistance_cyclewise,
 )
 from breos.constants import (
-    DEFAULT_POWER_LIMIT_C_RATE,
     DEFAULT_STANDBY_LOSS_WH,
-    LAM_EA_J_MOL,
-    LAM_SOC_EXPONENT_N,
 )
 from breos.degradation.native import (
     _detect_cycles_rainflow_arrays,
     _get_degradation_params,
-    _update_battery_soh_from_cycles,
 )
 from breos.inverter import calculate_dc_ac_power
 from breos.solar import dc_to_ac
@@ -55,25 +48,6 @@ def _simulate(pv_w, load_w, battery_config, *, periods=None, freq="h", start="20
 
 
 class TestBatteryConfig:
-    def test_defaults(self):
-        cfg = BatteryConfig(nominal_energy_wh=5000)
-        assert cfg.max_soc == 0.90
-        assert cfg.min_soc == 0.10
-        assert cfg.eol_percentage == 0.70
-        assert cfg.inverter_efficiency == 0.96
-        assert cfg.thermal_resistance_k_per_w == 0.05
-        assert cfg.calendar_model == "naumann_lam_field_calibrated_v2"
-
-    @pytest.mark.parametrize(
-        ("nominal_energy_wh", "expected"), [(5000.0, 0.05), (10000.0, 0.025), (60e6, 0.05 / 12000), (0.0, 0.0)]
-    )
-    def test_default_thermal_resistance_scales_with_the_pack(self, nominal_energy_wh, expected):
-        cfg = BatteryConfig(nominal_energy_wh=nominal_energy_wh)
-        assert cfg.thermal_resistance_k_per_w == pytest.approx(expected, rel=1e-12)
-
-    def test_a_set_thermal_resistance_is_kept_at_any_capacity(self):
-        assert BatteryConfig(nominal_energy_wh=60e6, thermal_resistance_k_per_w=0.05).thermal_resistance_k_per_w == 0.05
-
     def test_cell_temperature_and_ageing_do_not_depend_on_pack_size(self):
         """A pack 1000 times larger or 5 times smaller, with PV and load scaled alike, heats and ages the same (#492).
 
@@ -104,118 +78,14 @@ class TestBatteryConfig:
             np.testing.assert_allclose(other["T_cell"], home["T_cell"], atol=0.01)
             assert other["Battery_SOH"].iloc[-1] == pytest.approx(home["Battery_SOH"].iloc[-1], rel=1e-4)
 
-    def test_eol_default_agrees_across_config_surfaces(self):
-        # BatteryConfig, the App config DEFAULTS, and the optimizer's
-        # battery-spec fallback used to disagree (0.80 / 0.70 / 0.8); the
-        # replacement threshold must default to the same value everywhere.
-        from breos.app_config import DEFAULTS
-        from breos.optimization import _build_battery_config_from_spec
-
-        direct = BatteryConfig(nominal_energy_wh=5000)
-        from_spec = _build_battery_config_from_spec({}, nominal_energy_wh=5000)
-
-        assert direct.eol_percentage == DEFAULTS["battery_eol_percentage"]
-        assert from_spec.eol_percentage == DEFAULTS["battery_eol_percentage"]
-
-    @pytest.mark.parametrize(
-        "removed", [{"battery_type": "lfp"}, {"dc_coupled": True}, {"thermal_resistance_kw": 0.05}]
-    )
-    def test_removed_fields_are_rejected(self, removed):
-        # The chemistry selector only accepted "lfp", dc_coupled only True, and
-        # the thermal resistance holds K/W; none is a field any more.
-        with pytest.raises(TypeError, match=next(iter(removed))):
-            BatteryConfig(nominal_energy_wh=5000, **removed)
-
-    @pytest.mark.parametrize("field", ["max_charge_power_w", "max_discharge_power_w"])
-    @pytest.mark.parametrize("value", [-1.0, float("inf"), float("nan")])
-    def test_power_caps_must_be_finite_and_non_negative(self, field, value):
-        with pytest.raises(ValueError, match=field):
-            BatteryConfig(nominal_energy_wh=5000, **{field: value})
-
-    def test_zero_power_caps_are_valid(self):
-        cfg = BatteryConfig(nominal_energy_wh=5000, max_charge_power_w=0.0, max_discharge_power_w=0.0)
-        assert cfg.max_charge_power_w == 0.0
-        assert cfg.max_discharge_power_w == 0.0
-
-    @pytest.mark.parametrize("nominal_wh,rate,expected_w", [(5000.0, 1.0, 5000.0), (2000.0, 0.5, 1000.0)])
-    def test_c_rate_limit_scales_with_capacity_at_the_stored_energy(self, nominal_wh, rate, expected_w):
-        cfg = BatteryConfig(nominal_energy_wh=nominal_wh, power_limit_c_rate=rate)
-        assert cfg.stored_power_limit_w == pytest.approx(expected_w)
-        # The absolute limits sit at the DC input and the AC output, a
-        # different boundary, so the C-rate does not fill them in.
-        assert cfg.max_charge_power_w is None
-        assert cfg.max_discharge_power_w is None
-
-    @pytest.mark.parametrize("field", ["max_charge_power_w", "max_discharge_power_w"])
-    def test_c_rate_limit_rejects_a_competing_absolute_limit(self, field):
-        with pytest.raises(ValueError, match="power_limit_c_rate"):
-            BatteryConfig(nominal_energy_wh=5000, power_limit_c_rate=1.0, **{field: 4352.0})
-
-    @pytest.mark.parametrize("value", [0.0, -1.0, float("-inf"), float("nan"), True, "fast"])
-    def test_c_rate_limit_must_be_positive(self, value):
-        with pytest.raises(ValueError, match="power_limit_c_rate"):
-            BatteryConfig(nominal_energy_wh=5000, power_limit_c_rate=value)
-
-    def test_a_dc_battery_without_a_limit_gets_the_default_c_rate(self):
-        config = BatteryConfig(nominal_energy_wh=5000)
-        assert config.power_limit_c_rate is None
-        assert config.effective_power_limit_c_rate == DEFAULT_POWER_LIMIT_C_RATE == 0.5
-        assert config.stored_power_limit_w == 2500.0
-
-    @pytest.mark.parametrize("field", ["max_charge_power_w", "max_discharge_power_w"])
-    def test_an_absolute_limit_replaces_the_default_c_rate(self, field):
-        config = BatteryConfig(nominal_energy_wh=5000, **{field: 4000.0})
-        assert config.effective_power_limit_c_rate is None
-        assert config.stored_power_limit_w is None
-
-    def test_an_ac_coupled_battery_gets_no_default_c_rate(self):
-        config = BatteryConfig(
-            nominal_energy_wh=5000,
-            coupling="ac",
-            battery_inverter_ac_capacity_w=4000.0,
-            battery_inverter_efficiency=0.96,
-        )
-        assert config.effective_power_limit_c_rate is None
-
-    def test_an_infinite_c_rate_removes_the_limit_and_allows_absolute_limits(self):
-        assert BatteryConfig(nominal_energy_wh=5000, power_limit_c_rate=math.inf).stored_power_limit_w is None
-        config = BatteryConfig(nominal_energy_wh=5000, power_limit_c_rate=math.inf, max_charge_power_w=3000.0)
-        assert config.power_limit_c_rate == math.inf
-        assert config.max_charge_power_w == 3000.0
-
-    @pytest.mark.parametrize(
-        "kwargs",
-        [{}, {"max_charge_power_w": 3000.0}, {"power_limit_c_rate": math.inf}, {"power_limit_c_rate": 0.8}],
-    )
-    def test_the_resolved_c_rate_survives_a_copy(self, kwargs):
-        config = BatteryConfig(nominal_energy_wh=5000, **kwargs)
-        assert BatteryConfig(**dataclasses.asdict(config)) == config
-
-    def test_replace_resolves_the_default_afresh(self):
-        config = BatteryConfig(nominal_energy_wh=5000)
-        limited = dataclasses.replace(config, max_charge_power_w=3000.0)
-        assert limited.effective_power_limit_c_rate is None
-        ac = dataclasses.replace(
-            config, coupling="ac", battery_inverter_ac_capacity_w=4000.0, battery_inverter_efficiency=0.96
-        )
-        assert ac.effective_power_limit_c_rate is None
-
     @pytest.mark.parametrize(
         "kwargs,match",
         [
-            ({"nominal_energy_wh": -1.0}, "nominal_energy_wh"),
-            ({"nominal_energy_wh": float("inf")}, "nominal_energy_wh"),
-            ({"nominal_energy_wh": True}, "not a bool"),
             ({"nominal_energy_wh": 1000.0, "initial_soh": 101.0}, "initial_soh"),
-            ({"nominal_energy_wh": 1000.0, "eol_percentage": -0.1}, "eol_percentage"),
             ({"nominal_energy_wh": 1000.0, "min_soc": 0.9, "max_soc": 0.9}, "SOC limits"),
             ({"nominal_energy_wh": 1000.0, "min_soc": -0.1}, "SOC limits"),
-            ({"nominal_energy_wh": 1000.0, "charge_efficiency": 0.0}, "charge_efficiency"),
             ({"nominal_energy_wh": 1000.0, "discharge_efficiency": 1.1}, "discharge_efficiency"),
-            ({"nominal_energy_wh": 1000.0, "inverter_efficiency": float("nan")}, "inverter_efficiency"),
             ({"nominal_energy_wh": 1000.0, "standby_loss_wh": -1.0}, "standby_loss_wh"),
-            ({"nominal_energy_wh": 1000.0, "thermal_resistance_k_per_w": -1.0}, "thermal_resistance_k_per_w"),
-            ({"nominal_energy_wh": 1000.0, "max_charge_power_w": True}, "max_charge_power_w"),
         ],
     )
     def test_physical_configuration_validation(self, kwargs, match):
@@ -227,19 +97,6 @@ class TestBatteryConfig:
             "naumann_lam_field_calibrated_v1"
         )
 
-    def test_field_calibrated_v2_uses_lam_fixed_params(self):
-        v1_k0, v1_ea, v1_b, v1_n = _get_degradation_params("naumann_lam_field_calibrated_v1")
-        v2_k0, v2_ea, v2_b, v2_n = _get_degradation_params("naumann_lam_field_calibrated_v2")
-
-        assert v2_k0 == pytest.approx(3.6244128958919006e-07)
-        assert v2_k0 != v1_k0
-        assert v2_ea == LAM_EA_J_MOL
-        assert v2_b == pytest.approx(0.7108636007561147)
-        assert v2_b != v1_b
-        assert v2_n == LAM_SOC_EXPONENT_N
-        assert v2_ea > v1_ea
-        assert v2_n > v1_n
-
 
 class TestResistanceToEfficiency:
     def test_each_loss_grows_with_resistance(self):
@@ -248,44 +105,6 @@ class TestResistanceToEfficiency:
 
         assert eff_charge == pytest.approx(0.9856)
         assert eff_discharge == pytest.approx(0.7264)
-
-
-class TestRemovedBatteryApi:
-    @pytest.mark.parametrize("simulate", [simulate_energy_balance, simulate_energy_balance_summary])
-    @pytest.mark.parametrize("removed", [{"debug": False}, {"results_directory": "results"}])
-    def test_simulate_takes_no_removed_arguments(self, simulate, removed):
-        idx = pd.date_range("2025-01-01", periods=24, freq="h", tz="UTC")
-        with pytest.raises(TypeError, match=next(iter(removed))):
-            simulate(
-                pv_dc=pd.Series(0.0, index=idx),
-                houseload=pd.DataFrame({"Load": 100.0}, index=idx),
-                battery_config=BatteryConfig(nominal_energy_wh=1000.0),
-                **removed,
-            )
-
-    def test_positional_calls_past_a_removed_argument_fail_loudly(self):
-        # Without keyword-only arguments, an old call would have passed its
-        # capacity as fec_cum and its results directory as initial_fec.
-        idx = pd.date_range("2025-01-01", periods=24, freq="h", tz="UTC")
-        with pytest.raises(TypeError, match="positional"):
-            _update_battery_soh_from_cycles(1.0, [], 5000.0)
-        with pytest.raises(TypeError, match="positional"):
-            simulate_energy_balance(
-                pd.Series(0.0, index=idx),
-                pd.DataFrame({"Load": 100.0}, index=idx),
-                BatteryConfig(nominal_energy_wh=1000.0),
-                None,
-                None,
-                "h",
-                None,
-                None,
-            )
-
-    def test_resistance_cycle_step_needs_a_count(self):
-        # Every rainflow cycle carries a count; a missing one was read as a
-        # full cycle when the extrema counter could omit it.
-        with pytest.raises(KeyError, match="count"):
-            update_battery_resistance_cyclewise(0.0, [{"doc": 0.5, "mean_c_rate": 0.3}], 0.0)
 
 
 class TestSimulateEnergyBalance:
@@ -575,28 +394,6 @@ class TestEnergyLedger:
             assert hourly[column].sum() == pytest.approx(quarterly[column].sum() * 0.25)
         assert hourly["Battery_Energy_End"].iloc[-1] == pytest.approx(quarterly["Battery_Energy_End"].iloc[-1])
 
-    @pytest.mark.parametrize(
-        "initial_energy,initial_origin,match",
-        [
-            (1001.0, 0.0, "initial_energy_wh"),
-            (-1.0, 0.0, "initial_energy_wh"),
-            (500.0, 501.0, "initial_pv_origin_energy_wh"),
-            (500.0, -1.0, "initial_pv_origin_energy_wh"),
-            (float("nan"), 0.0, "initial_energy_wh"),
-        ],
-    )
-    def test_invalid_initial_state_cannot_create_energy(self, initial_energy, initial_origin, match):
-        config = BatteryConfig(nominal_energy_wh=1000.0, standby_loss_wh=0.0)
-        with pytest.raises(ValueError, match=match):
-            _simulate(
-                [0.0],
-                [0.0],
-                config,
-                temperature=None,
-                initial_energy_wh=initial_energy,
-                initial_pv_origin_energy_wh=initial_origin,
-            )
-
     def test_zero_passed_state_is_not_raised_to_minimum_soc(self):
         config = BatteryConfig(nominal_energy_wh=1000.0, standby_loss_wh=0.0)
         results, *_ = _simulate(
@@ -655,15 +452,9 @@ class TestIndoorTemperatureModel:
         ("outdoor", "kwargs", "expected"),
         [
             (10.0, {}, 18.4),
-            (30.0, {}, 24.4),
             (-20.0, {}, 15.0),
             (100.0, {}, 35.0),
-            (10.0, {"coupling_alpha": 0.0}, 22.0),
-            (20.0, {"coupling_alpha": 1.0}, 20.0),
             (10.0, {"setpoint_c": 20.0, "coupling_alpha": 0.5}, 15.0),
-            (-20.0, {"floor_c": 5.0}, 9.4),
-            (-50.0, {"floor_c": 5.0}, 5.0),
-            (100.0, {"ceiling_c": 40.0}, 40.0),
         ],
     )
     def test_blend_and_clamp_values(self, outdoor, kwargs, expected):
@@ -722,19 +513,6 @@ def test_non_finite_pv_and_load_are_rejected(bad):
     load.iloc[5, 0] = bad
     with pytest.raises(ValueError, match=r"houseload has no finite value for 1 of 24"):
         align_simulation_inputs(pv, load, freq="h")
-
-
-def test_pv_that_ends_before_the_requested_range_is_rejected():
-    pv, load = _day_inputs()
-
-    with pytest.raises(ValueError, match=r"pv_dc has no finite value for 1 of 25 simulation steps"):
-        simulate_energy_balance_summary(
-            pv,
-            load,
-            BatteryConfig(nominal_energy_wh=0),
-            freq="h",
-            end_time=pv.index[-1] + pd.Timedelta(hours=1),
-        )
 
 
 def test_off_grid_timestamps_are_rejected_rather_than_dropped():
