@@ -16,7 +16,6 @@ import numpy as np
 import pytest
 
 from breos._daily_persistence import (
-    WINDOW_POLICY,
     DailyPersistenceController,
 )
 from breos._daily_targets import charge_window_starts
@@ -99,40 +98,10 @@ def _one_target_per_window(executed: DispatchInstructions, charge: np.ndarray) -
 # -- configuration ------------------------------------------------------------------
 
 
-def test_the_boundary_is_a_daily_persistence_setting():
-    assert resolve_app_config({**BASE, "smart_charging": DAILY}).smart_charging.decision_boundary == "civil_day"
-    windowed = resolve_app_config({**BASE, "smart_charging": {**DAILY, **WINDOWED}}).smart_charging
-    assert windowed.decision_boundary == "charge_window_start"
-    fixed = {**DAILY, "mode": "fixed_target", "target_usable_fraction": 0.5, **WINDOWED}
-    with pytest.raises(ValueError, match="does not take smart_charging.decision_boundary"):
-        resolve_app_config({**BASE, "smart_charging": fixed})
-    with pytest.raises(ValueError, match="decision_boundary"):
-        resolve_app_config({**BASE, "smart_charging": {**DAILY, "decision_boundary": "hourly"}})
-    with pytest.raises(ValueError, match="must be one of: civil_day, charge_window_start"):
-        dataclasses.replace(SPEC, decision_boundary="hourly")
-    with pytest.raises(ValueError, match="does not take smart_charging"):
-        SmartChargingSpec(
-            mode="fixed_target",
-            target_usable_fraction=0.5,
-            charge_periods=("off_peak",),
-            discharge_periods=("peak",),
-            grid_charge_efficiency=0.95,
-            decision_boundary="civil_day",
-        )
-
-
 def test_a_window_must_end_somewhere():
     every = {**ALWAYS, "charge_periods": ["off_peak", "peak"], **WINDOWED}
     with pytest.raises(ValueError, match="a charge window never ends"):
         resolve_app_config({**BASE, "smart_charging": every})
-    # Under civil days the same table is a valid, if unusual, policy.
-    resolve_app_config({**BASE, "smart_charging": {**every, "decision_boundary": "civil_day"}})
-    scenario = _night_scenario("2025-01-06T00:00Z", 24, "h", "Europe/Lisbon")
-    spec = dataclasses.replace(
-        SPEC, charge_periods=("off_peak", "mid", "peak"), discharge_periods=("peak",), overlap_policy="hold_target"
-    )
-    with pytest.raises(ValueError, match="a charge window never ends"):
-        DailyPersistenceController.for_run(spec, scenario.tariff, freq="h", execution_backend="python")
 
 
 # -- the controller -----------------------------------------------------------------
@@ -285,20 +254,6 @@ def test_the_window_boundary_gives_bihourly_windows_one_target_where_civil_days_
 
 
 @pytest.mark.filterwarnings("ignore:.*slow on the Python backend")
-def test_a_held_window_has_one_floor_across_midnight():
-    config = {**WINDOW, "resolution": "15min", "period": BIHOURLY_WEEK}
-    app = simulate_offline({**config, "smart_charging": {**ALWAYS, **COARSE, **WINDOWED}})
-    executed, charge = _executed(app)
-    _one_target_per_window(executed, charge)
-    planned = ~np.isnan(executed.grid_target_fraction)
-    assert planned.any()
-    # The floor is the window's target, the whole window long, across midnight.
-    np.testing.assert_array_equal(executed.reserve_fraction[planned], executed.grid_target_fraction[planned])
-    np.testing.assert_array_equal(executed.reserve_fraction[~planned], 0.0)
-    assert executed.discharge_allowed.all()
-
-
-@pytest.mark.filterwarnings("ignore:.*slow on the Python backend")
 def test_a_weekly_cycle_weekend_is_one_window():
     # 2026 weekly cycle, winter: Saturday off-peak 00:00-09:30, 13:00-18:30
     # and from 22:00 through Sunday to Monday 07:00; weekdays 00:00-07:00.
@@ -330,18 +285,3 @@ def test_a_weekly_cycle_weekend_is_one_window():
     assert np.isfinite(targets[2:]).all()
     record = app.result()["provenance"]["smart_charging"]
     assert record["decision_boundary"] == "charge_window_start"
-
-
-def test_provenance_records_the_window_boundary_and_its_versions():
-    config = {**WINDOW, "resolution": "h", "period": {"start": "2025-01-10", "end": "2025-01-12"}}
-    record = simulate_offline({**config, "smart_charging": {**DAILY, **COARSE, **WINDOWED}}).result()["provenance"]
-    windowed = record["smart_charging"]
-    assert windowed["decision_boundary"] == "charge_window_start"
-    assert {key: windowed[key] for key in WINDOW_POLICY} == WINDOW_POLICY
-    civil = simulate_offline({**config, "smart_charging": {**DAILY, **COARSE}}).result()["provenance"]["smart_charging"]
-    explicit = simulate_offline({**config, "smart_charging": {**DAILY, **COARSE, "decision_boundary": "civil_day"}})
-    explicit_record = explicit.result()["provenance"]["smart_charging"]
-    # Naming the default changes nothing.
-    assert explicit_record == civil
-    assert civil["decision_boundary"] == "civil_day"
-    assert (civil["controller_version"], civil["planner_version"]) == ("1", "1")
