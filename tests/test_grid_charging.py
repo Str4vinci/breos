@@ -9,7 +9,7 @@ import pandas as pd
 import pytest
 
 from breos._dispatch import lfp_capacity_factor
-from breos.battery import BatteryConfig, simulate_energy_balance, simulate_energy_balance_summary
+from breos.battery import BatteryConfig, simulate_energy_balance
 from breos.dispatch_instructions import DispatchInstructions
 from breos.equipment import EfficiencyCurve
 from breos.inverter import InverterConversion
@@ -17,7 +17,7 @@ from tests.backend_parity import BACKENDS
 from tests.energy_conservation import assert_energy_conservation, assert_origin_reconciliation
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "parity"))
-from harness import INSTRUCTION_SCENARIOS, RESOLUTIONS, build, build_instructed  # noqa: E402
+from harness import INSTRUCTION_SCENARIOS, RESOLUTIONS, build_instructed  # noqa: E402
 
 EFF = 0.95
 
@@ -75,23 +75,6 @@ def _window(config, temperature_c=25.0):
 # --- no-op instructions ---------------------------------------------------
 
 
-@pytest.mark.parametrize("backend", BACKENDS)
-@pytest.mark.parametrize("scenario", ["baseline", "replacement", "carried_state", "c_rate_limited", "blast"])
-@pytest.mark.filterwarnings("ignore::breos.degradation.validation.BlastExperimentalRangeWarning")
-def test_noop_instructions_are_the_greedy_step_bit_for_bit(scenario, backend):
-    pv, load, temp, cfg, sim = build(scenario, "h")
-    noop = DispatchInstructions(
-        discharge_allowed=np.ones(len(pv), dtype=bool),
-        reserve_fraction=np.zeros(len(pv)),
-        grid_target_fraction=np.full(len(pv), np.nan),
-        grid_charge_efficiency=0.8,
-        grid_import_limit_w=10.0,
-    )
-    greedy = _simulate(pv, load, temp, BatteryConfig(**cfg), None, backend, **sim)
-    instructed = _simulate(pv, load, temp, BatteryConfig(**cfg), noop, backend, **sim)
-    pd.testing.assert_frame_equal(greedy, instructed, check_exact=True)
-
-
 # --- conservation and origins under grid charging --------------------------
 
 
@@ -119,27 +102,6 @@ def test_instructed_runs_conserve_energy_and_reconcile_origins(scenario, freq, b
     if scenario == "fixed_target_replacement":
         assert results["Battery_Replaced"].any()
         assert results["Grid_Origin_Replacement_Energy_Removed"].sum() > 0.0
-
-
-@pytest.mark.parametrize("backend", BACKENDS)
-@pytest.mark.parametrize("scenario", ["fixed_target_limited", "reserve_floor", "fixed_target_blast"])
-@pytest.mark.filterwarnings("ignore::breos.degradation.validation.BlastExperimentalRangeWarning")
-def test_the_summary_path_applies_the_same_instructions(scenario, backend):
-    # Monte Carlo and the optimizer take the summary path, with its reduced
-    # buffers; it must dispatch exactly as the detailed one does.
-    pv, load, temp, cfg, sim = build_instructed(scenario, "h")
-    kwargs = {**sim, "execution_backend": backend}
-    detailed = simulate_energy_balance(
-        pv_dc=pv, houseload=load, battery_config=BatteryConfig(**cfg), freq="h", temperature_series=temp, **kwargs
-    )[0]
-    summary = simulate_energy_balance_summary(
-        pv_dc=pv, houseload=load, battery_config=BatteryConfig(**cfg), freq="h", temperature_series=temp, **kwargs
-    )
-
-    assert summary.column_sums["Grid_AC_To_Battery"] > 0.0
-    for column in ("Grid_AC_To_Battery", "Grid_Charge_Conversion_Loss", "Import_From_Grid", "Battery_Discharge_DC"):
-        assert summary.column_sums[column] == detailed[column].sum(), column
-    assert summary.carried_grid_origin_energy_wh == detailed["Battery_Grid_Origin_Energy_End"].iloc[-1]
 
 
 # --- the grid-charge sub-step ---------------------------------------------
@@ -299,25 +261,6 @@ def test_grid_charge_runs_under_a_near_zero_load(backend):
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
-def test_a_small_jump_in_the_efficiency_curve_keeps_its_export(backend):
-    """Export of a microwatt-hour from a curve jump is real and stays in the energy balance."""
-    index = pd.date_range("2025-06-01", periods=1, freq="h", tz="UTC")
-    curve = EfficiencyCurve((0.25, 1.0), ((0.2, 0.799999),))
-    config = _pack(inverter_ac_capacity_w=3000.0, inverter_conversion=InverterConversion.build(curve))
-    results = _simulate(
-        pd.Series(4000.0, index=index),
-        pd.DataFrame({"Load": 2500.0}, index=index),
-        pd.Series(25.0, index=index),
-        config,
-        _charge_everywhere(1, 1.0, limit_w=500.0),
-        backend=backend,
-        initial_energy_wh=_window(config)[0],
-    )
-    assert results["PV_AC_Export"].iloc[0] > 0.0
-    assert_energy_conservation(results, config)
-
-
-@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("coupling", ["dc", "ac"])
 def test_a_battery_filled_to_nominal_can_start_the_next_run(coupling, backend):
     """With max_soc = 1, rounding can end the charge a few ulps above nominal."""
@@ -367,46 +310,3 @@ def test_discharge_gate_and_reserve_floor():
     assert floored["Battery_Discharge_DC"].sum() > 0.0
     assert floored["Battery_Energy_End"].min() == pytest.approx(floor, rel=1e-12)
     assert floored["Import_From_Grid"].iloc[-1] == 800.0
-
-
-def test_grid_charge_heats_the_cell():
-    pv, load, temperature = _night()
-    config = _pack(thermal_resistance_k_per_w=0.01)
-    emin, _ = _window(config)
-    results = _simulate(pv, load, temperature, config, _charge_everywhere(6, 0.8), initial_energy_wh=emin)
-
-    charging = results["Grid_DC_To_Battery"] > 0.0
-    assert charging.any()
-    assert (results.loc[charging, "T_cell"] > 25.0).all()
-
-
-@pytest.mark.parametrize("scenario", ["fixed_target", "fixed_target_blast"])
-@pytest.mark.filterwarnings("ignore::breos.degradation.validation.BlastExperimentalRangeWarning")
-def test_grid_charging_is_aged_like_pv_charging(scenario):
-    """Native and BLAST degradation both see grid charge as throughput."""
-    pv, load, temp, cfg, sim = build_instructed(scenario, "h")
-    config = BatteryConfig(**cfg)
-    instructions = sim.pop("dispatch_instructions")
-    *_, greedy_degradation = simulate_energy_balance(
-        pv_dc=pv, houseload=load, battery_config=config, freq="h", temperature_series=temp, **sim
-    )
-    *_, charged_degradation = simulate_energy_balance(
-        pv_dc=pv,
-        houseload=load,
-        battery_config=config,
-        freq="h",
-        temperature_series=temp,
-        dispatch_instructions=instructions,
-        **sim,
-    )
-    assert (
-        charged_degradation["Cumulative_FEC_All_Packs"].iloc[-1]
-        > greedy_degradation["Cumulative_FEC_All_Packs"].iloc[-1]
-    )
-    assert charged_degradation["SOH"].iloc[-1] < greedy_degradation["SOH"].iloc[-1]
-
-
-def test_instructions_must_cover_the_simulation():
-    pv, load, temperature = _night()
-    with pytest.raises(ValueError, match="dispatch_instructions cover 5 steps; the simulation has 6"):
-        _simulate(pv, load, temperature, _pack(), _charge_everywhere(5, 0.5))

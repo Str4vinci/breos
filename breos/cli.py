@@ -642,11 +642,8 @@ def _sweep(args: argparse.Namespace) -> int:
     if raw_grid is None:
         raise ValueError("Sweep config must include a [sweep] section.")
     restart_file, extend_from = args.restart_file, args.extend_from
-    if restart_file is not None:
-        inputs = [args.config] if extend_from is None else [args.config, extend_from]
-        _check_output_paths(inputs, [restart_file, args.output], "sweep output")
-    elif extend_from is not None:
-        raise ValueError("--extend-from also needs --restart-file, a new file for the longer sweep")
+    if extend_from is not None and restart_file is None:
+        raise ValueError("--extend-from also needs --restart-file, a new file for the new sweep")
 
     grid = _normalise_sweep_grid(raw_grid)
     # Every grid point is resolved before the first one runs, so a bad
@@ -661,8 +658,11 @@ def _sweep(args: argparse.Namespace) -> int:
     input_keys: list[str | None] = []
     backends: set[str] = set()
     years = 0
+    # A dict keeps each file once, in the order the runs name them.
+    inputs = dict.fromkeys([args.config] if extend_from is None else [args.config, extend_from])
     for varied, run_config in _sweep_run_configs(config, grid):
         resolved = resolve_app_config(run_config)
+        inputs.update(dict.fromkeys(_run_input_files(resolved)))
         if restart_file is not None:
             refuse_unsaved_run(len(runs) + 1, resolved)
         if extend_from is not None and resolved.period is not None:
@@ -671,6 +671,8 @@ def _sweep(args: argparse.Namespace) -> int:
         years = years or resolved.cfg["projection_years"]
         runs.append((varied, run_config, _config_summary(resolved)))
         input_keys.append(_input_cache_key(resolved.cfg, resolved))
+    outputs = [args.output] if restart_file is None else [restart_file, args.output]
+    _check_output_paths(list(inputs), outputs, "sweep output")
     # Runs that differ only in money keys whose re-pricing gives the same
     # floats as a new simulation share one simulation: the first run of the
     # group simulates, and App.revalue prices the others.
@@ -738,6 +740,42 @@ def _sweep(args: argparse.Namespace) -> int:
     return 0
 
 
+def _run_input_files(resolved: ResolvedAppConfig) -> list[Path]:
+    """The weather, load, battery temperature and car trip files that a run reads."""
+    from breos.vehicle.config import VehicleScheduleSpec
+    from breos.weather import _weather_metadata_sidecar_path, parse_weather_filename
+
+    cfg = resolved.cfg
+    cache = Path("weather")
+    if cfg["weather_file"] is not None:
+        weather = [Path(cfg["weather_file"])]
+    elif resolved.loc_key and cache.is_dir():
+        # Every saved typical year of the site: the run picks one of them.
+        parsed = [(path, parse_weather_filename(path.name)) for path in cache.iterdir()]
+        weather = [p for p, name in parsed if name and (name["location"], name["type"]) == (resolved.loc_key, "tmy")]
+    else:
+        weather = []
+    if resolved.smart_charging is not None:
+        weather += [Path(path) for path in resolved.smart_charging.forecast_weather_files]
+    files = [*weather, *map(_weather_metadata_sidecar_path, weather)]
+    try:
+        load = resolve_profile_file(
+            cfg["load_profile"], cfg["resolution"], cfg["rlp_directory"], cfg["load_profile_file"]
+        )
+        if isinstance(load.source, (str, Path)):
+            files.append(Path(load.source))
+    except FileNotFoundError:
+        pass  # The run reports it.
+    temperatures = [cfg["battery_temperature"]]
+    if resolved.vehicle is not None:
+        temperatures.append(resolved.vehicle.battery_temperature)
+        schedule = resolved.vehicle.schedule
+        if isinstance(schedule, VehicleScheduleSpec) and schedule.file is not None:
+            files.append(Path(schedule.file))
+    files += [Path(value) for value in temperatures if isinstance(value, str) and value.lower() != "weather"]
+    return files
+
+
 def _check_output_paths(inputs: list[Path], outputs: list[Path], what: str = "Monte Carlo output") -> None:
     """Check all destinations before writing any file, including links to existing files."""
     protected = [path.resolve() for path in inputs]
@@ -796,14 +834,16 @@ def _montecarlo(args: argparse.Namespace) -> int:
 
     out_path = args.output or Path("monte_carlo_results.csv")
     provenance_path = args.provenance_output or out_path.with_name(f"{out_path.stem}.provenance.json")
-    outputs = [out_path, provenance_path]
+    if args.extend_from is not None and args.restart_file is None:
+        raise ValueError("--extend-from also needs --restart-file, a new file for the new study")
+    outputs = [out_path, provenance_path, *([] if args.restart_file is None else [args.restart_file])]
     yearly_path = None
     if settings.collect_yearly:
         yearly_path = args.yearly_output or out_path.with_name(f"{out_path.stem}_yearly.csv")
         outputs.append(yearly_path)
 
     weather_path = Path(settings.weather_file)
-    inputs = [args.config, weather_path]
+    inputs = [args.config, weather_path, *([] if args.extend_from is None else [args.extend_from])]
     sidecar = _weather_metadata_sidecar_path(weather_path)
     if sidecar.exists():
         inputs.append(sidecar)
@@ -812,7 +852,7 @@ def _montecarlo(args: argparse.Namespace) -> int:
         # Fail before the run, not after it, when the plots extra is missing.
         import breos.plotting  # noqa: F401
 
-    result = run_montecarlo(config, settings)
+    result = run_montecarlo(config, settings, restart_file=args.restart_file, extend_from=args.extend_from)
     # The weather loader records the digest when it reads the source, which
     # may have changed by the time a long simulation finishes.
     metadata = result.provenance.get("runtime_weather", {}).get("metadata", {})
@@ -827,6 +867,9 @@ def _montecarlo(args: argparse.Namespace) -> int:
         temperature = section.get("battery_temperature")
         if isinstance(temperature, str) and temperature.lower() != "weather":
             inputs.append(Path(temperature))
+    trips = ((resolved.get("vehicle") or {}).get("schedule") or {}).get("file")
+    if trips is not None:
+        inputs.append(Path(trips))
     _check_output_paths(inputs, outputs)
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -896,6 +939,8 @@ def _montecarlo(args: argparse.Namespace) -> int:
             "yearly_csv": str(yearly_path) if yearly_path is not None else None,
             "provenance_json": str(provenance_path),
         }
+        if args.restart_file is not None:
+            payload["restart"] = result.provenance["restart"]
         if plots_dir is not None:
             payload["plots_directory"] = str(plots_dir)
         print(_json_text(payload, "the Monte Carlo summary", indent=2))
@@ -907,6 +952,12 @@ def _montecarlo(args: argparse.Namespace) -> int:
         f"weather years {min(result.available_years)}-{max(result.available_years)} "
         f"({len(result.available_years)} available)"
     )
+    if args.restart_file is not None:
+        counts = result.provenance["restart"]
+        started = f"{counts['from_restart_file']} continued from {args.restart_file}"
+        if args.extend_from is not None:
+            started += f" and {counts['from_earlier_study']} extended from {args.extend_from}"
+        print(f"Runs: {settings.n_runs}, of which {started}")
     print(f"Per-run results written to: {out_path}")
     if yearly_path is not None:
         print(f"Per-year trajectory results written to: {yearly_path}")
@@ -1057,8 +1108,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--extend-from",
         type=Path,
         metavar="FILE",
-        help="Start from the saved runs of the same sweep over fewer projection_years. This file is only read; "
-        "--restart-file must name a new one for the longer sweep.",
+        help="Start from the saved runs of the same sweep over fewer projection_years, or with another end-of-life "
+        "rule for the battery. This file is only read; --restart-file must name another one for the new sweep.",
     )
     sweep.add_argument("--json", action="store_true", help="Print machine-readable summary to stdout.")
     sweep.set_defaults(func=_sweep)
@@ -1122,6 +1173,19 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         default=None,
         help="Write one row per run and project year for cost-envelope analysis.",
+    )
+    mc.add_argument(
+        "--restart-file",
+        type=Path,
+        metavar="FILE",
+        help="Save every run to this file. Give the same command again to continue an interrupted study.",
+    )
+    mc.add_argument(
+        "--extend-from",
+        type=Path,
+        metavar="FILE",
+        help="Start from the saved runs of the same study over fewer years, or with another end-of-life rule for "
+        "the battery. This file is only read; --restart-file must name another one for the new study.",
     )
     mc.add_argument("--plots", action="store_true", help="Generate Monte Carlo distribution plots next to the CSV.")
     mc.add_argument("--json", action="store_true", help="Write machine-readable JSON summary to stdout.")

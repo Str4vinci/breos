@@ -341,7 +341,9 @@ constraint is checked again. If no design meets the constraints, the call
 raises `NoFeasibleDesignError`.
 
 `simulation.years_projection` (or `financials.project_lifespan`) must be longer
-than in the saved search. Every other setting and input must be the same, `n_gen`
+than in the saved search, or the same if
+[the battery's end-of-life rule](#changing-the-end-of-life-rule) changes. A
+shorter one is refused. Every other setting and input must be the same, `n_gen`
 included. `pop_size`, `n_gen`, `n_offsprings` and `seed` can be left out, and the
 provenance takes them from the file.
 
@@ -354,12 +356,44 @@ The file of an interrupted search holds the designs scored until then, and only
 those are extended. BREOS cannot tell that such a search did not finish. To
 extend all of its designs, first continue it to its end.
 
-`details["extension"]`, also in the provenance, records `search_years` (the
-horizon of the search that chose the designs), `from_years` (the horizon of
-`saved_search`), `to_years` and the number of `designs`, with a `description`. The result has 0 `iterations`. It has no
+`details["extension"]`, also in the provenance, records `search_years` and
+`search_end_of_life_rule` (the horizon and the rule of the search that chose the
+designs), `from_years` (the horizon of `saved_search`), `to_years` and the number
+of `designs`, with a `description`. The result has 0 `iterations`. It has no
 `pymoo_result`, and no `Evaluations` column or `evaluations` count, because no
 search ran. `details["evaluation_counts"]["from_restart_file"]` counts the
 designs that were already in the extension's own file.
+
+### Changing the end-of-life rule
+
+`extend_search_horizon` also scores the designs of a saved search with another
+end-of-life rule for the battery, over the same horizon or a longer one. These
+settings make up the rule, and any of them can change:
+
+| Optimizer config | Sweep and Monte Carlo config |
+|---|---|
+| `battery.eol_percentage` | `battery_eol_percentage` |
+| `battery.enable_replacement` | `battery_enable_replacement` |
+| `battery.allow_terminal_replacement` | `battery_allow_terminal_replacement` |
+| `battery.replacement_min_remaining_years` | `battery_replacement_min_remaining_years` |
+| `battery.skipped_replacement_action` | `battery_skipped_replacement_action` |
+
+The rule has no effect until the battery's health reaches the threshold,
+`eol_percentage`. A design therefore restarts at the first year in which its
+battery reaches the old or the new threshold, or as for a
+[longer horizon](#extending-the-horizon) if that is earlier or if it has no
+battery: at the last saved year, or earlier with `replacement_min_remaining_years` above 1. An
+early end of life leaves little to save: a battery that is replaced in year 3
+runs again from year 3.
+
+The values are bit for bit those of a new projection with the new rule. As with a
+longer horizon, this is not a new search: the designs are the ones that the search
+chose under its own rule, and a new search can find others.
+`details["extension"]["description"]` names the settings that differ.
+
+A saved [list of designs](#scoring-a-list-of-designs), `breos sweep` and a Monte
+Carlo study take another rule in the same way, through `extend_from`
+(`--extend-from`). Their result is that of a new study with the new rule.
 
 ### Scoring a list of designs
 
@@ -400,11 +434,12 @@ in another order. New designs are simulated in full, and the saved ones restart
 from the file. The result is that of a new call with the new list, so to keep the
 earlier designs in it, pass them too. The file keeps every design it has saved.
 
-`extend_from` names the file of a list over a shorter horizon. It is only
-read, and `restart_file` must name a different file. A design in it simulates the years that the longer horizon changes or
-adds; a design that is not in it, because it is new or that list was interrupted, is
-simulated in full. The result is always that of a new list over the longer
-horizon. `extend_search_horizon` does not accept the file of a list, and
+`extend_from` names the file of a list over a shorter horizon, with
+[another end-of-life rule](#changing-the-end-of-life-rule), or both. It is only
+read, and `restart_file` must name a different file. A design in it simulates the
+years that the change can affect; a design that is not in it, because it is new
+or that list was interrupted, is simulated in full. The result is always that of a new list with the new
+settings. `extend_search_horizon` does not accept the file of a list, and
 `evaluate_design_list` does not accept the file of a search.
 
 ## Multi-objective sizing

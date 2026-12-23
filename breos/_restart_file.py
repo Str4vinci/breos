@@ -26,7 +26,7 @@ import numpy as np
 import pandas as pd
 
 from breos.dispatch_instructions import DispatchInstructions
-from breos.projection import CarryState, RestartRecord
+from breos.projection import END_OF_LIFE_RULE, CarryState, RestartRecord
 from breos.utils import package_version
 
 FORMAT = 2
@@ -69,7 +69,9 @@ def unpack_record(packed: bytes) -> RestartRecord:
     # Every float in the text is a placeholder, read in the order it was written.
     content = json.loads(data[4:end], parse_float=lambda _placeholder: next(numbers))
     content["states"] = [CarryState(**state) for state in content["states"]]
-    values: dict[str, Any] = {name: None if value is None else tuple(value) for name, value in content.items()}
+    values: dict[str, Any] = {
+        name: tuple(value) if isinstance(value, list) else value for name, value in content.items()
+    }
     return RestartRecord(**values)
 
 
@@ -120,8 +122,9 @@ def content_hash(value: Any) -> str:
 def _setting(value: Any) -> Any:
     """A configuration value that JSON does not know."""
     if isinstance(value, np.floating):
-        # Single precision, since a double is a Python float: arithmetic with it rounds in another way.
-        return repr(value)
+        # Not a double, which is a Python float: arithmetic with it rounds in another way.
+        # Its repr depends on NumPy's print options.
+        return f"{value.dtype.name} {np.format_float_scientific(value)}"
     if isinstance(value, np.generic):
         return value.item()
     return str(value) if isinstance(value, (Path, date)) else content_hash(value)
@@ -190,13 +193,24 @@ class RestartFile:
         self._connection = connection
         # The saved study's settings, by dotted name.
         self.config = config
+        # From open_earlier: the study that starts from these records has another end-of-life rule.
+        self.new_end_of_life_rule = False
+
+    @staticmethod
+    def has_study(path: str | Path) -> bool:
+        """Whether ``path`` holds something to continue.
+
+        An empty file does not: a study that stops while it makes its file leaves one.
+        """
+        return Path(path).exists() and Path(path).stat().st_size > 0
 
     @classmethod
     def create(cls, path: str | Path, config: Mapping[str, Any], inputs: Mapping[str, Any]) -> RestartFile:
-        """A new file for the study of ``config`` and ``inputs``; an existing file is never replaced."""
+        """A new file for the study of ``config`` and ``inputs``; a file with content is never replaced."""
         header = _header(config, inputs)
-        with open(path, "xb"):
-            pass
+        with open(path, "ab") as file:
+            if file.tell():
+                raise FileExistsError(f"{path} already exists")
         connection = sqlite3.connect(path)
         with connection:
             connection.execute("BEGIN")
@@ -258,6 +272,40 @@ class RestartFile:
                 stacklevel=2,
             )
         return cls(connection, saved["config"])
+
+    @classmethod
+    def open_earlier(
+        cls,
+        path: str | Path,
+        config: Mapping[str, Any],
+        inputs: Mapping[str, Any],
+        *,
+        horizon: str,
+        horizon_label: str,
+        battery_prefix: str,
+        may_differ: Collection[str] = (),
+    ) -> RestartFile:
+        """The file of the same study over fewer years, or with another end-of-life rule, only to read.
+
+        ``horizon`` is the dotted name of the setting that holds the years,
+        and ``horizon_label`` what the user calls it. ``battery_prefix`` goes
+        before each name of :data:`~breos.projection.END_OF_LIFE_RULE`.
+        """
+        rule = [f"{battery_prefix}{name}" for name in END_OF_LIFE_RULE]
+        file = cls.open(path, config, inputs, may_differ=[horizon, *rule, *may_differ])
+        current = dict(_settings(config))
+        file.new_end_of_life_rule = any(file.config.get(name) != current.get(name) for name in rule)
+        years, saved_years = current[horizon], file.config[horizon]
+        if years < saved_years:
+            file.close()
+            raise ValueError(f"{path} has a horizon of {saved_years} year(s); {horizon_label} cannot be less")
+        if years == saved_years and not file.new_end_of_life_rule:
+            file.close()
+            raise ValueError(
+                f"{path} already has a horizon of {saved_years} year(s) and this end-of-life rule for the battery; "
+                f"set {horizon_label} above that, or change the rule"
+            )
+        return file
 
     def write(self, packed: Iterable[tuple[str, bytes]], used: Iterable[str] = ()) -> None:
         """Store a batch of packed records by name: all of them, or none if one fails.

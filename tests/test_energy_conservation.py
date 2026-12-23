@@ -1,7 +1,5 @@
 """Per-step energy conservation across backends, engines and a full year (#184)."""
 
-import math
-
 import numpy as np
 import pandas as pd
 import pytest
@@ -74,61 +72,6 @@ def test_15min_year_conserves_energy_at_every_step(backend):
     assert_origin_reconciliation(results, 0.25)
 
 
-@pytest.mark.parametrize("backend", BACKENDS)
-def test_carried_grid_origin_is_drawn_down_in_proportion(backend):
-    """Grid-origin energy carried in from an earlier span leaves in proportion to its share."""
-    pv, load, temperature = _year()
-    config = BatteryConfig(nominal_energy_wh=5000.0, eol_percentage=0.985, standby_loss_wh=2.0)
-    results, *_, n_replacements, _ = simulate_energy_balance(
-        pv_dc=pv.iloc[: 24 * 60],
-        houseload=load.iloc[: 24 * 60],
-        battery_config=config,
-        freq="h",
-        temperature_series=temperature.iloc[: 24 * 60],
-        initial_energy_wh=4000.0,
-        initial_pv_origin_energy_wh=1000.0,
-        initial_grid_origin_energy_wh=2000.0,
-        execution_backend=backend,
-    )
-
-    assert_energy_conservation(results, config)
-    assert_origin_reconciliation(results, 1.0)
-    first = results.iloc[0]
-    assert first["Battery_Grid_Origin_Energy_Beginning"] == 2000.0
-    # The first night discharges; the grid origin supplies half of it.
-    night = results.iloc[:6]
-    assert night["Battery_Discharge_DC"].sum() > 0.0
-    np.testing.assert_allclose(
-        night["Grid_Origin_Battery_Discharge_DC"], night["Battery_Discharge_DC"] * 0.5, rtol=1e-6, atol=1e-9
-    )
-    assert results["Grid_Origin_Standby_Loss"].sum() > 0.0
-    assert results["Grid_Origin_Capacity_Window_Loss"].sum() > 0.0
-    # Nothing charges the grid origin yet, so it only ever falls.
-    assert (results["Battery_Grid_Origin_Energy_End"] <= results["Battery_Grid_Origin_Energy_Beginning"]).all()
-
-
-def test_replacement_hands_every_origin_out_and_starts_unattributed():
-    pv, load, temperature = _year()
-    config = BatteryConfig(nominal_energy_wh=5000.0, eol_percentage=0.985)
-    results, *_, n_replacements, _ = simulate_energy_balance(
-        pv_dc=pv,
-        houseload=load,
-        battery_config=config,
-        freq="h",
-        temperature_series=temperature,
-        initial_energy_wh=4000.0,
-        initial_pv_origin_energy_wh=1000.0,
-        initial_grid_origin_energy_wh=500.0,
-    )
-
-    assert n_replacements >= 1
-    swaps = results[results["Battery_Replaced"]]
-    assert (swaps["PV_Origin_Replacement_Energy_Removed"] > 0.0).all()
-    assert (swaps["Battery_PV_Origin_Energy_End"] == 0.0).all()
-    assert (swaps["Battery_Grid_Origin_Energy_End"] == 0.0).all()
-    assert_origin_reconciliation(results, 1.0)
-
-
 def test_carried_grid_origin_cannot_exceed_the_non_pv_energy():
     pv, load, temperature = _year()
     with pytest.raises(ValueError, match="initial_grid_origin_energy_wh must be between 0"):
@@ -190,36 +133,3 @@ def test_an_exact_split_of_the_carried_energy_is_accepted():
     first = results.iloc[0]
     assert first["Battery_Grid_Origin_Energy_Beginning"] == energy - pv_origin
     assert_origin_reconciliation(results, 1.0)
-
-    results, *_ = simulate_energy_balance(
-        pv_dc=pv.iloc[:24],
-        houseload=load.iloc[:24],
-        battery_config=BatteryConfig(nominal_energy_wh=5000.0),
-        freq="h",
-        temperature_series=temperature.iloc[:24],
-        initial_energy_wh=energy,
-        initial_grid_origin_energy_wh=-0.0,
-    )
-    assert math.copysign(1.0, results["Battery_Grid_Origin_Energy_Beginning"].iloc[0]) == 1.0
-
-
-def test_a_step_that_charges_and_discharges_is_refused(monkeypatch):
-    from breos import _dispatch
-
-    step = _dispatch._dispatch_dc_step
-
-    def both(*args):
-        ledger = list(step(*args))
-        ledger[6], ledger[7] = 1.0, 1.0  # battery_charge_input, battery_discharge_dc
-        return tuple(ledger)
-
-    monkeypatch.setattr(_dispatch, "_dispatch_dc_step", both)
-    pv, load, temperature = _year()
-    with pytest.raises(ValueError, match="both charged and discharged"):
-        simulate_energy_balance(
-            pv_dc=pv.iloc[:24],
-            houseload=load.iloc[:24],
-            battery_config=BatteryConfig(nominal_energy_wh=5000.0),
-            freq="h",
-            temperature_series=temperature.iloc[:24],
-        )

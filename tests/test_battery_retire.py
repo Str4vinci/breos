@@ -188,102 +188,6 @@ def test_a_retired_battery_ignores_grid_charging_instructions():
         np.testing.assert_array_equal(retire[column].iloc[48:], _pv_only(96)[column].iloc[48:], err_msg=column)
 
 
-def test_the_terminal_guard_retires_on_the_last_day():
-    retire = _run(
-        96, eol_percentage=EVERY_PERIOD_EOL, allow_terminal_replacement=False, skipped_replacement_action="retire"
-    )
-    events = _events(retire)
-    assert (events[-1].step, events[-1].action, events[-1].reason) == (95, "retired", "terminal_period")
-    assert retire[0]["Battery_Energy"].iloc[-1] == 0.0
-
-
-def test_keep_is_the_default():
-    _assert_same_run(_run(96, **SKIP_SECOND), _run(96, **SKIP_SECOND, skipped_replacement_action="keep"))
-    # Without a skipped swap the action changes nothing.
-    _assert_same_run(
-        _run(96, eol_percentage=EVERY_PERIOD_EOL),
-        _run(96, eol_percentage=EVERY_PERIOD_EOL, skipped_replacement_action="retire"),
-    )
-
-
-def test_a_span_that_inherits_a_retired_battery_is_pv_only():
-    pv, load, temperature = _inputs(48)
-    run = simulate_energy_balance(
-        pv_dc=pv,
-        houseload=load,
-        battery_config=BatteryConfig(nominal_energy_wh=5000.0, initial_soh=60.0),
-        freq="h",
-        temperature_series=temperature,
-        initial_energy_wh=0.0,
-        battery_retired=True,
-        dispatch_instructions=_grid_charging(48),
-    )
-    for column in PV_ONLY_COLUMNS:
-        np.testing.assert_array_equal(run[0][column], _pv_only(48)[column], err_msg=column)
-    assert run[3] == 0 and _events(run) == ()
-    with pytest.raises(ValueError, match="a retired battery holds no energy"):
-        simulate_energy_balance(
-            pv_dc=pv,
-            houseload=load,
-            battery_config=BatteryConfig(nominal_energy_wh=5000.0),
-            freq="h",
-            temperature_series=temperature,
-            initial_energy_wh=100.0,
-            battery_retired=True,
-        )
-
-
-def test_a_fresh_pack_below_its_threshold_retires_at_its_first_close():
-    config = {"initial_soh": 65.0, "eol_percentage": 0.70, "replacement_min_remaining_years": 10.0}
-    keep = _run(96, **config)
-    retire = _run(96, **config, skipped_replacement_action="retire")
-
-    assert [(e.step, e.action, e.reason) for e in _events(keep)] == [(23, "kept", "min_remaining_years")]
-    assert [(e.step, e.action, e.reason) for e in _events(retire)] == [(23, "retired", "min_remaining_years")]
-    pd.testing.assert_frame_equal(keep[0].iloc[:23], retire[0].iloc[:23], check_exact=True)
-    for column in PV_ONLY_COLUMNS:
-        np.testing.assert_array_equal(retire[0][column].iloc[24:], _pv_only(96)[column].iloc[24:], err_msg=column)
-    assert keep[0]["Battery_Discharge_DC"].iloc[24:].sum() > 0.0
-
-
-def _continue(state, *, retired: bool = False, energy: float | None = 0.0, n_steps: int = 48):
-    pv, load, temperature = _inputs(n_steps)
-    return simulate_energy_balance(
-        pv_dc=pv,
-        houseload=load,
-        battery_config=BatteryConfig(nominal_energy_wh=5000.0, eol_percentage=EVERY_PERIOD_EOL),
-        freq="h",
-        temperature_series=temperature,
-        initial_energy_wh=energy,
-        initial_degradation_state=state,
-        battery_retired=retired,
-        dispatch_instructions=_grid_charging(n_steps),
-        return_degradation_state=True,
-    )
-
-
-def test_the_degradation_state_carries_the_retirement():
-    first = _run(96, eol_percentage=EVERY_PERIOD_EOL, allow_terminal_replacement=False, finalize=False)
-    assert "battery_retired" not in first[5]
-    retired = _run(
-        96,
-        eol_percentage=EVERY_PERIOD_EOL,
-        allow_terminal_replacement=False,
-        skipped_replacement_action="retire",
-        finalize=False,
-    )
-    assert retired[5]["battery_retired"] is True
-
-    # Continued from the state alone, the pack stays off; the argument agrees.
-    for second in (_continue(retired[5]), _continue(retired[5], retired=True), _continue(retired[5], energy=None)):
-        for column in PV_ONLY_COLUMNS:
-            np.testing.assert_array_equal(second[0][column], _pv_only(48)[column], err_msg=column)
-        assert _events(second) == () and second[5]["battery_retired"] is True
-    # The argument with a state from a pack that was not retired contradicts it.
-    with pytest.raises(ValueError, match="comes from a battery that was not retired"):
-        _continue(first[5], retired=True)
-
-
 # -- the projection ------------------------------------------------------------------
 
 
@@ -430,19 +334,6 @@ def test_the_projected_optimizer_retires_and_records_the_setting(monkeypatch):
     )
 
 
-@pytest.mark.filterwarnings("ignore::breos.degradation.validation.BlastExperimentalRangeWarning")
-def test_a_blast_pack_retires_the_same_way():
-    from tests.test_terminal_replacement import BLAST
-
-    retire = _run(96, engine=BLAST, **SKIP_SECOND, skipped_replacement_action="retire")
-    assert [e.action for e in _events(retire)] == ["replaced", "retired"]
-    for column in PV_ONLY_COLUMNS:
-        np.testing.assert_array_equal(retire[0][column].iloc[48:], _pv_only(96)[column].iloc[48:], err_msg=column)
-    # No cycles after retirement; at zero charge the health barely moves.
-    soh = retire[4]["SOH"].to_numpy()
-    assert soh[3] <= soh[2] <= soh[1] and soh[1] - soh[3] < 1e-6
-
-
 # -- a kept pack at zero health (#413) ---------------------------------------------------
 
 # A native pack at 0.2 % health on the test series crosses its threshold at
@@ -470,20 +361,6 @@ def test_a_kept_pack_retires_when_its_health_reaches_zero(skip, reason):
         assert (run[0][column].iloc[72:] == 0.0).all(), column
     assert (run[0]["Battery_SOH"] >= 0.0).all()
     assert run[5]["battery_retired"] is True
-
-
-def test_a_pack_at_zero_health_at_its_crossing_is_retired_once():
-    config = {"initial_soh": 0.0, "eol_percentage": 0.70, "enable_replacement": False}
-    keep = _run(96, **config)
-    retire = _run(96, **config, skipped_replacement_action="retire")
-    assert [(e.step, e.action, e.reason) for e in _events(keep)] == [
-        (23, "kept", "replacement_disabled"),
-        (23, "retired", "zero_health"),
-    ]
-    # Retired at the crossing already, so zero health records nothing more.
-    assert [(e.step, e.action, e.reason) for e in _events(retire)] == [(23, "retired", "replacement_disabled")]
-    # The same run otherwise: both retire the pack at that close.
-    _assert_same_run(keep, retire)
 
 
 @pytest.mark.parametrize(

@@ -1,5 +1,6 @@
 """ADR 0005 PR 5: paired draws, unchanged streams and App valuation."""
 
+import json
 from copy import deepcopy
 from dataclasses import replace
 
@@ -9,7 +10,7 @@ import pytest
 
 import breos.montecarlo as mc
 import breos.projection as projection
-from breos import App
+from breos import App, cli
 from breos.app_config import resolve_app_config
 from tests.backend_parity import BACKENDS
 from tests.offline_app import CREDIT, TOU, TOU_REFERENCE
@@ -277,6 +278,20 @@ def test_kept_refusals_before_weather(entry, reason, tmp_path, monkeypatch, trin
     monkeypatch.setattr(mc, "_load_weather_years", lambda *a, **kw: pytest.fail("weather read before refusal"))
     with pytest.raises(ValueError, match=match):
         entry(cfg, settings(tmp_path / "missing.csv"))
+
+
+def test_the_command_never_writes_over_the_trip_file(weather, tmp_path, capsys):
+    trips = tmp_path / "trips.csv"
+    trips.write_text("start,end,kind,energy_kwh\n2025-01-06T08:00,2025-01-06T09:00,drive,9\n", encoding="utf-8")
+    before = trips.read_bytes()
+    cfg = {**config(), "montecarlo": {"weather_file": str(weather), "n_runs": 1, "years_per_run": 1}}
+    cfg["vehicle"]["schedule"] = {"file": str(trips)}
+    path = tmp_path / "study.json"
+    path.write_text(json.dumps(cfg), encoding="utf-8")
+
+    assert cli.main(["montecarlo", "--config", str(path), "--output", str(trips)]) == 1
+    assert "conflicts with an input" in capsys.readouterr().err
+    assert trips.read_bytes() == before
 
 
 @pytest.mark.parametrize("freq", ["h", "15min"])

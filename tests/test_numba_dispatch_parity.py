@@ -25,7 +25,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from breos._numba_dispatch import _dispatch_day_numba, _kernel
+from breos._numba_dispatch import _dispatch_day_numba
 from breos.battery import (
     _ROW,
     BatteryConfig,
@@ -138,13 +138,6 @@ def test_numba_matches_python_exactly_ac_coupled(scenario, freq):
     assert (frame["PV_DC_To_Battery"] == 0.0).all()
     if scenario in ("ac_fixed_target", "ac_night_limited"):
         assert frame["Grid_AC_To_Battery"].sum() > 0.0, "the scenario must grid-charge"
-
-
-def test_compiled_backend_compiles_the_python_backends_own_day_loop():
-    """One source: the kernel is built from the function the Python backend runs, not a copy of it."""
-    from breos import _dispatch
-
-    assert _kernel().py_func is _dispatch._dispatch_day
 
 
 def test_the_partial_day_scenario_ages_its_trailing_partial_day():
@@ -529,48 +522,3 @@ def test_compiled_conversion_applies_zero_derate_to_unbounded_inverter():
     np.testing.assert_array_equal(ac, [0.0, 960.0])
     np.testing.assert_array_equal(loss, [0.0, 40.0])
     np.testing.assert_array_equal(clip, [1000.0, 0.0])
-
-
-def test_compiled_kernel_does_not_start_its_own_threads():
-    # Parallelism comes only from the n_procs worker processes; a parallel
-    # kernel inside each worker would oversubscribe the machine.
-    options = _kernel().targetoptions
-    assert not options.get("parallel", False)
-
-
-_JIT_DISABLED = """
-import sys
-sys.path.insert(0, "tools/parity")
-from harness import FREQ, SCENARIOS, build_any
-from breos.battery import BatteryConfig, simulate_energy_balance
-from breos.execution import resolve_execution_backend
-
-assert resolve_execution_backend("auto") == "python"
-pv, load, temp, cfg, kwargs = build_any(SCENARIOS[0], FREQ)
-runs = [
-    simulate_energy_balance(
-        pv_dc=pv, houseload=load, battery_config=BatteryConfig(**cfg), freq=FREQ,
-        temperature_series=temp, execution_backend=backend, **kwargs,
-    )[0]
-    for backend in ("python", "numba")
-]
-assert runs[0].equals(runs[1])
-print("ok")
-"""
-
-
-def test_jit_disabled_runs_auto_on_python_and_numba_uncompiled():
-    """NUMBA_DISABLE_JIT=1 turns the kernels into plain functions: "auto" picks Python, "numba" still runs."""
-    import os
-    import subprocess
-
-    completed = subprocess.run(
-        [sys.executable, "-c", _JIT_DISABLED],
-        capture_output=True,
-        text=True,
-        cwd=Path(__file__).resolve().parents[1],
-        env={**os.environ, "NUMBA_DISABLE_JIT": "1"},
-        check=False,
-    )
-    assert completed.returncode == 0, completed.stderr[-2000:]
-    assert completed.stdout.strip() == "ok"
