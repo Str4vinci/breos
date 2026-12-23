@@ -95,6 +95,15 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   breakdown voltage and modules with more than two parallel cell strings keep
   the earlier solver and its results. For a shaded string
   alone on its input, `execution_backend` can therefore change the results.
+- Short runs are about twice as fast: 25 years with PV only take 37 instead of
+  73 ms, and `import breos` loads pandas, pvlib and SciPy only when they are
+  needed. Load, temperature and inverter data are prepared once per projection,
+  not once per year. Results do not change.
+- Runs with large shading tables start faster. The configuration is checked,
+  copied and recorded in about a quarter of the time. Results do not change.
+- The `breos` command starts through `breos.__main__`, and `python -m breos` now
+  works too. An editable installation needs `uv sync` or `pip install -e .` once
+  more.
 
 ### Fixed
 
