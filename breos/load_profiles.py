@@ -7,6 +7,7 @@ and resampling between hourly and 15-minute intervals.
 """
 
 import calendar
+import datetime as dt
 import functools
 import hashlib
 import math
@@ -443,6 +444,78 @@ def load_profile(
         "unit": unit,
     }
     return df
+
+
+def load_meter_readings(
+    file: str | os.PathLike[str],
+    import_column: str,
+    export_column: str,
+    unit: str,
+    index: pd.DatetimeIndex,
+    timezone: str,
+) -> pd.DataFrame:
+    """Read a year of a house's net 15-minute import and export, in W, for the study instants ``index``.
+
+    The first column holds the start of each interval with its UTC offset.
+    Every study instant takes the one reading with the same date and time on a
+    clock without summer time, so no reading is averaged, scaled or moved to
+    another time of the sun. A 29 February that only one of the two years has
+    is dropped, or takes the readings of 28 February.
+    """
+    path = Path(file)
+    if not path.is_file():
+        raise FileNotFoundError(f"Meter file not found: {path}")
+    reads = [
+        _read_profile_csv(path, False, ((column, unit),), unit, "15min", False)
+        for column in (import_column, export_column)
+    ]
+    imported, exported = (read[0][LOAD_COLUMN].to_numpy() for read in reads)
+    instants, sha256 = reads[0][-2:]
+    stamps = pd.read_csv(path, usecols=[0]).iloc[:, 0].dropna()
+    if instants is None or _utc_offsets(stamps).isna().any():
+        raise ValueError(
+            f"Meter file {path} needs the start of each interval with its UTC offset in every row of the first "
+            "column, such as 2026-07-01T00:15+01:00."
+        )
+    both = np.flatnonzero((imported > 0) & (exported > 0))
+    if both.size:
+        raise ValueError(
+            f"Meter file {path} has import and export in the same quarter-hour in {both.size} rows (first at data "
+            f"row {int(both[0])}). Give the net balance of each quarter-hour, with one of the two at zero."
+        )
+
+    if instants[0] != instants[0].floor("15min"):
+        raise ValueError(f"Meter file {path} has intervals that do not start on a quarter-hour: {instants[0]}.")
+    if len(instants) not in (365 * 96, 366 * 96):
+        raise ValueError(
+            f"Meter file {path} has {len(instants)} quarter-hours. It needs 365 days of 24 hours ({365 * 96}), or 366 "
+            f"with a 29 February ({366 * 96})."
+        )
+    winter = cast(dt.timedelta, index[0].tz_convert(timezone).utcoffset())
+    source, study = (
+        (stamps.tz_convert("UTC").tz_localize(None) + winter).strftime("%m-%d %H:%M:%S") for stamps in (instants, index)
+    )
+    if source.has_duplicates:
+        row = int(np.flatnonzero(source.duplicated())[0])
+        raise ValueError(f"Meter file {path} is longer than one year: data row {row} repeats a date of the year.")
+    rows = source.get_indexer(study)
+    for day, other in (("02-29", "02-28"), ("02-28", "02-29")):
+        rows = np.where(rows < 0, source.get_indexer(study.str.replace(day, other)), rows)
+    missing = np.flatnonzero(rows < 0)
+    if missing.size:
+        raise ValueError(
+            f"Meter file {path} has no reading for {missing.size} quarter-hours of the study year (first for "
+            f"{index[missing[0]]}). A year with a 29 February has 366 days."
+        )
+    readings = pd.DataFrame({"Import": imported[rows], "Export": exported[rows]}, index=index)
+    readings.attrs["meter"] = {
+        "file": str(path),
+        "sha256": sha256,
+        "import_column": import_column,
+        "export_column": export_column,
+        "unit": unit,
+    }
+    return readings
 
 
 def _step_timedelta(freq: str) -> pd.Timedelta:

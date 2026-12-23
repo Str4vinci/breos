@@ -128,7 +128,8 @@ and `terminal_adjusted_npv`.
 - `energy`: `Year`, the site's settlement sums in Wh, `Load_Wh` and
   `Own_PV_Production_Wh`. Own PV production uses App's delivered-PV year
   definition, including PV-origin battery delivery; it is separate from
-  shared use and raw inverter production.
+  shared use and raw inverter production. Both are NaN for a household known
+  only by its meter.
 - `yearly`: physical/priced rows at year-1 prices. `Import_kWh` and
   `Export_kWh` are the supplier balances after sharing; `energy` preserves
   the original meter balances. `Import_Cost`, `Export_Revenue`,
@@ -154,7 +155,9 @@ and `terminal_adjusted_npv`.
   `Benefit_*` annual nominal components. Asset CAPEX is added at t=0.
 - `alone_cashflows`: identical physical site without sharing or asset
   ownership. `npv_alone` and `npv_savings` both compare with the same
-  no-system baseline. `community_benefit = npv_savings - npv_alone`.
+  no-system baseline. `community_benefit = npv_savings - npv_alone`. The
+  baseline of a household known only by its meter is its own bill without
+  sharing, so its `npv_alone` is zero.
 - `benefit_parts`: NPVs of `supplier_import_saving`,
   `own_export_revenue_change`, `shared_energy_payment`,
   `shared_network_charge`, `shared_energy_receipt`, `surplus_receipt`,

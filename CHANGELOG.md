@@ -53,6 +53,10 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   or as for a longer horizon if that is earlier.
   Its values are bit for bit those of a new projection with the new rule. The
   designs of a search stay the ones that it chose under its own rule.
+- A community household that already has PV of unknown size can take part with
+  its meter readings: `[participants.metered]` names a CSV file with a year of
+  net 15-minute import and export. Its export enters the pool, and its savings
+  are the gain from sharing alone.
 
 ### Changed
 
