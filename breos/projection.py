@@ -24,6 +24,7 @@ from breos._controller import (
     DailyDispatchController,
     concatenate_instructions,
 )
+from breos._used_battery import UsedPack, used_pack
 from breos.app_config import ResolvedAppConfig, build_costs_dict, inverter_lifetime_arguments
 from breos.battery import (
     _BATTERY_EXPORT_ORIGIN_FLOWS,
@@ -43,6 +44,7 @@ from breos.battery import (
     simulate_energy_balance_summary,
     weighted_column_sums,
 )
+from breos.degradation.history import BatteryHistory
 from breos.dispatch_instructions import DispatchInstructions
 from breos.economics import (
     TerminalHealthCredit,
@@ -63,6 +65,21 @@ from breos.vehicle.results import VEHICLE_ENERGY_FIELDS, VEHICLE_EXPORT_FIELDS, 
 
 def _site_limits_w(resolved: ResolvedAppConfig) -> tuple[float, float]:
     return (math.inf, math.inf) if resolved.export is None else resolved.export.site_limits_w
+
+
+def starting_pack(cfg: dict[str, Any]) -> UsedPack | None:
+    """The used pack an App configuration starts with, or None for a new one."""
+    soh = cfg.get("battery_initial_soh", 1.0)
+    if soh == 1:
+        return None
+    return used_pack(
+        soh,
+        BatteryHistory(**(cfg.get("battery_history") or {})),
+        calendar_model=cfg["calendar_model"],
+        enable_resistance_fade=bool(cfg.get("enable_resistance_fade", False)),
+        degradation_engine=str(cfg.get("degradation_engine", "native")).strip().lower(),
+        blast_model=cfg.get("blast_model"),
+    )
 
 
 def build_battery_config(cfg: dict[str, Any], resolved: ResolvedAppConfig, *, initial_soh: float) -> BatteryConfig:
@@ -1782,6 +1799,12 @@ def project_years(
     )
 
 
+def _used_pack_carry(pack: UsedPack) -> CarryState:
+    """The state year one starts from: the pack's age and health, with no energy or project history."""
+    # Copied: every project with this pack shares the computed state.
+    return CarryState(soh_pct=pack.soh * 100.0, degradation_state=deepcopy(pack.degradation_state))
+
+
 def run_projection(
     cfg: dict[str, Any],
     resolved: ResolvedAppConfig,
@@ -1817,6 +1840,7 @@ def run_projection(
             return build_battery_config(cfg, resolved, initial_soh=soh_pct)
         return build_pv_only_battery_config(cfg, resolved)
 
+    pack = starting_pack(cfg) if has_battery else None
     economic = has_battery and cfg.get("battery_replacement_decision", "threshold") == "economic"
     # Every economic branch runs the years the threshold run drew: Monte
     # Carlo samples a year each time it is asked for one.
@@ -1848,6 +1872,7 @@ def run_projection(
             record_restart=record_restart,
             restart_from=restart_from,
             only_first_year=only_first_year,
+            initial_carry=None if pack is None else _used_pack_carry(pack),
             storage_export=resolved.export,
             site_limited=resolved.export is not None and resolved.export.has_site_limit,
             battery_export=bool(

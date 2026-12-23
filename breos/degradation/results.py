@@ -9,10 +9,13 @@ physics or continuation-state handling.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from breos.degradation.profiles import BLAST_STATE_SCHEMA_VERSION, get_battery_model_profile
 from breos.degradation.protocol import DegradationEngineName
+
+if TYPE_CHECKING:
+    from breos._used_battery import UsedPack
 
 
 def build_degradation_summary_from_state(
@@ -22,19 +25,23 @@ def build_degradation_summary_from_state(
     final_soh_pct: float,
     replacement_events: list[dict[str, int]],
     state: Mapping[str, Any] | None,
+    used_pack: UsedPack | None = None,
 ) -> dict[str, Any]:
     """Build the public, JSON-serializable degradation summary.
 
     The model profile, warnings, and state schema are meaningful only for the
     explicit BLAST engine, which reads its warnings from the carried lifecycle
     ``state``. Native output deliberately retains its smaller,
-    backwards-compatible schema and two-decimal SOH precision.
+    backwards-compatible schema and two-decimal SOH precision. A project
+    that starts with a ``used_pack`` also reports the past it implies.
     """
+    past = {} if used_pack is None else {"battery_history": used_pack.summary()}
     if engine == "native":
         return {
             "engine": "native",
             "model_key": model_key,
-            "initial_soh_pct": 100.0,
+            "initial_soh_pct": 100.0 if used_pack is None else round(used_pack.soh * 100.0, 2),
+            **past,
             "final_soh_pct": round(float(final_soh_pct), 2),
             "replacement_events": replacement_events,
         }
@@ -48,7 +55,8 @@ def build_degradation_summary_from_state(
         "engine": "blast",
         "model_key": model_key,
         "model_profile": get_battery_model_profile(model_key).as_dict(),
-        "initial_soh_pct": 100.0,
+        "initial_soh_pct": 100.0 if used_pack is None else round(used_pack.soh * 100.0, 1),
+        **past,
         "final_soh_pct": round(float(final_soh_pct), 1),
         "replacement_events": replacement_events,
         "calibration_basis": "cell-model",

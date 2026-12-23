@@ -6,6 +6,12 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 
 ### Added
 
+- `battery_initial_soh` starts a project with a used battery, for example 0.8
+  for one with 80 % of its capacity left. The battery continues its ageing curve:
+  BREOS repeats a reference day (25 °C, one cycle between 80 % and 20 %) until a
+  new battery reaches that health. `[battery_history]` describes another past.
+  The result reports the years and full cycles the past implies. This works with
+  the native and the BLAST models.
 - `optimize_system_multi_objective(restart_file=...)` saves every design the
   search scores, so that an interrupted search can continue. The same call made
   again simulates the missing designs, and only the last project year of the

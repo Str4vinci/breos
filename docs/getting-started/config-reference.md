@@ -27,7 +27,9 @@ is a `breos run` option that overrides the config file.
 | `battery_coupling` | `"dc"` | `--battery-coupling` | `"dc"` for a hybrid inverter that PV and the battery share, `"ac"` for a battery with its own bidirectional inverter on the AC bus beside the PV inverter. With `"ac"` the `inverter_*` keys describe the PV inverter only. One of `"dc"`, `"ac"` |
 | `battery_enable_replacement` | `True` | — | Whether a battery that reaches end of life is replaced. `false` skips every replacement: the battery keeps ageing below its threshold, or is retired, as `battery_skipped_replacement_action` says. See [Running without replacement](configuration.md#running-without-replacement) |
 | `battery_eol_percentage` | `0.7` | — | SOH fraction at which the battery reaches end of life: it is replaced, or, when the replacement is skipped, kept or retired |
+| `battery_history` | `None` | — | What a used battery did before the project. `None` uses the reference day. Only with `battery_initial_soh` below 1. See [`[battery_history]`](#battery_history) |
 | `battery_indoor_model` | `None` | — | Indoor-temperature model settings. `None` applies the default indoor buffering; `{enabled = false}` uses `battery_temperature` without remapping. See [`[battery_indoor_model]`](#battery_indoor_model) |
+| `battery_initial_soh` | `1.0` | — | State of health at which the first battery starts, as a fraction: 0.8 is a used battery with 80 % of `battery_kwh` left. Must be above `battery_eol_percentage`. Its past is one repeated day, see [`[battery_history]`](#battery_history). A replacement is a new battery |
 | `battery_inverter_ac_rating_kw` | `None` | `--battery-inverter-ac-rating-kw` | The AC-coupled battery inverter's AC rating in kW: its AC output discharging and AC input charging. With `battery_coupling = "ac"` and a battery, set this or `battery_inverter_kw_per_kwh` |
 | `battery_inverter_efficiency` | `None` | `--battery-inverter-efficiency` | The AC-coupled battery inverter's nominal efficiency, from a source for the product. It has no default and is required with `battery_coupling = "ac"` and a battery. Both directions use the PVWatts part-load curve; the charging direction is an assumption |
 | `battery_inverter_kw_per_kwh` | `None` | `--battery-inverter-kw-per-kwh` | The AC-coupled battery inverter's AC rating per kWh of nominal capacity, so a capacity sweep keeps one ratio. Instead of `battery_inverter_ac_rating_kw` |
@@ -148,6 +150,17 @@ The indoor-buffering model, as `[battery_indoor_model]` in TOML. It remaps the r
 | `enabled` |  | Remap the resolved `battery_temperature` (weather, fixed or CSV) to an indoor battery temperature (default `true`). `false` uses `battery_temperature` as given |
 | `floor_c` |  | Lowest indoor temperature in °C (default 15) |
 | `setpoint_c` |  | Indoor comfort midpoint in °C (default 22) |
+
+## battery_history
+
+What a used battery did before the project, as `[battery_history]` in TOML. BREOS repeats this day on a new battery until it reaches `battery_initial_soh`, and starts the project from that state. A key you omit comes from the reference day, the defaults shown. See [A used battery](configuration.md#a-used-battery).
+
+| Key | Required | Description |
+|---|---|---|
+| `cycles_per_day` |  | Cycles between `max_soc` and `min_soc` per day, from 0 to 4 (default 1). 0.5 is one cycle every second day; 0 is a battery that was only stored, at `max_soc` |
+| `max_soc` |  | State of charge at the top of each cycle, and between cycles (default 0.8) |
+| `min_soc` |  | State of charge at the bottom of each cycle (default 0.2) |
+| `temperature` |  | Battery temperature in °C (default 25) |
 
 ## pv_arrays
 

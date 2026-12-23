@@ -62,7 +62,7 @@ Money is in the currency named in the economics line (`provenance.currency`).
 | `yearly` | Per-year breakdown of production, load, imports, exports |
 | `pv_loss_waterfall` | Year 1 PV loss waterfall from the irradiance reference through the static PVWatts losses, with inverter and dispatch blocks beside it (see [PV loss waterfall](#pv-loss-waterfall)) |
 | `electrical` | How energy was modelled and the result of the string topology check (see [Electrical check](#electrical-check)) |
-| `degradation` | Battery degradation engine, model, initial and final state of health and replacement events |
+| `degradation` | Battery degradation engine, model, initial and final state of health and replacement events. With `battery_initial_soh` below 1 also `battery_history`: the past of the [used battery](configuration.md#a-used-battery), with the `years` and `full_cycles` it implies |
 | `smart_charging` | Present with [smart charging](configuration.md#smart-charging): grid charging, delivery by origin and stored energy by origin |
 | `pv_arrays` | Present with `pv_arrays` (see [Multi-array systems](#multi-array-systems)) |
 | `period` | Present on a [period run](#period-runs) |
