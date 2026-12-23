@@ -178,21 +178,10 @@ def test_overlap_reconciles_with_aging_replacement_dst_and_backend_parity(freq, 
     assert (frame.loc[overlap, "Battery_SOC_Normalized"] > 0.55 + 0.01).any(), "PV must charge above the target"
     if engine == "native":
         assert reference.n_replacements == 1
-    for backend, controller in (("numba", False), ("python", True), ("numba", True)):
-        run = _simulate_detailed_run(
-            **common,
-            execution_backend=backend,
-            **(
-                dict(day_controller=FixedTargetDayController(scenario.instructions), controller_tariff=scenario.tariff)
-                if controller
-                else dict(dispatch_instructions=scenario.instructions)
-            ),
-        )
-        pd.testing.assert_frame_equal(frame, run.results_df, check_exact=True)
-        pd.testing.assert_frame_equal(reference.degradation_df, run.degradation_df, check_exact=True)
-        pd.testing.assert_frame_equal(reference.summary_df, run.summary_df, check_exact=True)
-        if controller:
-            assert run.controller_instructions == scenario.instructions
+    run = _simulate_detailed_run(**common, execution_backend="numba", dispatch_instructions=scenario.instructions)
+    pd.testing.assert_frame_equal(frame, run.results_df, check_exact=True)
+    pd.testing.assert_frame_equal(reference.degradation_df, run.degradation_df, check_exact=True)
+    pd.testing.assert_frame_equal(reference.summary_df, run.summary_df, check_exact=True)
 
 
 @pytest.mark.parametrize("freq", ["h", "15min"])

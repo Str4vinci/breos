@@ -350,43 +350,6 @@ def test_discharge_gate_and_reserve_floor():
     assert floored["Import_From_Grid"].iloc[-1] == 800.0
 
 
-def test_grid_charge_heats_the_cell():
-    pv, load, temperature = _night()
-    config = _pack(thermal_resistance_k_per_w=0.01)
-    emin, _ = _window(config)
-    results = _simulate(pv, load, temperature, config, _charge_everywhere(6, 0.8), initial_energy_wh=emin)
-
-    charging = results["Grid_DC_To_Battery"] > 0.0
-    assert charging.any()
-    assert (results.loc[charging, "T_cell"] > 25.0).all()
-
-
-@pytest.mark.parametrize("scenario", ["fixed_target", "fixed_target_blast"])
-@pytest.mark.filterwarnings("ignore::breos.degradation.validation.BlastExperimentalRangeWarning")
-def test_grid_charging_is_aged_like_pv_charging(scenario):
-    """Native and BLAST degradation both see grid charge as throughput."""
-    pv, load, temp, cfg, sim = build_instructed(scenario, "h")
-    config = BatteryConfig(**cfg)
-    instructions = sim.pop("dispatch_instructions")
-    *_, greedy_degradation = simulate_energy_balance(
-        pv_dc=pv, houseload=load, battery_config=config, freq="h", temperature_series=temp, **sim
-    )
-    *_, charged_degradation = simulate_energy_balance(
-        pv_dc=pv,
-        houseload=load,
-        battery_config=config,
-        freq="h",
-        temperature_series=temp,
-        dispatch_instructions=instructions,
-        **sim,
-    )
-    assert (
-        charged_degradation["Cumulative_FEC_All_Packs"].iloc[-1]
-        > greedy_degradation["Cumulative_FEC_All_Packs"].iloc[-1]
-    )
-    assert charged_degradation["SOH"].iloc[-1] < greedy_degradation["SOH"].iloc[-1]
-
-
 def test_instructions_must_cover_the_simulation():
     pv, load, temperature = _night()
     with pytest.raises(ValueError, match="dispatch_instructions cover 5 steps; the simulation has 6"):

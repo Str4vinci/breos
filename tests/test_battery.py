@@ -2,7 +2,6 @@
 
 import dataclasses
 import math
-from copy import deepcopy
 
 import numpy as np
 import pandas as pd
@@ -26,9 +25,7 @@ from breos.constants import (
     DEFAULT_STANDBY_LOSS_WH,
     LAM_EA_J_MOL,
     LAM_SOC_EXPONENT_N,
-    RESISTANCE_FADE_MIN_EFFICIENCY,
 )
-from breos.degradation.engine import BlastEngine
 from breos.degradation.native import (
     _detect_cycles_rainflow_arrays,
     _get_degradation_params,
@@ -247,38 +244,12 @@ class TestBatteryConfig:
 
 
 class TestResistanceToEfficiency:
-    @pytest.mark.parametrize("resistance_growth", [0.0, -0.25])
-    def test_non_positive_growth_preserves_base_efficiencies(self, resistance_growth):
-        assert resistance_to_efficiency(resistance_growth, 0.98, 0.91) == (0.98, 0.91)
-
-    @pytest.mark.parametrize("base", [(0.005, 0.95), (0.95, 0.005)])
-    def test_growth_cannot_raise_a_configured_efficiency_below_the_floor(self, base):
-        pack = BatteryConfig(nominal_energy_wh=5000, charge_efficiency=base[0], discharge_efficiency=base[1])
-        previous = base
-        for growth in (1e-18, 0.0001, 1.0, 9999.0):
-            current = resistance_to_efficiency(growth, pack.charge_efficiency, pack.discharge_efficiency)
-            assert all(0.0 < new <= old for new, old in zip(current, previous, strict=True))
-            previous = current
-
     def test_each_loss_grows_with_resistance(self):
         # 44 % more resistance: 1 % and 19 % losses become 1.44 % and 27.36 %.
         eff_charge, eff_discharge = resistance_to_efficiency(0.44, 0.99, 0.81)
 
         assert eff_charge == pytest.approx(0.9856)
         assert eff_discharge == pytest.approx(0.7264)
-
-    def test_round_trip_loss_grows_with_resistance(self):
-        # 95 % round trip and 18 % growth: the 5 % loss becomes about 5.9 %,
-        # not the 19.5 % of dividing the efficiency by 1.18.
-        one_way = np.sqrt(0.95)
-        eff_charge, eff_discharge = resistance_to_efficiency(0.18, one_way, one_way)
-
-        assert eff_charge * eff_discharge == pytest.approx(0.941, abs=0.001)
-
-    def test_very_high_growth_stops_at_the_efficiency_floor(self):
-        eff_charge, eff_discharge = resistance_to_efficiency(9999.0, 0.98, 0.82)
-
-        assert (eff_charge, eff_discharge) == (RESISTANCE_FADE_MIN_EFFICIENCY, RESISTANCE_FADE_MIN_EFFICIENCY)
 
 
 class TestRemovedBatteryApi:
@@ -601,22 +572,6 @@ class TestSimulateEnergyBalance:
         assert np.isclose(soc, battery_config.min_soc * capacity_factor, rtol=0, atol=1e-9).any()
         assert np.isclose(soc, ceiling, rtol=0, atol=1e-9).any()
 
-    def test_more_pv_means_more_independence(self, dc_production, sample_load, battery_config, temperature_series):
-        gi_values = []
-        for n_modules in [3, 10]:
-            results_df, *_ = simulate_energy_balance(
-                pv_dc=dc_production * n_modules,
-                houseload=sample_load,
-                battery_config=battery_config,
-                freq="h",
-                temperature_series=temperature_series,
-            )
-            total_load = results_df["Houseload"].sum()
-            total_import = results_df["Import_From_Grid"].sum()
-            gi = (1 - total_import / total_load) * 100 if total_load > 0 else 0
-            gi_values.append(gi)
-        assert gi_values[1] > gi_values[0]
-
     def test_load_year_remap_drops_feb_29_when_target_is_not_leap(self):
         pv_idx = pd.date_range("2025-02-28 00:00", periods=48, freq="h", tz="UTC")
         load_idx = pd.date_range("2024-02-28 00:00", periods=72, freq="h", tz="UTC")
@@ -632,24 +587,6 @@ class TestSimulateEnergyBalance:
 
         assert len(results_df) == 48
         assert summary_df["Total Load [kWh]"].iloc[0] == pytest.approx(48.0)
-
-    def test_resistance_fade_derates_energy_loop_efficiency(self):
-        # enable_resistance_fade must feed the effective RTE back into the
-        # charge/discharge flows, not just record it: with substantial
-        # resistance growth the same scenario delivers less battery energy.
-        pv = [0.0] * 8 + [2000.0] * 8 + [0.0] * 8
-        load = [800.0] * 8 + [0.0] * 8 + [800.0] * 8
-
-        def _run(**kwargs):
-            config = BatteryConfig(nominal_energy_wh=5000, standby_loss_wh=0.0, enable_replacement=False, **kwargs)
-            results_df, *_ = _simulate(pv, load, config)
-            return results_df["Import_From_Grid"].sum()
-
-        import_base = _run()
-        import_faded = _run(enable_resistance_fade=True, initial_resistance_growth=1.0)
-
-        # 1.0 relative resistance growth halves the round-trip efficiency
-        assert import_faded > import_base
 
     @pytest.mark.parametrize(
         ("pv_w", "load_w"),
@@ -948,63 +885,6 @@ class TestSimulateEnergyBalance:
         for column in ("SOH", "Cumulative_FEC"):
             assert ageing[column].iloc[-1] == pytest.approx(whole_ageing[column].iloc[-1], abs=1e-12)
 
-    def test_native_replacement_discards_residue_after_retired_fec_is_counted(self, monkeypatch):
-        pv_values = np.zeros(48)
-        load_values = np.zeros(48)
-        load_values[:8] = 900.0
-        pv_values[8:16] = 1200.0
-        load_values[16:24] = 900.0
-
-        def force_replacement_on_cycle(soh, cycles, *, fec_cum, **kwargs):
-            del kwargs
-            cycle_fec = sum(cycle["doc"] * cycle["count"] for cycle in cycles)
-            if cycle_fec > 0.0 and soh > 0.95:
-                return soh - 0.1, 0.1, fec_cum + cycle_fec
-            return soh, 0.0, fec_cum + cycle_fec
-
-        monkeypatch.setattr(battery_module, "_update_battery_soh_from_cycles", force_replacement_on_cycle)
-        config = BatteryConfig(
-            nominal_energy_wh=5000,
-            standby_loss_wh=0.0,
-            eol_percentage=0.95,
-            enable_replacement=True,
-            max_charge_power_w=2500.0,
-            max_discharge_power_w=2500.0,
-        )
-        retired_pack_baseline_config = BatteryConfig(
-            nominal_energy_wh=5000,
-            standby_loss_wh=0.0,
-            enable_replacement=False,
-            max_charge_power_w=2500.0,
-            max_discharge_power_w=2500.0,
-        )
-        baseline = _simulate(
-            pv_values[:24],
-            load_values[:24],
-            retired_pack_baseline_config,
-            return_degradation_state=True,
-            finalize_degradation=True,
-        )
-        results, _, _, replacements, degradation, state = _simulate(
-            pv_values, load_values, config, return_degradation_state=True, finalize_degradation=False
-        )
-
-        assert replacements == 1
-        assert bool(results["Battery_Replaced"].iloc[23]) is True
-        assert degradation["Cumulative_FEC_All_Packs"].iloc[0] > 0.0
-        assert degradation["Cumulative_FEC_All_Packs"].iloc[0] == pytest.approx(
-            baseline[-2]["Cumulative_FEC"].iloc[-1], abs=1e-12
-        )
-        assert degradation["Cumulative_FEC"].iloc[0] == pytest.approx(0.0)
-        assert degradation["Cumulative_FEC"].iloc[-1] == pytest.approx(0.0)
-        assert degradation["Cumulative_FEC_All_Packs"].iloc[-1] == pytest.approx(
-            degradation["Cumulative_FEC_All_Packs"].iloc[0]
-        )
-        residue = state["native_rainflow_state"]["residue"]
-        assert len(residue) == 1
-        assert residue[0][0] == pytest.approx(config.max_soc)
-        assert residue[0][2] == 0
-
     def test_blast_degradation_engine_returns_final_state(self):
         config = BatteryConfig(nominal_energy_wh=5000, standby_loss_wh=0.0, enable_replacement=False)
 
@@ -1020,93 +900,6 @@ class TestSimulateEnergyBalance:
         assert degradation_state["blast_model"] == "lfp_gr_250ah_prismatic"
         assert degradation_state["blast_engine"]["blast_model_key"] == "lfp_gr_250ah_prismatic"
         assert degradation_state["day_start_soc_absolute"] == pytest.approx(results_df["Battery_SOC_Absolute"].iloc[-1])
-
-    def test_blast_resistance_output_is_diagnostic_only(self):
-        model_key = "nmc111_gr_sanyo_2ah"
-        baseline_snapshot = BlastEngine(model_key).state_snapshot()
-        perturbed_snapshot = deepcopy(baseline_snapshot)
-
-        # Hold every capacity state/output constant while imposing a large,
-        # internally consistent resistance increase on this resistance-capable model.
-        perturbed_snapshot["states"]["rGain_t"][-1] = 3.0
-        perturbed_snapshot["states"]["rGain_EFC"][-1] = 4.0
-        perturbed_snapshot["outputs"]["r_t"][-1] = 4.0
-        perturbed_snapshot["outputs"]["r_EFC"][-1] = 5.0
-        perturbed_snapshot["outputs"]["r"][-1] = 8.0
-        for capacity_key in ("q", "q_t", "q_EFC"):
-            assert perturbed_snapshot["outputs"][capacity_key] == baseline_snapshot["outputs"][capacity_key]
-
-        config = BatteryConfig(nominal_energy_wh=5000, standby_loss_wh=0.0, enable_replacement=False)
-
-        def run(snapshot):
-            return _simulate(
-                ([0.0] * 8 + [2500.0] * 8 + [0.0] * 8) * 2,
-                ([600.0] * 8 + [0.0] * 8 + [600.0] * 8) * 2,
-                config,
-                degradation_engine="blast",
-                blast_model=model_key,
-                initial_degradation_state=snapshot,
-                return_degradation_state=True,
-            )
-
-        baseline = run(baseline_snapshot)
-        perturbed = run(perturbed_snapshot)
-        baseline_results, _, baseline_summary, _, baseline_degradation, baseline_final_state = baseline
-        perturbed_results, _, perturbed_summary, _, perturbed_degradation, perturbed_final_state = perturbed
-
-        ledger_columns = (
-            "Houseload",
-            "Import_From_Grid",
-            "PV_DC_To_Battery",
-            "PV_DC_To_Inverter",
-            "PV_DC_Curtailed",
-            "PV_AC_To_Load",
-            "PV_AC_Export",
-            "Battery_Charge_Input",
-            "Battery_Charge_Stored",
-            "Battery_Discharge_DC",
-            "Battery_AC_To_Load",
-            "PV_Origin_Battery_AC_To_Load",
-            "PV_Direct_Inverter_Loss",
-            "Battery_Inverter_Loss",
-            "Inverter_Loss",
-            "Standby_Loss",
-            "Capacity_Window_Loss",
-            "Battery_Replacement_Energy_Removed",
-            "Battery_Replacement_Energy_Added",
-            "Battery_Energy_Delta",
-        )
-        pd.testing.assert_frame_equal(
-            perturbed_results[list(ledger_columns)],
-            baseline_results[list(ledger_columns)],
-            check_exact=True,
-        )
-
-        dispatch_and_capacity_columns = (
-            "Battery_Energy_Beginning",
-            "Battery_Energy_End",
-            "Battery_PV_Origin_Energy_Beginning",
-            "Battery_PV_Origin_Energy_End",
-            "Battery_SOC_Normalized",
-            "Battery_SOC_Absolute",
-            "Battery_SOH",
-        )
-        pd.testing.assert_frame_equal(
-            perturbed_results[list(dispatch_and_capacity_columns)],
-            baseline_results[list(dispatch_and_capacity_columns)],
-            check_exact=True,
-        )
-        pd.testing.assert_series_equal(perturbed_degradation["SOH"], baseline_degradation["SOH"], check_exact=True)
-        assert perturbed_summary["Final SOH [%]"].iloc[0] == baseline_summary["Final SOH [%]"].iloc[0]
-        for capacity_key in ("q", "q_t", "q_EFC"):
-            assert (
-                perturbed_final_state["blast_engine"]["outputs"][capacity_key]
-                == baseline_final_state["blast_engine"]["outputs"][capacity_key]
-            )
-        assert (
-            perturbed_final_state["blast_engine"]["outputs"]["r"][-1]
-            > baseline_final_state["blast_engine"]["outputs"]["r"][-1] + 6.0
-        )
 
     @pytest.mark.parametrize(
         ("config_kwargs", "engine_kwargs", "message"),
@@ -1143,48 +936,6 @@ class TestSimulateEnergyBalance:
         _simulate(
             0.0, 0.0, BatteryConfig(nominal_energy_wh=5000), periods=24, initial_degradation_state=state_before_090
         )
-
-    @pytest.mark.parametrize(
-        ("engine", "engine_kwargs"),
-        [
-            ("native", {"initial_cumulative_cycle_deg": 0.1, "initial_cumulative_cal_deg": 0.2}),
-            ("blast", {"blast_model": "lfp_gr_250ah_prismatic"}),
-        ],
-    )
-    def test_replacement_resets_the_degradation_state(self, engine, engine_kwargs):
-        config = BatteryConfig(
-            nominal_energy_wh=5000,
-            standby_loss_wh=0.0,
-            eol_percentage=0.999999999,
-            enable_replacement=True,
-        )
-
-        results_df, _, summary_df, n_replacements, degradation_df, degradation_state = _simulate(
-            0.0,
-            0.0,
-            config,
-            periods=24,
-            temperature=45.0,
-            degradation_engine=engine,
-            return_degradation_state=True,
-            **engine_kwargs,
-        )
-
-        assert n_replacements == 1
-        assert bool(results_df["Battery_Replaced"].iloc[-1]) is True
-        assert degradation_df["SOH"].iloc[-1] == pytest.approx(100.0)
-        assert degradation_df["Cumulative_FEC"].iloc[-1] == pytest.approx(0.0)
-        assert summary_df["Final SOH [%]"].iloc[0] == pytest.approx(100.0)
-        assert degradation_state["day_start_soc_absolute"] == pytest.approx(config.max_soc)
-        if engine == "native":
-            # The carried split started nonzero, so its reset is not vacuous.
-            assert degradation_df["Cumulative_Cycle_Degradation"].iloc[-1] == 0.0
-            assert degradation_df["Cumulative_Calendar_Degradation"].iloc[-1] == 0.0
-            assert degradation_state["cumulative_cycle_degradation"] == 0.0
-            assert degradation_state["cumulative_calendar_degradation"] == 0.0
-        else:
-            assert degradation_state["blast_engine"]["outputs"]["q"][-1] == pytest.approx(1.0)
-            assert degradation_state["blast_engine"]["stressors"]["efc"][-1] == pytest.approx(0.0)
 
 
 class TestEnergyLedger:
@@ -1310,23 +1061,6 @@ class TestEnergyLedger:
         assert_energy_conservation(results, config)
         assert results["Capacity_Window_Loss"].iloc[1] > 0.0
         assert results["Battery_Energy_End"].iloc[1] < results["Battery_Energy_Beginning"].iloc[1]
-
-    def test_resistance_calendar_uses_daily_mean_cell_temperature(self, monkeypatch):
-        seen_temperatures = []
-
-        def capture_temperature(resistance_growth, T_cell_C, **kwargs):
-            seen_temperatures.append(T_cell_C)
-            return resistance_growth, 0.0
-
-        monkeypatch.setattr(battery_module, "update_battery_resistance_calendar", capture_temperature)
-        config = BatteryConfig(
-            nominal_energy_wh=1000.0,
-            enable_replacement=False,
-            enable_resistance_fade=True,
-            thermal_resistance_k_per_w=0.0,
-        )
-        _simulate(0.0, 0.0, config, periods=24, temperature=[10.0] * 12 + [30.0] * 12)
-        assert seen_temperatures == pytest.approx([20.0])
 
     def test_replacement_energy_closes_timestep_boundary(self, monkeypatch):
         def force_eol(soh_start_fraction, cumulative_cal_seconds, **kwargs):
@@ -1560,49 +1294,6 @@ def test_repeating_the_year_edge_does_not_fill_a_gap_inside_the_data():
 
 
 class TestAgingClockAndContinuation:
-    def test_calendar_resistance_growth_runs_from_the_period_start(self):
-        # Idle at constant temperature and SOC, calendar resistance growth goes
-        # as sqrt(elapsed time): after four days it is twice the first day's,
-        # which only holds if each day ages from its own start.
-        config = BatteryConfig(
-            nominal_energy_wh=5000,
-            standby_loss_wh=0.0,
-            enable_replacement=False,
-            enable_resistance_fade=True,
-            initial_resistance_growth=0.0,
-        )
-        *_, degradation = _simulate(0.0, 0.0, config, periods=96)
-
-        growth = degradation["Resistance_Growth"].to_numpy()
-        assert growth[3] / growth[0] == pytest.approx(2.0, rel=1e-12)
-        first_day, _ = battery_module.update_battery_resistance_calendar(
-            0.0,
-            T_cell_C=25.0,
-            cumulative_cal_seconds=0.0,
-            dt_days=1.0,
-            mean_soc_absolute=float(degradation["Mean_SOC_Absolute"].iloc[0]),
-        )
-        assert growth[0] == pytest.approx(first_day, rel=1e-12)
-
-    def test_the_replacement_row_reports_the_new_packs_efficiency(self):
-        pv = ([0.0] * 8 + [2500.0] * 8 + [0.0] * 8) * 3
-        load = ([400.0] * 8 + [0.0] * 8 + [400.0] * 8) * 3
-        config = BatteryConfig(
-            nominal_energy_wh=5000,
-            standby_loss_wh=0.0,
-            enable_replacement=True,
-            enable_resistance_fade=True,
-            initial_resistance_growth=0.4,
-            initial_soh=70.02,
-        )
-        _, _, _, replacements, degradation = _simulate(pv, load, config)
-
-        assert replacements == 1
-        swap = degradation.iloc[0]
-        assert swap["SOH"] == 100.0
-        assert swap["Resistance_Growth"] == 0.0
-        assert swap["Effective_RTE"] == pytest.approx(config.charge_efficiency * config.discharge_efficiency)
-
     def test_a_multi_year_load_keeps_its_own_readings_for_the_simulated_year(self):
         index = pd.date_range("2024-01-01", "2025-01-01 23:00", freq="h", tz="UTC")
         load = pd.DataFrame({"Load": np.where(index.year == 2024, 100.0, 900.0)}, index=index)

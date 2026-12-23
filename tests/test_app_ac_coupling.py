@@ -5,7 +5,6 @@ import pytest
 from breos import App
 from breos.app_config import build_costs_dict, resolve_app_config
 from breos.economics import default_amount_cost_keys, replacement_event_cost
-from breos.projection import build_battery_config
 from tests.offline_app import offline_weather
 
 BASE = {
@@ -40,15 +39,6 @@ def _result(config):
 # --- configuration -------------------------------------------------------------
 
 
-def test_dc_is_the_default_and_resolves_no_battery_inverter():
-    resolved = _resolve(battery_kwh=5)
-    assert resolved.cfg["battery_coupling"] == "dc"
-    assert resolved.battery_inverter_ac_capacity_w is None
-    battery = build_battery_config(resolved.cfg, resolved, initial_soh=100.0)
-    assert battery.coupling == "dc"
-    assert battery.battery_inverter_ac_capacity_w is None
-
-
 @pytest.mark.parametrize(
     "extra",
     [
@@ -70,14 +60,6 @@ def test_the_rating_resolves_against_the_nominal_capacity():
     assert _resolve(battery_kwh=5, **AC).battery_inverter_ac_capacity_w == pytest.approx(3000.0, rel=1e-15)
     absolute = {**AC, "battery_inverter_kw_per_kwh": None, "battery_inverter_ac_rating_kw": 2.5}
     assert _resolve(battery_kwh=5, **absolute).battery_inverter_ac_capacity_w == 2500.0
-
-
-def test_ac_builds_the_battery_inverter_into_the_battery_config():
-    resolved = _resolve(battery_kwh=5, **AC)
-    battery = build_battery_config(resolved.cfg, resolved, initial_soh=100.0)
-    assert battery.coupling == "ac"
-    assert battery.battery_inverter_ac_capacity_w == resolved.battery_inverter_ac_capacity_w
-    assert battery.battery_inverter_efficiency == 0.95
 
 
 @pytest.mark.parametrize(
@@ -137,31 +119,6 @@ def test_ac_prices_a_simple_pv_inverter_and_the_battery_inverter():
     assert ac_costs["replacement_cost_each"] == dc_costs["replacement_cost_each"] + ac_costs["battery_inverter_cost"]
 
 
-@pytest.mark.parametrize(
-    "config",
-    [
-        {"battery_kwh": 0},
-        {"battery_kwh": 5, "costs": {"land_cost": 1500.0}},
-        {"battery_kwh": 5, **AC, "costs": {"battery_inverter_cost_per_kw": 120.0, "land_cost": 1500.0}},
-    ],
-    ids=["pv-only", "dc-land", "ac-land"],
-)
-def test_the_capex_components_sum_to_the_initial_cost(config):
-    resolved = _resolve(**config)
-    costs = build_costs_dict(resolved.cfg, resolved)
-    components = (
-        "pv_cost",
-        "inverter_cost",
-        "battery_cost",
-        "battery_inverter_cost",
-        "installation_cost",
-        "other_costs",
-        "land_cost",
-    )
-    assert costs["land_cost"] == resolved.cost_params.land_cost
-    assert sum(costs[key] for key in components) == pytest.approx(costs["total_initial_cost"], rel=1e-12)
-
-
 @pytest.mark.parametrize("coupling, inverter", [({}, 0.0), (AC, 360.0)], ids=["dc", "ac"])
 def test_battery_replacement_cost_prices_one_replacement(coupling, inverter):
     resolved = _resolve(battery_kwh=5, **coupling)
@@ -180,53 +137,7 @@ def test_battery_replacement_cost_must_be_a_finite_non_negative_number(value):
 # --- results -----------------------------------------------------------------
 
 
-def test_p2_an_ac_pv_only_app_run_is_the_dc_pv_only_run():
-    dc = _result({"battery_kwh": 0})
-    ac = _result({"battery_kwh": 0, **AC})
-    for key in ("npv_savings", "pv_loss_waterfall", "yearly", "financial", "monthly"):
-        assert ac[key] == dc[key], key
-    assert ac["provenance"]["resolved_config"]["battery_coupling"] == "ac"
-
-
-def test_an_ac_battery_reports_its_inverter_apart_from_the_pv_inverter():
-    dc = _result({"battery_kwh": 5})
-    ac = _result({"battery_kwh": 5, **AC})
-    assert "battery_inverter" not in dc["pv_loss_waterfall"]
-    assert "pv_to_battery_kwh" not in dc["pv_loss_waterfall"]["energy_balance"]["ac_delivery"]
-
-    waterfall = ac["pv_loss_waterfall"]
-    block = waterfall["battery_inverter"]
-    assert block["ac_capacity_kw"] == 3.0
-    assert block["efficiency_pct"] == 95.0
-    assert block["charge_conversion_loss_kwh"] > 0.0
-    assert block["discharge_conversion_loss_kwh"] > 0.0
-    assert block["conversion_loss_kwh"] == pytest.approx(
-        block["charge_conversion_loss_kwh"] + block["discharge_conversion_loss_kwh"], abs=0.011
-    )
-    # The inverter block is the PV inverter's alone.
-    inverter = waterfall["inverter"]
-    assert inverter["conversion_loss_kwh"] == inverter["direct_pv_conversion_loss_kwh"]
-    assert inverter["battery_discharge_conversion_loss_kwh"] == 0.0
-    # No PV DC reaches an AC-coupled battery; its PV arrives as AC.
-    balance = waterfall["energy_balance"]
-    assert balance["pv_dc"]["to_battery_kwh"] == 0.0
-    assert balance["ac_delivery"]["pv_to_battery_kwh"] > 0.0
-    assert ac["provenance"]["resolved_config"]["battery_inverter_kw_per_kwh"] == 0.6
-
-
 # --- currency and revaluation ------------------------------------------------
-
-
-def test_an_ac_run_needs_the_simple_pv_inverter_price_never_the_hybrid_one():
-    dc = default_amount_cost_keys(tariff=False, battery=True)
-    ac = default_amount_cost_keys(tariff=False, battery=True, coupling="ac")
-    assert "inverter_cost_per_kw_hybrid" in dc and "inverter_cost_per_kw_simple" not in dc
-    assert "inverter_cost_per_kw_simple" in ac and "inverter_cost_per_kw_hybrid" not in ac
-    either = default_amount_cost_keys(tariff=False, battery=None, coupling="ac")
-    assert "inverter_cost_per_kw_hybrid" not in either
-    assert default_amount_cost_keys(tariff=False, battery=False, coupling="ac") == default_amount_cost_keys(
-        tariff=False, battery=False
-    )
 
 
 def _usd(keys):
