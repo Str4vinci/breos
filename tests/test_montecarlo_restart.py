@@ -210,7 +210,7 @@ def test_another_study_or_input_is_refused(study, tmp_path, monkeypatch):
     refused("battery_kwh was 5.0 and is now 6.0", {**config, "battery_kwh": 6.0})
     refused("has a horizon of 1 year", file="new.db", old="1.db")
     # The same number, but single precision rounds each draw in another way.
-    refused("montecarlo.load_uncertainty was 0.1 and is now", load_uncertainty=np.float32(0.1))
+    refused("montecarlo.load_uncertainty was 0.1 and is now .float32 1.e-01", load_uncertainty=np.float32(0.1))
     refused("montecarlo.seed was 5 and is now 6", years=2, file="new.db", old="1.db", seed=6)
     refused("extend_from also needs restart_file", years=2, file=None, old="1.db")
     refused("extend_from also needs restart_file", years=2, old="1.db")
@@ -241,6 +241,11 @@ def test_another_study_or_input_is_refused(study, tmp_path, monkeypatch):
         temperature_text = files["battery_temperature"].read_text()
         patch.setattr(montecarlo, "build_battery_temperature_series", then_the_file_changes)
         refused("changed while BREOS read it", file="new.db")
+        # Nor kept in a year cache, which reads the file once for each weather year.
+        files["battery_temperature"].write_text(temperature_text)
+        settings = MonteCarloSettings(weather_file=str(files["weather_file"]), n_runs=3, target_year=2026)
+        with pytest.raises(ValueError, match="changed while BREOS read it; build the year cache again"):
+            montecarlo.build_year_cache(config, settings)
         files["battery_temperature"].write_text(temperature_text)
     # Another module registered under the same name.
     with monkeypatch.context() as patch:
