@@ -230,12 +230,6 @@ roofs of 14 and 28 modules, a string's power was up to 0.31 W higher in an hour
 and never lower beyond rounding, and the annual DC energy was less than 0.001 %
 higher.
 
-The difference can be much larger in an hour when the inverter's maximum MPPT
-voltage limits the string, or when the MPPT voltage range is very narrow. There
-the Python solver can miss the best operating point, or find none, because the
-string's voltage drops suddenly when a bypass diode starts to conduct. This
-does not happen where the string stays inside the MPPT voltage range.
-
 Both backends use the same solver, and give the same results, for:
 
 - strings that share an MPPT input;

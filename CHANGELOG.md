@@ -89,8 +89,7 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   12.0 s. A new
   solver finds the best operating point of a string that is alone on its MPPT
   input. Results change slightly: a string's power is up to 0.31 W higher in an
-  hour on the test roofs, and the annual DC energy less than 0.001 % higher. The
-  gain can be larger where the maximum MPPT voltage limits the string.
+  hour on the test roofs, and the annual DC energy less than 0.001 % higher.
   Runs without Numba, strings that share an input, modules with a stated
   breakdown voltage and modules with more than two parallel cell strings keep
   the earlier solver and its results. For a shaded string
@@ -98,6 +97,10 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 
 ### Fixed
 
+- A module-shaded string alone on its MPPT input lost power, or delivered
+  nothing, in hours when the maximum MPPT voltage fell inside the voltage drop
+  at a bypass diode's switch. It now runs at that voltage, with and without
+  Numba.
 - Strings with module shading in parallel on one MPPT input could lose power, or
   deliver nothing, in hours when the input's or a string's maximum current
   limited them. The search no longer drops a voltage range because a tabled
