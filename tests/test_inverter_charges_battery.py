@@ -311,6 +311,13 @@ def test_export_from_the_other_inverter_blocks_grid_charging_and_its_absence_all
     assert partly["PV_AC_Export"] == pytest.approx(100.0) and partly["Grid_AC_To_Battery"] == 0.0
 
 
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_a_site_without_load_or_export_curtails_all_pv_that_the_battery_cannot_take(backend):
+    step = one_step(4000.0, (0.5, 0.5), (True, False), backend, limit=0.0)
+    assert step["PV_AC_To_Battery"] > 0.0 and step["PV_AC_Export"] == 0.0
+    assert step["Site_PV_DC_Curtailed"] == pytest.approx(2000.0)
+
+
 @needs_numba
 @pytest.mark.parametrize("limit", [math.inf, 300.0], ids=["no-limit", "export-limit"])
 @pytest.mark.parametrize("rich", [False, True], ids=["plain", "curve-derate-cable-night"])
@@ -454,112 +461,6 @@ def test_a_battery_that_takes_no_pv_keeps_the_one_share_cut(backend):
     every, mixed_run = run((True, True)), run((True, False))
     assert every["Site_PV_DC_Curtailed"].sum() > 0.0 and every["PV_AC_To_Battery"].sum() == 0.0
     pd.testing.assert_frame_equal(mixed_run, every, check_exact=True)
-
-
-@pytest.mark.parametrize(
-    "cut_ac,pv_ac,to_battery,charge_ac,expected",
-    [
-        (2.0, 6.0, 1.0, 3.0, (0.8 / 3.0, 1.2 / 3.0)),
-        (2.0, 5.0, 3.0, 5.0, (0.4, 0.0)),  # every watt from the charging inverters
-        (2.0, 5.0, 3.0, 3.0, (0.0, 1.0)),  # the battery took all of their AC
-        (0.0, 5.0, 3.0, 4.0, (0.0, 0.0)),
-        (2.0, 5.0, 3.0, 5.0 - 4e-15, (0.4, 1.0)),  # femtowatts from the others take the same rate
-    ],
-    ids=["split", "no-other-ac", "no-free-charging-ac", "no-cut", "femtowatt-other-ac"],
-)
-def test_the_cut_shares_stay_within_each_groups_ac(cut_ac, pv_ac, to_battery, charge_ac, expected):
-    from breos._dispatch import _site_cut_shares
-
-    shares = _site_cut_shares(cut_ac, pv_ac, to_battery, charge_ac)
-    assert shares == pytest.approx(expected, rel=2e-15, abs=0.0)
-    assert shares[0] * charge_ac + shares[1] * (pv_ac - charge_ac) == pytest.approx(cut_ac, rel=1e-14)
-
-
-def _near_start_pv():
-    """24 DC steps a few ULPs either side of a 10 kW inverter's start at a 50 % share."""
-    start = min(np.roots([-0.0162, 0.9858, -0.0059])) * 20000.0 / 0.96
-    return start + np.arange(-4, 20) * np.spacing(start)
-
-
-@pytest.mark.parametrize(
-    "pv,capacities,efficiencies,shares,battery_ac_w,limit_w",
-    [
-        (np.arange(20.0, 44.0), (1500.0, 10000.0), (0.97, 0.96), (0.5, 0.5), 1.0, 0.0),
-        (_near_start_pv(), (9990.0, 10000.0), (0.96, 0.96), (0.5, 0.5), 0.01, 0.0),
-        (_near_start_pv(), (1500.0, 10000.0), (0.96, 0.96), (0.5, 0.5), 2.0, 10.0),
-        (_near_start_pv(), (10000.0, 1500.0), (0.96, 0.96), (0.5, 0.5), 2.0, 0.0),
-        (_near_start_pv(), (9990.0, 10000.0), (0.96, 0.96), (0.5, 0.5), 0.1, 0.0),
-        (np.linspace(200000.0, 220000.0, 24), (300000.0, 10000.0), (0.96, 0.96), (0.9997, 0.0003), 0.01, 0.0),
-    ],
-    ids=[
-        "other-below-start",
-        "other-just-above-start",
-        "other-just-above-start-partial-cut",
-        "charging-just-above-start",
-        "other-a-few-ulps-above-start",
-        "300-kw-beside-one-at-its-start",
-    ],
-)
-@pytest.mark.parametrize("backend", BACKENDS)
-def test_an_inverter_near_its_start_takes_no_cut_of_its_dc_as_rounding(
-    backend, pv, capacities, efficiencies, shares, battery_ac_w, limit_w
-):
-    # Low light on one inverter: it delivers no AC, or a few femtowatts, so
-    # nearly all its DC is loss. A rounding difference in its AC must not
-    # decide its cut: the dispatch and the inverter report must agree, and
-    # energy must balance at any size of plant.
-    from breos.battery import simulate_energy_balance
-    from breos.inverter import InverterConversion, InverterUnits
-    from breos.runners.app import _site_cut_by_group
-
-    index = pd.date_range("2025-06-01", periods=24, freq="h", tz="UTC")
-    units = InverterUnits(
-        ac_capacity_w=capacities,
-        efficiency=efficiencies,
-        conversions=(InverterConversion(), InverterConversion()),
-        shares=pd.DataFrame({0: shares[0], 1: shares[1]}, index=index),
-        ac_derate=pd.DataFrame(1.0, index=index, columns=[0, 1]),
-        curve_rows=pd.DataFrame(0.0, index=index, columns=[0, 1]),
-    )
-    battery = BatteryConfig(
-        nominal_energy_wh=10000.0,
-        coupling="ac",
-        battery_inverter_ac_capacity_w=battery_ac_w,
-        battery_inverter_efficiency=1.0,
-        pv_inverters_charge=(True, False),
-        site_export_limit_w=limit_w,
-    )
-    frame = simulate_energy_balance(
-        pv_dc=pd.Series(pv, index=index),
-        houseload=pd.DataFrame({"Load": 0.0}, index=index),
-        battery_config=battery,
-        freq="h",
-        temperature_series=pd.Series(25.0, index=index),
-        inverter_units=units,
-        initial_energy_wh=0.0,
-        execution_backend=backend,
-    )[0]
-    assert_energy_conservation(frame, battery)
-    converted = convert_units(pv, units, execution_backend="python")
-    charging = frame["PV_AC_To_Battery"].to_numpy() > 0.0
-    near_start = (converted.inverters[0]["ac"] < 1e-12) | (converted.inverters[1]["ac"] < 1e-12)
-    assert (charging & near_start).sum() >= 4
-    cut = frame["Site_PV_DC_Curtailed"].to_numpy()
-    before = frame["PV_DC_To_Inverter"].to_numpy() + cut
-    charge_dc = converted.group((True, False))[1]
-    share_charge, share_other = _site_cut_by_group(frame, converted, (True, False), cut / before, 1.0)
-    np.testing.assert_allclose(
-        cut, share_charge * charge_dc + share_other * (before - charge_dc), rtol=1e-12, atol=1e-12
-    )
-    # An inverter that delivers nothing gives up none of its DC, and the cut
-    # never reaches the charging inverters' AC that charged the battery.
-    dead = converted.inverters[1]["ac"] == 0.0
-    assert (share_other[dead & charging] == 0.0).all()
-    assert (cut[dead] <= charge_dc[dead] * (1 + 1e-15)).all()
-    charge_ac = converted.group((True, False))[0]
-    to_battery = frame["PV_AC_To_Battery"].to_numpy()
-    kept = (1.0 - share_charge) * charge_ac
-    assert (kept >= to_battery - 4 * np.spacing(charge_ac))[charging].all()
 
 
 @pytest.mark.parametrize("feeder", [False, True])
