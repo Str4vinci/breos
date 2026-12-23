@@ -69,7 +69,15 @@ def _site_limits_w(resolved: ResolvedAppConfig) -> tuple[float, float]:
 
 def starting_pack(cfg: dict[str, Any]) -> UsedPack | None:
     """The used pack an App configuration starts with, or None for a new one."""
-    soh = cfg.get("battery_initial_soh", 1.0)
+    return _pack_at(cfg, cfg.get("battery_initial_soh", 1.0))
+
+
+def replacement_pack(cfg: dict[str, Any]) -> UsedPack | None:
+    """The used pack that replaces a worn one, or None for a new one."""
+    return _pack_at(cfg, cfg.get("battery_replacement_soh", 1.0))
+
+
+def _pack_at(cfg: dict[str, Any], soh: float) -> UsedPack | None:
     if soh == 1:
         return None
     return used_pack(
@@ -97,6 +105,7 @@ def build_battery_config(cfg: dict[str, Any], resolved: ResolvedAppConfig, *, in
     any of the three skips.
     """
     battery_kwh = cfg["battery_kwh"]
+    replacement = replacement_pack(cfg)
     efficiency: dict[str, Any] = {}
     if cfg["battery_rte"] is not None:
         one_way = math.sqrt(cfg["battery_rte"])
@@ -111,6 +120,7 @@ def build_battery_config(cfg: dict[str, Any], resolved: ResolvedAppConfig, *, in
         inverter_efficiency=cfg["inverter_efficiency"],
         inverter_ac_capacity_w=resolved.inverter_ac_capacity_w,
         enable_replacement=cfg.get("battery_enable_replacement", True),
+        replacement_state=None if replacement is None else replacement.degradation_state,
         allow_terminal_replacement=cfg.get("battery_allow_terminal_replacement", True),
         replacement_min_remaining_years=cfg.get("battery_replacement_min_remaining_years", 0.0),
         skipped_replacement_action=cfg.get("battery_skipped_replacement_action", "keep"),
@@ -2110,13 +2120,20 @@ def value_projection(cfg: dict[str, Any], resolved: ResolvedAppConfig, run: Proj
     )
     terminal = None
     if _terminal_credit_on(cfg, resolved):
+        replacement_soh = cfg.get("battery_replacement_soh", 1.0)
         terminal = terminal_health_credit(
             final_soh_fraction=run.carry.soh_pct / 100 if config_has_battery(cfg) else None,
             threshold=cfg["battery_eol_percentage"],
+            replacement_health=replacement_soh,
             # The terminal credit values the pack alone at battery_cost_per_kwh,
             # whatever battery_replacement_cost prices a replacement at; no
-            # inverter is credited (ADR 0004 C9 amends ADR 0003 E10).
-            replacement_cost_each=replacement_event_cost(cfg["battery_kwh"], resolved.cost_params.battery_cost_per_kwh),
+            # inverter is credited (ADR 0004 C9 amends ADR 0003 E10). A used
+            # pack has no price per kWh, so its replacement cost stands.
+            replacement_cost_each=replacement_event_cost(
+                cfg["battery_kwh"],
+                resolved.cost_params.battery_cost_per_kwh,
+                None if replacement_soh == 1 else cfg["battery_replacement_cost"],
+            ),
             inflation_rate=cfg["inflation_rate"],
             replacement_cost_learning=cfg.get("replacement_cost_learning", 0.0),
             discount_rate=cfg["discount_rate"],

@@ -26,6 +26,7 @@ def build_degradation_summary_from_state(
     replacement_events: list[dict[str, int]],
     state: Mapping[str, Any] | None,
     used_pack: UsedPack | None = None,
+    replacement_pack: UsedPack | None = None,
 ) -> dict[str, Any]:
     """Build the public, JSON-serializable degradation summary.
 
@@ -33,9 +34,16 @@ def build_degradation_summary_from_state(
     explicit BLAST engine, which reads its warnings from the carried lifecycle
     ``state``. Native output deliberately retains its smaller,
     backwards-compatible schema and two-decimal SOH precision. A project
-    that starts with a ``used_pack`` also reports the past it implies.
+    that starts with a ``used_pack`` also reports the past it implies, and one
+    whose replacements are used reports theirs.
     """
     past = {} if used_pack is None else {"battery_history": used_pack.summary()}
+    if replacement_pack is not None:
+        digits = 2 if engine == "native" else 1
+        past["battery_replacement"] = {
+            "soh_pct": round(replacement_pack.soh * 100.0, digits),
+            **replacement_pack.summary(),
+        }
     if engine == "native":
         return {
             "engine": "native",

@@ -676,13 +676,16 @@ def terminal_health_credit(
     horizon_years: int,
     npv_savings: float,
     allow_terminal_replacement: bool,
+    replacement_health: float = 1.0,
     enable_replacement: bool = True,
     replacement_min_remaining_years: float = 0.0,
     skipped_replacement_action: str = "keep",
 ) -> TerminalHealthCredit:
     """Credit the installed pack's capacity health above its physical EOL threshold.
 
-    ``None`` health denotes no battery. The full pack is priced as a replacement
+    ``None`` health denotes no battery. ``replacement_health`` is the health at
+    which ``replacement_cost_each`` buys a pack: a pack at least that healthy
+    is worth the full price. The full pack is priced as a replacement
     booked at exactly t = T, with the outlay routine's t = 0 price convention,
     and discounted from that instant. No cashflow or replacement is changed.
     Capacity health omits resistance-related limits; this is not resale value.
@@ -698,6 +701,7 @@ def terminal_health_credit(
         "discount_rate": discount_rate,
         "horizon_years": horizon_years,
         "npv_savings": npv_savings,
+        "replacement_health": replacement_health,
     }
     if final_soh_fraction is not None:
         inputs["final_soh_fraction"] = final_soh_fraction
@@ -706,12 +710,14 @@ def terminal_health_credit(
             raise ValueError(f"terminal health credit: {name} must be finite")
     if not 0 <= threshold < 1:
         raise ValueError("terminal health credit: threshold must be at least 0 and below 1")
+    if not threshold < replacement_health <= 1:
+        raise ValueError("terminal health credit: replacement_health must be above the threshold and at most 1")
     if replacement_cost_each < 0 or horizon_years < 1:
         raise ValueError("terminal health credit: price must be non-negative and horizon at least 1")
     if inflation_rate <= -1 or discount_rate <= -1 or not 0 <= replacement_cost_learning < 1:
         raise ValueError("terminal health credit: invalid escalation, learning or discount rate")
     fraction = (
-        float(np.clip((final_soh_fraction - threshold) / (1 - threshold), 0, 1))
+        float(np.clip((final_soh_fraction - threshold) / (replacement_health - threshold), 0, 1))
         if final_soh_fraction is not None
         else 0.0
     )
@@ -736,7 +742,14 @@ def terminal_health_credit(
         provenance={
             "basis": "battery_health_fraction",
             "formula_version": "1.0",
-            "formula": "clip((h - h*) / (1 - h*), 0, 1)",
+            **(
+                {"formula": "clip((h - h*) / (1 - h*), 0, 1)"}
+                if replacement_health == 1
+                else {
+                    "formula": "clip((h - h*) / (h_r - h*), 0, 1)",
+                    "replacement_health": replacement_health,
+                }
+            ),
             "final_soh_fraction": final_soh_fraction,
             "threshold": threshold,
             "health_fraction": fraction,

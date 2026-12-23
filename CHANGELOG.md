@@ -12,6 +12,10 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   new battery reaches that health. `[battery_history]` describes another past.
   The result reports the years and full cycles the past implies. This works with
   the native and the BLAST models.
+- `battery_replacement_soh` replaces a worn battery with a used one, which brings
+  its own age, use and resistance. It needs `battery_replacement_cost`, the price
+  of that battery. The estimated residual value then uses that price and the
+  health left compared with the health of the used battery.
 - `optimize_system_multi_objective(restart_file=...)` saves every design the
   search scores, so that an interrupted search can continue. The same call made
   again simulates the missing designs, and only the last project year of the
