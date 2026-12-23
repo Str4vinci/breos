@@ -55,6 +55,7 @@ pip install "breos[plots]"          # Matplotlib plotting helpers
 pip install "breos[optimization]"   # pymoo optimization
 pip install "breos[weather]"        # Open-Meteo historical weather
 pip install "breos[fast]"           # Numba dispatch accelerator
+pip install "breos[excel]"          # Excel meter files
 ```
 
 The `fast` extra installs Numba for the optional compiled dispatch backend.
