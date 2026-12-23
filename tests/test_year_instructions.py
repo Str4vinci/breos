@@ -94,3 +94,6 @@ def test_per_year_instructions_change_only_the_years_they_reach():
         high.instruction_hash(),
         low.instruction_hash(),
     ]
+    # A planner is asked as each year begins, and gives the same run.
+    planned = _run(resolved, lambda start: high if start.year_idx == 1 else low)
+    pd.testing.assert_frame_equal(planned.yearly_df, changed, check_exact=True)
