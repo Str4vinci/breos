@@ -935,7 +935,9 @@ class TestSimulateEnergyBalance:
         whole, *_, whole_ageing = _simulate(pv * 2, load * 2, config, **engine)
         # Native ageing keeps its open cycles for the next run; BLAST closes each day.
         open_end = {} if engine else {"finalize_degradation": False}
-        first, *_, state = _simulate(pv, load, config, return_degradation_state=True, **open_end, **engine)
+        first, *_, first_ageing, state = _simulate(
+            pv, load, config, return_degradation_state=True, **open_end, **engine
+        )
         carried = {
             "initial_energy_wh": first["Battery_Energy_End"].iloc[-1],
             "initial_pv_origin_energy_wh": first["Battery_PV_Origin_Energy_End"].iloc[-1],
@@ -947,6 +949,9 @@ class TestSimulateEnergyBalance:
             np.testing.assert_allclose(second[column], whole[column].iloc[24:], rtol=0.0, atol=1e-9)
         for column in ("SOH", "Cumulative_FEC"):
             assert ageing[column].iloc[-1] == pytest.approx(whole_ageing[column].iloc[-1], abs=1e-12)
+        # Each run reports its own cycles, and none twice.
+        cycles = [frame["Cumulative_FEC_All_Packs"].iloc[-1] for frame in (first_ageing, ageing, whole_ageing)]
+        assert cycles[0] + cycles[1] == pytest.approx(cycles[2], abs=1e-12)
 
     def test_native_replacement_discards_residue_after_retired_fec_is_counted(self, monkeypatch):
         pv_values = np.zeros(48)
