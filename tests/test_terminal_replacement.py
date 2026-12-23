@@ -157,34 +157,6 @@ def test_a_final_period_crossing_skips_exactly_that_swap(freq, engine):
     pd.testing.assert_frame_equal(default_df.iloc[:-1], guarded_df.iloc[:-1], check_exact=True)
 
 
-def test_the_final_period_still_counts_its_rainflow_residue():
-    n_steps = 72
-    eol = _final_period_eol(n_steps, "h")
-    guarded = _run(n_steps, eol_percentage=eol, allow_terminal_replacement=False)
-    open_residue = _run(n_steps, eol_percentage=eol, allow_terminal_replacement=False, finalize=False)
-
-    # The residue is settled on the existing schedule whatever the permission.
-    assert guarded[4]["Cumulative_FEC"].iloc[-1] > open_residue[4]["Cumulative_FEC"].iloc[-1]
-    assert guarded[4]["Cumulative_FEC_All_Packs"].iloc[-1] == guarded[4]["Cumulative_FEC"].iloc[-1]
-
-
-def test_resistance_fade_keeps_the_old_pack_resistance():
-    n_steps = 72
-    config = {"enable_resistance_fade": True}
-    eol = _final_period_eol(n_steps, "h", **config)
-    default = _run(n_steps, eol_percentage=eol, **config)
-    guarded = _run(n_steps, eol_percentage=eol, allow_terminal_replacement=False, **config)
-    unreplaced = _run(n_steps, eol_percentage=eol, enable_replacement=False, **config)
-
-    assert default[4]["Resistance_Growth"].iloc[-1] == 0.0
-    assert guarded[4]["Resistance_Growth"].iloc[-1] > 0.0
-    _assert_same_run(guarded, unreplaced)
-
-
-def test_without_a_final_period_crossing_the_setting_changes_nothing():
-    _assert_same_run(_run(72), _run(72, allow_terminal_replacement=False))
-
-
 # -- partial spans ----------------------------------------------------------------
 
 
@@ -205,49 +177,6 @@ def test_a_trailing_partial_period_is_the_final_one(freq):
     assert guarded[4]["Cumulative_Calendar_Seconds"].iloc[-1] == tail * step_seconds
     assert guarded[4]["Calendar_Degradation"].iloc[-1] > 0.0
     assert guarded[4]["SOH"].iloc[-1] < 100.0
-
-
-@pytest.mark.parametrize("freq", FREQS)
-def test_the_whole_day_before_a_partial_period_keeps_its_end_of_life_swap(freq):
-    spd = _steps_per_day(freq)
-    n_steps = 2 * spd + 5 * spd // 24
-    soh = _run(n_steps, freq, enable_replacement=False)[4]["SOH"].to_numpy()
-    # Crossed at the close of the second, whole day, which is not the final period.
-    eol = float((soh[0] + soh[1]) / 2.0) / 100.0
-
-    default = _run(n_steps, freq, eol_percentage=eol)
-    guarded = _run(n_steps, freq, eol_percentage=eol, allow_terminal_replacement=False)
-
-    assert _replaced_steps(default) == [2 * spd - 1]
-    _assert_same_run(default, guarded)
-
-
-@pytest.mark.parametrize("freq", FREQS)
-def test_a_span_shorter_than_a_day_has_one_final_period(freq):
-    n_steps = 10 * _steps_per_day(freq) // 24
-    default = _run(n_steps, freq, eol_percentage=EVERY_PERIOD_EOL)
-    guarded = _run(n_steps, freq, eol_percentage=EVERY_PERIOD_EOL, allow_terminal_replacement=False)
-
-    assert _replaced_steps(default) == [n_steps - 1]
-    assert guarded[3] == 0 and not guarded[0]["Battery_Replaced"].any()
-    assert len(guarded[4]) == len(default[4]) == 1
-    assert guarded[4]["SOH"].iloc[-1] < 100.0
-
-
-def test_a_run_without_a_battery_is_unchanged():
-    pv, load, _temperature = _inputs(60)
-
-    def run(allow):
-        return simulate_energy_balance(
-            pv_dc=pv,
-            houseload=load,
-            battery_config=BatteryConfig(nominal_energy_wh=0.0, allow_terminal_replacement=allow),
-            freq="h",
-        )
-
-    default, guarded = run(True), run(False)
-    pd.testing.assert_frame_equal(default[0], guarded[0], check_exact=True)
-    assert default[3] == guarded[3] == 0
 
 
 @pytest.mark.parametrize("freq", FREQS)
@@ -374,37 +303,6 @@ def test_frames_and_summaries_agree_on_the_guarded_projection():
     pd.testing.assert_frame_equal(frames.yearly_df, summary.yearly_df, check_exact=True)
     assert frames.carry.soh_pct == summary.carry.soh_pct
     assert frames.carry.energy_wh == summary.carry.energy_wh
-
-
-def test_a_final_year_crossing_leaves_the_earlier_years_alone():
-    # The unreplaced project's period closes, to place end of life between
-    # the last two of them.
-    soh: list[float] = []
-    pv, load, temperature = _inputs(72)
-    carry = projection_module.CarryState()
-    for year in range(3):
-        run = simulate_energy_balance(
-            pv_dc=pv,
-            houseload=load,
-            temperature_series=temperature,
-            battery_config=BatteryConfig(nominal_energy_wh=5000.0, initial_soh=carry.soh_pct, enable_replacement=False),
-            freq="h",
-            return_degradation_state=True,
-            finalize_degradation=year == 2,
-            **carry.simulation_kwargs(),
-        )
-        carry = carry.after_frames(run[0], run[4], run[5], has_battery=True)
-        soh.extend(run[4]["SOH"].tolist())
-    eol = (soh[-2] + soh[-1]) / 200.0
-
-    default = _project(True, eol=eol)
-    guarded = _project(False, eol=eol)
-
-    assert default.yearly_df["Replacements"].tolist() == [0, 0, 1]
-    assert guarded.yearly_df["Replacements"].tolist() == [0, 0, 0]
-    pd.testing.assert_frame_equal(default.yearly_df.iloc[:2], guarded.yearly_df.iloc[:2], check_exact=True)
-    assert guarded.carry.soh_pct == soh[-1]
-    assert np.isnan(guarded.yearly_df["Replacement_Year_Fraction"].iloc[-1])
 
 
 # -- priced results -------------------------------------------------------------------

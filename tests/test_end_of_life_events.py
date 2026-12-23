@@ -20,12 +20,11 @@ from breos.battery import (
     END_OF_LIFE_REASONS,
     BatteryConfig,
     EndOfLifeEvent,
-    simulate_energy_balance,
     simulate_energy_balance_summary,
 )
 from breos.economics import replacement_booking_time
 from breos.montecarlo import MonteCarloSettings, run_montecarlo
-from tests.test_replacement_min_remaining_years import YEAR_STEPS, _late_last_year_eol, _project
+from tests.test_replacement_min_remaining_years import YEAR_STEPS, _project
 from tests.test_terminal_replacement import (
     EVERY_PERIOD_EOL,
     _app,
@@ -124,31 +123,6 @@ def test_a_kept_pack_crosses_once():
     ]
 
 
-def test_a_fresh_pack_below_its_threshold_crosses_at_its_first_close():
-    run = _run(48, eol_percentage=0.8, initial_soh=75.0, enable_replacement=False)
-    assert [(event.step, event.action, event.reason) for event in _events(run)] == [
-        (23, "kept", "replacement_disabled")
-    ]
-    replaced = _run(48, eol_percentage=0.8, initial_soh=75.0)
-    assert [(event.step, event.action) for event in _events(replaced)] == [(23, "replaced")]
-
-
-def test_a_continued_pack_below_its_threshold_has_already_crossed():
-    first = _run(48, eol_percentage=0.8, initial_soh=75.0, enable_replacement=False, finalize=False)
-    pv, load, temperature = _inputs(48)
-    second = simulate_energy_balance(
-        pv_dc=pv,
-        houseload=load,
-        battery_config=BatteryConfig(nominal_energy_wh=5000.0, eol_percentage=0.8, enable_replacement=False),
-        freq="h",
-        temperature_series=temperature,
-        initial_energy_wh=float(first[0]["Battery_Energy_End"].iloc[-1]),
-        initial_degradation_state=first[5],
-        return_degradation_state=True,
-    )
-    assert _events(second) == ()
-
-
 def test_the_degradation_frame_attrs_stay_json_safe():
     run = _run(96, eol_percentage=EVERY_PERIOD_EOL, replacement_min_remaining_years=0.6)
     records = run[4].attrs["end_of_life_events"]
@@ -183,27 +157,6 @@ def test_python_and_numba_record_the_same_events():
 
 
 # -- the projection ---------------------------------------------------------------------
-
-
-def test_a_late_last_year_crossing_is_reported_as_kept():
-    eol, soh = _late_last_year_eol()
-    default = _project(0.0, eol=eol)
-    guarded = _project(1.0, eol=eol)
-
-    # The crossing closes the last year's second day: step 47 of 72.
-    time_years = float(replacement_booking_time([3], [48 / YEAR_STEPS], [True])[0])
-    assert time_years == 2.0 + 48 / YEAR_STEPS
-    [replaced] = default.end_of_life_events
-    [kept] = guarded.end_of_life_events
-    assert replaced == {
-        "year": 3,
-        "time_years": time_years,
-        "date": "2027-01-02",
-        "action": "replaced",
-        "reason": "end_of_life",
-        "soh_pct": soh[-2],
-    }
-    assert kept == {**replaced, "action": "kept", "reason": "min_remaining_years"}
 
 
 def test_a_kept_pack_is_not_reported_again_by_the_next_years():

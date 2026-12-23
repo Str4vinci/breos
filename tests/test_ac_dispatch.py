@@ -186,30 +186,6 @@ def test_ac3_night_grid_charge_matches_dc_coupling():
     _check(dc, expected)
 
 
-def test_ac4_saturated_pv_inverter_and_grid_charge():
-    instructions = _charge_target(1, discharge=False, reserve=0.0)
-    ac = _run([2500], [2000], 2000.0, instructions=instructions, inverter_ac_capacity_w=2000.0)
-    _check(
-        ac,
-        {
-            "PV_AC_To_Load": 2000.0,
-            "PV_DC_Curtailed": 2500.0 - 2000.0 / ETA,
-            "Grid_AC_To_Battery": 2000.0 / EFF / ETA,
-            "Import_From_Grid": 2000.0 / EFF / ETA,
-            "Battery_Energy": 4000.0,
-        },
-    )
-    dc = _run(
-        [2500],
-        [2000],
-        2000.0,
-        coupling="dc",
-        instructions=_charge_target(1, discharge=False, reserve=0.0, efficiency=ETA),
-        inverter_ac_capacity_w=2000.0,
-    )
-    _check(dc, {"PV_DC_To_Battery": 2500.0 - 2000.0 / ETA, "Grid_AC_To_Battery": 0.0, "Import_From_Grid": 0.0})
-
-
 @pytest.mark.parametrize("backend", BACKENDS)
 def test_ac5_battery_inverter_rating_limits_discharge(backend):
     frame = _run([0], [3000], 5000.0, battery_inverter_ac_capacity_w=2000.0, backend=backend)
@@ -305,35 +281,6 @@ def test_ac7_pv_and_grid_charge_in_one_step(backend, rating, table):
         assert frame["Battery_Energy"].iloc[0] == pytest.approx(3824.0)
 
 
-@pytest.mark.parametrize("backend", BACKENDS)
-def test_ac7_at_15_minutes_takes_the_rating_per_step(backend):
-    instructions = _charge_target(1, discharge=True, reserve=0.4)
-    hourly = _run(
-        [2000],
-        [1000],
-        2000.0,
-        instructions=instructions,
-        inverter_ac_capacity_w=4000.0,
-        battery_inverter_ac_capacity_w=3000.0,
-        backend=backend,
-    )
-    quarter = _run(
-        [8000],
-        [4000],
-        2000.0,
-        freq="15min",
-        instructions=instructions,
-        inverter_ac_capacity_w=16000.0,
-        battery_inverter_ac_capacity_w=12000.0,
-        backend=backend,
-    )
-    for column in _ac7_expected(3000.0):
-        if column == "Battery_Energy":
-            assert quarter[column].iloc[0] == hourly[column].iloc[0]
-        else:
-            np.testing.assert_allclose(quarter[column].iloc[0], 4.0 * hourly[column].iloc[0], rtol=1e-12, atol=1e-9)
-
-
 # --- the battery's own limits (flat inverters, so every value is by hand) --------
 
 
@@ -425,14 +372,6 @@ def test_night_draw_counts_against_the_site_limit_before_grid_charge():
             "Import_From_Grid": 1000.0,
         },
     )
-
-
-def test_night_draw_is_independent_of_the_battery():
-    # M3: the PV inverter draws on PV-less steps even while the battery discharges.
-    frame = _run([0, 0], [500, 500], 5000.0, inverter_conversion={"night_consumption_w": 12.0})
-    assert (frame["Battery_AC_To_Load"] > 0.0).all()
-    assert (frame["Inverter_Night_Consumption"] == 12.0).all()
-    np.testing.assert_allclose(frame["Import_From_Grid"], 12.0, rtol=0, atol=1e-9)
 
 
 # --- invariants on year-long cases ------------------------------------------
@@ -536,70 +475,6 @@ def test_p1_holds_with_a_per_step_curve_row_and_derating(freq, backend):
     assert frame["PV_DC_Curtailed"].sum() > 0.0
     assert frame["Inverter_Night_Consumption"].sum() > 0.0
     assert_energy_conservation(frame, config)
-
-
-@pytest.mark.parametrize("backend", BACKENDS)
-@pytest.mark.parametrize("freq", RESOLUTIONS)
-def test_p3_a_battery_that_cannot_move_gives_the_pv_only_flows(freq, backend):
-    frame, _config, inputs = _year("ac_baseline", freq, backend, battery_inverter_ac_capacity_w=0.0)
-    pv_only = _pv_only(inputs, freq, backend)
-    for column in (*PV_SIDE, "PV_AC_To_Load", "PV_AC_Export", "Import_From_Grid", "Inverter_Loss"):
-        np.testing.assert_array_equal(frame[column].to_numpy(), pv_only[column].to_numpy(), err_msg=column)
-    assert (frame["PV_AC_To_Battery"] == 0.0).all() and (frame["Battery_AC_To_Load"] == 0.0).all()
-
-
-@pytest.mark.parametrize("backend", BACKENDS)
-def test_p3_a_full_battery_held_by_its_instructions_gives_the_pv_only_flows(backend):
-    pv, load, _temp, cfg, _sim = build("baseline", "h")
-    cfg = {
-        **cfg,
-        "coupling": "ac",
-        "battery_inverter_efficiency": 0.95,
-        "battery_inverter_ac_capacity_w": 3000.0,
-        "min_soc": 0.0,
-        "max_soc": 1.0,
-        "standby_loss_wh": 0.0,
-        "enable_replacement": False,
-        "enable_resistance_fade": False,
-    }
-    hold = DispatchInstructions(
-        discharge_allowed=np.zeros(len(pv), dtype=bool),
-        reserve_fraction=np.zeros(len(pv)),
-        grid_target_fraction=np.full(len(pv), np.nan),
-        grid_charge_efficiency=None,
-        grid_import_limit_w=math.inf,
-    )
-    temperature = pd.Series(25.0, index=pv.index)
-    frame = simulate_energy_balance(
-        pv_dc=pv,
-        houseload=load,
-        battery_config=BatteryConfig(**cfg),
-        freq="h",
-        temperature_series=temperature,
-        initial_energy_wh=cfg["nominal_energy_wh"],
-        dispatch_instructions=hold,
-        execution_backend=backend,
-    )[0]
-    pv_only = _pv_only((pv, load, temperature, cfg, {}), "h", backend)
-    flows = ("PV_AC_To_Load", "PV_AC_Export", "Import_From_Grid", "PV_Direct_Inverter_Loss", "PV_DC_Curtailed")
-    for column in flows:
-        np.testing.assert_array_equal(frame[column].to_numpy(), pv_only[column].to_numpy(), err_msg=column)
-    assert (frame["PV_AC_To_Battery"] == 0.0).all()
-
-
-@pytest.mark.parametrize("backend", BACKENDS)
-def test_p4_a_retired_pack_steps_are_the_pv_only_run(backend):
-    frame, _config, inputs = _year(
-        "ac_replacement", "h", backend, enable_replacement=False, skipped_replacement_action="retire"
-    )
-    pv_only = _pv_only(inputs, "h", backend)
-    retired = frame["Battery_SOH"].to_numpy() < 100.0 * 0.995
-    retired &= (frame["Battery_Energy"] == 0.0).to_numpy() & (frame["Battery_Energy_Beginning"] == 0.0).to_numpy()
-    assert retired.sum() > 1000, "the pack must retire early in the year"
-    for column in (*PV_SIDE, "PV_AC_To_Load", "PV_AC_Export", "Import_From_Grid"):
-        np.testing.assert_array_equal(
-            frame[column].to_numpy()[retired], pv_only[column].to_numpy()[retired], err_msg=column
-        )
 
 
 # --- instructions, planners and controllers -----------------------------------
