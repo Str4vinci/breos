@@ -120,8 +120,9 @@ def test_battery_replacement_cost_prices_one_replacement(coupling, inverter):
     resolved = _resolve(battery_kwh=5, **coupling)
     pack = replacement_event_cost(5, resolved.cost_params.battery_cost_per_kwh)
     assert build_costs_dict(resolved.cfg, resolved)["replacement_cost_each"] == pack + inverter
-    priced = _resolve(battery_kwh=5, battery_replacement_cost=4321.0, **coupling)
-    assert build_costs_dict(priced.cfg, priced)["replacement_cost_each"] == 4321.0
+    for price in (4321.0, 0.0):
+        priced = _resolve(battery_kwh=5, battery_replacement_cost=price, **coupling)
+        assert build_costs_dict(priced.cfg, priced)["replacement_cost_each"] == price
 
 
 @pytest.mark.parametrize("value", [-1.0, float("inf"), True, "calculate"])
