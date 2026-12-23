@@ -102,7 +102,8 @@ details, costs and supported smart charging using App's site keys. A household
 without PV omits PV keys and supplies `annual_consumption_kwh` plus supported
 load-profile and billing keys. Its metered import is the prepared load up to
 any site import limit. Its export is zero. A household with a battery but
-no PV is not supported yet.
+no PV is not supported yet. A household whose PV is unknown can give its
+[meter readings](#households-known-only-by-their-meter) instead.
 App's [key reference](config-reference.md) describes the reused site keys;
 it does not describe community tables.
 
@@ -119,6 +120,50 @@ Ids are unique across assets and participants and match
 `^[a-z0-9][a-z0-9_-]{0,63}$`. Results, ownership and provenance preserve
 hyphens and underscores. Sites and community sums use sorted id order, so
 reordering the configuration does not change the results.
+
+### Households known only by their meter
+
+A household may already have PV of unknown size, direction or losses. Give
+its measured import and export in place of a load and PV:
+
+```toml
+[[participants]]
+id = "house-with-pv"
+costs = { electricity_cost = 0.20, electricity_sold_cost = 0.05, daily_power_cost = 0.30 }
+
+[participants.metered]
+file = "house.csv"
+import_column = "import_kw"
+export_column = "export_kw"
+unit = "kW"
+```
+
+| Rule | Details |
+| --- | --- |
+| Rows | One full year of 15-minute rows, starting on any date. Missing rows, hourly rows and negative values are refused. |
+| Time | A first column with the start of each interval. With UTC offsets, the file has 23 hours on the spring clock-change day and 25 on the autumn one. Without offsets, every day has 24 hours. |
+| Balance | Import and export are net at the meter, so one of them is zero in every row. A row with both is refused. |
+| `unit` | `W`, `kW`, `Wh` or `kWh`, for both columns. |
+| Other keys | Only `costs`, `cost_preset` and `tariff`. The readings already hold the effect of the load, the equipment and the connection. |
+
+BREOS does not scale the readings, and every project year repeats them. They
+move to the study year by date, import and export together.
+
+The household's reference is the household itself: it buys its import and sells
+its export at its own supplier prices. `npv_alone` is therefore zero, and
+`npv_savings` is the gain from sharing. The meter does not show the
+consumption or the PV production behind it, so `Load_Wh`,
+`Own_PV_Production_Wh` and the community's `shared_coverage_of_load` are not a
+number (NaN).
+
+The readings carry the weather of their own year, while the PV of the other
+sites uses the weather file. Sunny days match only if both are from the same
+year, and this changes how much energy is shared.
+
+E-REDES exports for a supply with injection have two pairs of columns. Use the
+two "medido na IC" columns, which are net in each quarter-hour, not the two
+"registado" columns. The workbook must first be converted to a CSV file as
+described above.
 
 ### Site connection limits
 
@@ -214,7 +259,8 @@ by 100%. `shared_coverage_of_load` divides shared use by gross household
 load and can exceed 100% when metered import includes battery grid charging.
 Shared use offsets metered import, which includes grid charging and inverter
 draw; it is capped at that import, not at gross household load. Both ratios
-remain available and are zero for a zero denominator. There is no unqualified
+remain available and are zero for a zero denominator. `shared_coverage_of_load`
+is NaN when a participant is known only by its meter. There is no unqualified
 coverage field.
 
 ## Boundaries and regulatory context

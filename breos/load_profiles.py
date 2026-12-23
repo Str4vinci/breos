@@ -405,14 +405,7 @@ def load_profile(
     if day_type is not None and source_start is not None:
         df = _align_day_types(df, new_index, source_start.year, steps_per_hour, source.label, day_type)
     else:
-        # Rows go to their own dates, offset-stamped ones on the local wall
-        # clock. An undated file is placed by position from 1 January.
-        _check_profile_length(len(df), steps_per_hour, source.label)
-        if instants is not None:
-            df = _instants_to_wall_clock(df, instants, timezone, native_freq, source.label)
-        elif source_start is not None:
-            df = _place_dated_rows(df, source_start, native_freq, source.label)
-        df = _fit_profile_to_calendar(df, new_index, steps_per_hour, source.label)
+        df = _place_on_calendar(df, source_start, instants, new_index, timezone, native_freq, source.label)
     df.index = new_index
     df.index.name = "DateTime"
 
@@ -443,6 +436,77 @@ def load_profile(
         "unit": unit,
     }
     return df
+
+
+def _place_on_calendar(
+    df: pd.DataFrame,
+    first: Optional[pd.Timestamp],
+    instants: Optional[pd.DatetimeIndex],
+    new_index: pd.DatetimeIndex,
+    timezone: Optional[str],
+    freq: str,
+    source,
+) -> pd.DataFrame:
+    """Put one year of rows on ``new_index``'s wall-clock year.
+
+    Rows go to their own dates, offset-stamped ones on the local wall clock.
+    An undated file is placed by position from 1 January.
+    """
+    steps_per_hour = 4 if freq == "15min" else 1
+    _check_profile_length(len(df), steps_per_hour, source)
+    if instants is not None:
+        df = _instants_to_wall_clock(df, instants, timezone, freq, source)
+    elif first is not None:
+        df = _place_dated_rows(df, first, freq, source)
+    return _fit_profile_to_calendar(df, new_index, steps_per_hour, source)
+
+
+def load_meter_readings(
+    file: str | os.PathLike[str],
+    import_column: str,
+    export_column: str,
+    unit: str,
+    start_date: str,
+    timezone: str,
+) -> pd.DataFrame:
+    """Read a year of a house's net 15-minute import and export, in W, on the study year's calendar.
+
+    Both columns come from the same rows, so they keep the same source dates.
+    Nothing is scaled. A row that both imports and exports is not a net
+    balance and is refused. Where a clock change averages readings, what is
+    left of both is netted.
+    """
+    path = Path(file)
+    if not path.is_file():
+        raise FileNotFoundError(f"Meter file not found: {path}")
+    start = pd.Timestamp(start_date)
+    new_index = pd.date_range(start, start + pd.DateOffset(years=1), freq="15min", inclusive="left")
+    reads = [
+        _read_profile_csv(path, False, ((column, unit),), unit, "15min", False)
+        for column in (import_column, export_column)
+    ]
+    imported, exported = (read[0][LOAD_COLUMN].to_numpy() for read in reads)
+    both = np.flatnonzero((imported > 0) & (exported > 0))
+    if both.size:
+        raise ValueError(
+            f"Meter file {path} has import and export in the same quarter-hour in {both.size} rows (first at data "
+            f"row {int(both[0])}). Give the net balance of each quarter-hour, with one of the two at zero."
+        )
+    placed = []
+    for frame, _freq, _column, _unit, first, instants, _sha256 in reads:
+        frame = _place_on_calendar(frame, first, instants, new_index, timezone, "15min", path)
+        frame.index = new_index
+        placed.append(_localize_wall_clock_index(frame, timezone, "15min")[LOAD_COLUMN])
+    readings = pd.DataFrame({"Import": placed[0], "Export": placed[1]})
+    readings = readings.sub(readings.min(axis=1), axis=0)
+    readings.attrs["meter"] = {
+        "file": str(path),
+        "sha256": reads[0][-1],
+        "import_column": import_column,
+        "export_column": export_column,
+        "unit": unit,
+    }
+    return readings
 
 
 def _step_timedelta(freq: str) -> pd.Timedelta:
