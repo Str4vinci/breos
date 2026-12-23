@@ -519,6 +519,7 @@ def _climb(step, a, b, start, best, at, bypass_v):
     """The better of ``best``, reached at ``at``, and the highest power within the cell ``a`` to ``b``."""
     low, high, voltage = a, b, start
     low_power = low_rise = high_power = high_rise = 0.0
+    off = math.inf
     for trial in range(200):
         i, di, ddi = _total(step, voltage, bypass_v)
         power, rise = voltage * i, i + voltage * di
@@ -538,9 +539,11 @@ def _climb(step, a, b, start, best, at, bypass_v):
             left = min(left, low_power + low_rise * (crossing - low))
         if not left > best * (1.0 + _GAIN) or high - low <= 1e-14 * high:
             break
+        before, off = off, math.inf
         if i > 0.0 and di < 0.0:
             # Newton's method on log(-V I' / I), which a diode's bend leaves nearly straight.
-            ahead = voltage - math.log(-voltage * di / i) / (1.0 / voltage + ddi / di - di / i)
+            off = math.log(-voltage * di / i)
+            ahead = voltage - off / (1.0 / voltage + ddi / di - di / i)
         else:
             ahead = high if rise > 0.0 else low
         if ahead >= high and high == b and high_rise == 0.0:
@@ -548,7 +551,7 @@ def _climb(step, a, b, start, best, at, bypass_v):
             ahead = b
         elif ahead <= low and low == a and low_rise == 0.0:
             ahead = a
-        elif not low < ahead < high or trial % 3 == 2:
+        elif not low < ahead < high or abs(off) > 0.5 * abs(before):
             # A chain that reaches its limit bends the curve: there the tangents lead to the peak.
             ahead = crossing if low < crossing < high and trial % 8 != 7 else 0.5 * (low + high)
         voltage = ahead
