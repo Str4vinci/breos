@@ -579,9 +579,9 @@ class MonteCarloYearCache:
         pv_key = _pv_cache_key(cfg)
         if pv_key is None or pv_key != self._pv_key:
             rebuilt_solver: dict[int, dict[str, Any]] = {}
-            self._dc_by_year, self._temp_by_year, self._inverter_by_year = _build_pv_years(
-                cfg, resolved, self._weather_by_year, solver_by_year=rebuilt_solver
-            )
+            rebuilt = _build_pv_years(cfg, resolved, self._weather_by_year, solver_by_year=rebuilt_solver)
+            _refuse_a_changed_file(cfg, pv_key)
+            self._dc_by_year, self._temp_by_year, self._inverter_by_year = rebuilt
             self._solver_by_year = rebuilt_solver
             self._pv_key = pv_key
         if solver_by_year is not None:
@@ -594,6 +594,12 @@ class MonteCarloYearCache:
             dict(self._inverter_by_year),
             deepcopy(self._runtime_weather),
         )
+
+
+def _refuse_a_changed_file(cfg: dict[str, Any], pv_key: Any) -> None:
+    """Refuse a PV layer whose battery temperature file changed while its years were built one by one."""
+    if _pv_cache_key(cfg) != pv_key:
+        raise ValueError("the battery temperature file changed while BREOS read it; build the year cache again")
 
 
 def _reject_period(cfg: dict[str, Any]) -> None:
@@ -676,14 +682,16 @@ def build_year_cache(config: dict[str, Any], settings: MonteCarloSettings) -> Mo
     runtime_weather: dict[str, Any] = {}
     weather_by_year = _load_weather_years(cfg, resolved, settings, runtime_weather=runtime_weather)
     solver_by_year: dict[int, dict[str, Any]] = {}
+    pv_key = _pv_cache_key(cfg)
     dc_by_year, temp_by_year, inverter_by_year = _build_pv_years(
         cfg, resolved, weather_by_year, solver_by_year=solver_by_year
     )
+    _refuse_a_changed_file(cfg, pv_key)
     return MonteCarloYearCache(
         weather_key,
         weather_by_year,
         runtime_weather,
-        _pv_cache_key(cfg),
+        pv_key,
         dc_by_year,
         temp_by_year,
         inverter_by_year,
