@@ -150,6 +150,56 @@ def test_native_rainflow_scan_matches_the_per_sample_loop_on_edge_cases(kind, ra
     [_numpy_counter, _interpreted_kernel_counter, _compiled_kernel_counter],
     ids=["numpy", "kernel-python", "kernel-numba"],
 )
+@pytest.mark.parametrize("steps_per_day", [24, 96])
+def test_cycles_counted_day_by_day_are_those_of_the_whole_series(steps_per_day, make_counter):
+    """Forty days counted one by one, with a restore halfway, match the ``rainflow`` package on the whole series."""
+    rainflow = pytest.importorskip("rainflow")
+    hours = 24 / steps_per_day
+    # A daily swing with dispatch noise that turns around midnight, where one count hands over to the next.
+    steps = np.arange(40 * steps_per_day + 1)
+    noise = np.random.default_rng(20261222).normal(0, 0.03, steps.size)
+    soc = np.clip(0.5 + 0.45 * np.cos(2 * np.pi * steps / steps_per_day) + noise, 0.1, 0.9)
+
+    def package(series):
+        rows = [
+            (depth / 100, mean / 100, count, depth / 100 / ((end - start) * hours), start, end)
+            for depth, mean, count, start, end in rainflow.extract_cycles(series * 100)
+            if depth / 100 >= 0.01
+        ]
+        return pytest.approx(np.array(rows), rel=1e-12)
+
+    counter, counted = make_counter(), []
+    for day in range(40):
+        first = day * steps_per_day
+        samples = soc[first + 1 : first + steps_per_day + 1]
+        counted += counter.step(
+            DegradationDay(
+                soc=samples,
+                time_ticks=np.arange(steps_per_day, dtype=np.int64),
+                ticks_per_second=1.0,
+                temperature_c=np.full(steps_per_day, 20.0),
+                step_seconds=hours * 3600,
+                start_soc=float(soc[first]),
+                start_temperature_c=20.0,
+                finalize_cycles=day == 39,
+            )
+        )
+        if day == 19:
+            # The total so far: the closed cycles and the open half cycles.
+            open_now = make_counter(counter.snapshot()).finish()
+            assert np.array([list(cycle.values()) for cycle in counted + open_now]) == package(
+                soc[: first + steps_per_day + 1]
+            )
+            counter = make_counter(counter.snapshot())
+    assert len(counted) > 80
+    assert np.array([list(cycle.values()) for cycle in counted]) == package(soc)
+
+
+@pytest.mark.parametrize(
+    "make_counter",
+    [_numpy_counter, _interpreted_kernel_counter, _compiled_kernel_counter],
+    ids=["numpy", "kernel-python", "kernel-numba"],
+)
 def test_a_repeated_swing_closes_on_the_same_day_whatever_its_last_digit(make_counter):
     """A full battery at 0.9 or 0.9000000000000001 ages on the same day (#583)."""
 

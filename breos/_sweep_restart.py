@@ -33,11 +33,14 @@ def refuse_unsaved_run(run: int, resolved: ResolvedAppConfig) -> None:
     raise ValueError(f"--restart-file cannot save a sweep with {reason} (run {run}); run it without --restart-file")
 
 
-def _input_contents(resolved: ResolvedAppConfig, inputs: PreparedSimulationInputs) -> dict[str, str]:
+def _input_contents(
+    resolved: ResolvedAppConfig, inputs: PreparedSimulationInputs, sidecars: Sequence[str]
+) -> dict[str, str]:
     """The content of each input that a run read from outside its configuration, as hashes.
 
     A weather or load file counts by its own digest: the last digits of the
-    table prepared from it can depend on the library versions.
+    table prepared from it can depend on the library versions. ``sidecars``
+    are the digests of the weather files' metadata that the run read.
     """
     # A module can be registered under any name, so its values are compared.
     modules = [asdict(module) for module in (resolved.pv_params, *resolved.pv_array_modules)]
@@ -48,7 +51,6 @@ def _input_contents(resolved: ResolvedAppConfig, inputs: PreparedSimulationInput
     }
     file_digest = inputs.weather.attrs.get(WEATHER_METADATA_KEY, {}).get("sha256")
     if file_digest is not None:
-        sidecars = [sidecar for _path, _digest, sidecar in _weather_files_fingerprint(resolved.cfg, resolved)]
         contents["weather"] = " ".join([file_digest, *sidecars])
     temperature = resolved.cfg["battery_temperature"]
     if isinstance(temperature, str) and temperature.lower() != "weather":
@@ -87,7 +89,8 @@ class SweepRecords:
             nonlocal name
             if _weather_files_fingerprint(app._resolved.cfg, app._resolved) != weather_files:
                 raise ValueError(f"a weather file or its metadata changed while run {run} read it; run the sweep again")
-            contents = _input_contents(app._resolved, inputs)
+            # Not read again: only this fingerprint is known to be of the files that the run read.
+            contents = _input_contents(app._resolved, inputs, [sidecar for _path, _digest, sidecar in weather_files])
             name = json.dumps([run, contents])
             if source is None:
                 return None

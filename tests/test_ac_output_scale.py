@@ -53,7 +53,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "parity")
 from harness import FREQ, build  # noqa: E402
 
 from tests.backend_parity import assert_frames_bit_equal  # noqa: E402
-from tests.conftest import declare_instant_at_labels
+from tests.conftest import _build_open_meteo_weather, declare_instant_at_labels
 
 AC_RATING = 3520.0
 EFFICIENCY = 0.96
@@ -535,3 +535,77 @@ class TestDcOutputScale:
                 SolarDesignProblem(weather, load, config)
             else:
                 self._run(monkeypatch, config)
+
+
+class TestOptimizerResults:
+    """What a design reports when a yield factor or a weather sequence is set, without a patched simulation."""
+
+    LOAD_W = 500.0
+
+    @staticmethod
+    def _weather(year=2025, sun=1.0, temperature=20.0):
+        weather = _build_open_meteo_weather(pd.date_range(f"{year}-01-01", periods=8760, freq="h", tz="UTC"))
+        weather[["shortwave_radiation", "direct_normal_irradiance", "diffuse_radiation"]] *= sun
+        weather["temperature_2m"] = temperature
+        return weather
+
+    def _alone(self, weather, config, battery_kwh=0.0, weather_by_year=None):
+        from breos.optimization import evaluate_projected_design
+
+        load = pd.DataFrame({"Load": self.LOAD_W}, index=weather.index)
+        design = {"n_modules": 4, "battery_kwh": battery_kwh, "tilt": 35.0, "azimuth": 180.0}
+        return evaluate_projected_design(weather, load, config, weather_by_year=weather_by_year, **design)
+
+    @pytest.mark.parametrize(
+        ("factor", "energy"),
+        [
+            ("ac_output_scale", "Projected_PV_Production_Year1_kWh"),
+            ("dc_output_scale", "Projected_PV_DC_Year1_kWh"),
+        ],
+    )
+    def test_a_yield_factor_of_half_halves_the_pv_energy_alone_and_in_the_search(self, factor, energy):
+        pytest.importorskip("pymoo")
+        from breos.optimization import SolarDesignProblem
+
+        weather = self._weather()
+        config = _optimizer_config(**{factor: 0.5})
+        full, half = (self._alone(weather, each).metrics for each in (_optimizer_config(), config))
+        assert full["Projected_PV_DC_Curtailed_Year1_kWh"] == 0.0
+        assert half[energy] == pytest.approx(0.5 * full[energy], rel=1e-9)
+        assert half["Projected_NPV"] < full["Projected_NPV"]
+
+        # The search scores the same design, here with a battery, as the design alone.
+        alone, scored = self._alone(weather, config, battery_kwh=5.0).metrics, {}
+        load = pd.DataFrame({"Load": self.LOAD_W}, index=weather.index)
+        SolarDesignProblem(weather, load, config)._evaluate(np.array([4.0, 5.0, 35.0, 180.0]), scored)
+        projected = [name for name in alone if name.startswith("Projected_")]
+        assert "Projected_NPV" in projected
+        np.testing.assert_equal([scored[name] for name in projected], [alone[name] for name in projected])
+
+    def test_each_project_year_produces_from_its_own_weather(self):
+        bright, dim = self._weather(2018), self._weather(2019, sun=0.5)
+        typical = self._weather()
+        config = _optimizer_config(years=3)
+        config["pv"]["degradation_rate"] = 0.01
+        one_year = [
+            self._alone(typical, _optimizer_config(), weather_by_year=[year]).yearly["PV_DC_Generation_kWh"].iloc[0]
+            for year in (bright, dim)
+        ]
+        result = self._alone(typical, config, weather_by_year=[bright, dim, bright])
+        assert one_year[1] < 0.6 * one_year[0]
+        assert result.yearly["PV_DC_Generation_kWh"].tolist() == pytest.approx(
+            [one_year[0], 0.99 * one_year[1], 0.99**2 * one_year[0]], rel=1e-9
+        )
+
+    def test_a_weather_sequence_ages_the_battery_at_the_typical_years_temperatures(self):
+        """The sequence has other calendar years and its own, colder air."""
+
+        def health(typical_temperature, **battery):
+            config = _optimizer_config(years=2, battery={"indoor_model": {"enabled": False}, **battery})
+            sequence = [self._weather(year, temperature=5.0) for year in (2018, 2019)]
+            typical = self._weather(temperature=typical_temperature)
+            metrics = self._alone(typical, config, battery_kwh=5.0, weather_by_year=sequence).metrics
+            return metrics["Projected_Final_SOH_%"]
+
+        assert health(35.0) == health(20.0, temperature=35.0)
+        assert health(35.0) < health(20.0) - 0.5
