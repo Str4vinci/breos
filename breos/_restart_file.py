@@ -81,11 +81,14 @@ def _without_origin(value: Any) -> Any:
 
 
 def _add_values(digest: Any, values: Any) -> None:
+    kind = str(values.dtype)
     if isinstance(values.dtype, pd.DatetimeTZDtype) or values.dtype.kind == "M":
         data = pd.DatetimeIndex(values).to_numpy(dtype="M8[ns]").view("i8")
+        # Without its unit, which is another one in pandas 2 than in pandas 3.
+        kind = f"datetime {getattr(values.dtype, 'tz', None)}"
     else:
         data = np.asarray(values)
-    digest.update(f"{values.dtype}{data.shape}".encode())
+    digest.update(f"{kind}{data.shape}".encode())
     digest.update(json.dumps(data.tolist()).encode() if data.dtype == object else np.ascontiguousarray(data).tobytes())
 
 
@@ -116,6 +119,9 @@ def content_hash(value: Any) -> str:
 
 def _setting(value: Any) -> Any:
     """A configuration value that JSON does not know."""
+    if isinstance(value, np.floating):
+        # Single precision, since a double is a Python float: arithmetic with it rounds in another way.
+        return repr(value)
     if isinstance(value, np.generic):
         return value.item()
     return str(value) if isinstance(value, (Path, date)) else content_hash(value)

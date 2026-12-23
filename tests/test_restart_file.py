@@ -106,6 +106,8 @@ def test_an_input_is_known_by_what_the_simulation_reads():
     load.attrs = {"weather": {"path": "a.csv", "retrieval": {"origin": "download"}}, "load": {"file": "a.csv"}}
     moved.attrs = {"weather": {"path": "b.csv", "retrieval": {"origin": "cache"}}, "load": {"file": "b.csv"}}
     basis.attrs = {"weather": {"path": "a.csv", "radiation_time_basis": "hour_ending"}}
-    assert content_hash(load) == content_hash(load.copy()) == content_hash(moved)
+    # pandas 2 reads timestamps in ns, and pandas 3 in us.
+    units = [load.set_axis(load.index.as_unit(unit)) for unit in ("ns", "us")]
+    assert content_hash(load) == content_hash(units[0]) == content_hash(units[1]) == content_hash(moved)
     others = [basis, load.tz_convert("UTC"), load.rename(columns=str.upper), load["houseload"], load.to_numpy(), None]
     assert len({content_hash(item) for item in [load, *others, [load], [load, load]]}) == 9

@@ -211,7 +211,11 @@ class App:
 
     def simulate(self) -> None:
         """Run the full simulation pipeline."""
-        artifacts = run_app_simulation(self._resolved, self._runtime_dependencies())
+        self._simulate()
+
+    def _simulate(self, **restart: Any) -> None:
+        """:meth:`simulate`, with the ``restart`` of :func:`run_app_simulation` for ``breos sweep``."""
+        artifacts = run_app_simulation(self._resolved, self._runtime_dependencies(), **restart)
         self._result = build_app_result(self._resolved, artifacts, input_repairs=self._input_repairs)
         self._artifacts = artifacts
 
