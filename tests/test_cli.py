@@ -233,7 +233,7 @@ def test_montecarlo_flags_beat_the_checked_table(tmp_path, monkeypatch):
     config_path.write_text(config_path.read_text(encoding="utf-8") + table, encoding="utf-8")
     seen = {}
 
-    def stop(config, settings):
+    def stop(config, settings, **_files):
         seen["settings"] = settings
         raise _BackendChosen
 

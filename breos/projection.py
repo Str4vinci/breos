@@ -937,6 +937,9 @@ class RestartRecord:
     end_of_life_events: tuple[dict[str, Any], ...]
     # As ProjectionRun.period_energy; None when the run did not keep it.
     period_energy: tuple[dict[str, float], ...] | None = None
+    # Monte Carlo only, which adds it: the run's PV model factor, and the state
+    # of its random generator after the last year.
+    sampling: dict[str, Any] | None = None
 
 
 def horizon_restart_year(old_years: int, min_remaining_years: float) -> int:

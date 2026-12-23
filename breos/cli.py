@@ -796,14 +796,16 @@ def _montecarlo(args: argparse.Namespace) -> int:
 
     out_path = args.output or Path("monte_carlo_results.csv")
     provenance_path = args.provenance_output or out_path.with_name(f"{out_path.stem}.provenance.json")
-    outputs = [out_path, provenance_path]
+    if args.extend_from is not None and args.restart_file is None:
+        raise ValueError("--extend-from also needs --restart-file, a new file for the longer study")
+    outputs = [out_path, provenance_path, *([] if args.restart_file is None else [args.restart_file])]
     yearly_path = None
     if settings.collect_yearly:
         yearly_path = args.yearly_output or out_path.with_name(f"{out_path.stem}_yearly.csv")
         outputs.append(yearly_path)
 
     weather_path = Path(settings.weather_file)
-    inputs = [args.config, weather_path]
+    inputs = [args.config, weather_path, *([] if args.extend_from is None else [args.extend_from])]
     sidecar = _weather_metadata_sidecar_path(weather_path)
     if sidecar.exists():
         inputs.append(sidecar)
@@ -812,7 +814,7 @@ def _montecarlo(args: argparse.Namespace) -> int:
         # Fail before the run, not after it, when the plots extra is missing.
         import breos.plotting  # noqa: F401
 
-    result = run_montecarlo(config, settings)
+    result = run_montecarlo(config, settings, restart_file=args.restart_file, extend_from=args.extend_from)
     # The weather loader records the digest when it reads the source, which
     # may have changed by the time a long simulation finishes.
     metadata = result.provenance.get("runtime_weather", {}).get("metadata", {})
@@ -896,6 +898,8 @@ def _montecarlo(args: argparse.Namespace) -> int:
             "yearly_csv": str(yearly_path) if yearly_path is not None else None,
             "provenance_json": str(provenance_path),
         }
+        if args.restart_file is not None:
+            payload["restart"] = result.provenance["restart"]
         if plots_dir is not None:
             payload["plots_directory"] = str(plots_dir)
         print(_json_text(payload, "the Monte Carlo summary", indent=2))
@@ -907,6 +911,12 @@ def _montecarlo(args: argparse.Namespace) -> int:
         f"weather years {min(result.available_years)}-{max(result.available_years)} "
         f"({len(result.available_years)} available)"
     )
+    if args.restart_file is not None:
+        counts = result.provenance["restart"]
+        started = f"{counts['from_restart_file']} continued from {args.restart_file}"
+        if args.extend_from is not None:
+            started += f" and {counts['from_shorter_study']} extended from {args.extend_from}"
+        print(f"Runs: {settings.n_runs}, of which {started}")
     print(f"Per-run results written to: {out_path}")
     if yearly_path is not None:
         print(f"Per-year trajectory results written to: {yearly_path}")
@@ -1122,6 +1132,19 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         default=None,
         help="Write one row per run and project year for cost-envelope analysis.",
+    )
+    mc.add_argument(
+        "--restart-file",
+        type=Path,
+        metavar="FILE",
+        help="Save every run to this file. Give the same command again to continue an interrupted study.",
+    )
+    mc.add_argument(
+        "--extend-from",
+        type=Path,
+        metavar="FILE",
+        help="Start from the saved runs of the same study over fewer years. This file is only read; "
+        "--restart-file must name a new one for the longer study.",
     )
     mc.add_argument("--plots", action="store_true", help="Generate Monte Carlo distribution plots next to the CSV.")
     mc.add_argument("--json", action="store_true", help="Write machine-readable JSON summary to stdout.")

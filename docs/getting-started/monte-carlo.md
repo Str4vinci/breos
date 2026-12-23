@@ -215,6 +215,81 @@ Each run draws from its own stream, spawned from the seed with NumPy's
 and 43, share no trajectory, so they can be compared or pooled as independent
 samples. The results do not depend on `n_procs`.
 
+## Continue an interrupted study
+
+A long study can stop before it ends, for example when the computer restarts.
+`breos montecarlo` writes its outputs at the end, so an interrupted study leaves
+none. Name a restart file to save the runs during the study:
+
+```bash
+breos montecarlo --config study.toml --output mc_20y.csv --restart-file mc_20y.breos
+```
+
+If the study is interrupted, give the same command again. It simulates the
+missing runs in full. Of each saved run it simulates only the last project year,
+and takes the other years from the file. With
+`battery_replacement_min_remaining_years` above 1, that many years at the end run
+again, rounded up. With a `seed`, the runs, their yearly table and the summary are
+the same as those of a study that was never interrupted. An interruption loses at most 8 runs
+for each worker process.
+
+| What changed since the file was made | What happens |
+|---|---|
+| `--n-procs`, `--collect-yearly`, `--plots`, `--json` and the output paths | The study continues. |
+| The machine, or the version of Python, NumPy, pandas, SciPy, pvlib, Numba, llvmlite or pymoo | The study continues with a warning, because the last digits can differ. |
+| Another setting, the execution backend that ran (`"auto"` can choose another one), the content of the weather, load or battery temperature file, or the BREOS version | The study stops before the first run and names the first difference. |
+
+To start a new study, use another file name. The number of runs and the seed are
+settings too, so a saved study does not take more runs. Without a `seed`, the
+saved runs keep what they drew, and the missing ones draw afresh.
+
+The file is an SQLite database, of about 20 kB for each run of 30 years. It holds
+the settings, file paths included. Use a file in one study at a time. A study with
+`battery_replacement_decision = "economic"` or a `[vehicle]` table cannot be
+saved, and stops before the first run.
+
+In Python, `restart_file` is an argument of
+{py:func}`~breos.montecarlo.run_montecarlo`.
+
+## Extend a study to a longer horizon
+
+To see the same study over more years, raise `--years` (or `years_per_run`),
+name a new file in `--restart-file` and the first file in `--extend-from`:
+
+```bash
+breos montecarlo --config study.toml --years 30 --output mc_30y.csv --restart-file mc_30y.breos --extend-from mc_20y.breos
+```
+
+Each run keeps the weather years and load scales of its first 20 years and draws
+only the new ones. With a `seed`, the result is the same, to the last digit, as
+that of a new study over the longer horizon. From 20 to 30 years, each run
+simulates 11 years instead of 30: the old last year and the 10 new ones, or more
+with `battery_replacement_min_remaining_years` above 1. The old last year can
+change, because it closes the battery's open cycles and a replacement in it can
+depend on the end of the project. All years are priced again.
+
+The file of `--extend-from` is only read. A run that is not in it, because that
+study was interrupted, is simulated in full. The new file of `--restart-file`
+holds the longer study: the same command given again continues an interrupted
+extension, and the new file can be extended in turn. The options in the first row
+of the table above can change. Every other setting and input must be the same as
+in the first study.
+
+In Python, the two files are arguments of
+{py:func}`~breos.montecarlo.run_montecarlo`. With `settings` those of the
+20-year study:
+
+```python
+from dataclasses import replace
+
+longer = replace(settings, years_per_run=30)
+result = run_montecarlo(config, longer, restart_file="mc_30y.breos", extend_from="mc_20y.breos")
+```
+
+With a restart file, `provenance["restart"]`, also in the provenance file and the
+`--json` output, counts the runs that started from each file: `from_restart_file`
+from `restart_file` and `from_shorter_study` from `extend_from`.
+
 ## The optional Numba backend
 
 Monte Carlo repeats the daily dispatch loop millions of times, which is where
