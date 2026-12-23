@@ -471,10 +471,11 @@ def load_meter_readings(
     ]
     imported, exported = (read[0][LOAD_COLUMN].to_numpy() for read in reads)
     instants, sha256 = reads[0][-2:]
-    if instants is None:
+    stamps = pd.read_csv(path, usecols=[0]).iloc[:, 0].dropna()
+    if instants is None or _utc_offsets(stamps).isna().any():
         raise ValueError(
-            f"Meter file {path} needs the start of each interval with its UTC offset in the first column, "
-            "such as 2026-07-01T00:15+01:00."
+            f"Meter file {path} needs the start of each interval with its UTC offset in every row of the first "
+            "column, such as 2026-07-01T00:15+01:00."
         )
     both = np.flatnonzero((imported > 0) & (exported > 0))
     if both.size:
@@ -483,6 +484,13 @@ def load_meter_readings(
             f"row {int(both[0])}). Give the net balance of each quarter-hour, with one of the two at zero."
         )
 
+    if instants[0] != instants[0].floor("15min"):
+        raise ValueError(f"Meter file {path} has intervals that do not start on a quarter-hour: {instants[0]}.")
+    if len(instants) not in (365 * 96, 366 * 96):
+        raise ValueError(
+            f"Meter file {path} has {len(instants)} quarter-hours. It needs 365 days of 24 hours ({365 * 96}), or 366 "
+            f"with a 29 February ({366 * 96})."
+        )
     winter = cast(dt.timedelta, index[0].tz_convert(timezone).utcoffset())
     source, study = (
         (stamps.tz_convert("UTC").tz_localize(None) + winter).strftime("%m-%d %H:%M:%S") for stamps in (instants, index)
@@ -497,7 +505,7 @@ def load_meter_readings(
     if missing.size:
         raise ValueError(
             f"Meter file {path} has no reading for {missing.size} quarter-hours of the study year (first for "
-            f"{index[missing[0]]}). It needs 365 days of 24 hours, or 366 with a 29 February."
+            f"{index[missing[0]]}). A year with a 29 February has 366 days."
         )
     readings = pd.DataFrame({"Import": imported[rows], "Export": exported[rows]}, index=index)
     readings.attrs["meter"] = {

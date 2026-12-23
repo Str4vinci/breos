@@ -46,6 +46,12 @@ def write(path, index, imported, exported):
     return path
 
 
+def restamp(frame, start, rows):
+    """The readings, repeated as needed, at ``rows`` quarter-hours from ``start``."""
+    index = pd.date_range(start, periods=rows, freq="15min", tz="UTC")
+    return frame.iloc[np.arange(rows) % len(frame)].assign(time=[stamp.isoformat() for stamp in index])
+
+
 def day_and_night(index):
     """Export from 09:00 to 16:00, import otherwise, different in every row."""
     sun = (index.hour >= 9) & (index.hour < 16)
@@ -160,18 +166,34 @@ def test_a_leap_day_that_one_year_lacks_is_dropped_or_repeats_the_day_before(tmp
             r"house.*same quarter-hour in 1 rows.*data row 40",
         ),
         (lambda frame: frame.drop(index=500), "house.*not evenly spaced"),
-        (lambda frame: frame.iloc[:-1], "house.*no reading for 1 quarter-hours.*2026-12-31 23:45"),
-        (
-            lambda frame: pd.concat([frame, frame.tail(1).assign(time="2027-01-01T00:00+00:00")]),
-            "house.*longer than one",
-        ),
+        (lambda frame: frame.iloc[:-1], "house.*35039 quarter-hours. It needs 365 days"),
+        # The last reading of the 28 February after a leap day is missing.
+        (lambda frame: restamp(frame, "2024-02-29", 365 * 96 - 1), "house.*35039 quarter-hours. It needs 365 days"),
+        (lambda frame: restamp(frame, "2026-01-01", 366 * 96), "house.*longer than one year"),
+        (lambda frame: restamp(frame, "2027-06-01", 365 * 96), "house.*no reading for 96 quarter-hours.*2026-05-31"),
+        (lambda frame: restamp(frame, "2026-01-01 00:00:00.5", 365 * 96), "house.*start on a quarter-hour"),
+        (lambda frame: frame.assign(time=frame["time"].where(frame.index == 0, frame["time"].str[:-6])), "UTC offset"),
         (lambda frame: frame.assign(time=frame["time"].str[:-6]), "house.*UTC offset"),
         (lambda frame: frame.drop(columns="time"), "house.*UTC offset"),
         (lambda frame: frame.iloc[::4], "house.*not evenly spaced"),
         (lambda frame: frame.assign(out=-frame["out"]), "house.*negative"),
         (lambda frame: frame.rename(columns={"out": "other"}), "house.*'out'"),
     ],
-    ids=["overlap", "gap", "short", "long", "no offset", "no time", "hourly", "negative", "column"],
+    ids=[
+        "overlap",
+        "gap",
+        "short",
+        "leap day",
+        "long",
+        "June",
+        "half second",
+        "one offset",
+        "no offset",
+        "no time",
+        "hourly",
+        "negative",
+        "column",
+    ],
 )
 def test_readings_that_are_not_a_net_quarter_hour_year_are_refused(year_file, offline_deps, spoil, match):  # noqa: F811
     spoil(pd.read_csv(year_file)).to_csv(year_file, index=False)
