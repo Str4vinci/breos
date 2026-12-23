@@ -58,6 +58,7 @@ from breos.degradation.protocol import (
     BlastDegradationAdapter,
     DegradationDay,
     DegradationLifecycle,
+    DegradationStep,
     NativeDegradationAdapter,
 )
 from breos.degradation.replacement import replacement_skip_reason
@@ -1321,6 +1322,26 @@ class _AgingState:
     # The lowest health an end-of-life check of the span saw, before any swap.
     lowest_soh_percent: float = math.inf
 
+    @classmethod
+    def fresh(cls, battery_config: BatteryConfig, *, day_start_soc: float, day_start_t_cell: float) -> "_AgingState":
+        """A new pack: full health, no age and no use."""
+        return cls(
+            soh_fraction=1.0,
+            soh_percent=100.0,
+            fec_cum=0.0,
+            fec_lifetime=0.0,
+            cumulative_cal_seconds=0.0,
+            cumulative_cycle_deg=0.0,
+            cumulative_cal_deg=0.0,
+            resistance_growth=0.0,
+            eff_charge=battery_config.charge_efficiency,
+            eff_discharge=battery_config.discharge_efficiency,
+            n_replacements=0,
+            replaced_capacity_wh=0.0,
+            day_start_soc=day_start_soc,
+            day_start_t_cell=day_start_t_cell,
+        )
+
 
 def _apply_resistance_fade(
     aging: _AgingState,
@@ -1358,6 +1379,41 @@ def _apply_resistance_fade(
         battery_config.charge_efficiency,
         battery_config.discharge_efficiency,
     )
+
+
+def _age_one_period(
+    aging: _AgingState,
+    lifecycle: DegradationLifecycle,
+    battery_config: BatteryConfig,
+    day: DegradationDay,
+) -> DegradationStep:
+    """Age the installed pack by one period, its resistance included, mutating *aging* in place."""
+    degradation_step = lifecycle.step(day)
+    aging.soh_fraction = degradation_step.soh_fraction
+    aging.soh_percent = aging.soh_fraction * 100.0
+    aging.lowest_soh_percent = min(aging.lowest_soh_percent, aging.soh_percent)
+    # The lifecycle reports the installed pack's running total, so the day's
+    # own rainflow count is the increment over yesterday's total. Taking it
+    # here, before the replacement check below can zero the pack counter, is
+    # what keeps a retired pack's final part-period in the lifetime figure.
+    aging.fec_lifetime += degradation_step.fec - aging.fec_cum
+    aging.fec_cum = degradation_step.fec
+    calendar_seconds_before = aging.cumulative_cal_seconds
+    aging.cumulative_cal_seconds = degradation_step.calendar_seconds
+    aging.cumulative_cycle_deg += degradation_step.cycle_degradation
+    aging.cumulative_cal_deg += degradation_step.calendar_degradation
+
+    if battery_config.enable_resistance_fade:
+        _apply_resistance_fade(
+            aging,
+            battery_config,
+            degradation_step.cycle_records,
+            mean_t_cell=day.mean_temperature_c,
+            mean_soc_absolute=day.mean_soc,
+            dt_days=len(day.soc) * day.step_seconds / 86400.0,
+            calendar_seconds_before=calendar_seconds_before,
+        )
+    return degradation_step
 
 
 def _apply_battery_replacement(
@@ -1819,18 +1875,16 @@ def _apply_daily_degradation(
     the period's close, and so does a kept pack's period that closes at zero
     health; a retired pack is never replaced.
     """
-    period_steps = len(soc_absolute_day)
-    period_seconds = period_steps * hours_per_step * 3600.0
-    dt_days = period_seconds / 86400.0
     day_end_soc_absolute = float(soc_absolute_day[-1])
     day_end_t_cell = float(t_cell_day[-1])
 
     # np.mean is add.reduce over the size; doing it directly skips ~4 us of
     # wrapper per call and returns the same bits.
     mean_soc_abs = _mean(soc_absolute_day)
-    mean_t_cell = _mean(t_cell_day)
-
-    degradation_step = lifecycle.step(
+    degradation_step = _age_one_period(
+        aging,
+        lifecycle,
+        battery_config,
         DegradationDay(
             soc=soc_absolute_day,
             time_ticks=time_ticks,
@@ -1841,33 +1895,9 @@ def _apply_daily_degradation(
             start_temperature_c=aging.day_start_t_cell,
             finalize_cycles=finalize_cycles,
             soc_mean=mean_soc_abs,
-            temperature_mean_c=mean_t_cell,
-        )
+            temperature_mean_c=_mean(t_cell_day),
+        ),
     )
-    aging.soh_fraction = degradation_step.soh_fraction
-    aging.soh_percent = aging.soh_fraction * 100.0
-    aging.lowest_soh_percent = min(aging.lowest_soh_percent, aging.soh_percent)
-    # The lifecycle reports the installed pack's running total, so the day's
-    # own rainflow count is the increment over yesterday's total. Taking it
-    # here, before the replacement check below can zero the pack counter, is
-    # what keeps a retired pack's final part-period in the lifetime figure.
-    aging.fec_lifetime += degradation_step.fec - aging.fec_cum
-    aging.fec_cum = degradation_step.fec
-    calendar_seconds_before = aging.cumulative_cal_seconds
-    aging.cumulative_cal_seconds = degradation_step.calendar_seconds
-    aging.cumulative_cycle_deg += degradation_step.cycle_degradation
-    aging.cumulative_cal_deg += degradation_step.calendar_degradation
-
-    if battery_config.enable_resistance_fade:
-        _apply_resistance_fade(
-            aging,
-            battery_config,
-            degradation_step.cycle_records,
-            mean_t_cell=mean_t_cell,
-            mean_soc_absolute=mean_soc_abs,
-            dt_days=dt_days,
-            calendar_seconds_before=calendar_seconds_before,
-        )
 
     reached_end_of_life = aging.soh_fraction <= battery_config.eol_percentage
     skipped_action = battery_config.skipped_replacement_action
