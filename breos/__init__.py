@@ -23,94 +23,207 @@ Usage:
 >>> result = app.result()
 """
 
-# Version — resolved from the installed package metadata so it always matches
-# the version declared in pyproject.toml (the single source of truth). The CLI
-# and result provenance read the same helper, and docs/conf.py the same
-# metadata, which keeps the literal from drifting out of sync with the
-# distribution version on a release.
-from breos.utils import package_version as _package_version
+from typing import TYPE_CHECKING, Any
 
-__version__ = _package_version()
+# The names below are imported on first use: PEP 562 keeps ``import breos`` and
+# the command line from loading pandas, pvlib and SciPy before they are needed.
+# Type checkers read this block; at run time ``_EXPORTS`` says where a name
+# lives, and tests/test_lazy_imports.py keeps the two and ``__all__`` equal.
+if TYPE_CHECKING:
+    __version__: str
+    from breos.app import App
+    from breos.battery import (
+        BatteryConfig,
+        simulate_energy_balance,
+    )
+    from breos.community import Community
+    from breos.degradation import (
+        BATTERY_MODEL_REGISTRY,
+        BatteryModelProfile,
+        get_battery_model_profile,
+        list_battery_models,
+    )
+    from breos.economics import (
+        CostParams,
+        calculate_costs,
+        calculate_lcoe_from_projection,
+        cost_analysis_projection,
+        cost_params_from_config,
+        find_payback_year,
+    )
+    from breos.emissions import (
+        EmissionsParams,
+        calculate_co2_projection,
+    )
+    from breos.inverter import (
+        InverterConversionResult,
+        calculate_dc_ac_power,
+        dc_power_for_ac_output,
+    )
+    from breos.io import (
+        InputRepairReport,
+        export_results,
+        load_results,
+        repair_series,
+    )
+    from breos.load_profiles import (
+        load_profile,
+        scale_to_annual_consumption,
+    )
+    from breos.montecarlo import (
+        MonteCarloResult,
+        MonteCarloSettings,
+        MonteCarloYearCache,
+        build_year_cache,
+        run_montecarlo,
+    )
+    from breos.optimization import (
+        OptimizationResult,
+        ProjectedDesignResult,
+        evaluate_design_list,
+        evaluate_projected_design,
+        extend_search_horizon,
+        optimize_system_multi_objective,
+    )
+    from breos.prepared_site import prepare_site
+    from breos.pv.decomposition import decompose_ghi
+    from breos.pv_modules import (
+        get_module,
+        get_module_info,
+        list_modules,
+    )
+    from breos.solar import (
+        PVModuleParams,
+        calculate_multi_array_production,
+        calculate_pv_production_ac,
+        calculate_pv_production_dc,
+        calculate_pv_production_dc_tracking,
+        dc_to_ac,
+        default_azimuth,
+        estimate_optimal_tilt,
+    )
+    from breos.weather import (
+        apply_indoor_temperature_model,
+        fetch_forecast_archive,
+        fetch_satellite_weather,
+        fetch_tmy_weather_data,
+        fetch_weather_data,
+        load_weather,
+        read_epw_file,
+    )
 
-from breos.app import App
-from breos.battery import (
-    BatteryConfig,
-    simulate_energy_balance,
-)
-from breos.community import Community
-from breos.degradation import (
-    BATTERY_MODEL_REGISTRY,
-    BatteryModelProfile,
-    get_battery_model_profile,
-    list_battery_models,
-)
-from breos.economics import (
-    CostParams,
-    calculate_costs,
-    calculate_lcoe_from_projection,
-    cost_analysis_projection,
-    cost_params_from_config,
-    find_payback_year,
-)
-from breos.emissions import (
-    EmissionsParams,
-    calculate_co2_projection,
-)
-from breos.inverter import (
-    InverterConversionResult,
-    calculate_dc_ac_power,
-    dc_power_for_ac_output,
-)
-from breos.io import (
-    InputRepairReport,
-    export_results,
-    load_results,
-    repair_series,
-)
-from breos.load_profiles import (
-    load_profile,
-    scale_to_annual_consumption,
-)
-from breos.montecarlo import (
-    MonteCarloResult,
-    MonteCarloSettings,
-    MonteCarloYearCache,
-    build_year_cache,
-    run_montecarlo,
-)
-from breos.optimization import (
-    OptimizationResult,
-    ProjectedDesignResult,
-    evaluate_design_list,
-    evaluate_projected_design,
-    extend_search_horizon,
-    optimize_system_multi_objective,
-)
-from breos.prepared_site import prepare_site
-from breos.pv.decomposition import decompose_ghi
-from breos.pv_modules import (
-    get_module,
-    get_module_info,
-    list_modules,
-)
-from breos.solar import (
-    PVModuleParams,
-    calculate_multi_array_production,
-    calculate_pv_production_ac,
-    calculate_pv_production_dc,
-    calculate_pv_production_dc_tracking,
-    dc_to_ac,
-    default_azimuth,
-    estimate_optimal_tilt,
-)
-from breos.weather import (
-    apply_indoor_temperature_model,
-    fetch_forecast_archive,
-    fetch_satellite_weather,
-    fetch_tmy_weather_data,
-    fetch_weather_data,
-    load_weather,
-    read_epw_file,
+_EXPORTS = {
+    "App": "breos.app",
+    "BatteryConfig": "breos.battery",
+    "simulate_energy_balance": "breos.battery",
+    "Community": "breos.community",
+    "BATTERY_MODEL_REGISTRY": "breos.degradation",
+    "BatteryModelProfile": "breos.degradation",
+    "get_battery_model_profile": "breos.degradation",
+    "list_battery_models": "breos.degradation",
+    "CostParams": "breos.economics",
+    "calculate_costs": "breos.economics",
+    "calculate_lcoe_from_projection": "breos.economics",
+    "cost_analysis_projection": "breos.economics",
+    "cost_params_from_config": "breos.economics",
+    "find_payback_year": "breos.economics",
+    "EmissionsParams": "breos.emissions",
+    "calculate_co2_projection": "breos.emissions",
+    "InverterConversionResult": "breos.inverter",
+    "calculate_dc_ac_power": "breos.inverter",
+    "dc_power_for_ac_output": "breos.inverter",
+    "InputRepairReport": "breos.io",
+    "export_results": "breos.io",
+    "load_results": "breos.io",
+    "repair_series": "breos.io",
+    "load_profile": "breos.load_profiles",
+    "scale_to_annual_consumption": "breos.load_profiles",
+    "MonteCarloResult": "breos.montecarlo",
+    "MonteCarloSettings": "breos.montecarlo",
+    "MonteCarloYearCache": "breos.montecarlo",
+    "build_year_cache": "breos.montecarlo",
+    "run_montecarlo": "breos.montecarlo",
+    "OptimizationResult": "breos.optimization",
+    "ProjectedDesignResult": "breos.optimization",
+    "evaluate_design_list": "breos.optimization",
+    "evaluate_projected_design": "breos.optimization",
+    "extend_search_horizon": "breos.optimization",
+    "optimize_system_multi_objective": "breos.optimization",
+    "prepare_site": "breos.prepared_site",
+    "decompose_ghi": "breos.pv.decomposition",
+    "get_module": "breos.pv_modules",
+    "get_module_info": "breos.pv_modules",
+    "list_modules": "breos.pv_modules",
+    "PVModuleParams": "breos.solar",
+    "calculate_multi_array_production": "breos.solar",
+    "calculate_pv_production_ac": "breos.solar",
+    "calculate_pv_production_dc": "breos.solar",
+    "calculate_pv_production_dc_tracking": "breos.solar",
+    "dc_to_ac": "breos.solar",
+    "default_azimuth": "breos.solar",
+    "estimate_optimal_tilt": "breos.solar",
+    "apply_indoor_temperature_model": "breos.weather",
+    "fetch_forecast_archive": "breos.weather",
+    "fetch_satellite_weather": "breos.weather",
+    "fetch_tmy_weather_data": "breos.weather",
+    "fetch_weather_data": "breos.weather",
+    "load_weather": "breos.weather",
+    "read_epw_file": "breos.weather",
+}
+
+# The submodules that ``import breos`` alone has always made reachable.
+_SUBMODULES = frozenset(
+    {
+        "_controller",
+        "_daily_persistence",
+        "_daily_targets",
+        "_dispatch",
+        "_planner_forecast",
+        "_rainflow",
+        "_restart_file",
+        "_sun_cache",
+        "_timestamps",
+        "_weather_cache",
+        "app",
+        "app_config",
+        "app_inputs",
+        "app_results",
+        "battery",
+        "cec_fit",
+        "community",
+        "config_schema",
+        "constants",
+        "data",
+        "degradation",
+        "dispatch_instructions",
+        "economics",
+        "electrical",
+        "emissions",
+        "equipment",
+        "exceedance",
+        "execution",
+        "holidays",
+        "inverter",
+        "io",
+        "load_profiles",
+        "montecarlo",
+        "optimization",
+        "optimization_config",
+        "prepared_site",
+        "projection",
+        "pv",
+        "pv_modules",
+        "repair",
+        "resources",
+        "result_schema",
+        "runners",
+        "smart_charging",
+        "solar",
+        "tariffs",
+        "utils",
+        "vehicle",
+        "weather",
+    }
 )
 
 __all__ = [
@@ -187,3 +300,45 @@ __all__ = [
     "repair_series",
     "InputRepairReport",
 ]
+
+
+def _import(module: str) -> Any:
+    """Import ``module`` with the cyclic garbage collector paused.
+
+    Loading pandas, pvlib and SciPy creates a few hundred thousand objects that
+    all stay, and the collector would walk them again and again: about a
+    quarter of the import time.
+    """
+    import gc
+    from importlib import import_module
+
+    enabled = gc.isenabled()
+    gc.disable()
+    try:
+        return import_module(module)
+    finally:
+        if enabled:
+            gc.enable()
+
+
+def __getattr__(name: str) -> Any:
+    value: Any
+    if name in _EXPORTS:
+        value = getattr(_import(_EXPORTS[name]), name)
+    elif name in _SUBMODULES:
+        value = _import(f"breos.{name}")
+    elif name == "__version__":
+        # From the installed package metadata, so it always matches the version
+        # declared in pyproject.toml. The CLI and result provenance read the
+        # same helper, and docs/conf.py the same metadata.
+        from breos.utils import package_version
+
+        value = package_version()
+    else:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    globals()[name] = value
+    return value
+
+
+def __dir__() -> list[str]:
+    return sorted({*globals(), *_EXPORTS, *_SUBMODULES, "__version__"})

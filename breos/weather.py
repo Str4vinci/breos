@@ -18,6 +18,7 @@ from collections.abc import Hashable, Iterable
 from copy import deepcopy
 from datetime import timedelta
 from datetime import timezone as fixed_offset_zone
+from importlib import import_module
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple, cast
 
@@ -25,7 +26,6 @@ import numpy as np
 import pandas as pd
 import pvlib
 from pvlib.location import Location
-from scipy.interpolate import Akima1DInterpolator, interp1d
 
 from breos._sun_cache import sun_frame
 from breos._timestamps import TimestampFormatError, iso_timestamp_text
@@ -343,15 +343,28 @@ def _relabel_right_labeled(weather: pd.DataFrame, *, check_steps: bool) -> pd.Da
     return relabeled
 
 
-try:
-    import openmeteo_requests
-    import requests_cache
-    from requests.adapters import HTTPAdapter
-    from urllib3.util.retry import Retry
+def __getattr__(name: str) -> Any:
+    """The optional Open-Meteo client packages, imported on first use: they take longer to load than BREOS."""
+    if name in ("openmeteo_requests", "requests_cache"):
+        return import_module(name)
+    if name == "HAS_OPENMETEO":
+        try:
+            _openmeteo_packages()
+        except ImportError:
+            return False
+        return True
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
-    HAS_OPENMETEO = True
-except ImportError:
-    HAS_OPENMETEO = False
+
+def _openmeteo_packages() -> tuple[Any, ...]:
+    """Return the client packages of :func:`_openmeteo_hourly`, or say how to install them."""
+    try:
+        from requests.adapters import HTTPAdapter
+        from urllib3.util.retry import Retry
+
+        return import_module("openmeteo_requests"), import_module("requests_cache"), HTTPAdapter, Retry
+    except ImportError as exc:
+        raise ImportError(_OPENMETEO_IMPORT_HINT) from exc
 
 
 def parse_weather_filename(filename: str) -> Optional[Dict[str, str]]:
@@ -848,8 +861,7 @@ def _openmeteo_hourly(url: str, request: dict[str, Any], names: Sequence[str]) -
     errors. A request that stalls for ``_OPENMETEO_TIMEOUT_S`` seconds fails
     instead of waiting forever.
     """
-    if not HAS_OPENMETEO:
-        raise ImportError(_OPENMETEO_IMPORT_HINT)
+    openmeteo_requests, requests_cache, HTTPAdapter, Retry = _openmeteo_packages()
     cache_session = requests_cache.CachedSession(".cache", expire_after=timedelta(days=30))
     retries = Retry(total=5, backoff_factor=0.2, status_forcelist=[500, 502, 503, 504])
     cache_session.mount("https://", HTTPAdapter(max_retries=retries))
@@ -914,8 +926,7 @@ def fetch_weather_data(
         fresh API responses.
     """
     freq = normalise_frequency(freq)
-    if not HAS_OPENMETEO:
-        raise ImportError(_OPENMETEO_IMPORT_HINT)
+    _openmeteo_packages()
 
     if radiation_time_basis not in {"interval_mean", "instant"}:
         raise ValueError("radiation_time_basis must be 'interval_mean' or 'instant'")
@@ -1153,6 +1164,8 @@ def _interpolate(x_original: np.ndarray, y_original: np.ndarray, x_target: np.nd
     the last source point hold the edge value; the scipy ``interp1d`` kinds
     extrapolate.
     """
+    from scipy.interpolate import Akima1DInterpolator, interp1d
+
     if method != "makima":
         return interp1d(x_original, y_original, kind=method, fill_value="extrapolate")(x_target)
     values = Akima1DInterpolator(x_original, y_original, method="makima")(x_target)
