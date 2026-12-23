@@ -57,6 +57,21 @@ def test_equal_voltage_bounds_give_the_power_at_that_voltage(photo):
         assert exact == pytest.approx(nearly, rel=1e-8)
 
 
+@pytest.mark.parametrize("saturation", [1e-10, 1e-17])
+@pytest.mark.parametrize("weak", [4.3, 5.0, 5.0078125])
+def test_a_current_limit_equal_to_a_switch_but_for_rounding_reaches_it(saturation, weak):
+    # With series resistance the switch's current is calculated, so it can be a last digit above the limit.
+    switch = kernel.module_short_circuit(weak, saturation, 0.5, 3000.0 / weak, DIODE)
+    clear, _ = kernel.module_voltage(switch, 10.0, saturation, 0.5, 300.0, DIODE)
+    volts = 11 / 3 * clear - 0.25
+    for limit in (switch * (1 - 1e-15), np.nextafter(switch, 0.0), switch, np.nextafter(switch, np.inf)):
+        power, current = _solve([[weak], [10.0]], 100.0, volts, limit, saturation=saturation, series=0.5, weight=COUNT)
+        assert current <= limit
+        assert power == pytest.approx(switch * volts, rel=1e-9)
+    lower = _solve([[weak], [10.0]], 100.0, volts, switch * (1 - 1e-6), saturation=saturation, series=0.5, weight=COUNT)
+    assert lower == (0.0, 0.0)
+
+
 @pytest.mark.parametrize("volts", [161.9, 162.1, 162.39])
 def test_a_voltage_on_the_way_through_a_switch_is_reached_at_the_switch(volts):
     power, current = _solve(WEAK, volts, volts, np.inf, series=0.0, weight=COUNT)
@@ -75,3 +90,9 @@ def test_exchanging_a_module_s_two_halves_changes_nothing(saturation, weak):
             weak_first = _solve([[weak, 10.0], [10.0, 10.0]], v_min, 1e3, limit, saturation=saturation, weight=COUNT)
             assert lit_first[0] > 0.0
             assert lit_first == pytest.approx(weak_first, rel=1e-9)
+    # Cold, with a voltage window and a current limit that both bind near the lit half's short-circuit current.
+    for volts in (150.0, 200.0):
+        window = (100.0, volts, 5.0 + 0.5 * weak - 1e-9)
+        lit_first = _solve([[10.0, weak], [10.0, 10.0]], *window, saturation=saturation, weight=COUNT)
+        weak_first = _solve([[weak, 10.0], [10.0, 10.0]], *window, saturation=saturation, weight=COUNT)
+        assert lit_first == pytest.approx(weak_first, rel=1e-9)

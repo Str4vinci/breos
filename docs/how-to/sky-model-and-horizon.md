@@ -227,7 +227,8 @@ This is the one case where the two backends give different results. The faster
 solver solves the string's curve directly, and the Python one interpolates a
 table of it, so the faster one can find a slightly better point. For two test
 roofs of 14 and 28 modules, a string's power was up to 0.31 W higher in an hour
-and never lower, and the annual DC energy was less than 0.001 % higher.
+and never lower beyond rounding, and the annual DC energy was less than 0.001 %
+higher.
 
 The difference can be much larger in an hour when the inverter's maximum MPPT
 voltage limits the string, or when the MPPT voltage range is very narrow. There

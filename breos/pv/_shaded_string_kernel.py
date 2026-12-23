@@ -4,8 +4,8 @@ The model is that of :mod:`breos.pv.mismatch`: substrings in series, each a
 chain of parts or two such chains in parallel, held at minus its bypass
 diode's forward voltage once the current passes what it can carry. That
 module tables each substring and searches the tables; this one solves the
-diode equation where the search needs it, so the two agree to about 0.3 W of
-a string in an hour and not bit for bit.
+diode equation where the search needs it. The two do not agree bit for bit:
+see the addition to design record 0009.
 
 Between two neighbouring substring limits no bypass diode switches. Every
 part's voltage is there a falling, concave function of the current, so the
@@ -24,6 +24,8 @@ from numba import njit
 
 # Above this shunt resistance, in ohm, the shunt carries no current worth counting.
 _NO_SHUNT_OHM = 1e15
+# Relative rounding error of a calculated short-circuit current: a current limit this close below one reaches it.
+_LIMIT_ROUNDING = 1e-12
 
 
 @njit(cache=True)
@@ -165,8 +167,9 @@ def _best(string, limits, v_min, v_max, current_limit):
         v_low, dv_low = _string(low, *string)
         v_high, dv_high = _string(high, *string)
         # At a limit the voltage falls by the diode's switching, and can stop anywhere on the way.
-        if high == limits[k] and v_max < v_high and high * v_max > best_power:
-            if _string(np.nextafter(high, math.inf), *string)[0] <= v_max:
+        reached = limits[k] <= current_limit * (1.0 + _LIMIT_ROUNDING)
+        if reached and v_max < v_high and high * v_max > best_power:
+            if _string(np.nextafter(limits[k], math.inf), *string)[0] <= v_max:
                 best_power, best_current = high * v_max, high
         # The voltage falls with current: no point here beats high * v_low.
         if v_low < v_min or v_high > v_max or high * v_low <= best_power:

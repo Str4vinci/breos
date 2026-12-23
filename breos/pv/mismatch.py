@@ -274,7 +274,9 @@ class ShadedStringCurve:
                         share[at[lim], unit, h, p] = cells[p] / self.cells
         weight = merge_units(share, light)
         kept = int((weight > 0).sum(axis=1).max())
-        photo, saturation, series, shunt, diode = self.parts.diode_parameters(np.moveaxis(light[:, :kept], 0, -1), rows)
+        params = self.parts.diode_parameters(np.moveaxis(light[:, :kept], 0, -1), rows)
+        _solver.check_inputs(params, "module_shading", steps=rows, location=self._solver_location)
+        photo, saturation, series, shunt, diode = params
         return _CompiledSteps(
             weight[:, :kept].copy(),
             share[:, :kept].copy(),
@@ -843,6 +845,10 @@ class ShadedStringCurve:
         operating_v[bound] = np.where(result[bound] > 0, voltage, 0.0)
         return result, operating_v
 
+    def _require_table(self) -> None:
+        if self._compiled is not None:
+            raise ValueError("A curve built with compiled=True has no table, so it only gives its best points")
+
     def current(self, voltage: np.ndarray, rows: np.ndarray, signed: bool = False) -> np.ndarray:
         """The string's current at terminal ``voltage`` on the steps ``rows``, a boolean mask.
 
@@ -850,8 +856,7 @@ class ShadedStringCurve:
         current is never negative unless ``signed``, as when solving where
         strings in parallel cancel at open circuit.
         """
-        if self._compiled is not None:
-            raise ValueError("A curve built with compiled=True has no table, so it gives no current at a voltage")
+        self._require_table()
         selected = np.flatnonzero(rows)
         out = np.zeros(voltage.shape)
         if not selected.size:
@@ -924,6 +929,7 @@ class ShadedStringCurve:
         ``current`` has one row per position among the mismatched steps and
         any number of columns.
         """
+        self._require_table()
         drop = self.scale[self.mismatched[positions]] * self.cable_ohm
         return self._voltage(current, positions) - drop.reshape((-1,) + (1,) * (current.ndim - 1)) * current
 
@@ -932,6 +938,7 @@ class ShadedStringCurve:
     ) -> tuple[np.ndarray, np.ndarray]:
         """Module-level currents of the table's points that bound the curve's at ``high_v`` from below and
         at ``low_v`` from above, one per position among the mismatched steps."""
+        self._require_table()
         points = self._table_v.shape[1]
         below = _table_position(self._table_v, positions, high_v) - 1
         above = _table_position(self._table_v, positions, low_v)
@@ -945,6 +952,7 @@ class ShadedStringCurve:
         their edges. Repeated voltages count once; ``voltage`` itself on the
         steps without a table.
         """
+        self._require_table()
         below, above = voltage.astype(float), voltage.astype(float)
         selected = np.flatnonzero(rows)
         mismatched = np.isin(selected, self.mismatched)

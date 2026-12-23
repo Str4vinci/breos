@@ -13,9 +13,9 @@ from tests import solver_cases  # noqa: E402
 from tests.test_module_shading import CHIMNEY, _module_shaded_config  # noqa: E402
 
 
-def _pair(monkeypatch, seed, diodes, parallel):
+def _pair(monkeypatch, seed, diodes, parallel, backends=(False, True)):
     curves = []
-    for compiled in (False, True):
+    for compiled in backends:
         with monkeypatch.context() as patch:
             patch.setattr(
                 solver_cases,
@@ -64,8 +64,30 @@ def test_at_one_voltage_it_gives_the_tabled_curve_s_current(monkeypatch):
         current = tabled.current(np.full(len(every), volts), every)
         power, _ = compiled.constrained_mpp(every, volts, volts, np.inf)
         np.testing.assert_allclose(power, volts * current, atol=3.0)
-    with pytest.raises(ValueError, match="no table"):
-        compiled.current(np.full(len(every), 100.0), every)
+    one, first = np.ones(1), np.zeros(1, dtype=int)
+    for call in (
+        lambda: compiled.current(np.full(len(every), 100.0), every),
+        lambda: compiled.terminal_voltage(one, first),
+        lambda: compiled.table_bounds(one, one, first),
+        lambda: compiled.table_bracket(np.full(len(every), 100.0), every),
+    ):
+        with pytest.raises(ValueError, match="no table"):
+            call()
+
+
+def test_a_non_finite_diode_parameter_is_refused(monkeypatch):
+    from breos.solar import IrradianceParts
+
+    known = IrradianceParts.diode_parameters
+
+    def broken(self, *args):
+        photo, saturation, series, shunt, diode = known(self, *args)
+        return photo, saturation * np.nan, series, shunt, diode
+
+    monkeypatch.setattr(IrradianceParts, "diode_parameters", broken)
+    monkeypatch.setattr(ShadedStringCurve, "_uniform_curve", lambda self: None)
+    with pytest.raises(ValueError, match="non-finite diode parameters at module_shading"):
+        _pair(monkeypatch, 7, 3, 1, backends=(True,))
 
 
 def test_steps_with_the_same_shade_on_every_module_solve_one_substring(monkeypatch):
@@ -174,3 +196,17 @@ def test_a_year_cache_built_for_the_other_backend_is_not_reused(tmp_path, write_
         assert run_montecarlo(config, settings[used], year_cache=cache).yearly.equals(fresh)
         assert cache.pv_key != before
         assert bool(calls) == (used == "numba")
+
+
+def test_app_inputs_prepared_for_one_backend_are_not_reused_for_the_other(_patch_weather):
+    from breos.app_inputs import reuse_prepared_inputs
+
+    config = _module_shaded_config("Suntech_STP550S_STC", CHIMNEY)
+    with reuse_prepared_inputs():
+        for backend, solves in (("python", 0), ("numba", 1), ("python", 0)):
+            seen = []
+            with pytest.MonkeyPatch.context() as patch:
+                solve = kernel.solve_steps
+                patch.setattr(kernel, "solve_steps", lambda *args, seen=seen: seen.append(1) or solve(*args))
+                _dc_kwh(config, backend)
+            assert bool(seen) == bool(solves)

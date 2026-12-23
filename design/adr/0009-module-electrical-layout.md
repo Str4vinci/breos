@@ -185,7 +185,7 @@ The two do not agree bit for bit, unlike every other pair of backends. The
 tabled solver interpolates a half-cut substring's voltage, which lies slightly
 below the curve, so the compiled one finds slightly more. Over a year of two
 test roofs, of 14 and 28 modules, it found up to 0.31 W more in an hour and
-never less. The error adds up over the modules: with one half of every
+never less beyond rounding. The error adds up over the modules: with one half of every
 substring of 20 modules shaded by 50 %, the difference is 0.51 W of 6004 W.
 
 A second difference shows only where a voltage limit falls on a bypass diode's
@@ -196,7 +196,7 @@ string stop anywhere on that drop, as the curve of a shared input does. The
 tabled search has no point there. In random cases with a binding maximum voltage
 it gave up to 28 W less on a string of 4 modules, or 0 W where the range held no
 other point. The same goes for equal minimum and maximum MPPT voltages, where
-the tabled search finds nothing on a shaded step.
+the tabled search can find nothing.
 
 Running the compiled code
 uncompiled without Numba would give one answer everywhere, but was expected to
