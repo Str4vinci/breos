@@ -437,12 +437,12 @@ def replacement_fraction_from_steps(replacement_steps, n_steps: int) -> float:
 
 
 def _discount_annual_with_replacement(
-    annual: pd.Series,
-    replacement: pd.Series,
-    discount_factors: pd.Series,
+    annual: np.ndarray,
+    replacement: np.ndarray,
+    discount_factors: np.ndarray,
     replacement_exponents: np.ndarray,
     discount_rate: float,
-) -> pd.Series:
+) -> np.ndarray:
     """Discount the annual system cost, taking the replacement from its own instant.
 
     Every other component is a flow spread over its year and keeps the
@@ -450,13 +450,11 @@ def _discount_annual_with_replacement(
     transaction, so it is pulled out, discounted from the swap, and added
     back.
     """
-    exponents = np.asarray(replacement_exponents, dtype=float)
-    replacement_discount = _discount_factor(discount_rate, exponents)
-    outlay = pd.Series(np.asarray(replacement, dtype=float), index=annual.index)
-    return (annual - outlay) * discount_factors + outlay * replacement_discount
+    replacement_discount = _discount_factor(discount_rate, replacement_exponents)
+    return (annual - replacement) * discount_factors + replacement * replacement_discount
 
 
-def _replacement_npv(replacement: pd.Series, replacement_exponents: np.ndarray, discount_rate: float) -> float:
+def _replacement_npv(replacement: np.ndarray, replacement_exponents: np.ndarray, discount_rate: float) -> float:
     """The replacement outlays discounted from their swap instants, as the system NPV counts them."""
     outlay = np.asarray(replacement, dtype=float)
     discount = _discount_factor(discount_rate, np.asarray(replacement_exponents, dtype=float))
@@ -726,7 +724,7 @@ def terminal_health_credit(
     )
     nominal = full_price * fraction
     # Reuse replacement discounting at t = T, also the year-T convention.
-    npv = _replacement_npv(pd.Series([nominal]), np.array([horizon_years]), discount_rate)
+    npv = _replacement_npv(np.array([nominal]), np.array([horizon_years]), discount_rate)
     adjusted = npv_savings + npv
     if not all(np.isfinite(value) for value in (full_price, nominal, npv, adjusted)):
         raise ValueError("terminal health credit: valuation must be finite")
@@ -862,7 +860,12 @@ def value_year_rows(
     subtracted from its yearly cost, ``Cost_System_Annual`` or
     ``Cost_No_Sys_Annual``. Rows without them value as before, bit for bit.
     """
-    years = year_rows["Year"]
+
+    def column(name: str) -> np.ndarray:
+        return year_rows[name].to_numpy()
+
+    # Arrays until the frame at the end: a pandas column costs far more than its few values.
+    years = column("Year")
     rates = resolve_escalation_rates(inflation_rate, import_price_escalation, om_escalation)
     inflation_factors = (1 + rates["import_price_escalation"]) ** (years - 1)
     baseline_factors = (
@@ -873,30 +876,28 @@ def value_year_rows(
     om_factors = (1 + rates["om_escalation"]) ** (years - 1)
     sell_inflation_factors = (1 + sell_price_inflation) ** (years - 1)
 
-    flows = pd.DataFrame({"Year": years})
+    flows: Dict[str, np.ndarray] = {"Year": years}
     if "Load_kWh" in year_rows.columns:
-        flows["Load_kWh"] = year_rows["Load_kWh"]
+        flows["Load_kWh"] = column("Load_kWh")
     # Summed before escalating, as the no-system cost always was, so a run
     # without a reference tariff gives the same floats.
-    flows["Cost_No_Sys_Annual"] = (
-        year_rows["Baseline_Import_Cost"] + year_rows["Baseline_Fixed_Charge"]
-    ) * baseline_factors
-    flows["Cost_No_Sys_Import"] = year_rows["Baseline_Import_Cost"] * baseline_factors
-    flows["Cost_No_Sys_Fixed_Charge"] = year_rows["Baseline_Fixed_Charge"] * baseline_factors
+    flows["Cost_No_Sys_Annual"] = (column("Baseline_Import_Cost") + column("Baseline_Fixed_Charge")) * baseline_factors
+    flows["Cost_No_Sys_Import"] = column("Baseline_Import_Cost") * baseline_factors
+    flows["Cost_No_Sys_Fixed_Charge"] = column("Baseline_Fixed_Charge") * baseline_factors
     if "Baseline_Network_Credit" in year_rows.columns:
-        flows["Cost_No_Sys_Network_Charge"] = year_rows["Baseline_Network_Charge"] * baseline_factors
-        flows["Cost_No_Sys_Network_Credit"] = year_rows["Baseline_Network_Credit"] * baseline_factors
+        flows["Cost_No_Sys_Network_Charge"] = column("Baseline_Network_Charge") * baseline_factors
+        flows["Cost_No_Sys_Network_Credit"] = column("Baseline_Network_Credit") * baseline_factors
         flows["Cost_No_Sys_Annual"] = flows["Cost_No_Sys_Annual"] - flows["Cost_No_Sys_Network_Credit"]
-    flows["PV_Production_kWh"] = year_rows["PV_Production_kWh"]
-    flows["Export_kWh"] = year_rows["Export_kWh"]
-    flows["Degradation_Factor"] = year_rows["PV_Degradation_Factor"]
-    flows["Cost_Import"] = year_rows["Import_Cost"] * inflation_factors
-    flows["Revenue_Export"] = year_rows["Export_Revenue"] * sell_inflation_factors
+    flows["PV_Production_kWh"] = column("PV_Production_kWh")
+    flows["Export_kWh"] = column("Export_kWh")
+    flows["Degradation_Factor"] = column("PV_Degradation_Factor")
+    flows["Cost_Import"] = column("Import_Cost") * inflation_factors
+    flows["Revenue_Export"] = column("Export_Revenue") * sell_inflation_factors
     flows["Cost_Operation"] = costs["annual_operation_cost"] * om_factors
-    flows["Cost_Daily"] = year_rows["Fixed_Charge"] * inflation_factors
+    flows["Cost_Daily"] = column("Fixed_Charge") * inflation_factors
     if "Network_Credit" in year_rows.columns:
-        flows["Cost_Network_Charge"] = year_rows["Network_Charge"] * inflation_factors
-        flows["Cost_Network_Credit"] = year_rows["Network_Credit"] * inflation_factors
+        flows["Cost_Network_Charge"] = column("Network_Charge") * inflation_factors
+        flows["Cost_Network_Credit"] = column("Network_Credit") * inflation_factors
 
     # The replacement outlay is booked at the instant the pack is swapped:
     # inflated to it here and discounted from it later. The annual flows
@@ -908,7 +909,7 @@ def value_year_rows(
         else np.zeros(len(year_rows))
     )
     replacement_time = replacement_booking_time(
-        years.to_numpy(dtype=float),
+        years.astype(float),
         (
             pd.to_numeric(year_rows["Replacement_Year_Fraction"], errors="coerce").to_numpy()
             if "Replacement_Year_Fraction" in year_rows.columns
@@ -918,7 +919,7 @@ def value_year_rows(
         (replacement_base > 0.0) | (replacements > 0.0),
     )
     flows["Replacement_Time_Years"] = replacement_time
-    replacement_exponents = _booking_exponents(replacement_time, years.to_numpy(dtype=float))
+    replacement_exponents = _booking_exponents(replacement_time, years.astype(float))
     # Learning is the battery's: an inverter swapped with it keeps its price.
     # A Replacement_Cost the caller supplied is one whole price, as a configured
     # one is, so only the calculated price has an inverter part to set aside.
@@ -940,12 +941,13 @@ def value_year_rows(
         + flows["Cost_Replacement"]
         + flows["Cost_Inverter_Replacement"]
     )
-    if "Cost_Network_Credit" in flows.columns:
+    if "Cost_Network_Credit" in flows:
         flows["Cost_System_Annual"] = flows["Cost_System_Annual"] - flows["Cost_Network_Credit"]
-    flows.attrs["total_replacement_cost"] = replacement_total_t0(replacement_base)
-    flows.attrs["inverter_replacements"] = swaps
-    flows.attrs["total_inverter_replacement_cost"] = float(inverter_outlays.sum())
-    return flows
+    frame = pd.DataFrame(flows, index=year_rows.index)
+    frame.attrs["total_replacement_cost"] = replacement_total_t0(replacement_base)
+    frame.attrs["inverter_replacements"] = swaps
+    frame.attrs["total_inverter_replacement_cost"] = float(inverter_outlays.sum())
+    return frame
 
 
 def discount_cashflows(
@@ -964,39 +966,43 @@ def discount_cashflows(
     ``replacement_cost_npv``, the totals of :func:`value_year_rows` and
     ``lcoe_per_kwh``, the one LCOE every runner reports.
     """
-    proj = flows.copy()
-    years = proj["Year"]
+    years = flows["Year"].to_numpy()
+    no_system = flows["Cost_No_Sys_Annual"].to_numpy()
+    system = flows["Cost_System_Annual"].to_numpy()
+    replacement = flows["Cost_Replacement"].to_numpy(dtype=float)
     discount_factors = _discount_factor(discount_rate, years)
-    replacement_exponents = _booking_exponents(
-        proj["Replacement_Time_Years"].to_numpy(dtype=float), years.to_numpy(dtype=float)
+    replacement_exponents = _booking_exponents(flows["Replacement_Time_Years"].to_numpy(dtype=float), years)
+
+    added = {
+        "Cost_No_Sys_Cumulative": no_system.cumsum(),
+        "Cost_System_Cumulative": total_investment + system.cumsum(),
+        "Cost_No_Sys_Annual_NPV": no_system * discount_factors,
+        "Cost_System_Annual_NPV": _discount_annual_with_replacement(
+            system, replacement, discount_factors, replacement_exponents, discount_rate
+        ),
+    }
+    added["Cost_No_Sys_Cumulative_NPV"] = added["Cost_No_Sys_Annual_NPV"].cumsum()
+    added["Cost_System_Cumulative_NPV"] = total_investment + added["Cost_System_Annual_NPV"].cumsum()
+    added["Savings_Cumulative"] = added["Cost_No_Sys_Cumulative"] - added["Cost_System_Cumulative"]
+    added["Savings_Cumulative_NPV"] = added["Cost_No_Sys_Cumulative_NPV"] - added["Cost_System_Cumulative_NPV"]
+    present = {*flows.columns, *added}
+    proj = pd.DataFrame(
+        {
+            column: added[column] if column in added else flows[column]
+            for column in (
+                *(column for column in COST_PROJECTION_COLUMNS if column in present),
+                *(column for column in flows.columns if column not in COST_PROJECTION_COLUMNS),
+            )
+        },
+        index=flows.index,
     )
 
-    proj["Cost_No_Sys_Cumulative"] = proj["Cost_No_Sys_Annual"].cumsum()
-    proj["Cost_System_Cumulative"] = total_investment + proj["Cost_System_Annual"].cumsum()
-    proj["Cost_No_Sys_Annual_NPV"] = proj["Cost_No_Sys_Annual"] * discount_factors
-    proj["Cost_System_Annual_NPV"] = _discount_annual_with_replacement(
-        proj["Cost_System_Annual"],
-        proj["Cost_Replacement"],
-        discount_factors,
-        replacement_exponents,
-        discount_rate,
-    )
-    proj["Cost_No_Sys_Cumulative_NPV"] = proj["Cost_No_Sys_Annual_NPV"].cumsum()
-    proj["Cost_System_Cumulative_NPV"] = total_investment + proj["Cost_System_Annual_NPV"].cumsum()
-    proj["Savings_Cumulative"] = proj["Cost_No_Sys_Cumulative"] - proj["Cost_System_Cumulative"]
-    proj["Savings_Cumulative_NPV"] = proj["Cost_No_Sys_Cumulative_NPV"] - proj["Cost_System_Cumulative_NPV"]
-    proj = proj[
-        [column for column in COST_PROJECTION_COLUMNS if column in proj.columns]
-        + [column for column in proj.columns if column not in COST_PROJECTION_COLUMNS]
-    ]
-
+    proj.attrs.update(flows.attrs)
     proj.attrs["currency"] = currency
     proj.attrs["total_investment"] = total_investment
     proj.attrs["payback_year"] = find_payback_year(proj)
-    proj.attrs["final_npv_savings"] = proj["Savings_Cumulative_NPV"].iloc[-1]
-    proj.attrs["replacement_cost_npv"] = _replacement_npv(
-        proj["Cost_Replacement"], replacement_exponents, discount_rate
-    )
+    proj.attrs["final_npv_savings"] = added["Savings_Cumulative_NPV"][-1]
+    proj.attrs["replacement_cost_npv"] = _replacement_npv(replacement, replacement_exponents, discount_rate)
     for name in ("total_replacement_cost", "inverter_replacements", "total_inverter_replacement_cost"):
         proj.attrs[name] = flows.attrs[name]
     proj.attrs["lcoe_per_kwh"] = calculate_lcoe_from_projection(

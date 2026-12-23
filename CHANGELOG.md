@@ -38,6 +38,9 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   1 kB. Results do not change, and states saved by earlier versions still load.
   Code that read the daily history from the state can use the `SOH` and
   `Cumulative_FEC` columns of the daily degradation table.
+- The yearly cost projection takes about a quarter of the time, 1.4 instead of
+  4.9 ms for 25 years. The optimizer runs it once per design and Monte Carlo
+  once per run. Results do not change.
 
 ## [0.9.1] - 2026-12-22
 
