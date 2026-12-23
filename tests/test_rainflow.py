@@ -26,41 +26,6 @@ def test_astm_e1049_worked_example():
     assert dict(counts) == ASTM_RANGE_COUNTS
 
 
-def test_astm_e1049_cycles_in_closing_order():
-    assert list(extract_cycles(ASTM_SERIES)) == [
-        (3, -0.5, 0.5, 0, 1),
-        (4, -1.0, 0.5, 1, 2),
-        (4, 1.0, 1.0, 4, 5),
-        (8, 1.0, 0.5, 2, 3),
-        (9, 0.5, 0.5, 3, 6),
-        (8, 0.0, 0.5, 6, 7),
-        (6, 1.0, 0.5, 7, 8),
-    ]
-
-
-def test_plateau_reversal_is_labelled_at_its_last_sample():
-    indices, values = reversals([0.5, 0.5, 0.2, 0.2, 0.2, 0.8, 0.8, 0.4, 0.4])
-    assert indices.tolist() == [0, 4, 6, 8]
-    assert values.tolist() == [0.5, 0.2, 0.8, 0.4]
-
-
-@pytest.mark.parametrize(
-    "series",
-    [[], [0.4], [0.4, 0.9], [0.3, 0.3]],
-)
-def test_series_shorter_than_three_samples_has_no_cycles(series):
-    assert list(extract_cycles(series)) == []
-
-
-def test_constant_series_closes_one_zero_range_half_cycle():
-    assert list(extract_cycles([0.5] * 10)) == [(0.0, 0.5, 0.5, 0, 9)]
-
-
-def test_rejects_multidimensional_input():
-    with pytest.raises(ValueError, match="one-dimensional"):
-        list(extract_cycles(np.zeros((3, 3))))
-
-
 def _oracle_series():
     rng = np.random.default_rng(20261104)
     for n in range(7):

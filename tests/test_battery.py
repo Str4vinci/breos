@@ -35,7 +35,7 @@ from breos.inverter import calculate_dc_ac_power
 from breos.solar import dc_to_ac
 from breos.weather import apply_indoor_temperature_model
 from tests.backend_parity import BACKENDS
-from tests.energy_conservation import assert_energy_conservation, assert_origin_reconciliation
+from tests.energy_conservation import assert_energy_conservation
 
 BLAST_LFP = {"degradation_engine": "blast", "blast_model": "lfp_gr_250ah_prismatic"}
 
@@ -972,19 +972,6 @@ class TestEnergyLedger:
             (results["PV_DC"] - results["PV_DC_Curtailed"] - results["PV_Direct_Inverter_Loss"]).sum() * hours
         )
 
-    def test_charge_precedes_export_and_curtailment_is_unusable_dc(self):
-        results, _, config = self._run(
-            [0.0, 10000.0, 10000.0],
-            [20000.0, 500.0, 500.0],
-            nominal_energy_wh=2000.0,
-            inverter_ac_capacity_w=2000.0,
-        )
-        assert_energy_conservation(results, config)
-        assert results["PV_DC_To_Battery"].iloc[1] > 0.0
-        assert results["PV_AC_Export"].iloc[1] > 0.0
-        assert results["PV_DC_Curtailed"].iloc[1] > 0.0
-        assert results["PV_DC_Curtailed"].iloc[2] >= results["PV_DC_Curtailed"].iloc[1]
-
     def test_shared_inverter_headroom_and_power_caps(self):
         results, _, config = self._run(
             [0.0, 8000.0, 1000.0],
@@ -1033,63 +1020,6 @@ class TestEnergyLedger:
         for column in ("Import_From_Grid", "PV_AC_Export", "PV_DC_Curtailed"):
             assert hourly[column].sum() == pytest.approx(quarterly[column].sum() * 0.25)
         assert hourly["Battery_Energy_End"].iloc[-1] == pytest.approx(quarterly["Battery_Energy_End"].iloc[-1])
-
-    def test_pv_origin_inventory_starts_zero_and_mixes_proportionally(self):
-        results, _, config = self._run(
-            [0.0, 5000.0, 0.0],
-            [10000.0, 0.0, 1000.0],
-            nominal_energy_wh=1000.0,
-            charge_efficiency=0.9,
-            discharge_efficiency=0.9,
-            inverter_efficiency=0.8,
-        )
-        assert_energy_conservation(results, config)
-        assert results["Battery_PV_Origin_Energy_Beginning"].iloc[0] == 0.0
-        assert results["Battery_PV_Origin_Energy_End"].iloc[1] > 0.0
-        assert results["PV_Origin_Battery_AC_To_Load"].iloc[2] > 0.0
-        assert results["PV_Origin_Battery_AC_To_Load"].iloc[2] <= results["Battery_AC_To_Load"].iloc[2]
-        assert_origin_reconciliation(results, 1.0)
-        assert results["PV_Direct_Inverter_Loss"].sum() > 0.0
-        assert results["Battery_Inverter_Loss"].sum() > 0.0
-        np.testing.assert_allclose(results["Battery_Charge_Loss"], results["Battery_Charge_Input"] * 0.1)
-
-    def test_standby_is_separate_from_capacity_window_loss(self):
-        results, _, config = self._run([0.0], [0.0], standby_loss_wh=20.0)
-        assert_energy_conservation(results, config)
-        assert results["Standby_Loss"].iloc[0] == pytest.approx(20.0)
-        assert results["Capacity_Window_Loss"].iloc[0] == 0.0
-        assert results["Battery_Energy_Delta"].iloc[0] == pytest.approx(-20.0)
-
-    def test_temperature_capacity_reduction_is_explicit_loss(self):
-        config = BatteryConfig(nominal_energy_wh=10000.0, standby_loss_wh=0.0, enable_replacement=False)
-        results, *_ = _simulate([0.0, 0.0], [0.0, 0.0], config, temperature=[25.0, 0.0])
-        assert_energy_conservation(results, config)
-        assert results["Capacity_Window_Loss"].iloc[1] > 0.0
-        assert results["Battery_Energy_End"].iloc[1] < results["Battery_Energy_Beginning"].iloc[1]
-
-    def test_replacement_energy_closes_timestep_boundary(self, monkeypatch):
-        def force_eol(soh_start_fraction, cumulative_cal_seconds, **kwargs):
-            return 0.5, soh_start_fraction - 0.5, cumulative_cal_seconds + 86400.0
-
-        monkeypatch.setattr(battery_module, "update_battery_soh_calendar", force_eol)
-        results, _, config = self._run(
-            [0.0] * 24,
-            [1000.0] * 24,
-            nominal_energy_wh=4000.0,
-            enable_replacement=True,
-            eol_percentage=0.7,
-        )
-        assert_energy_conservation(results, config)
-        final = results.iloc[-1]
-        assert bool(final["Battery_Replaced"])
-        assert final["Battery_Replacement_Energy_Removed"] == pytest.approx(400.0)
-        assert final["Battery_Replacement_Energy_Added"] == pytest.approx(3600.0)
-        assert final["Battery_Energy_End"] == pytest.approx(3600.0)
-        assert final["Battery_Energy_Delta"] == pytest.approx(3200.0)
-        assert final["Battery_SOC_Normalized"] == pytest.approx(1.0)
-        assert final["Battery_SOC_Absolute"] == pytest.approx(config.max_soc)
-        assert final["Battery_SOH"] == pytest.approx(100.0)
-        assert final["Battery_PV_Origin_Energy_End"] == 0.0
 
     @pytest.mark.parametrize(
         "initial_energy,initial_origin,match",

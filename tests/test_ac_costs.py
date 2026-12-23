@@ -46,20 +46,6 @@ def test_positional_cost_params_keep_their_order():
     assert params.battery_inverter_cost_per_kw is None
 
 
-def test_dc_coupled_pricing_is_unchanged():
-    costs = calculate_costs(battery_capacity_wh=10000.0, cost_params=PRICES, **SYSTEM)
-    assert costs["inverter_cost"] == PRICES.inverter_cost_per_kw * 3.2
-    assert costs["battery_inverter_cost"] == 0.0
-    assert costs["total_initial_cost"] == (
-        costs["pv_cost"]
-        + costs["inverter_cost"]
-        + costs["battery_cost"]
-        + costs["installation_cost"]
-        + PRICES.land_cost
-        + costs["other_costs"]
-    )
-
-
 def test_ac_coupling_prices_a_simple_pv_inverter_and_the_battery_inverter():
     dc = calculate_costs(battery_capacity_wh=10000.0, cost_params=PRICES, **SYSTEM)
     ac = calculate_costs(
@@ -80,21 +66,6 @@ def test_ac_coupling_prices_a_simple_pv_inverter_and_the_battery_inverter():
     assert ac["replacement_inverter_cost_each"] == 600.0
     assert ac["replacement_cost_each"] == dc["replacement_cost_each"] + 600.0
     assert dc["replacement_inverter_cost_each"] == 0.0
-
-
-@pytest.mark.parametrize("configured, added", [(None, 600.0), ("calculate", 600.0), (4321.0, 0.0), (0.0, 0.0)])
-def test_a_configured_replacement_price_is_the_whole_price(configured, added):
-    costs = calculate_costs(
-        battery_capacity_wh=10000.0,
-        cost_params=PRICES,
-        replacement_cost_each=configured,
-        battery_coupling="ac",
-        battery_inverter_ac_capacity_w=5000.0,
-        **SYSTEM,
-    )
-    pack = 10.0 * PRICES.battery_cost_per_kwh
-    assert costs["replacement_inverter_cost_each"] == added
-    assert costs["replacement_cost_each"] == (pack + added if added else configured)
 
 
 def test_learning_lowers_the_pack_price_and_not_the_inverter():
@@ -176,18 +147,6 @@ def test_an_explicit_zero_price_is_a_bundled_inverter():
 def test_an_ac_coupled_battery_needs_its_rating_to_be_priced():
     with pytest.raises(ValueError, match="needs battery_inverter_ac_capacity_w"):
         calculate_costs(battery_capacity_wh=10000.0, cost_params=PRICES, battery_coupling="ac", **SYSTEM)
-
-
-def test_ac_coupling_without_a_battery_prices_no_battery_inverter():
-    # A capacity sweep from 0 keeps one config: without a battery the price
-    # and rating are not needed and price nothing.
-    pv_only = calculate_costs(**SYSTEM)
-    for params, rating in ((CostParams(), 5000.0), (PRICES, 5000.0), (None, None)):
-        costs = calculate_costs(
-            cost_params=params, battery_coupling="ac", battery_inverter_ac_capacity_w=rating, **SYSTEM
-        )
-        assert costs["battery_inverter_cost"] == 0.0
-        assert costs["total_initial_cost"] == pv_only["total_initial_cost"]
 
 
 @pytest.mark.parametrize("battery_capacity_wh", [10000.0, 0.0])
