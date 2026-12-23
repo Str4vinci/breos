@@ -179,7 +179,7 @@ class ShadedStringCurve:
             return parts.irradiance(fraction, view)
 
         # Substrings whose parallel strings are shaded differently.
-        fractions = shading.half_fractions(weights)
+        fractions = shading.half_fractions(weights, (mean, limiting))
         halved = np.zeros(mean.shape, dtype=bool)
         self._halves: tuple[np.ndarray, ...] | None = None
         if fractions is not None:
@@ -284,7 +284,7 @@ class ShadedStringCurve:
                     for p in range(3):
                         light[at[lim], unit, h, p] = self._part_irradiance(m, rows[at[lim]], fractions[p])
                         share[at[lim], unit, h, p] = cells[p] / self.cells
-        weight = merge_units(share, light)
+        (weight,) = solve_in_threads(lambda part: (merge_units(share[part], light[part]),), rows.size, 2000)
         kept = int((weight > 0).sum(axis=1).max())
         params = self.parts.diode_parameters(np.moveaxis(light[:, :kept], 0, -1), rows)
         # Steps first: the check names the step from the first axis.

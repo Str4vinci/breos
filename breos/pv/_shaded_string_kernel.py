@@ -275,6 +275,16 @@ def _voltage_bounds(string, carries, limits, own, bounds):
     return open_circuit
 
 
+@njit(**_OPTIONS)
+def _alike(share, light, t, k, u):
+    """Whether two units of a step have the same parts in the same light."""
+    for h in range(share.shape[2]):
+        for p in range(share.shape[3]):
+            if light[t, k, h, p] != light[t, u, h, p] or share[t, k, h, p] != share[t, u, h, p]:
+                return False
+    return True
+
+
 @njit(cache=True, nogil=True)
 def merge_units(share, light):
     """Each step's distinct units first, in ``share`` and ``light`` themselves; returns how often each occurs."""
@@ -284,12 +294,13 @@ def merge_units(share, light):
         kept = 0
         for u in range(units):
             for k in range(kept):
-                if np.array_equal(light[t, k], light[t, u]) and np.array_equal(share[t, k], share[t, u]):
+                if _alike(share, light, t, k, u):
                     weight[t, k] += 1.0
                     break
             else:
-                share[t, kept] = share[t, u]
-                light[t, kept] = light[t, u]
+                if kept < u:
+                    share[t, kept] = share[t, u]
+                    light[t, kept] = light[t, u]
                 weight[t, kept] = 1.0
                 kept += 1
     return weight
