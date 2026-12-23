@@ -38,6 +38,9 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   1 kB. Results do not change, and states saved by earlier versions still load.
   Code that read the daily history from the state can use the `SOH` and
   `Cumulative_FEC` columns of the daily degradation table.
+- Runs with module-shaded strings in parallel on one input are about 10 %
+  faster. The voltage at which an inverter starts is now solved only at the
+  steps where it decides whether the inverter starts. Results do not change.
 
 ## [0.9.1] - 2026-12-22
 
