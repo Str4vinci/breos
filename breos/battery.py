@@ -10,6 +10,7 @@ This module handles battery energy storage simulation including:
 
 import dataclasses
 import math
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple, Union, cast
@@ -1122,7 +1123,11 @@ class _ResultBuffers:
         return frame
 
 
-def _column_sums(columns: Dict[str, np.ndarray]) -> Dict[str, float]:
+# The rows only a vehicle writes. The day loop leaves them as allocated, zero, in a run without one.
+_VEHICLE_COLUMNS = frozenset(name for name in _ROW_COLUMNS if "Vehicle" in name)
+
+
+def _column_sums(columns: Dict[str, np.ndarray], zero_columns: AbstractSet[str] = frozenset()) -> Dict[str, float]:
     """Total every column, summing each distinct array only once.
 
     Several names are served by one array: ``Battery_Energy_End`` is the same
@@ -1130,11 +1135,15 @@ def _column_sums(columns: Dict[str, np.ndarray]) -> Dict[str, float]:
     shares one zero array between every column it never writes. Keying the
     work by array identity rather than by column name means those columns
     cost one reduction between them instead of one apiece, and reports the
-    same float for each, because it is literally the same reduction.
+    same float for each, because it is literally the same reduction. The
+    caller knows ``zero_columns`` to hold zeros only, so they are not read.
     """
     totals: Dict[int, float] = {}
     sums: Dict[str, float] = {}
     for name, values in columns.items():
+        if name in zero_columns:
+            sums[name] = 0.0
+            continue
         key = id(values)
         total = totals.get(key)
         if total is None:
@@ -2302,7 +2311,8 @@ def _build_simulation_summary(
     buffers = core.buffers
     aging = core.aging
     columns = buffers.column_arrays()
-    column_sums = _column_sums(columns)
+    # About half of the rows are a vehicle's, and reading them costs most of all: their memory is not touched before.
+    column_sums = _column_sums(columns, _VEHICLE_COLUMNS if core.vehicle_carry is None else frozenset())
 
     summary_row, total_pv = _build_summary_row(
         buffers,
