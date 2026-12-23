@@ -29,6 +29,13 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   search gives the same designs. With `restart_file` an interrupted list can
   continue and a saved list can take more designs, and with `extend_from` it can
   start from the saved file of a list over fewer years.
+- `breos sweep --restart-file FILE` saves every simulated run, so that an
+  interrupted sweep can continue: give the same command again. With
+  `--extend-from FILE`, the saved file of the same sweep over fewer
+  `projection_years`, and a new `--restart-file`, a sweep simulates only the
+  first year and the years that change, 12 of 30 after 20. The CSV is the same as
+  that of a new sweep. A sweep with economic battery replacement, a vehicle or
+  `daily_persistence` smart charging cannot be saved.
 
 ### Changed
 

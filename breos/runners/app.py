@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import functools
 import warnings
+from collections.abc import Callable
 from dataclasses import dataclass, replace
-from typing import Any, cast
+from typing import Any, TypeAlias, cast
 
 import numpy as np
 import pandas as pd
@@ -13,6 +15,7 @@ from breos._daily_persistence import DailyPersistenceController, daily_persisten
 from breos.app_config import ResolvedAppConfig, SimulationPeriod
 from breos.app_inputs import (
     AppRuntimeDependencies,
+    PreparedSimulationInputs,
     arrays_with_module_shading,
     prepare_planner_forecast,
     prepare_simulation_inputs_cached,
@@ -31,9 +34,11 @@ from breos.projection import (
     ProjectionRun,
     ProjectionValue,
     ProjectionYear,
+    RestartRecord,
     YearInstructions,
     _pv_inverters_charge,
     build_pv_only_battery_config,
+    horizon_restart_year,
     price_reference_year_rows,
     price_tariff_year_rows_by_step,
     reprice_network_credit_year_rows,
@@ -802,6 +807,10 @@ def _build_pv_loss_waterfall(
     }
 
 
+# The restart record that an earlier run on these inputs saved, or None if there is none.
+SavedRecord: TypeAlias = Callable[[PreparedSimulationInputs], RestartRecord | None]
+
+
 # One solar_position = "auto" fallback warning per run, however many times
 # the run computes the sun position (arrays, terrain shading, forecast files).
 @solar_position_warning_scope()
@@ -810,6 +819,7 @@ def run_app_simulation(
     deps: AppRuntimeDependencies,
     *,
     instructions: YearInstructions | None = None,
+    restart: SavedRecord | None = None,
 ) -> SimulationArtifacts:
     """Run the weather/PV/load/battery/economics simulation pipeline.
 
@@ -821,6 +831,10 @@ def run_app_simulation(
     projection's ``year_instructions`` records what each year dispatched on.
     The run then reports no smart-charging provenance, since the table did
     not produce them. App never passes them.
+
+    With ``restart``, asked once the inputs are ready, the projection keeps a
+    restart record and no step flows. If it returns an earlier record, only
+    year 1 and the years a longer horizon can change are simulated.
     """
     cfg = resolved.cfg
     # Resolve the backend before anything is fetched or computed. Input
@@ -941,7 +955,8 @@ def run_app_simulation(
         # day through the controller seam (ADR 0002 A11) dispatches the same
         # steps, only slower.
         instructions = resolve_instructions(spec, tariff) if spec is not None and has_battery else None
-    projection = run_projection(
+    project = functools.partial(
+        run_projection,
         cfg,
         resolved,
         projection_years,
@@ -958,15 +973,32 @@ def run_app_simulation(
         # calendar, so a civil day cut by a year's end continues next year.
         replay_seam=period is None,
         reference_tariff=reference_tariff,
-        record_priced_flows=(
-            battery_export
-            or vehicle is not None
-            or (resolved.export is not None and resolved.export.has_site_limit)
-            or _price_blind(instructions, day_controller)
-        ),
         vehicle_config=vehicle,
         grid_import_limit_w=grid_limit,
     )
+    saved = None if restart is None else restart(inputs)
+    if restart is None:
+        projection = project(
+            record_priced_flows=(
+                battery_export
+                or vehicle is not None
+                or (resolved.export is not None and resolved.export.has_site_limit)
+                or _price_blind(instructions, day_controller)
+            )
+        )
+    elif saved is None:
+        projection = project(record_restart=True)
+    else:
+        year = horizon_restart_year(len(saved.states), cfg["battery_replacement_min_remaining_years"])
+        # The result reads year 1 step by step, and the record does not hold that table.
+        year_one = project(only_first_year=True) if year > 1 else None
+        projection = project(record_restart=True, restart_from=(saved, year))
+        if year_one is not None:
+            projection = replace(
+                projection,
+                first_year_results_df=year_one.first_year_results_df,
+                jit_cache_states=[*year_one.jit_cache_states, *projection.jit_cache_states],
+            )
     first_year_results_df = cast(pd.DataFrame, projection.first_year_results_df)
     current_soh = projection.carry.soh_pct
     degradation_state = projection.carry.degradation_state
@@ -1223,11 +1255,16 @@ def revalue_app_simulation(
         return updated, "repriced_by_step" if changed_schedule else "repriced"
 
     if resolved.smart_charging is not None and resolved.smart_charging.export_periods:
-        assert tariff is not None and old_tariff is not None and run.priced_flows is not None
+        assert tariff is not None and old_tariff is not None
         if tariff.schedule_hash != old_tariff.schedule_hash:
             return run_app_simulation(resolved, deps), "resimulated"
-        yearly = price_tariff_year_rows_by_step(
-            run.yearly_df, run.priced_flows, tariff, cfg["resolution"], export=resolved.export
+        # Only a sweep with a restart file keeps no step flows, and it changes no tariff or export price.
+        yearly = (
+            run.yearly_df
+            if run.priced_flows is None
+            else price_tariff_year_rows_by_step(
+                run.yearly_df, run.priced_flows, tariff, cfg["resolution"], export=resolved.export
+            )
         )
         reference = (
             resolved.reference_tariff.resolve(tariff.index, resolved.timezone)
