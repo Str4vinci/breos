@@ -57,6 +57,7 @@ from breos.optimization_config import (
     LAYOUTS,
     ORIENTATION_STEP_DEG,
     adjusted_max_tilt_deg,
+    positive_integer,
     resolve_optimization_config,
     resolve_run_settings,
 )
@@ -1102,7 +1103,7 @@ class _RestartFileRunner:
             for name, record in zip(names, records, strict=True)
             if name not in self.saved
         ]
-        self.file.write(new)
+        self.file.write(new, used=names)
         self.n_restarted += len(names) - len(new)
         return records
 
@@ -2096,11 +2097,13 @@ def _restart_header(
     return config, inputs
 
 
-def _open_restart_file(path: str | Path, config: Mapping[str, Any], inputs: Mapping[str, Any]) -> RestartFile:
+def _open_restart_file(
+    path: str | Path, config: Mapping[str, Any], inputs: Mapping[str, Any], may_differ: Sequence[str] = ()
+) -> RestartFile:
     """A new restart file, or the one an earlier run of the same study left."""
     if not Path(path).exists():
         return RestartFile.create(path, config, inputs)
-    file = RestartFile.open(path, config, inputs, may_differ=["search_years"], writable=True)
+    file = RestartFile.open(path, config, inputs, may_differ=["search_years", *may_differ], writable=True)
     # Only the file of an extension has search_years: the horizon of the search that chose its designs.
     kinds = [
         "a search" if years is None else f"an extension of a {years}-year search"
@@ -2109,6 +2112,18 @@ def _open_restart_file(path: str | Path, config: Mapping[str, Any], inputs: Mapp
     if kinds[0] != kinds[1]:
         file.close()
         raise ValueError(f"{path} is the file of {kinds[0]}, not of {kinds[1]}; use a new file")
+    return file
+
+
+def _open_search_file(path: str | Path, config: Mapping[str, Any], inputs: Mapping[str, Any]) -> RestartFile:
+    """As :func:`_open_restart_file`, for a search that may run another number of generations than the file's."""
+    # An argument is not checked as the config's key is, and the file must not record a value that no search can have.
+    n_gen = positive_integer(config["optimization"]["n_gen"], "n_gen")
+    config = {**config, "optimization": {**config["optimization"], "n_gen": n_gen}}
+    file = _open_restart_file(path, config, inputs, may_differ=["optimization.n_gen"])
+    if n_gen != file.config["optimization.n_gen"]:
+        # The file can hold designs that this search never asks for: a longer search's, or a shorter one's polish.
+        file.change_setting("optimization.n_gen", n_gen)
     return file
 
 
@@ -2188,8 +2203,9 @@ def optimize_system_multi_objective(
             bit for bit that of an uninterrupted search; on another machine
             or with other library versions, a warning says that the last
             digits can differ. ``n_procs`` and ``verbose`` can change between
-            the calls. The file holds the search's settings, file paths
-            included. Default ``None``: nothing is saved.
+            the calls. So can ``n_gen``: the result is then that of a new
+            search with that ``n_gen``. The file holds the search's settings,
+            file paths included. Default ``None``: nothing is saved.
 
     Returns:
         :class:`OptimizationResult` whose ``details["pareto"]`` is a DataFrame
@@ -2273,7 +2289,7 @@ def optimize_system_multi_objective(
         _search_workers(problem, n_procs) as pool,
         nullcontext()
         if restart_file is None
-        else _open_restart_file(restart_file, *_restart_header(problem, settings, tmy_data, houseload)) as file,
+        else _open_search_file(restart_file, *_restart_header(problem, settings, tmy_data, houseload)) as file,
     ):
         if file is not None:
             problem.elementwise_runner = saved_designs = _RestartFileRunner(file, pool)
@@ -2355,13 +2371,13 @@ def extend_search_horizon(
 ) -> OptimizationResult:
     """Score the designs of a saved NSGA-II search again, over a longer horizon.
 
-    This is not a search: no design is new. It takes every design in
-    ``saved_search``, simulates the years that the longer horizon changes or
-    adds, prices every year again over the full new horizon and checks the
-    constraints again. Each design's values are bit for bit those of a new
-    projection over that horizon. The front is the best of these designs. A
-    new search with the longer horizon can find others, because NSGA-II would
-    choose its designs by the new values.
+    This is not a search: no design is new. It takes every design that the
+    search of ``saved_search`` scored, simulates the years that the longer
+    horizon changes or adds, prices every year again over the full new horizon
+    and checks the constraints again. Each design's values are bit for bit
+    those of a new projection over that horizon. The front is the best of
+    these designs. A new search with the longer horizon can find others,
+    because NSGA-II would choose its designs by the new values.
 
     A design restarts at the last year of the old horizon, so from 20 to 30
     years it simulates 11 years and not 30. It restarts earlier with
@@ -2434,7 +2450,7 @@ def extend_search_horizon(
             raise ValueError(
                 f"{saved_search} has a horizon of {saved_years} year(s); set simulation.years_projection above that"
             )
-        names = saved.names()
+        names = saved.used()
         designs = np.array([[float(value) for value in name.split(",")] for name in names])
         if not names:
             raise ValueError(f"{saved_search} holds no designs: that run was interrupted before it saved any")
@@ -2442,7 +2458,7 @@ def extend_search_horizon(
         header["optimization"].update(settings)
         header["search_years"] = search_years = saved.config.get("search_years", saved_years)
         with _open_restart_file(restart_file, header, inputs) as file:
-            stored = file.names()
+            stored = file.used()
             if stored != names[: len(stored)]:
                 raise ValueError(f"{restart_file} does not match the designs in {saved_search}; use a new file")
             problem.elementwise_runner = runner = _RestartFileRunner(file, pool, shorter=saved)

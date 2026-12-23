@@ -29,7 +29,7 @@ from breos.dispatch_instructions import DispatchInstructions
 from breos.projection import CarryState, RestartRecord
 from breos.utils import package_version
 
-FORMAT = 1
+FORMAT = 2
 _LIBRARIES = ("numpy", "pandas", "scipy", "pvlib", "numba", "llvmlite", "pymoo")
 # Table metadata that says where a table came from, not what it holds.
 _ORIGIN_KEYS = ("path", "file", "metadata_sidecar", "retrieval")
@@ -193,6 +193,8 @@ class RestartFile:
             connection.execute("BEGIN")
             connection.execute("CREATE TABLE header (content TEXT NOT NULL)")
             connection.execute("CREATE TABLE records (name TEXT PRIMARY KEY, content BLOB NOT NULL)")
+            # The records that the study of the header's settings uses, in the order it asked for them.
+            connection.execute("CREATE TABLE used (name TEXT PRIMARY KEY)")
             connection.execute("INSERT INTO header VALUES (?)", (json.dumps(header),))
         return cls(connection, header["config"])
 
@@ -223,7 +225,10 @@ class RestartFile:
             except (sqlite3.DatabaseError, TypeError, ValueError) as error:
                 raise ValueError(f"cannot read {path} as a BREOS restart file: {error}") from error
             if saved.get("format") != FORMAT:
-                raise ValueError(f"{path} has restart file format {saved.get('format')}; this BREOS reads {FORMAT}")
+                hint = "; use a new file" if writable else ""
+                raise ValueError(
+                    f"{path} has restart file format {saved.get('format')} and this BREOS reads {FORMAT}{hint}"
+                )
             current = _header(config, inputs)
             difference = _first_difference(saved, current, may_differ)
             if difference is not None:
@@ -245,10 +250,31 @@ class RestartFile:
             )
         return cls(connection, saved["config"])
 
-    def write(self, packed: Iterable[tuple[str, bytes]]) -> None:
-        """Store a batch of packed records by name: all of them, or none if one fails."""
+    def write(self, packed: Iterable[tuple[str, bytes]], used: Iterable[str] = ()) -> None:
+        """Store a batch of packed records by name: all of them, or none if one fails.
+
+        ``used`` names the new and the earlier records that the study asked
+        for with this batch, in its order; :meth:`used` lists them.
+        """
         with self._connection:
             self._connection.executemany("INSERT INTO records VALUES (?, ?)", packed)
+            self._connection.executemany("INSERT OR IGNORE INTO used VALUES (?)", ((name,) for name in used))
+
+    def change_setting(self, name: str, value: Any) -> None:
+        """Make this the file of a study with another value of one setting, which may use other records.
+
+        Every record stays, and the list of used ones starts again.
+        """
+        header = json.loads(self._connection.execute("SELECT content FROM header").fetchone()[0])
+        header["config"][name] = value
+        with self._connection:
+            self._connection.execute("UPDATE header SET content = ?", (json.dumps(header),))
+            self._connection.execute("DELETE FROM used")
+        self.config = header["config"]
+
+    def used(self) -> list[str]:
+        """The names of the records that the study asked for, in its order."""
+        return [name for (name,) in self._connection.execute("SELECT name FROM used ORDER BY rowid")]
 
     def names(self) -> list[str]:
         """The stored records' names, in the order they were written."""

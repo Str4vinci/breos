@@ -120,6 +120,9 @@ def _integer(minimum: int) -> Any:
     return integer(minimum=minimum, whole_floats=True)
 
 
+positive_integer = _integer(1)
+
+
 def _app_check(key: str) -> Any:
     """The App's own check of the top-level key ``key``."""
     check = APP_CONFIG_FIELDS[key].check
