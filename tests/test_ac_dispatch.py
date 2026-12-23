@@ -343,6 +343,17 @@ def test_the_c_rate_limits_stored_energy_both_ways(backend):
     )
 
 
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_a_binding_discharge_floor_lands_exactly(backend):
+    # A14: reserve and target share a fraction whose floor the unheld
+    # arithmetic misses by a few ULPs, so only hold_target lands on it.
+    fraction = 0.123456789
+    instructions = _charge_target(1, discharge=True, reserve=fraction, target=fraction)
+    frame = _run([0], [10000], 5100.0, instructions=instructions, backend=backend)
+    assert frame["Battery_Energy"].iloc[0] == 1234.56789
+    _check(frame, {"Battery_Discharge_DC": 5100.0 - 1234.56789})
+
+
 # --- the site limit and the PV inverter's night draw ------------------------
 
 
