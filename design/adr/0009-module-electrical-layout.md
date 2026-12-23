@@ -228,7 +228,7 @@ interpolates a half-cut substring's voltage. This adds 0.0005 % to the annual DC
 energy, and 0.0024 % where tight current limits hold the input back.
 
 A string alone on its input keeps its own solver. The new one gives the same
-power to about 1e-9 W and is faster, but not bit for bit.
+power within 1e-9 of its value and is faster, but not bit for bit.
 
 Both solvers divide the steps over threads, at most 8, and one in a worker
 process. Each step is solved on its own, so the number of threads does not
