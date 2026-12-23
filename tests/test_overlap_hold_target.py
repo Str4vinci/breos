@@ -8,6 +8,7 @@ import pytest
 
 from breos.app import App
 from breos.battery import BatteryConfig, _simulate_detailed_run
+from breos.montecarlo import MonteCarloSettings, run_montecarlo
 from breos.smart_charging import resolve_instructions
 from tests.controller_cases import SPEC, _scenario, _steps_per_day
 from tests.energy_conservation import assert_energy_conservation, assert_origin_reconciliation
@@ -92,3 +93,11 @@ def test_overlap_reconciles_with_aging_replacement_dst_and_backend_parity(freq, 
     pd.testing.assert_frame_equal(frame, run.results_df, check_exact=True)
     pd.testing.assert_frame_equal(reference.degradation_df, run.degradation_df, check_exact=True)
     pd.testing.assert_frame_equal(reference.summary_df, run.summary_df, check_exact=True)
+
+
+def test_monte_carlo_charges_from_the_grid_where_the_periods_overlap(tmp_path, write_multiyear_weather):
+    """Discharge is allowed in every step here, and grid charging must still run."""
+    weather = write_multiyear_weather(tmp_path / "multi.csv")
+    settings = MonteCarloSettings(weather_file=str(weather), n_runs=1, years_per_run=1, seed=347, collect_yearly=True)
+    result = run_montecarlo({**BASE, "tariff": TOU, "smart_charging": HOLD}, settings)
+    assert (result.yearly["Grid_AC_To_Battery_kWh"] > 0.0).all()

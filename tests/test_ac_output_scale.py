@@ -227,22 +227,23 @@ class TestOptimizerResults:
         return evaluate_projected_design(weather, load, config, weather_by_year=weather_by_year, **design)
 
     @pytest.mark.parametrize(
-        ("factor", "energy"),
+        ("factor", "value", "energy"),
         [
-            ("ac_output_scale", "Projected_PV_Production_Year1_kWh"),
-            ("dc_output_scale", "Projected_PV_DC_Year1_kWh"),
+            ("ac_output_scale", 0.5, "Projected_PV_Production_Year1_kWh"),
+            ("dc_output_scale", 0.5, "Projected_PV_DC_Year1_kWh"),
+            ("dc_output_scale", 1.05, "Projected_PV_DC_Year1_kWh"),
         ],
     )
-    def test_a_yield_factor_of_half_halves_the_pv_energy_alone_and_in_the_search(self, factor, energy):
+    def test_a_yield_factor_scales_the_pv_energy_alone_and_in_the_search(self, factor, value, energy):
         pytest.importorskip("pymoo")
         from breos.optimization import SolarDesignProblem
 
         weather = self._weather()
-        config = _optimizer_config(**{factor: 0.5})
-        full, half = (self._alone(weather, each).metrics for each in (_optimizer_config(), config))
+        config = _optimizer_config(**{factor: value})
+        full, scaled = (self._alone(weather, each).metrics for each in (_optimizer_config(), config))
         assert full["Projected_PV_DC_Curtailed_Year1_kWh"] == 0.0
-        assert half[energy] == pytest.approx(0.5 * full[energy], rel=1e-9)
-        assert half["Projected_NPV"] < full["Projected_NPV"]
+        assert scaled[energy] == pytest.approx(value * full[energy], rel=1e-9)
+        assert (scaled["Projected_NPV"] < full["Projected_NPV"]) == (value < 1.0)
 
         # The search scores the same design, here with a battery, as the design alone.
         alone, scored = self._alone(weather, config, battery_kwh=5.0).metrics, {}

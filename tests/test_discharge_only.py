@@ -11,6 +11,7 @@ import pytest
 
 from breos.app import App
 from breos.dispatch_instructions import DispatchInstructions
+from breos.montecarlo import MonteCarloSettings, run_montecarlo
 from breos.runners.app import run_app_simulation
 
 LISBON = "Europe/Lisbon"
@@ -100,3 +101,14 @@ def test_python_and_numba_give_the_same_discharge_only_ledger(resolution, tariff
     )
     columns = [column for column in runs["python"].yearly_df.columns if column != "JIT_Cache_State"]
     pd.testing.assert_frame_equal(runs["python"].yearly_df[columns], runs["numba"].yearly_df[columns], check_exact=True)
+
+
+def test_monte_carlo_discharges_only_in_the_listed_periods(tmp_path, write_multiyear_weather):
+    weather = write_multiyear_weather(tmp_path / "multi.csv")
+    settings = MonteCarloSettings(weather_file=str(weather), n_runs=2, years_per_run=2, seed=3, collect_yearly=True)
+    every_period = {**PEAK_ONLY, "discharge_periods": ["off_peak", "peak"]}
+    free, peak, every = (
+        run_montecarlo(_config(policy, tariff=TOU), settings) for policy in (None, PEAK_ONLY, every_period)
+    )
+    assert (peak.yearly["Import_kWh"] > free.yearly["Import_kWh"]).all()
+    pd.testing.assert_frame_equal(every.runs, free.runs, check_exact=True)

@@ -225,6 +225,8 @@ def test_app_and_the_optimizer_apply_the_same_replacement_rule(monkeypatch, batt
     result, design = app.result(), _optimizer_design(2, **battery)
 
     assert design.yearly["Replacements"].tolist() == replacements
+    # 5 kWh at 400 per kWh for each replacement.
+    assert design.metrics["Projected_Replacement_Cost_T0_Prices"] == pytest.approx(2000.0 * sum(replacements))
     for column in ("Replacements", "Battery_SOH_%", "Battery_Discharge_Throughput_kWh"):
         pd.testing.assert_series_equal(app._artifacts.yearly_df[column], design.yearly[column], check_exact=True)
     assert result["npv_savings"] == round(design.metrics["Projected_NPV"], 2)

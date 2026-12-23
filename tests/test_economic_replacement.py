@@ -196,6 +196,9 @@ def test_app_and_the_optimizer_decide_alike(monkeypatch):
     result = app.result()
     assert result["npv_savings"] == round(design.metrics["Projected_NPV"], 2)
     assert result["battery_replacements"] == design.metrics["Projected_Total_Replacements"]
+    # The other strategy is the design scored with the threshold rule.
+    threshold = _design("threshold").metrics["Projected_NPV"]
+    assert design.metrics["Projected_Threshold_Rule_NPV"] == threshold != design.metrics["Projected_NPV"]
 
 
 # -- Monte Carlo ----------------------------------------------------------------------
