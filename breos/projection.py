@@ -33,6 +33,7 @@ from breos.battery import (
     BatteryConfig,
     EndOfLifeEvent,
     SimulationSummary,
+    _aligned_values,
     _build_simulation_summary,
     _CoreRun,
     _simulate_core,
@@ -1156,8 +1157,8 @@ class _SharedAlignment:
 
     App's years repeat the same load, temperature and inverter series object
     by object, and only the PV output ages. Those years take the calendar and
-    those series from the first year that aligned them; each year's PV is
-    aligned and checked as before.
+    those series from the first year that aligned them. A year whose PV is not
+    finite on that same calendar is aligned in full, which raises what it did.
     """
 
     def __init__(self) -> None:
@@ -1166,7 +1167,6 @@ class _SharedAlignment:
 
     def align(self, year: ProjectionYear, temperature_series: pd.Series | None, freq: str) -> AlignedSimulationInputs:
         assert year.pv_dc is not None and year.houseload is not None
-        pv_index = year.pv_dc.index
         sources = (
             year.houseload,
             temperature_series,
@@ -1175,12 +1175,10 @@ class _SharedAlignment:
             year.inverter_units,
         )
         known = self._aligned
-        if (
-            known is not None
-            and all(new is old for new, old in zip(sources, self._sources, strict=True))
-            and (pv_index[0], pv_index[-1]) == (known.index[0], known.index[-1])
-        ):
-            return known.with_pv_dc(year.pv_dc)
+        if known is not None and all(new is old for new, old in zip(sources, self._sources, strict=True)):
+            pv_dc_w = _aligned_values(year.pv_dc, known.index)
+            if pv_dc_w is not None:
+                return replace(known, pv_dc_w=pv_dc_w)
         aligned = align_simulation_inputs(
             year.pv_dc,
             year.houseload,

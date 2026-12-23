@@ -1106,8 +1106,18 @@ class _ResultBuffers:
         return dict(self.columns)
 
     def to_frame(self, rng: pd.DatetimeIndex) -> pd.DataFrame:
-        """Assemble the public per-timestep results frame."""
-        frame = pd.DataFrame({"Datetime": rng, **self.columns})
+        """Assemble the public per-timestep results frame, which takes over ``matrix``.
+
+        The matrix already is the frame's float block, row for column, so it
+        is handed over as it is: collecting the columns one by one would copy
+        and sort them into the same block again. The columns that are not
+        matrix rows are inserted at their places in :data:`_FRAME_COLUMNS`.
+        """
+        frame = pd.DataFrame(self.matrix.T, columns=list(_ROW_COLUMNS), copy=False)
+        for position, name in enumerate(_FRAME_COLUMNS):
+            if name not in _ROW:
+                frame.insert(position, name, self.columns[name].copy())
+        frame.insert(0, "Datetime", rng)
         if self.vehicle_events:
             frame.attrs["vehicle_end_of_life_events"] = list(self.vehicle_events)
         return frame
@@ -1132,7 +1142,7 @@ def _column_sums(columns: Dict[str, np.ndarray]) -> Dict[str, float]:
             # Reduced over the same contiguous values, in the same order
             # pandas would use, so a summary total is bit-identical to the
             # detailed frame's total rather than merely close to it.
-            total = totals[key] = float(np.sum(values))
+            total = totals[key] = float(np.add.reduce(values))
         sums[name] = total
     return sums
 
@@ -2012,30 +2022,35 @@ def _build_summary_row(
     final_soh_percent: float,
     n_replacements: int,
     replaced_capacity_wh: float,
+    column_sums: Optional[Mapping[str, float]] = None,
 ) -> Tuple[Dict[str, float], float]:
     """Summarise a completed run, returning ``(summary_row, total_pv_wh)``.
 
     ``total_pv`` is both a summary row and a separate public return value, so
     it is computed once here and handed back rather than recomputed.
+    ``column_sums`` are the :func:`_column_sums` of ``buffers``, when the
+    caller has them.
     """
-    total_pv = np.sum(buffers.columns["PV_Production"]) * hours_per_step
-    total_load = np.sum(buffers.columns["Houseload"]) * hours_per_step
-    total_sell = np.sum(buffers.columns["PV_AC_Export"]) * hours_per_step
+
+    def total(name: str) -> np.float64:
+        return np.float64(np.sum(buffers.columns[name]) if column_sums is None else column_sums[name])
+
+    total_pv = total("PV_Production") * hours_per_step
+    total_load = total("Houseload") * hours_per_step
+    total_sell = total("PV_AC_Export") * hours_per_step
     for source in ("Battery_AC_Export", "Vehicle_AC_Export"):
-        total_sell += np.sum(buffers.columns[source]) * hours_per_step
-    total_import = np.sum(buffers.columns["Import_From_Grid"]) * hours_per_step
+        total_sell += total(source) * hours_per_step
+    total_import = total("Import_From_Grid") * hours_per_step
     # The home meter also serves a vehicle charger; what the vehicle returns
     # to the house is already in the house load (#503).
     demand = total_load
     if "PV_AC_To_Vehicle" in buffers.columns:
         demand = demand + hours_per_step * (
-            np.sum(buffers.columns["PV_AC_To_Vehicle"])
-            + np.sum(buffers.columns["Grid_AC_To_Vehicle"])
-            - np.sum(buffers.columns["Vehicle_AC_To_Load"])
+            total("PV_AC_To_Vehicle") + total("Grid_AC_To_Vehicle") - total("Vehicle_AC_To_Load")
         )
 
     percentage_imported = (total_import / demand * 100) if demand > 0 else 0
-    unserved = np.sum(buffers.columns["Site_Load_Unserved"]) * hours_per_step
+    unserved = total("Site_Load_Unserved") * hours_per_step
     percentage_unserved = (unserved / demand * 100) if demand > 0 else 0
 
     summary = {
@@ -2296,6 +2311,7 @@ def _build_simulation_summary(
         final_soh_percent=aging.soh_percent,
         n_replacements=aging.n_replacements,
         replaced_capacity_wh=aging.replaced_capacity_wh,
+        column_sums=column_sums,
     )
 
     final_state = None
