@@ -246,6 +246,22 @@ def test_the_terminal_credit_is_in_the_objective():
     assert record["chosen"]["npv"] == result["npv_savings_terminal_adjusted"]
 
 
+def test_the_residual_value_changes_the_decision():
+    """At 200 EUR a new battery does not pay back in three years, but does with its value at the end."""
+    priced = {**CROSSES_TWICE, "battery_replacement_cost": 200.0}
+    credited = {**priced, "terminal_value": {"basis": "battery_health_fraction"}}
+    without = _app(**priced, battery_replacement_decision="economic").result()
+    result = _app(**credited, battery_replacement_decision="economic").result()
+    assert [event["action"] for event in _events(without)] == ["kept"]
+    assert [event["action"] for event in _events(result)] == ["replaced", "replaced"]
+    assert result["terminal_health_credit"] > 0
+    # Each choice is worth what a run with that fixed rule reports.
+    replace, keep = _app(**credited).result(), _app(**credited, battery_enable_replacement=False).result()
+    assert result["npv_savings_terminal_adjusted"] == replace["npv_savings_terminal_adjusted"]
+    assert replace["npv_savings_terminal_adjusted"] > keep["npv_savings_terminal_adjusted"]
+    assert replace["npv_savings"] < keep["npv_savings"] == without["npv_savings"]
+
+
 def test_a_revaluation_decides_again(dear):
     revalued = revalue_offline(dear, FREE)
     assert revalued["provenance"]["revaluation"]["method"] == "resimulated"
