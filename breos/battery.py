@@ -1651,31 +1651,31 @@ def _dispatch_no_battery_vectorized(
     # here is algebraically equivalent but differs by one ULP at low load.
     pv_production_wh = pv_dc_wh - clipping_loss_dc_wh - conversion_loss_wh
 
-    # Inverter_Loss is PV_Direct_Inverter_Loss when there is no battery: it is
-    # divided once and assigned twice. On the reduced summary buffer the
-    # second assignment writes the array the first one already filled, which
-    # is what makes sharing it safe: both names carry the same values.
-    curtailment_w = clipping_loss_dc_wh / hours_per_step
-    grid_export_w = grid_export_wh / hours_per_step
-    conversion_w = conversion_loss_wh / hours_per_step
+    # Inverter_Loss is PV_Direct_Inverter_Loss when there is no battery. The
+    # reduced summary buffer holds both names in one array.
+    def store(name: str, energy_wh: np.ndarray) -> None:
+        # Divided into the row itself, without an array in between.
+        np.divide(energy_wh, hours_per_step, out=out.columns[name][steps])
 
-    out.columns["PV_DC"][steps] = pv_dc_wh / hours_per_step
-    out.columns["PV_Production"][steps] = pv_production_wh / hours_per_step
-    out.columns["Houseload"][steps] = load_wh / hours_per_step
-    out.columns["PV_Delta"][steps] = (pv_production_wh - load_wh) / hours_per_step
-    out.columns["Import_From_Grid"][steps] = grid_import_wh / hours_per_step
+    store("PV_DC", pv_dc_wh)
+    store("PV_Production", pv_production_wh)
+    store("Houseload", load_wh)
+    store("PV_Delta", pv_production_wh - load_wh)
+    store("Import_From_Grid", grid_import_wh)
     out.columns["Battery_SOH"][steps] = 100.0
     out.columns["T_cell"][steps] = temperature_values[steps]
 
-    out.columns["PV_DC_To_Inverter"][steps] = (pv_dc_wh - clipping_loss_dc_wh) / hours_per_step
-    out.columns["PV_DC_Curtailed"][steps] = curtailment_w
-    out.columns["PV_AC_To_Load"][steps] = pv_ac_to_load_wh / hours_per_step
-    out.columns["PV_AC_Export"][steps] = grid_export_w
-    out.columns["PV_Direct_Inverter_Loss"][steps] = conversion_w
-    out.columns["Inverter_Night_Consumption"][steps] = (
-        0.0 if night_consumption_wh is None else night_consumption_wh / hours_per_step
-    )
-    out.columns["Inverter_Loss"][steps] = conversion_w
+    store("PV_DC_To_Inverter", pv_dc_wh - clipping_loss_dc_wh)
+    store("PV_DC_Curtailed", clipping_loss_dc_wh)
+    store("PV_AC_To_Load", pv_ac_to_load_wh)
+    store("PV_AC_Export", grid_export_wh)
+    store("PV_Direct_Inverter_Loss", conversion_loss_wh)
+    if night_consumption_wh is None:
+        out.columns["Inverter_Night_Consumption"][steps] = 0.0
+    else:
+        store("Inverter_Night_Consumption", night_consumption_wh)
+    if out.columns["Inverter_Loss"] is not out.columns["PV_Direct_Inverter_Loss"]:
+        store("Inverter_Loss", conversion_loss_wh)
     if battery_config.has_site_limit and not defer_site_limit:
         if _float_site_limits(battery_config):
             _apply_site_limits_to_steps(

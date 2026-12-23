@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import json
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -13,7 +14,7 @@ from typing import Any, Callable, Iterator, Mapping, NamedTuple, TypeVar, cast
 
 import numpy as np
 import pandas as pd
-from pvlib.location import Location
+from pvlib.location import Location, lookup_altitude
 
 from breos.app_config import (
     APP_CONFIG_FIELDS,
@@ -489,6 +490,17 @@ def resample_hourly_weather(
     return weather
 
 
+@functools.lru_cache(maxsize=8)
+def _altitude(latitude: float, longitude: float) -> float:
+    """pvlib's altitude of a site, which it reads from its terrain file each time a ``Location`` has none."""
+    return lookup_altitude(latitude, longitude)
+
+
+def _site_location(resolved: ResolvedAppConfig) -> Location:
+    """``Location(lat, lon, tz=timezone)`` of the run's site, at the altitude pvlib gives it."""
+    return Location(resolved.lat, resolved.lon, tz=resolved.timezone, altitude=_altitude(resolved.lat, resolved.lon))
+
+
 def load_weather_for_simulation(
     resolved: ResolvedAppConfig,
     freq: str,
@@ -581,7 +593,7 @@ def load_weather_for_simulation(
     if irradiance_decomposition is not None:
         weather = decompose_ghi(
             weather,
-            Location(resolved.lat, resolved.lon, tz=resolved.timezone),
+            _site_location(resolved),
             irradiance_decomposition,
             solar_position=solar_position,
         )
@@ -603,7 +615,7 @@ def load_weather_for_simulation(
     if horizon_profile is not None:
         weather = apply_terrain_horizon_profile(
             weather,
-            Location(resolved.lat, resolved.lon, tz=resolved.timezone),
+            _site_location(resolved),
             horizon_profile,
             freq=freq,
             solar_position=solar_position,
@@ -665,7 +677,7 @@ def _build_pv_production_breakdown(
 
     Only an array that sets ``age_years`` starts degraded; later years scale this production.
     """
-    location = Location(resolved.lat, resolved.lon, tz=resolved.timezone)
+    location = _site_location(resolved)
     options = configured_pv_model_kwargs(cfg)
     grid = _prepare_solarpos_and_weather(weather, location, cfg["resolution"], options.pop("solar_position"))
     if resolved.pv_arrays:

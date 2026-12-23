@@ -67,6 +67,12 @@ def _monthly_clock(artifacts: SimulationArtifacts, resolved: ResolvedAppConfig, 
     return None if clock is None or str(clock) == str(index.tz) else clock
 
 
+def _row_dicts(frame: pd.DataFrame) -> list[dict[str, Any]]:
+    """The rows of ``frame`` as dicts of the values ``iterrows`` gives, without a Series for each row."""
+    columns = list(frame.columns)
+    return [dict(zip(columns, values, strict=True)) for values in frame.to_numpy()]
+
+
 def monthly_to_dicts(
     results_df: pd.DataFrame,
     freq: str,
@@ -89,17 +95,14 @@ def monthly_to_dicts(
     :func:`irradiance_fields`.
     """
     hours_per_step = get_hours_per_step(freq)
-    df = results_df.copy()
-    if irradiance is not None:
-        df["GHI"] = irradiance["GHI"].to_numpy(dtype=float)
-        df["POA_STC_DC"] = irradiance["POA_STC_DC"].to_numpy(dtype=float)
-    if not isinstance(df.index, pd.DatetimeIndex):
-        if "Datetime" in df.columns:
-            df.index = local_datetime_index(df.pop("Datetime"))
-        else:
-            raise ValueError("results_df must have a DatetimeIndex or Datetime column")
-    if timezone is not None and df.index.tz is not None:
-        df.index = df.index.tz_convert(timezone)
+    if isinstance(results_df.index, pd.DatetimeIndex):
+        index = results_df.index
+    elif "Datetime" in results_df.columns:
+        index = local_datetime_index(results_df["Datetime"])
+    else:
+        raise ValueError("results_df must have a DatetimeIndex or Datetime column")
+    if timezone is not None and index.tz is not None:
+        index = index.tz_convert(timezone)
 
     columns = [
         "PV_DC",
@@ -124,12 +127,19 @@ def monthly_to_dicts(
     # Group on the wall clock: resampling a zone-aware index normalises its
     # first step to local midnight, which does not exist where the clocks
     # move forward at midnight (Chile, for one).
-    wall_clock = df.index.tz_localize(None) if df.index.tz is not None else df.index
-    monthly = df[columns].set_axis(wall_clock).resample("ME").sum()
+    wall_clock = index.tz_localize(None) if index.tz is not None else index
+    # Only the summed columns: a copy of the whole year took longer than its sums.
+    summed = {
+        name: irradiance[name].to_numpy(dtype=float)
+        if irradiance is not None and name in ("GHI", "POA_STC_DC")
+        else results_df[name].to_numpy()
+        for name in columns
+    }
+    monthly = pd.DataFrame(summed, index=wall_clock).resample("ME").sum()
     monthly = monthly * hours_per_step / 1000
 
     rows = []
-    for idx, row in monthly.iterrows():
+    for idx, row in zip(monthly.index, _row_dicts(monthly), strict=True):
         pv_dc = float(row["PV_DC"])
         direct = float(row["PV_AC_To_Load"])
         battery = float(row["PV_Origin_Battery_AC_To_Load"])
@@ -193,7 +203,7 @@ def monthly_to_dicts(
 def financial_to_dicts(cost_proj: pd.DataFrame, total_initial_cost: float) -> list[dict[str, Any]]:
     """Convert BREOS cost projection into the dashboard line-chart shape."""
     rows: list[dict[str, Any]] = [{"year": 0, "balance": round(-float(total_initial_cost), 2), "reference": 0.0}]
-    for _, row in cost_proj.iterrows():
+    for row in _row_dicts(cost_proj):
         rows.append(
             {
                 "year": int(row["Year"]),
@@ -222,7 +232,7 @@ def financial_to_dicts(cost_proj: pd.DataFrame, total_initial_cost: float) -> li
                 **{
                     name: round(float(row[column]), 2)
                     for name, column in _NETWORK_CREDIT_FIELDS.items()
-                    if column in row.index
+                    if column in row
                 },
             }
         )
@@ -322,7 +332,7 @@ def degradation_history_to_dicts(
     battery = build_battery_config(cfg, resolved, initial_soh=100.0)
     window = battery.max_soc - battery.min_soc
     rows = []
-    for _, row in yearly_df.iterrows():
+    for row in _row_dicts(yearly_df):
         soh = float(row["Battery_SOH_%"])
         capacity_kwh = cfg["battery_kwh"] * soh / 100.0
         # The efficiencies the dispatch applies at the pack's resistance.
@@ -366,7 +376,7 @@ def degradation_history_to_dicts(
     return rows
 
 
-def _export_by_source(row: pd.Series) -> dict[str, float]:
+def _export_by_source(row: Mapping[str, Any] | pd.Series) -> dict[str, float]:
     return {
         f"{source.lower()}_export_kwh": round(float(row[column]), 2)
         for source in ("PV", "Battery", "Vehicle")
@@ -374,7 +384,7 @@ def _export_by_source(row: pd.Series) -> dict[str, float]:
     }
 
 
-def _site_fields(row: pd.Series) -> dict[str, float]:
+def _site_fields(row: Mapping[str, Any] | pd.Series) -> dict[str, float]:
     return {
         f"{name.lower()}_kwh": round(float(row[column]), 2)
         for name in ("Site_Load_Unserved", "Site_PV_DC_Curtailed", "Site_Baseline_Grid_Import")
@@ -389,7 +399,7 @@ def yearly_to_dicts(yearly_df: pd.DataFrame, period: dict[str, Any] | None = Non
     says so in ``period_start`` and ``period_end`` (exclusive).
     """
     rows = []
-    for _, row in yearly_df.iterrows():
+    for row in _row_dicts(yearly_df):
         item: dict[str, Any] = {
             "year": int(row["Year"]),
             **({"period_start": period["start"], "period_end": period["end"]} if period is not None else {}),
@@ -426,7 +436,7 @@ def yearly_to_dicts(yearly_df: pd.DataFrame, period: dict[str, Any] | None = Non
         if row["Battery_SOH_%"] is not None:
             item["soh_pct"] = round(float(row["Battery_SOH_%"]), 2)
         if "Vehicle_SOH" in row:
-            item["vehicle"] = vehicle_year_record(row.to_dict())
+            item["vehicle"] = vehicle_year_record(row)
         rows.append(item)
     return rows
 
@@ -539,7 +549,7 @@ def smart_charging_to_dict(artifacts: SimulationArtifacts) -> dict[str, Any]:
     assert artifacts.smart_charging is not None
     yearly = artifacts.yearly_df
     rows = []
-    for _, row in yearly.iterrows():
+    for row in _row_dicts(yearly):
         item: dict[str, Any] = {
             "year": int(row["Year"]),
             "grid_charge_ac_kwh": _round2(row["Grid_AC_To_Battery_kWh"]),

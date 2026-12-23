@@ -372,7 +372,9 @@ def _require_weather_grid(index: pd.DatetimeIndex, freq: str) -> pd.DatetimeInde
     if len(index) == 0:
         raise ValueError("weather_data has no rows")
     times = pd.date_range(start=index[0], periods=len(index), freq=freq)
-    mismatch = np.flatnonzero(index.as_unit("ns").asi8 != times.as_unit("ns").asi8)  # type: ignore[attr-defined]  # pandas-stubs omits asi8
+    if index.unit == times.unit and np.array_equal(index.asi8, times.asi8):  # type: ignore[attr-defined]  # pandas-stubs omits asi8
+        return times
+    mismatch = np.flatnonzero(index.as_unit("ns").asi8 != times.as_unit("ns").asi8)  # type: ignore[attr-defined]
     if mismatch.size:
         row = int(mismatch[0])
         step = index[row] - index[row - 1] if row else None
