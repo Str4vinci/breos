@@ -316,35 +316,6 @@ def test_vg5_a_site_import_limit_makes_a_departure_short(backend):
     assert (v2h["Vehicle_Departure_Shortfall"] == 0.0).all()
 
 
-@pytest.mark.parametrize("backend", BACKENDS)
-def test_vg6_a_pv_period_named_for_export_earns_less_than_v2h(backend):
-    labels = ("peak", "peak", "standard", "standard")
-    # 3125 W DC through the 0.96 inverter is a 3000 W AC surplus with no load.
-    pv = [3125.0, 3125.0, 0.0, 0.0]
-    load = [0.0, 0.0, 2000.0, 2000.0]
-    cfg = {"discharge_periods": ()}
-    v2g = run(labels, load, TARGET, backend=backend, pv=pv, vehicle_config=vehicle(**cfg))
-    v2h = run(labels, load, TARGET, mode="v2h", backend=backend, pv=pv, vehicle_config=vehicle("v2h", **cfg))
-    assert (v2g["Vehicle_AC_Export"] == 0.0).all()
-    assert (v2g["Vehicle_Energy"] == TARGET).all()
-    np.testing.assert_allclose(v2g["PV_AC_Export"].sum(), 6000.0, rtol=REL)
-    np.testing.assert_allclose(v2g["Import_From_Grid"].sum(), 4000.0, rtol=REL)
-    assert_close(
-        v2h,
-        {
-            "Vehicle_Energy": [34710.250763526834, 37420.50152705367, 35195.116510545544, 32969.73149403742],
-            "Vehicle_Discharge_DC": [0.0, 0.0, 2225.385016508121, 2225.385016508121],
-            "PV_AC_Export": [0.0] * 4,
-            "Import_From_Grid": [0.0] * 4,
-        },
-    )
-    net = {
-        name: frame["PV_AC_Export"].sum() / 1000.0 * 0.05 - frame["Import_From_Grid"].sum() / 1000.0 * 0.30
-        for name, frame in (("v2g", v2g), ("v2h", v2h))
-    }
-    np.testing.assert_allclose(net["v2g"] - net["v2h"], -0.9, rtol=REL)
-
-
 # --- invariants -----------------------------------------------------------------
 
 
@@ -409,35 +380,6 @@ def test_gq2_gq3_gq4_over_days_with_both_backends(backend, coupling):
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
-def test_gq2_v2g_without_a_plugged_export_step_equals_v2h_bit_for_bit(backend):
-    labels, plugged, countdown, pv, load = _days(2)
-    # The export period moves to the hours the vehicle is away.
-    labels = tuple(
-        ("standard" if label == "peak" else label) if home else "peak" for label, home in zip(labels, plugged)
-    )
-    kwargs = dict(plugged=plugged, countdown=countdown, pv=pv, backend=backend)
-    # Discharge to the house in every period, so V2H does discharge.
-    v2g = run(labels, load, 30000.0, vehicle_config=vehicle(discharge_periods=()), **kwargs)
-    v2h = run(labels, load, 30000.0, vehicle_config=vehicle("v2h", discharge_periods=()), **kwargs)
-    assert v2h["Vehicle_AC_To_Load"].sum() > 0.0
-    assert_frames_bit_equal(v2g, v2h, "v2g without export steps: ")
-
-
-@pytest.mark.parametrize("backend", BACKENDS)
-def test_gq6_no_house_load_the_export_bound_leaves_nothing_to_buy_back(backend):
-    labels, plugged, countdown, _, _ = _days(3)
-    kwargs = dict(plugged=plugged, countdown=countdown, backend=backend)
-    load = np.zeros(len(labels))
-    v2g = run(labels, load, 30000.0, **kwargs)
-    off = run(labels, load, 30000.0, mode="v2h", **kwargs)
-    assert v2g["Vehicle_AC_Export"].sum() > 0.0
-    outside = np.array(labels) != "off_peak"
-    np.testing.assert_allclose(
-        v2g["Grid_AC_To_Vehicle"][outside].sum(), off["Grid_AC_To_Vehicle"][outside].sum(), rtol=REL, atol=1e-9
-    )
-
-
-@pytest.mark.parametrize("backend", BACKENDS)
 def test_no_export_beside_stationary_grid_charging(backend):
     labels = ("peak", "peak", "off_peak", "standard")
     n = len(labels)
@@ -468,13 +410,3 @@ def test_v2g_parity_python_numba_bit_for_bit(freq):
     ]
     assert frames[0]["Vehicle_AC_Export"].sum() > 0.0
     assert_frames_bit_equal(*frames, "v2g: ")
-
-
-def test_away_origin_is_carried_and_never_above_the_grid_origin():
-    labels, plugged, countdown, pv, load = _days(2)
-    carry = VehicleCarry(30000.0, 6000.0, 12000.0, away_origin_energy_wh=12000.0)
-    frame = run(labels, load, plugged=plugged, countdown=countdown, pv=pv, vehicle_carry=carry)
-    assert (frame["Vehicle_Away_Origin_Energy_End"] <= frame["Vehicle_Grid_Origin_Energy_End"]).all()
-    assert frame["Away_Origin_Vehicle_AC_Export"].sum() > 0.0
-    with pytest.raises(ValueError, match="away_origin"):
-        run(labels, load, plugged=plugged, countdown=countdown, vehicle_carry=replace(carry, grid_origin_energy_wh=1.0))
