@@ -10,7 +10,7 @@ from typing import Any, cast
 
 import pandas as pd
 
-from breos.app_config import ResolvedAppConfig
+from breos.app_config import ResolvedAppConfig, is_plain_list
 from breos.app_inputs import full_year_clock
 from breos.battery import LEDGER_SCHEMA_VERSION, resistance_to_efficiency
 from breos.economics import projection_rates_record
@@ -448,6 +448,8 @@ def _infinity_as_text(value: Any) -> Any:
     if isinstance(value, Mapping):
         return {key: _infinity_as_text(item) for key, item in value.items()}
     if isinstance(value, (list, tuple)):
+        if is_plain_list(value) and math.inf not in value and -math.inf not in value:
+            return list(value)
         return [_infinity_as_text(item) for item in value]
     return value
 

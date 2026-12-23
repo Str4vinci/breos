@@ -30,6 +30,7 @@ from breos.app_config import (
     APP_CONFIG_FIELDS,
     NESTED_TABLE_SPECS,
     ResolvedAppConfig,
+    copy_config,
     normalize_config_keys,
     resolve_app_config,
     resolve_app_revaluation,
@@ -196,7 +197,7 @@ class App:
     """
 
     def __init__(self, config: dict, *, input_repairs: Any = None) -> None:
-        self._config = deepcopy(config)
+        self._config = copy_config(config)
         self._resolved = resolve_app_config(config)
         if self._resolved.period is not None and "projection_years" in normalize_config_keys(config):
             warnings.warn(
