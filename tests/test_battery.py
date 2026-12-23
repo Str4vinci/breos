@@ -872,7 +872,9 @@ class TestSimulateEnergyBalance:
         whole, *_, whole_ageing = _simulate(pv * 2, load * 2, config, **engine)
         # Native ageing keeps its open cycles for the next run; BLAST closes each day.
         open_end = {} if engine else {"finalize_degradation": False}
-        first, *_, state = _simulate(pv, load, config, return_degradation_state=True, **open_end, **engine)
+        first, *_, first_ageing, state = _simulate(
+            pv, load, config, return_degradation_state=True, **open_end, **engine
+        )
         carried = {
             "initial_energy_wh": first["Battery_Energy_End"].iloc[-1],
             "initial_pv_origin_energy_wh": first["Battery_PV_Origin_Energy_End"].iloc[-1],
@@ -884,6 +886,9 @@ class TestSimulateEnergyBalance:
             np.testing.assert_allclose(second[column], whole[column].iloc[24:], rtol=0.0, atol=1e-9)
         for column in ("SOH", "Cumulative_FEC"):
             assert ageing[column].iloc[-1] == pytest.approx(whole_ageing[column].iloc[-1], abs=1e-12)
+        # Each run reports its own cycles, and none twice.
+        cycles = [frame["Cumulative_FEC_All_Packs"].iloc[-1] for frame in (first_ageing, ageing, whole_ageing)]
+        assert cycles[0] + cycles[1] == pytest.approx(cycles[2], abs=1e-12)
 
     def test_blast_degradation_engine_returns_final_state(self):
         config = BatteryConfig(nominal_energy_wh=5000, standby_loss_wh=0.0, enable_replacement=False)
@@ -1224,6 +1229,25 @@ def test_repeating_the_year_edge_does_not_fill_a_gap_inside_the_data():
 
 
 class TestAgingClockAndContinuation:
+    def test_the_replacement_row_reports_the_new_packs_efficiency(self):
+        pv = ([0.0] * 8 + [2500.0] * 8 + [0.0] * 8) * 3
+        load = ([400.0] * 8 + [0.0] * 8 + [400.0] * 8) * 3
+        config = BatteryConfig(
+            nominal_energy_wh=5000,
+            standby_loss_wh=0.0,
+            enable_replacement=True,
+            enable_resistance_fade=True,
+            initial_resistance_growth=0.4,
+            initial_soh=70.02,
+        )
+        _, _, _, replacements, degradation = _simulate(pv, load, config)
+
+        assert replacements == 1
+        swap = degradation.iloc[0]
+        assert swap["SOH"] == 100.0
+        assert swap["Resistance_Growth"] == 0.0
+        assert swap["Effective_RTE"] == pytest.approx(config.charge_efficiency * config.discharge_efficiency)
+
     def test_a_multi_year_load_keeps_its_own_readings_for_the_simulated_year(self):
         index = pd.date_range("2024-01-01", "2025-01-01 23:00", freq="h", tz="UTC")
         load = pd.DataFrame({"Load": np.where(index.year == 2024, 100.0, 900.0)}, index=index)
