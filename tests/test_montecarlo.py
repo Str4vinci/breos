@@ -612,6 +612,7 @@ def test_zero_yield_preserves_runs_without_exceedance(tmp_path, write_multiyear_
     result = run_montecarlo(cfg, MonteCarloSettings(str(weather), n_runs=1, years_per_run=1, seed=1))
     assert result.runs["mean_usable_ac_system_production_kwh"].tolist() == [0.0]
     assert result.yield_exceedance is None
+    assert result.runs["final_soh_pct"].isna().all()  # no battery
 
 
 def test_run_montecarlo_reports_yield_exceedance_and_keeps_its_draws(tmp_path, write_multiyear_weather):

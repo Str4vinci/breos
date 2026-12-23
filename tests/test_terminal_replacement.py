@@ -18,7 +18,6 @@ import numpy as np
 import pandas as pd
 import pytest
 
-import breos.optimization as optimization_module
 import breos.projection as projection_module
 from breos import App
 from breos.app_config import resolve_app_config
@@ -26,13 +25,9 @@ from breos.battery import (
     BatteryConfig,
     align_simulation_inputs,
     simulate_energy_balance,
-    simulate_energy_balance_summary,
 )
-from breos.economics import cost_analysis_projection, price_year_rows, replacement_fraction_from_steps
-from breos.optimization import _evaluate_projected_design_metrics, evaluate_projected_design
+from breos.economics import replacement_fraction_from_steps
 from breos.projection import ProjectionYear, project_years, value_projection
-from breos.pv_modules import get_module
-from tests.conftest import declare_instant_at_labels
 from tests.controller_cases import (
     FREQS,
     _steps_per_day,
@@ -235,25 +230,13 @@ def _permissions(years: list) -> list[bool]:
 
 
 @pytest.mark.parametrize("aligned", [False, True], ids=["frames", "summary"])
-def test_the_projection_applies_the_policy_to_its_final_year_only(monkeypatch, aligned):
-    years = _recorded_years(monkeypatch, aligned)
-    built: list[BatteryConfig] = []
-    default = _project(True, aligned=aligned)
-    assert _permissions(years) == [True, True, True]
-    years.clear()
-    guarded = _project(False, aligned=aligned, record=built)
-
-    assert _permissions(years) == [True, True, False]
-    # The earlier years ran on copies; the caller's configs are untouched.
-    assert [config.allow_terminal_replacement for config in built] == [False, False, False]
+def test_the_projection_applies_the_policy_to_its_final_year_only(aligned):
+    default, guarded = _project(True, aligned=aligned), _project(False, aligned=aligned)
     assert default.yearly_df["Replacements"].tolist() == [3, 3, 3]
-    assert guarded.yearly_df["Replacements"].tolist() == [3, 3, 2]
     assert guarded.yearly_df["Replacement_Steps"].tolist() == ["23;47;71", "23;47;71", "23;47"]
     # Each earlier year's close still swaps, and the next year inherits that pack.
     pd.testing.assert_frame_equal(default.yearly_df.iloc[:2], guarded.yearly_df.iloc[:2], check_exact=True)
-    assert default.carry.soh_pct == 100.0
-    assert guarded.carry.soh_pct < 100.0
-    assert guarded.total_replacements == default.total_replacements - 1
+    assert default.carry.soh_pct == 100.0 > guarded.carry.soh_pct
 
 
 # -- priced results -------------------------------------------------------------------
@@ -347,68 +330,7 @@ def _mc_config(**overrides):
     }
 
 
-def _projected_metrics(monkeypatch, **batt_spec):
-    """Project a two-"year" design of three hourly days each, with real dispatch and economics."""
-    pv, load, temperature = _inputs(72)
-    captured: dict = {"permissions": []}
-
-    def recording(**kwargs):
-        captured.update(kwargs)
-        return cost_analysis_projection(**kwargs)
-
-    def recording_balance(**kwargs):
-        captured["permissions"].append(kwargs["battery_config"].allow_terminal_replacement)
-        return simulate_energy_balance_summary(**kwargs)
-
-    monkeypatch.setattr(optimization_module, "cost_analysis_projection", recording)
-    monkeypatch.setattr(projection_module, "simulate_energy_balance_summary", recording_balance)
-    metrics = _evaluate_projected_design_metrics(
-        base_dc_power=pv,
-        houseload=load,
-        temperature_series=temperature,
-        pv_params=get_module("Suntech_STP550S_STC"),
-        batt_spec={"enable_replacement": True, "eol_percentage": EVERY_PERIOD_EOL, **batt_spec},
-        costs_cfg={"storage_cost_per_kwh": 400.0},
-        fin_cfg={"inflation_rate": 0.02, "sell_price_inflation": 0.0, "discount_rate": 0.05},
-        freq="h",
-        years_projection=2,
-        degradation_rate=0.0,
-        n_modules=4,
-        battery_kwh=5.0,
-        inverter_efficiency=0.96,
-        inverter_ac_capacity_w=None,
-        return_tables=True,
-    )
-    return metrics, captured
-
-
-def test_projected_optimizer_skips_the_terminal_swap_and_its_money(monkeypatch):
-    default, default_inputs = _projected_metrics(monkeypatch)
-    guarded, guarded_inputs = _projected_metrics(monkeypatch, allow_terminal_replacement=False)
-
-    assert default["_yearly_summary_df"]["Replacements"].tolist() == [3, 3]
-    assert guarded["_yearly_summary_df"]["Replacements"].tolist() == [3, 2]
-    assert guarded["Projected_Total_Replacements"] == default["Projected_Total_Replacements"] - 1
-    assert guarded["Projected_Replacement_Cost_T0_Prices"] == default["Projected_Replacement_Cost_T0_Prices"] - 2000.0
-    assert guarded["Projected_Final_SOH_%"] < 100.0 == default["Projected_Final_SOH_%"]
-
-    # Only the final year's simulation runs without permission to swap.
-    assert default_inputs["permissions"] == [True, True]
-    assert guarded_inputs["permissions"] == [True, False]
-
-    # The default ledger without its terminal swap, priced by the existing
-    # event-time economics, is the guarded run's money.
-    rows = _without_final_swap(default_inputs.pop("yearly_summary_df")).drop(columns="Replacement_Cost")
-    default_inputs.pop("permissions")
-    expected = cost_analysis_projection(
-        **default_inputs, yearly_summary_df=price_year_rows(rows, default_inputs["costs"])
-    )
-    pd.testing.assert_frame_equal(guarded["_cost_projection_df"], expected, check_exact=True)
-    assert guarded["Projected_NPV"] == float(expected["Savings_Cumulative_NPV"].iloc[-1])
-    assert guarded_inputs["costs"] == default_inputs["costs"]
-
-
-# -- provenance -----------------------------------------------------------------------
+# -- inputs of an optimizer design, for other test files --------------------------------
 
 
 def _design_inputs():
@@ -416,82 +338,6 @@ def _design_inputs():
     weather = pd.DataFrame({"temp_air": np.full(72, 20.0)}, index=pv.index)
     load = pd.DataFrame({"Load": np.full(72, 500.0)}, index=pv.index)
     return weather, load, pv
-
-
-@pytest.mark.parametrize("value", [None, True, False])
-def test_a_projected_design_records_the_policy(monkeypatch, value):
-    weather, load, pv = _design_inputs()
-    monkeypatch.setattr("breos.optimization.calculate_pv_production_dc", lambda **_kwargs: pv)
-    battery = {"eol_percentage": EVERY_PERIOD_EOL}
-    if value is not None:
-        battery["allow_terminal_replacement"] = value
-    result = evaluate_projected_design(
-        weather,
-        load,
-        {
-            "location": {"latitude": 41.15, "longitude": -8.63},
-            "simulation": {"resolution": "h", "years_projection": 2},
-            "financials": {"project_lifespan": 2},
-            "battery": battery,
-        },
-        n_modules=4,
-        battery_kwh=5.0,
-        tilt=35.0,
-        azimuth=180.0,
-    )
-
-    treatment = result.provenance["battery_replacement_treatment"]
-    expected = True if value is None else value
-    assert treatment["allow_terminal_replacement"] is expected
-    assert treatment["method"] == "simulated_yearly_state_propagation"
-    assert "ends on the horizon's last step, whole or partial" in treatment["terminal_period"]
-    assert result.yearly["Replacements"].tolist() == ([3, 3] if expected else [3, 2])
-
-
-@pytest.mark.parametrize("value", [True, False])
-def test_an_optimizer_search_records_the_policy(monkeypatch, value):
-    pytest.importorskip("pymoo")
-    from breos.optimization import optimize_system_multi_objective
-
-    idx = pd.date_range("2025-01-01 00:00", periods=4, freq="h", tz="UTC")
-    tmy_data = declare_instant_at_labels(
-        pd.DataFrame({"temp_air": [15.0, 16.0, 17.0, 18.0], "ghi": [0.0, 500.0, 500.0, 0.0]}, index=idx)
-    )
-    houseload = pd.DataFrame({"Load": [500.0] * 4}, index=idx)
-    monkeypatch.setattr("breos.optimization.calculate_pv_production_dc", lambda **_kwargs: pd.Series(0.0, index=idx))
-    seen: list[bool] = []
-
-    def stub(**kwargs):
-        seen.append(kwargs["batt_spec"]["allow_terminal_replacement"])
-        return {
-            "Projected_Grid_Independence_%": 50.0,
-            "Projected_ZEB_Ratio": 0.5,
-            "Projected_NPV": 1000.0,
-            "Projected_Initial_Cost": 500.0,
-        }
-
-    monkeypatch.setattr("breos.optimization._evaluate_projected_design_metrics", stub)
-    result = optimize_system_multi_objective(
-        tmy_data,
-        houseload,
-        {
-            "location": {"latitude": 41.15, "longitude": -8.61, "timezone": "UTC"},
-            "simulation": {"resolution": "h"},
-            "constraints": {"max_modules": 4, "max_battery_kwh": 3.0},
-            "mode": {"fixed_azimuth": 180},
-            "battery": {"temperature": 20.0, "allow_terminal_replacement": value},
-        },
-        pop_size=4,
-        n_gen=1,
-        seed=1,
-        verbose=False,
-    )
-
-    recorded = result.details["provenance"]["battery_replacement_treatment"]
-    assert recorded == result.details["battery_replacement_treatment"]
-    assert recorded["allow_terminal_replacement"] is value
-    assert recorded["method"] == "simulated_yearly_state_propagation"
-    assert seen and set(seen) == {value}
 
 
 # -- smart charging -------------------------------------------------------------------

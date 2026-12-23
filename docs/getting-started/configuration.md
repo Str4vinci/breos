@@ -241,6 +241,58 @@ and a stable `blast_model` key. See the
 [degradation model reference](../api/degradation-models.md) for discovery,
 precedence, provenance, and engine selection.
 
+## A used battery
+
+`battery_initial_soh` starts the project with a used battery. `battery_kwh`
+stays the capacity it had when it was new:
+
+```toml
+battery_kwh = 10.0
+battery_initial_soh = 0.80   # 8 kWh left
+
+[battery_history]            # optional; these are the defaults
+temperature = 25.0           # °C
+min_soc = 0.20
+max_soc = 0.80
+cycles_per_day = 1.0
+```
+
+The health alone does not say how a battery ages from here: two batteries at
+80 % can be 4 or 11 years old, and ageing is fast at first and slower later.
+BREOS therefore repeats one day on a new battery until it reaches the starting
+health, and starts the project from that state. Without `[battery_history]`
+this is the reference day above. The method is the same for the native and the
+BLAST models.
+
+`degradation.battery_history` in the result reports the day used and the
+`years` and `full_cycles` it implies. Compare them with what the seller says,
+and change the day if they are far apart. One cycle between 80 % and 20 % is
+0.6 full cycles, so with the native model
+`cycles_per_day = full cycles / (days × (max_soc − min_soc))`. For a battery
+that was mostly stored, set `cycles_per_day = 0`; it then rests at `max_soc`.
+
+The past matters. We compared five others with the reference day, with the native
+model, starts at 75 to 90 % and four future uses. After 5 years, the batteries
+cycled at 15 to 25 °C differed by up to 2 percentage points of health. One
+stored hot and full had lost 2 to 5 points more. A hot past between 90 and
+100 % can also differ by about 4 points, so describe such a past.
+
+- The starting health must be above `battery_eol_percentage`. The project starts
+  on the last day of the past on which the battery is still at or above it.
+- A past that does not reach the starting health within 40 years is refused.
+- The state of charge refers to the capacity left. The default 0.5 C power limit
+  refers to the capacity when new.
+- `full_cycles` of the past stay out of the yearly use. `cumulative_fec` in
+  `battery_degradation_history` belongs to the battery and includes them.
+- A replacement is a new battery, priced at `storage_cost_per_kwh`. If that is
+  the price of the used one, set `battery_replacement_cost` too.
+- The native model has no sudden late loss of capacity, so it can be too
+  optimistic for a battery below about 80 %.
+- Most BLAST models were not tested over the reference day. Their warnings say
+  "In the battery's past" when they come from it.
+- The BLAST model `lmo_gr_nissanleaf_66ah_2nd` was fitted to used cells. Leave
+  `battery_initial_soh` out, and give the capacity left today as `battery_kwh`.
+
 ## Battery replacement at the end of the horizon
 
 BREOS replaces the battery when its state of health falls to
