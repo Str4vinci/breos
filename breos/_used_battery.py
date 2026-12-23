@@ -7,12 +7,11 @@ requested health. The project continues from that state.
 """
 
 import functools
+import math
 import warnings
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from typing import Any
-
-import numpy as np
 
 from breos.battery import (
     BatteryConfig,
@@ -21,8 +20,8 @@ from breos.battery import (
     _build_degradation_lifecycle,
     _build_final_degradation_state,
 )
-from breos.degradation.history import STEPS_PER_DAY, BatteryHistory
-from breos.degradation.protocol import DegradationDay
+from breos.degradation.history import BatteryHistory
+from breos.degradation.protocol import DegradationLifecycle
 from breos.degradation.validation import BlastAgingHorizonWarning, BlastExperimentalRangeWarning
 
 MAX_YEARS = 40
@@ -51,6 +50,17 @@ class UsedPack:
         }
 
 
+def warn_about_past(pack: UsedPack) -> None:
+    """Emit the BLAST warnings of the pack's past, once per project."""
+    for record in _blast_warnings(pack.degradation_state):
+        warnings.warn(record["message"], _WARNING_CLASSES[record["category"]], stacklevel=2)
+
+
+def _blast_warnings(state: Mapping[str, Any]) -> list[dict[str, Any]]:
+    return state.get("blast_engine", {}).get("warnings", [])
+
+
+@functools.lru_cache(maxsize=64)
 def used_pack(
     soh: float,
     history: BatteryHistory,
@@ -64,79 +74,58 @@ def used_pack(
 
     Each distinct pack is computed once and shared, so a caller must not change it.
     """
-    pack = _aged_pack(soh, history, calendar_model, enable_resistance_fade, degradation_engine, blast_model)
-    for record in _blast_warnings(pack.degradation_state):
-        warnings.warn(record["message"], _WARNING_CLASSES[record["category"]], stacklevel=2)
-    return pack
-
-
-def _blast_warnings(state: Mapping[str, Any]) -> list[dict[str, Any]]:
-    return state.get("blast_engine", {}).get("warnings", [])
-
-
-@functools.lru_cache(maxsize=64)
-def _aged_pack(
-    soh: float,
-    history: BatteryHistory,
-    calendar_model: str,
-    enable_resistance_fade: bool,
-    degradation_engine: str,
-    blast_model: str | None,
-) -> UsedPack:
     # Capacity does not enter the ageing models, which see the state of charge.
     battery = BatteryConfig(
         nominal_energy_wh=1000.0, calendar_model=calendar_model, enable_resistance_fade=enable_resistance_fade
     )
-    lifecycle, _, _ = _build_degradation_lifecycle(
-        degradation_engine,
-        battery,
-        battery_soh_decimal=1.0,
-        has_battery=True,
-        blast_model=blast_model,
-        initial_degradation_state=None,
-        initial_fec=0.0,
-        initial_calendar_seconds=0.0,
-        default_day_start_soc=history.max_soc,
-        default_day_start_t_cell=history.temperature,
-    )
-    aging = _AgingState.fresh(battery, day_start_soc=history.max_soc, day_start_t_cell=history.temperature)
-    temperature = np.full(STEPS_PER_DAY, float(history.temperature))
-    step_seconds = 86400.0 / STEPS_PER_DAY
-    state, reached = _build_final_degradation_state(lifecycle, aging), aging.soh_fraction
+
+    def live(days: int, stop_at: float = -math.inf) -> tuple[int, _AgingState, DegradationLifecycle]:
+        """A new pack after ``days``, or after the first day that ends at or below ``stop_at``.
+
+        The cycle count stays open from day to day, as in a project, and
+        closes on the last of the ``days``.
+        """
+        lifecycle, _, _ = _build_degradation_lifecycle(
+            degradation_engine,
+            battery,
+            battery_soh_decimal=1.0,
+            has_battery=True,
+            blast_model=blast_model,
+            initial_degradation_state=None,
+            initial_fec=0.0,
+            initial_calendar_seconds=0.0,
+            default_day_start_soc=history.max_soc,
+            default_day_start_t_cell=history.temperature,
+        )
+        aging = _AgingState.fresh(battery, day_start_soc=history.max_soc, day_start_t_cell=history.temperature)
+        for day in range(days):
+            _age_one_period(aging, lifecycle, battery, history.day(day, finalize_cycles=day == days - 1))
+            if aging.soh_fraction <= stop_at:
+                return day + 1, aging, lifecycle
+        return days, aging, lifecycle
+
     with warnings.catch_warnings():
-        # Reported once for the whole past, by used_pack.
+        # Reported once for the whole past, by warn_about_past.
         for warning_class in _WARNING_CLASSES.values():
             warnings.simplefilter("ignore", warning_class)
-        for day in range(MAX_YEARS * 365):
-            _age_one_period(
-                aging,
-                lifecycle,
-                battery,
-                DegradationDay(
-                    soc=history.day_soc(day),
-                    time_ticks=(day * STEPS_PER_DAY + np.arange(1, STEPS_PER_DAY + 1)) * int(step_seconds),
-                    ticks_per_second=1.0,
-                    temperature_c=temperature,
-                    step_seconds=step_seconds,
-                    start_soc=history.max_soc,
-                    start_temperature_c=history.temperature,
-                    # A day starts and ends at max_soc, so it leaves no open cycle.
-                    finalize_cycles=True,
-                ),
-            )
-            if aging.soh_fraction < soh:
-                break
-            state, reached = _build_final_degradation_state(lifecycle, aging), aging.soh_fraction
-        else:
+        days, aging, lifecycle = live(MAX_YEARS * 365, stop_at=soh)
+        if aging.soh_fraction > soh:
             raise ValueError(
                 f"a battery health of {soh:g} is not reached within {MAX_YEARS} years of the battery's past "
-                f"({asdict(history)}): the {blast_model or calendar_model} ageing model stays at {reached:.3f}. "
-                "Describe a harder past in [battery_history], or start at a higher health"
+                f"({asdict(history)}): the {blast_model or calendar_model} ageing model stays at "
+                f"{aging.soh_fraction:.3f}. Describe a harder past in [battery_history], or start at a higher health"
             )
+        # Closing the count adds the open half cycles, which can cost another day.
+        _, aging, lifecycle = live(days)
+        while aging.soh_fraction < soh:
+            days -= 1
+            _, aging, lifecycle = live(days)
+
+    state = _build_final_degradation_state(lifecycle, aging)
     for key in _PROJECT_KEYS:
         state.pop(key, None)
     for record in _blast_warnings(state):
         # Its own code, so the project still records the same condition for its own days.
         record["code"] = f"battery_history.{record['code']}"
         record["message"] = f"In the battery's past: {record['message']}"
-    return UsedPack(requested_soh=soh, soh=reached, history=history, days=day, degradation_state=state)
+    return UsedPack(requested_soh=soh, soh=aging.soh_fraction, history=history, days=days, degradation_state=state)

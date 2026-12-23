@@ -271,10 +271,11 @@ and change the day if they are far apart. One cycle between 80 % and 20 % is
 `cycles_per_day = full cycles / (days × (max_soc − min_soc))`. For a battery
 that was mostly stored, set `cycles_per_day = 0`; it then rests at `max_soc`.
 
-With the native model, batteries that start at 75 to 90 % and that were cycled
-in different ways differ by up to 2 percentage points of health after 5 years
-from one that starts from the reference day. One stored hot and full can lose 2
-to 5 points more, so describe such a past.
+The past matters. We compared five others with the reference day, with the native
+model, starts at 75 to 90 % and four future uses. After 5 years, the batteries
+cycled at 15 to 25 °C differed by up to 2 percentage points of health. One
+stored hot and full had lost 2 to 5 points more. A hot past between 90 and
+100 % can also differ by about 4 points, so describe such a past.
 
 - The starting health must be above `battery_eol_percentage`. The project starts
   on the last day of the past on which the battery is still at or above it.

@@ -1232,7 +1232,8 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         doc=(
             "State of health at which the first battery starts, as a fraction: 0.8 is a used battery with 80 % of "
             "`battery_kwh` left. Must be above `battery_eol_percentage`. Its past is one repeated day, see "
-            "[`[battery_history]`](#battery_history). A replacement is a new battery"
+            "[`[battery_history]`](#battery_history). A replacement is a new battery. Has no effect with "
+            "`battery_kwh = 0`"
         ),
         summary="battery.initial_soh",
     ),
@@ -3302,7 +3303,8 @@ def _validate_battery_and_degradation(cfg: dict[str, Any]) -> None:
         INDOOR_MODEL_TABLE.validate(cfg["battery_indoor_model"])
     if cfg["battery_history"] is not None:
         cfg["battery_history"] = BATTERY_HISTORY_TABLE.validate(cfg["battery_history"])
-    initial_soh = cfg["battery_initial_soh"]
+    # A plain float, since NumPy numbers of another precision compare equal to it.
+    initial_soh = cfg["battery_initial_soh"] = float(cfg["battery_initial_soh"])
     if initial_soh == 1:
         if cfg["battery_history"] is not None:
             raise ValueError("'battery_history' describes a used battery; it needs 'battery_initial_soh' below 1")

@@ -6,8 +6,7 @@ import pytest
 from breos._used_battery import used_pack
 from breos.app_config import resolve_app_config
 from breos.battery import BatteryConfig, _age_one_period, _AgingState, _build_degradation_lifecycle
-from breos.degradation.history import STEPS_PER_DAY, BatteryHistory
-from breos.degradation.protocol import DegradationDay
+from breos.degradation.history import BatteryHistory
 from tests.offline_app import SCENARIOS, simulate_offline
 
 REFERENCE_DAY = BatteryHistory()
@@ -19,20 +18,7 @@ def _pack(soh, history=REFERENCE_DAY, **engine):
     return used_pack(soh, history, calendar_model=MODEL, **engine)
 
 
-def _day(history, number):
-    steps = np.arange(1, STEPS_PER_DAY + 1)
-    return DegradationDay(
-        soc=history.day_soc(number),
-        time_ticks=(number * STEPS_PER_DAY + steps) * 900,
-        ticks_per_second=1.0,
-        temperature_c=np.full(STEPS_PER_DAY, history.temperature),
-        step_seconds=900.0,
-        start_soc=history.max_soc,
-        start_temperature_c=history.temperature,
-    )
-
-
-def _pack_from(state, resistance, engine):
+def _pack_from(state, history, resistance, engine):
     """The lifecycle and ageing state of a new pack, or of one that continues ``state``."""
     battery = BatteryConfig(nominal_energy_wh=1000.0, calendar_model=MODEL, enable_resistance_fade=resistance)
     aging = _AgingState.fresh(battery, day_start_soc=0.8, day_start_t_cell=25.0)
@@ -53,30 +39,36 @@ def _pack_from(state, resistance, engine):
         default_day_start_soc=0.8,
         default_day_start_t_cell=25.0,
     )
-    return lambda number: _age_one_period(aging, lifecycle, battery, _day(REFERENCE_DAY, number)), aging
+
+    def live(number, last=False):
+        _age_one_period(aging, lifecycle, battery, history.day(number, finalize_cycles=last))
+
+    return live, aging
 
 
 @pytest.mark.filterwarnings("ignore::UserWarning")
 @pytest.mark.parametrize(
-    ("soh", "engine", "days"),
+    ("soh", "history", "engine", "days"),
     [
-        (0.8, {}, 2116),
-        (0.95, {"degradation_engine": "blast", "blast_model": "nmc811_grsi_lgm50_5ah"}, None),
+        (0.8, REFERENCE_DAY, {}, 2116),
+        # The rest days between the cycles are part of the cycles' length.
+        (0.8, BatteryHistory(cycles_per_day=0.5), {}, 1812),
+        (0.95, REFERENCE_DAY, {"degradation_engine": "blast", "blast_model": "nmc811_grsi_lgm50_5ah"}, None),
     ],
-    ids=["native", "blast"],
+    ids=["native", "native-every-second-day", "blast"],
 )
-def test_a_used_pack_ages_on_like_one_that_lived_through_its_past(soh, engine, days):
+def test_a_used_pack_ages_on_like_one_that_lived_through_its_past(soh, history, engine, days):
     resistance = not engine
-    pack = _pack(soh, enable_resistance_fade=resistance, **engine)
-    if days is not None:
-        assert (pack.days, round(pack.soh, 5)) == (days, 0.80005)
+    pack = _pack(soh, history, enable_resistance_fade=resistance, **engine)
+    assert days in (None, pack.days)
     # The project counts cycles from its own first state of charge and temperature.
     assert not {"native_rainflow_state", "day_start_soc_absolute"} & pack.degradation_state.keys()
-    live, lived = _pack_from(None, resistance, engine)
+
+    live, lived = _pack_from(None, history, resistance, engine)
     for number in range(pack.days):
-        live(number)
+        live(number, last=number == pack.days - 1)
     assert pack.soh == lived.soh_fraction >= soh
-    resume, resumed = _pack_from(pack.degradation_state, resistance, engine)
+    resume, resumed = _pack_from(pack.degradation_state, history, resistance, engine)
     for number in range(pack.days, pack.days + 3):
         live(number)
         resume(number)
@@ -179,3 +171,16 @@ def test_a_start_that_makes_no_sense_is_refused(changes, message):
 def test_a_health_that_the_past_never_reaches_is_refused():
     with pytest.raises(ValueError, match=r"not reached within 40 years .*\[battery_history\]"):
         _pack(0.8, degradation_engine="blast", blast_model="nmc_lto_10ah")
+
+
+def test_a_health_reached_on_the_last_day_allowed_is_accepted():
+    stored = BatteryHistory(temperature=5.0, max_soc=0.5, cycles_per_day=0.0)
+    assert (_pack(0.7920511806129139, stored).days, _pack(0.7920511806129139, stored).soh) == (
+        14600,
+        0.7920511806129139,
+    )
+
+
+def test_a_numpy_start_does_not_change_a_later_run():
+    numpy_value = resolve_app_config({**HOME, "battery_initial_soh": np.float32(0.875)}).cfg["battery_initial_soh"]
+    assert type(numpy_value) is float

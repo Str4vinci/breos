@@ -24,7 +24,7 @@ from breos._controller import (
     DailyDispatchController,
     concatenate_instructions,
 )
-from breos._used_battery import UsedPack, used_pack
+from breos._used_battery import UsedPack, used_pack, warn_about_past
 from breos.app_config import ResolvedAppConfig, build_costs_dict, inverter_lifetime_arguments
 from breos.battery import (
     _BATTERY_EXPORT_ORIGIN_FLOWS,
@@ -1841,6 +1841,8 @@ def run_projection(
         return build_pv_only_battery_config(cfg, resolved)
 
     pack = starting_pack(cfg) if has_battery else None
+    if pack is not None:
+        warn_about_past(pack)
     economic = has_battery and cfg.get("battery_replacement_decision", "threshold") == "economic"
     # Every economic branch runs the years the threshold run drew: Monte
     # Carlo samples a year each time it is asked for one.

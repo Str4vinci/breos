@@ -5,6 +5,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from breos.degradation.protocol import DegradationDay
+
 STEPS_PER_DAY = 96
 MAX_CYCLES_PER_DAY = 4
 
@@ -28,3 +30,17 @@ class BatteryHistory:
         cycles = math.floor(rate * (day + 1) + 1e-9) - math.floor(rate * day + 1e-9)
         phase = np.arange(1, STEPS_PER_DAY + 1) * cycles / STEPS_PER_DAY % 1.0
         return self.min_soc + (self.max_soc - self.min_soc) * np.abs(1.0 - 2.0 * phase)
+
+    def day(self, number: int, *, finalize_cycles: bool = False) -> DegradationDay:
+        """Day ``number`` as the ageing models read it."""
+        step_seconds = 86400 // STEPS_PER_DAY
+        return DegradationDay(
+            soc=self.day_soc(number),
+            time_ticks=(number * STEPS_PER_DAY + np.arange(1, STEPS_PER_DAY + 1)) * step_seconds,
+            ticks_per_second=1.0,
+            temperature_c=np.full(STEPS_PER_DAY, float(self.temperature)),
+            step_seconds=float(step_seconds),
+            start_soc=self.max_soc,
+            start_temperature_c=self.temperature,
+            finalize_cycles=finalize_cycles,
+        )
