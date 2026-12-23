@@ -177,9 +177,9 @@ With `execution_backend = "numba"`, a module-shaded string alone on its MPPT
 input is solved by `breos/pv/_shaded_string_kernel.py`. The model is the same.
 The solver differs: it evaluates the diode equation where its search needs it,
 and searches each interval between two bypass switches once, where the power has
-one peak. The tabled solver stays for a run without Numba, for strings that
-share an input, for a stated breakdown voltage and for more than two parallel
-cell strings.
+one peak. The tabled solver stays for a run without Numba, for a stated breakdown
+voltage and for more than two parallel cell strings. Strings that share an input
+have a compiled solver of their own, described below.
 
 The two do not agree bit for bit, unlike every other pair of backends. The
 tabled solver interpolates a half-cut substring's voltage, which lies slightly
@@ -201,3 +201,37 @@ Running the compiled code
 uncompiled without Numba would give one answer everywhere, but was expected to
 be much slower than the tables. Because the PV now depends on the backend,
 `execution_backend` is part of the prepared-input and Monte Carlo cache keys.
+
+## Addition, 2026-12-23: the compiled solver for strings that share an input
+
+With `execution_backend = "numba"`, `breos/pv/_shared_input_kernel.py` solves an
+MPPT input that has several strings, at least one of them with module shading.
+The strings share a voltage and their currents add up.
+
+- A string's current falls with the voltage and is concave between two bypass
+  switches. At a switch the voltage drops and the current stays the same. The
+  tops and bottoms of all the strings' drops divide the voltage range into
+  cells, and the summed power has one peak in each cell.
+- In a cell, tangents of each string's curve bound the power from above. The
+  search solves the cell with the highest bound first, and stops when no other
+  cell can give more. It cannot miss a peak, as the search of the tables can.
+- A current limit, of the input or of one string, becomes a lowest allowed
+  voltage. A limit equal to a switching current, within 1e-12 of it, leaves the
+  whole drop.
+- The strings' own maximum power points on such an input come from the same
+  solver, so that the parallel mismatch is not the difference of two methods.
+
+The tests and a random comparison check it against a dense scan of the exact
+curves. The compiled power is within 1e-7 W of the scan. The tabled solver is
+lower, by up to 1.2 W in an hour on a roof of 28 modules, because it
+interpolates a half-cut substring's voltage. This adds 0.0005 % to the annual DC
+energy, and 0.0024 % where tight current limits hold the input back.
+
+A string alone on its input keeps its own solver. The new one gives the same
+power to about 1e-9 W and is faster, but not bit for bit.
+
+Both solvers divide the steps over threads, at most 8, and one in a worker
+process. Each step is solved on its own, so the number of threads does not
+change the results. The threads end with each solve, because a process that
+forks while it has threads can hang. Numba's own `parallel=True` was not used,
+because its threads stay alive.
