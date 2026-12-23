@@ -6,6 +6,7 @@ import pytest
 
 from breos import battery, projection
 from breos.app_results import _row_dicts, monthly_to_dicts
+from breos.inverter import InverterConversion, InverterUnits
 from breos.load_profiles import load_profile
 from breos.projection import ProjectionYear, _SharedAlignment
 from breos.utils import dominant_year
@@ -113,3 +114,24 @@ def test_the_monthly_table_leaves_the_results_frame_unchanged():
     before = frame.copy()
     monthly_to_dicts(frame, "h")
     pd.testing.assert_frame_equal(frame, before)
+
+
+def test_changed_inverter_units_are_aligned_again():
+    def units(share: float) -> InverterUnits:
+        shares = pd.DataFrame({0: share, 1: 1.0 - share}, index=INDEX)
+        ones = pd.DataFrame(1.0, index=INDEX, columns=[0, 1])
+        conversion = InverterConversion()
+        return InverterUnits(
+            ac_capacity_w=(2000.0, 3000.0),
+            efficiency=(None, None),
+            conversions=(conversion, conversion),
+            shares=shares,
+            ac_derate=ones,
+            curve_rows=ones * 0.0,
+        )
+
+    load, shared = _series(1).to_frame("load"), _SharedAlignment()
+    for share in (0.25, 0.5):
+        year = _year(pv_dc=_series(3), houseload=load, inverter_units=units(share))
+        aligned = shared.align(year, None, "h")
+        assert (aligned.inverter_units.shares[0] == share).all()
