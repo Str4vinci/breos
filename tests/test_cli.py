@@ -233,7 +233,7 @@ def test_montecarlo_flags_beat_the_checked_table(tmp_path, monkeypatch):
     config_path.write_text(config_path.read_text(encoding="utf-8") + table, encoding="utf-8")
     seen = {}
 
-    def stop(config, settings):
+    def stop(config, settings, **_files):
         seen["settings"] = settings
         raise _BackendChosen
 
@@ -966,6 +966,82 @@ def test_sweep_rejects_dotted_keys_the_registry_does_not_have(tmp_path, capsys, 
 
     assert cli.main(["validate-config", str(config_path)]) == 1
     assert re.search(message, capsys.readouterr().err)
+
+
+@pytest.mark.parametrize(
+    "output",
+    ["sweep.toml", "weather.csv", "weather.csv.metadata.json", "load.csv", "house.csv", "car.csv", "trips.csv"],
+)
+def test_sweep_never_writes_over_a_file_it_reads(monkeypatch, tmp_path, capsys, output):
+    seen_configs = _fake_sweep_app(monkeypatch, lambda config: {"npv_savings": 1.0})
+    monkeypatch.chdir(tmp_path)
+    for name in ("weather.csv", "load.csv", "house.csv", "car.csv", "trips.csv"):
+        (tmp_path / name).write_text("user data", encoding="utf-8")
+    (tmp_path / "sweep.toml").write_text(
+        """
+location = "porto"
+start_date = "2026-01-01"
+n_modules = 8
+annual_consumption_kwh = 3500
+load_profile = "custom"
+load_profile_file = "load.csv"
+load_profile_unit = "kWh"
+battery_kwh = 5.0
+battery_temperature = "house.csv"
+
+[vehicle]
+mode = "v1g"
+battery_kwh = 40
+departure_soc = 0.8
+charger_ac_rating_kw = 7.4
+charger_efficiency = 0.94
+battery_cost_per_kwh = 120
+battery_temperature = "car.csv"
+schedule = { file = "trips.csv" }
+
+[sweep]
+weather_file = ["weather.csv"]
+""".strip(),
+        encoding="utf-8",
+    )
+    before = {path.name: path.read_bytes() for path in tmp_path.iterdir()}
+
+    assert cli.main(["sweep", "--config", "sweep.toml", "--output", output]) == 1
+    assert "conflicts with an input" in capsys.readouterr().err
+    assert {path.name: path.read_bytes() for path in tmp_path.iterdir()} == before and not seen_configs
+
+
+def test_a_sweep_knows_the_weather_and_load_files_that_the_config_does_not_name(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    saved = tmp_path / "weather" / "porto_tmy_2005_2023_pvgis-sarah3.csv"
+    saved.parent.mkdir()
+    for path in (saved, saved.with_name("lisbon_tmy_2014_nsrdb.csv"), tmp_path / "lead1.csv"):
+        path.write_text("user data", encoding="utf-8")
+    config = {
+        "location": "porto",
+        "n_modules": 8,
+        "annual_consumption_kwh": 3500,
+        "battery_kwh": 5.0,
+        "start_date": "2026-01-01",
+        "tariff": {
+            "schedule": "pt_mainland_2026_daily_bi",
+            "currency": "EUR",
+            "import_prices": {"peak": 0.3, "off_peak": 0.1},
+            "export_prices": {"all": 0.05},
+        },
+        "smart_charging": {
+            "mode": "daily_persistence",
+            "charge_periods": ["off_peak"],
+            "discharge_periods": ["peak"],
+            "grid_charge_efficiency": 0.95,
+            "forecast": "weather",
+            "forecast_horizon_days": 1,
+            "forecast_weather_files": ["lead1.csv"],
+        },
+    }
+    files = {path.name for path in cli._run_input_files(cli.resolve_app_config(config))}
+    assert {saved.name, f"{saved.name}.metadata.json", "lead1.csv", "h0SLP_demandlib_1000kwh_hourly.csv"} <= files
+    assert "lisbon_tmy_2014_nsrdb.csv" not in files
 
 
 def test_sweep_resolves_every_grid_point_before_the_first_run(monkeypatch, tmp_path, capsys):

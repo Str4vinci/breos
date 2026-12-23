@@ -587,7 +587,7 @@ def test_montecarlo_cli_labels_conditional_payback_statistics(monkeypatch, tmp_p
         {"run": range(1, 11), "npv_savings": np.linspace(-900.0, 100.0, 10), "payback_year": [np.nan] * 9 + [5.0]}
     )
 
-    def fake_run(_config, settings):
+    def fake_run(_config, settings, **_files):
         return MonteCarloResult(
             runs=runs,
             summary=_summarize(runs),

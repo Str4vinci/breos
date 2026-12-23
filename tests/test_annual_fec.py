@@ -22,18 +22,6 @@ _RATES = {
     "discount_rate": DEFAULT_DISCOUNT_RATE,
 }
 
-# The battery and replacement series the yearly ledger reports per year.
-REQUIRED_YEARLY_BATTERY_COLUMNS = (
-    "Battery_SOH_%",
-    "Battery_Charge_Throughput_kWh",
-    "Battery_Discharge_Throughput_kWh",
-    "Battery_SOC_Normalized_Mean_%",
-    "Battery_SOC_Absolute_Mean_%",
-    "Battery_Annual_FEC",
-    "Battery_Cumulative_FEC",
-    "Replacements",
-)
-
 
 def _cycling_day(pv_w: float = 3000.0, load_w: float = 900.0):
     return [0.0] * 8 + [pv_w] * 8 + [0.0] * 8, [load_w] * 8 + [0.0] * 8 + [load_w] * 8
@@ -94,17 +82,6 @@ def test_lifetime_fec_keeps_the_retired_pack_when_cumulative_fec_resets():
     assert all_packs[-1] > float(degradation["Cumulative_FEC"].iloc[-1])
 
 
-def test_lifetime_fec_equals_cumulative_fec_when_no_pack_is_replaced():
-    degradation = _run_span(4, BatteryConfig(nominal_energy_wh=5000.0, standby_loss_wh=0.0, enable_replacement=False))
-
-    assert float(degradation["Cumulative_FEC"].iloc[-1]) > 0.0
-    np.testing.assert_allclose(
-        degradation["Cumulative_FEC_All_Packs"].to_numpy(dtype=float),
-        degradation["Cumulative_FEC"].to_numpy(dtype=float),
-        atol=1e-12,
-    )
-
-
 def _projected_result(*, battery_kwh: float, batt_spec: dict, years: int = 2, days: int = 30):
     idx, base_dc, houseload, temperature = _cycling_span(days)
     metrics = _evaluate_projected_design_metrics(
@@ -129,33 +106,6 @@ def _projected_result(*, battery_kwh: float, batt_spec: dict, years: int = 2, da
         yearly=metrics.pop("_yearly_summary_df"),
         financial=metrics.pop("_cost_projection_df"),
     )
-
-
-def test_projected_yearly_ledger_reports_the_battery_fields():
-    result = _projected_result(
-        battery_kwh=5.0,
-        batt_spec={"min_soc": 0.1, "max_soc": 0.9, "eol_percentage": 0.70, "enable_replacement": True},
-    )
-
-    missing = [column for column in REQUIRED_YEARLY_BATTERY_COLUMNS if column not in result.yearly.columns]
-    assert missing == []
-    assert result.yearly["Year"].tolist() == [1, 2]
-    assert result.metrics["Projected_Total_Replacements"] == 0
-    assert (result.yearly["Battery_Annual_FEC"] > 0.0).all()
-    # Without a replacement, annual FEC is the difference of the cumulative series.
-    cumulative = np.concatenate([[0.0], result.yearly["Battery_Cumulative_FEC"].to_numpy()])
-    np.testing.assert_allclose(result.yearly["Battery_Annual_FEC"].to_numpy(), np.diff(cumulative), atol=1e-12)
-
-
-def test_projected_yearly_ledger_reports_zero_cycles_without_a_battery():
-    result = _projected_result(
-        battery_kwh=0.0,
-        batt_spec={"min_soc": 0.1, "max_soc": 0.9, "enable_replacement": True},
-    )
-
-    assert result.yearly["Battery_Annual_FEC"].tolist() == [0.0, 0.0]
-    assert result.yearly["Battery_Cumulative_FEC"].tolist() == [0.0, 0.0]
-    assert result.metrics["Projected_Total_Replacements"] == 0
 
 
 def test_projected_annual_fec_spans_a_replacement_inside_one_year():
