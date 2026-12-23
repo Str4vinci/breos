@@ -33,6 +33,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 import numpy as np
 
+from breos.execution import solve_in_threads
 from breos.pv import _solver
 from breos.pv._shared_input import KernelString, solve_shared
 from breos.pv.shading import ModuleShading
@@ -305,9 +306,13 @@ class ShadedStringCurve:
         """Each step's best power, its module-level current and the open-circuit voltage."""
         from breos.pv._shaded_string_kernel import solve_steps
 
-        power, current, open_circuit = solve_steps(
-            *steps, self.bypass_v, scale * cable_ohm, float(v_min), float(v_max), limit
-        )
+        cable = scale * cable_ohm
+
+        def solve(part: slice) -> tuple[np.ndarray, ...]:
+            own = _CompiledSteps(*(values[part] for values in steps))
+            return solve_steps(*own, self.bypass_v, cable[part], float(v_min), float(v_max), limit[part])
+
+        power, current, open_circuit = solve_in_threads(solve, len(scale), 50)
         failed = np.flatnonzero(~(np.isfinite(power) & np.isfinite(open_circuit)))
         if failed.size:
             raise ValueError(

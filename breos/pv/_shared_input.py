@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 import numpy as np
 
+from breos.execution import solve_in_threads
 from breos.pv import _solver
 
 if TYPE_CHECKING:
@@ -128,7 +129,11 @@ def solve_shared(
     from breos.pv._shared_input_kernel import solve_inputs
 
     limits = (float(v_min), float(v_max), float(current_limit), float(string_limit), float(threshold))
-    solved = SharedPower(*solve_inputs(_pack(strings, steps), float(bypass_v), *limits))
+
+    def solve(part: slice) -> tuple[np.ndarray, ...]:
+        return solve_inputs(_pack(strings, steps[part]), float(bypass_v), *limits)
+
+    solved = SharedPower(*solve_in_threads(solve, steps.size, 250))
     failed = np.flatnonzero(~np.isfinite(solved.free + solved.power))
     if failed.size:
         location = {**_solver.solver_location(), **(location or {})}
