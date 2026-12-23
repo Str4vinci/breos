@@ -12,6 +12,8 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   new battery reaches that health. `[battery_history]` describes another past.
   The result reports the years and full cycles the past implies. This works with
   the native and the BLAST models.
+- The optimizer starts every design with a used battery when `battery.initial_soh`
+  is below 1, with its past in `[battery.history]`.
 - `battery_replacement_soh` replaces a worn battery with a used one, which brings
   its own age, use and resistance. It needs `battery_replacement_cost`, the price
   of that battery. The estimated residual value then uses that price and the
@@ -75,6 +77,10 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 
 ### Changed
 
+- The optimizer's `battery.initial_soh` is a fraction, as in App: 0.8 instead of
+  80. A value above 1 is refused. Below 1 the battery now starts with the age and
+  use of its past, not only with less capacity, so results change, and it must be
+  above `battery.eol_percentage`.
 - The BLAST state that `return_degradation_state=True` returns holds only the
   newest value of each model array, as the native state does. It held one value
   per simulated day, 1.6 to 3.5 MB as JSON after 19 years, and is now about

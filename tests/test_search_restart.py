@@ -29,6 +29,7 @@ CONFIG = {
 }
 # Years 2 and 3 run again for the first: a swap in year 2 would leave less than 1.5 years.
 NATIVE = {"eol_percentage": 0.96, "replacement_min_remaining_years": 1.5}
+USED = {"initial_soh": 0.71, "history": {"temperature": 30.0}}
 BLAST = {"degradation_engine": "blast", "blast_model": "nmc111_gr_sanyo_2ah", "eol_percentage": 0.88}
 
 pytestmark = pytest.mark.filterwarnings("ignore::breos.degradation.validation.BlastExperimentalRangeWarning")
@@ -60,8 +61,8 @@ def _assert_same_search(continued, full, n_saved):
 
 @pytest.mark.parametrize(
     ("tables", "n_procs"),
-    [({"battery": NATIVE}, 2), ({"battery": BLAST, "optimization": {}}, 1)],
-    ids=["native-polished-workers", "blast-serial"],
+    [({"battery": NATIVE}, 2), ({"battery": BLAST, "optimization": {}}, 1), ({"battery": USED}, 1)],
+    ids=["native-polished-workers", "blast-serial", "used"],
 )
 def test_an_interrupted_search_continues_as_the_uninterrupted_one(inputs, tmp_path, monkeypatch, tables, n_procs):
     path = tmp_path / "search.db"
@@ -69,7 +70,7 @@ def test_an_interrupted_search_continues_as_the_uninterrupted_one(inputs, tmp_pa
     evaluated = full.details["evaluated"]
     assert evaluated["Projected_Total_Replacements"].max() > 0
     # Polish reaches a design without a battery.
-    assert evaluated["Battery_kWh"].min() == (0 if tables["battery"] is NATIVE else 1)
+    assert evaluated["Battery_kWh"].min() == (1 if tables["battery"] is BLAST else 0)
 
     batches = []
     write = RestartFile.write

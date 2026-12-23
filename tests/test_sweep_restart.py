@@ -49,6 +49,18 @@ grid_charge_efficiency = 0.95
 prices = { all = 0.15 }
 site_export_limit_kva = 1.0
 """
+# Starts used and is replaced by a used battery within the shorter sweep.
+USED = """battery_kwh = 5.0
+battery_replacement_soh = 0.8
+battery_replacement_cost = 900.0
+
+[battery_history]
+min_soc = 0.3
+"""
+USED_GRID = """battery_initial_soh = [0.71, 0.9]
+"battery_history.temperature" = [15.0, 35.0]
+discount_rate = [0.03, 0.07]
+"""
 EXPORT_GRID = """discount_rate = [0.03, 0.07]
 "tariff.import_prices.peak" = [0.28, 0.4]
 n_modules = [6, 9]
@@ -102,8 +114,8 @@ def _records(path):
 
 @pytest.mark.parametrize(
     ("base", "grid", "simulated", "restart_year"),
-    [(NATIVE, NATIVE_GRID, 4, 2), (BLAST, BLAST_GRID, 3, 3), (EXPORT, EXPORT_GRID, 4, 3)],
-    ids=["native", "blast", "export"],
+    [(NATIVE, NATIVE_GRID, 4, 2), (BLAST, BLAST_GRID, 3, 3), (EXPORT, EXPORT_GRID, 4, 3), (USED, USED_GRID, 4, 3)],
+    ids=["native", "blast", "export", "used"],
 )
 def test_a_sweep_continued_and_extended_from_its_file_is_a_new_one(
     sweep, tmp_path, monkeypatch, capsys, base, grid, simulated, restart_year

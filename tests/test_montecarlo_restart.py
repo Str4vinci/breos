@@ -42,6 +42,14 @@ TARIFF = {
     },
     "export": {"prices": {"all": 0.15}, "site_export_limit_kva": 1.0},
 }
+# Starts used and is replaced by a used battery within the shorter study.
+USED = {
+    **BASE,
+    "battery_initial_soh": 0.71,
+    "battery_replacement_soh": 0.8,
+    "battery_replacement_cost": 900.0,
+    "battery_history": {"cycles_per_day": 0.5},
+}
 PV_ONLY = {**BASE, "battery_kwh": 0.0}
 VEHICLE = {
     "mode": "v1g",
@@ -94,8 +102,9 @@ def _assert_same(result, new):
         (NATIVE, 1, (2, 4), {"model_uncertainty_pct": 5.0}),
         (TARIFF, 2, (3, 5), {"load_distribution": "uniform"}),
         (PV_ONLY, 1, (3, 5), {}),
+        (USED, 1, (3, 5), {}),
     ],
-    ids=["native", "tariff-two-workers", "no-battery"],
+    ids=["native", "tariff-two-workers", "no-battery", "used"],
 )
 def test_a_study_continued_and_extended_from_its_file_is_a_new_one(
     study, tmp_path, monkeypatch, config, n_procs, restart_years, settings

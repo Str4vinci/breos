@@ -22,6 +22,7 @@ from typing import Any, Mapping
 
 from breos.app_config import (
     APP_CONFIG_FIELDS,
+    BATTERY_HISTORY_TABLE,
     COSTS_TABLE,
     DEFAULTS,
     EXPORT_TABLE,
@@ -48,6 +49,7 @@ from breos.config_schema import (
 )
 from breos.constants import (
     BATTERY_COUPLINGS,
+    DEFAULT_EOL_PERCENTAGE,
     DEGRADATION_ENGINES,
     REPLACEMENT_DECISIONS,
     RESOLUTIONS,
@@ -244,6 +246,14 @@ PV_TABLE = TableSpec(
         "degradation_rate": number(minimum=0, maximum=1, max_exclusive=True),
     },
 )
+
+
+def _initial_soh(value: Any, where: str) -> float:
+    if isinstance(value, (int, float)) and value > 1:
+        raise ValueError(f"'{where}' is a fraction, so 80 % is 0.8; got {value!r}")
+    return float(number(minimum=0, maximum=1, min_exclusive=True)(value, where))
+
+
 BATTERY_TABLE = TableSpec(
     "battery",
     keys={
@@ -282,7 +292,8 @@ BATTERY_TABLE = TableSpec(
         # "economic" decides each swap on the candidate's projected NPV
         # (ADR 0003 E14); unset is "threshold".
         "replacement_decision": choice(REPLACEMENT_DECISIONS),
-        "initial_soh": number(minimum=0, maximum=100, min_exclusive=True),
+        "initial_soh": _initial_soh,
+        "history": _optional(table(BATTERY_HISTORY_TABLE)),
         # The battery's topology, fixed for a study (ADR 0004 C2, C13), and
         # an AC-coupled battery's own inverter.
         "coupling": choice(BATTERY_COUPLINGS),
@@ -453,6 +464,24 @@ def _check_blast_model(battery: Mapping[str, Any]) -> None:
             raise ValueError(f"Unknown battery.blast_model {blast_model!r}. Available: {available}")
     elif blast_model is not None:
         raise ValueError("battery.blast_model requires battery.degradation_engine = 'blast'")
+
+
+def _check_initial_soh(battery: Mapping[str, Any]) -> None:
+    """The App's rules for a used battery."""
+    from breos.degradation.profiles import SECOND_LIFE_BLAST_MODEL
+
+    soh = battery["initial_soh"]
+    eol = _first_set(battery.get("eol_percentage"), default=DEFAULT_EOL_PERCENTAGE)
+    if soh == 1:
+        if battery["history"] is not None:
+            raise ValueError("battery.history describes a used battery; it needs battery.initial_soh below 1")
+    elif soh <= eol:
+        raise ValueError(f"battery.initial_soh ({soh:g}) must be above battery.eol_percentage ({eol:g})")
+    elif battery["blast_model"] == SECOND_LIFE_BLAST_MODEL:
+        raise ValueError(
+            f"battery.blast_model = '{SECOND_LIFE_BLAST_MODEL}' already starts as a used battery; leave out "
+            "battery.initial_soh, and read battery_kwh as the capacity left today"
+        )
 
 
 def _check_replacement_decision(battery: Mapping[str, Any]) -> None:
@@ -667,7 +696,9 @@ def resolve_optimization_config(config: Mapping[str, Any], *, battery_kwh: float
     battery.setdefault("allow_terminal_replacement", True)
     battery.setdefault("replacement_min_remaining_years", 0.0)
     battery.setdefault("skipped_replacement_action", "keep")
-    battery.setdefault("initial_soh", 100.0)
+    battery.setdefault("initial_soh", 1.0)
+    battery.setdefault("history", None)
+    _check_initial_soh(battery)
     battery.setdefault("coupling", "dc")
     for name in BATTERY_INVERTER_KEYS:
         battery.setdefault(name, None)

@@ -274,7 +274,12 @@ def test_optimizer_honours_an_explicit_replacement_cost(monkeypatch):
     assert priced_at == pytest.approx([400.0, 1234.0])
 
 
-def test_projected_optimizer_candidate_matches_app(open_meteo_weather, monkeypatch):
+@pytest.mark.parametrize(
+    "used",
+    [{}, {"initial_soh": 0.8, "history": {"temperature": 35.0}}],
+    ids=["new", "used"],
+)
+def test_projected_optimizer_candidate_matches_app(open_meteo_weather, monkeypatch, used):
     """A returned projected design reproduces through the public App facade.
 
     The one-year horizon makes the optimizer's aggregate projected grid
@@ -310,7 +315,7 @@ def test_projected_optimizer_candidate_matches_app(open_meteo_weather, monkeypat
         "pv": {"module": "Suntech_STP550S_STC", "degradation_rate": financials["pv_degradation_rate"]},
         # Leave battery window, efficiency, and degradation settings unset in
         # both paths so the public defaults resolve the candidate identically.
-        "battery": {"temperature": 20.0, "indoor_model": {"enabled": False}},
+        "battery": {"temperature": 20.0, "indoor_model": {"enabled": False}, **used},
         "costs": COSTS_CONFIG,
         "financials": financials,
     }
@@ -354,10 +359,12 @@ def test_projected_optimizer_candidate_matches_app(open_meteo_weather, monkeypat
         "battery_temperature": optimizer_config["battery"]["temperature"],
         "battery_indoor_model": optimizer_config["battery"]["indoor_model"],
         "execution_backend": "python",
+        **{f"battery_{key}": value for key, value in used.items()},
     }
     app = App(app_config)
     app.simulate()
     app_result = app.result()
+    assert optimized.details["provenance"].get("battery_history") == app_result["degradation"].get("battery_history")
 
     app_rounding = {"abs": 0.0051, "rel": 0.0}
     assert app_result["grid_independence_pct"] == pytest.approx(
