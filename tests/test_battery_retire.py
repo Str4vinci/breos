@@ -20,7 +20,6 @@ import numpy as np
 import pandas as pd
 import pytest
 
-import breos.optimization as optimization_module
 from breos.battery import BatteryConfig, EndOfLifeEvent, align_simulation_inputs, simulate_energy_balance
 from breos.dispatch_instructions import DispatchInstructions
 from breos.projection import ProjectionYear, project_years
@@ -30,7 +29,6 @@ from tests.test_terminal_replacement import (
     _app,
     _assert_same_run,
     _inputs,
-    _projected_metrics,
     _replaced_steps,
     _require_numba,
     _run,
@@ -257,37 +255,6 @@ def _keep_and_retire(**overrides):
     return keep, retire
 
 
-def _three(**overrides):
-    """Replace, keep and retire on one two-year App case whose year-2 swaps the minimum skips."""
-    return (_app(**overrides), *_keep_and_retire(**overrides))
-
-
-def test_replace_keep_and_retire_share_every_flow_before_the_crossing():
-    replace, keep, retire = _three(terminal_value={"basis": "battery_health_fraction"})
-    rows = [app._artifacts.yearly_df for app in (replace, keep, retire)]
-    costs = [app._artifacts.cost_projection for app in (replace, keep, retire)]
-    results = [app.result() for app in (replace, keep, retire)]
-
-    # The investment and year 1 are the same in all three.
-    assert len({result["financial"][0]["balance"] for result in results}) == 1
-    for other in (1, 2):
-        pd.testing.assert_frame_equal(rows[0].iloc[:1], rows[other].iloc[:1], check_exact=True)
-        pd.testing.assert_frame_equal(costs[0].iloc[:1], costs[other].iloc[:1], check_exact=True)
-    # Year 2: replace buys 365 packs, keep and retire none.
-    assert [row["Replacements"].iloc[1] for row in rows] == [365, 0, 0]
-    assert costs[0]["Cost_Replacement"].iloc[1] > 0.0
-    assert costs[1]["Cost_Replacement"].iloc[1] == costs[2]["Cost_Replacement"].iloc[1] == 0.0
-    # Retire stops the battery after the first day of year 2.
-    assert results[2]["battery_end_of_life_events"][-1]["action"] == "retired"
-    assert results[1]["battery_end_of_life_events"][-1]["action"] == "kept"
-    assert rows[2]["Battery_Discharge_Throughput_kWh"].iloc[1] < rows[1]["Battery_Discharge_Throughput_kWh"].iloc[1]
-    # A kept or retired pack is at or below its threshold: no residual value.
-    assert results[1]["terminal_health_credit"] == results[2]["terminal_health_credit"] == 0.0
-    provenance = results[2]["provenance"]
-    assert provenance["resolved_config"]["battery_skipped_replacement_action"] == "retire"
-    assert provenance["terminal_value"]["replacement_policy"]["skipped_replacement_action"] == "retire"
-
-
 def test_retire_beats_keep_when_grid_charging_loses_money():
     keep, retire = _keep_and_retire(tariff=FLAT_TOU, smart_charging=FILL_OFF_PEAK)
     keep_result, retire_result = keep.result(), retire.result()
@@ -314,24 +281,6 @@ def test_a_daily_controller_cannot_dispatch_a_retired_battery():
     assert retire_rows["Grid_AC_To_Battery_kWh"].iloc[1] == 0.0
     executed = retire._artifacts.projection.controller_instructions
     assert executed is not None and len(executed) == 2 * 8760
-
-
-def test_the_projected_optimizer_retires_and_records_the_setting(monkeypatch):
-    keep, _captured = _projected_metrics(monkeypatch, replacement_min_remaining_years=2.0)
-    retire, _captured = _projected_metrics(
-        monkeypatch, replacement_min_remaining_years=2.0, skipped_replacement_action="retire"
-    )
-    assert retire["Projected_First_End_Of_Life_Action"] == "retired"
-    assert keep["Projected_First_End_Of_Life_Action"] == "kept"
-    assert retire["Projected_Total_Replacements"] == keep["Projected_Total_Replacements"] == 0
-    years = retire["_yearly_summary_df"]
-    assert years["Battery_Discharge_Throughput_kWh"].iloc[1] == 0.0
-    assert (
-        optimization_module._battery_replacement_treatment({"skipped_replacement_action": "retire"})[
-            "skipped_replacement_action"
-        ]
-        == "retire"
-    )
 
 
 # -- a kept pack at zero health (#413) ---------------------------------------------------

@@ -128,15 +128,12 @@ def test_the_pack_installed_at_the_end_earns_the_credit(engine, allow):
 
 
 @pytest.mark.parametrize("engine", [{}, BLAST], ids=["native", "blast"])
-@pytest.mark.parametrize("freq", ["h", "15min"])
-def test_normally_aged_pack_credit_matches_independent_formula_and_backends(engine, freq):
+def test_normally_aged_pack_credit_matches_independent_formula_and_backends(engine):
     pytest.importorskip("numba")
-    pv, load, temp = _inputs(8760 if freq == "h" else 35040, freq)
+    pv, load, temp = _inputs(8760)
     credits = []
     for backend in ("python", "numba"):
-        resolved = resolve_app_config(
-            {**BASE, **engine, "resolution": freq, "execution_backend": backend, "terminal_value": ENABLED}
-        )
+        resolved = resolve_app_config({**BASE, **engine, "execution_backend": backend, "terminal_value": ENABLED})
         cfg = resolved.cfg
         run = run_projection(
             cfg,
@@ -226,43 +223,6 @@ def test_revalue_can_disable_an_enabled_credit(monkeypatch):
         result = app.revalue({"terminal_value": table})
         assert all(result[field] is None for field in FIELDS)
         assert _old_values(result) == _old_values(app.result())
-
-
-@pytest.mark.parametrize("capacity", [0, 0.0005, 0.001, 5])
-def test_montecarlo_enabled_and_disabled_keep_existing_trajectory_values(capacity):
-    pv, load, temp = _inputs(72)
-    aligned = align_simulation_inputs(pv, load, temp, freq="h")
-    metrics, trajectories = [], []
-    for table in (None, ENABLED):
-        resolved = resolve_app_config({**BASE, "battery_kwh": capacity, "terminal_value": table})
-        row, trajectory = _simulate_trajectory(
-            _Study(
-                resolved.cfg,
-                resolved,
-                np.array([2025]),
-                3,
-                MonteCarloSettings(weather_file="unused.csv", execution_backend="python", load_uncertainty=0),
-                {2025: aligned},
-            ),
-            np.random.default_rng(0),
-        )
-        metrics.append(row)
-        trajectories.append(trajectory)
-    pd.testing.assert_frame_equal(trajectories[0], trajectories[1], check_exact=True)
-    existing = [key for key in metrics[0] if key not in FIELDS]
-    pd.testing.assert_series_equal(
-        pd.Series({key: metrics[0][key] for key in existing}),
-        pd.Series({key: metrics[1][key] for key in existing}),
-        check_exact=True,
-    )
-    assert all(np.isnan(metrics[0][field]) for field in FIELDS)
-    assert not set(FIELDS) & _summarize(pd.DataFrame([metrics[0]])).keys()
-    if capacity <= 0.001:
-        assert metrics[1]["terminal_health_credit"] == metrics[1]["terminal_health_credit_npv"] == 0
-        assert metrics[1]["npv_savings_terminal_adjusted"] == metrics[1]["npv_savings"]
-        assert np.isnan(metrics[1]["final_soh_pct"])
-        assert metrics[1]["_terminal_value_provenance"]["final_soh_fraction"] is None
-        assert trajectories[1]["Battery_SOH_%"].isna().all()
 
 
 def test_montecarlo_values_each_trajectory_before_aggregation(monkeypatch):

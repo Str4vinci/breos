@@ -18,13 +18,11 @@ import pytest
 
 from breos.battery import BatteryConfig, align_simulation_inputs, simulate_energy_balance
 from breos.economics import replacement_booking_time
-from breos.optimization import evaluate_projected_design
 from breos.projection import CarryState, ProjectionYear, project_years
 from tests.test_terminal_replacement import (
     EVERY_PERIOD_EOL,
     _app,
     _assert_same_run,
-    _design_inputs,
     _inputs,
     _replaced_steps,
     _require_numba,
@@ -158,26 +156,3 @@ def test_app_skips_the_last_years_swaps_and_records_the_setting():
     pd.testing.assert_frame_equal(
         default._artifacts.cost_projection.iloc[:1], guarded._artifacts.cost_projection.iloc[:1], check_exact=True
     )
-
-
-def test_the_projected_optimizer_skips_the_swaps_and_records_the_setting(monkeypatch):
-    weather, load, pv = _design_inputs()
-    monkeypatch.setattr("breos.optimization.calculate_pv_production_dc", lambda **_kwargs: pv)
-    result = evaluate_projected_design(
-        weather,
-        load,
-        {
-            "location": {"latitude": 41.15, "longitude": -8.63},
-            "simulation": {"resolution": "h", "years_projection": 2},
-            "financials": {"project_lifespan": 2},
-            "battery": {"eol_percentage": EVERY_PERIOD_EOL, "replacement_min_remaining_years": 1},
-        },
-        n_modules=4,
-        battery_kwh=5.0,
-        tilt=35.0,
-        azimuth=180.0,
-    )
-    treatment = result.provenance["battery_replacement_treatment"]
-    assert treatment["replacement_min_remaining_years"] == 1.0
-    assert treatment["allow_terminal_replacement"] is True
-    assert result.yearly["Replacements"].tolist() == [3, 0]

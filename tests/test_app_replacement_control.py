@@ -15,7 +15,6 @@ import numpy as np
 import pandas as pd
 import pytest
 
-import breos.optimization as optimization_module
 from breos.app import App
 from breos.optimization import evaluate_projected_design
 from tests.conftest import _build_open_meteo_weather
@@ -75,12 +74,6 @@ def test_a_pack_without_replacement_keeps_ageing_below_its_threshold(disabled):
     assert result["terminal_health_credit"] == 0.0
     assert result["provenance"]["resolved_config"]["battery_enable_replacement"] is False
     assert result["provenance"]["terminal_value"]["replacement_policy"]["enable_replacement"] is False
-
-
-def test_the_optimizer_records_its_replacement_setting():
-    assert optimization_module._battery_replacement_treatment({})["enable_replacement"] is True
-    treatment = optimization_module._battery_replacement_treatment({"enable_replacement": False})
-    assert treatment["enable_replacement"] is False
 
 
 # -- the degradation history -------------------------------------------------------
@@ -172,7 +165,7 @@ def _design_inputs():
     return _build_open_meteo_weather(index), pd.DataFrame({"Load": [500.0] * len(index)}, index=index)
 
 
-def _optimizer_design(*, battery_kwh, enable_replacement, years):
+def _optimizer_design(years, **battery):
     weather, load = _design_inputs()
     config = {
         "location": LOCATION,
@@ -181,25 +174,28 @@ def _optimizer_design(*, battery_kwh, enable_replacement, years):
         "battery": {
             "temperature": 20.0,
             "indoor_model": {"enabled": False},
-            "eol_percentage": DESIGN_EOL,
-            "enable_replacement": enable_replacement,
+            "eol_percentage": EVERY_PERIOD_EOL,
+            **battery,
         },
         "costs": {**OPTIMIZER_COSTS, "dc_ac_ratio": 1.25},
         "financials": {**OPTIMIZER_RATES, "pv_degradation_rate": 0.007, "project_lifespan": years},
     }
     return evaluate_projected_design(
-        weather,
-        load,
-        config,
-        n_modules=4,
-        battery_kwh=battery_kwh,
-        tilt=30.0,
-        azimuth=180.0,
-        execution_backend="python",
+        weather, load, config, n_modules=4, battery_kwh=5.0, tilt=30.0, azimuth=180.0, execution_backend="python"
     )
 
 
-def test_app_without_replacement_matches_the_optimizer(monkeypatch):
+@pytest.mark.parametrize(
+    ("battery", "replacements"),
+    [
+        ({"enable_replacement": False}, [0, 0]),
+        ({"allow_terminal_replacement": False}, [365, 364]),
+        ({"replacement_min_remaining_years": 1.0}, [365, 0]),
+        ({"replacement_min_remaining_years": 1.0, "skipped_replacement_action": "retire"}, [365, 0]),
+    ],
+    ids=["never", "not at the end", "minimum service", "retire"],
+)
+def test_app_and_the_optimizer_apply_the_same_replacement_rule(monkeypatch, battery, replacements):
     weather, load = _design_inputs()
     serve_app_inputs(monkeypatch, weather, load)
     app = App(
@@ -221,17 +217,20 @@ def test_app_without_replacement_matches_the_optimizer(monkeypatch):
             "battery_temperature": 20.0,
             "battery_indoor_model": {"enabled": False},
             "execution_backend": "python",
-            "battery_eol_percentage": DESIGN_EOL,
-            "battery_enable_replacement": False,
+            "battery_eol_percentage": EVERY_PERIOD_EOL,
+            **{f"battery_{key}": value for key, value in battery.items()},
         }
     )
     app.simulate()
-    design = _optimizer_design(battery_kwh=5.0, enable_replacement=False, years=2)
+    result, design = app.result(), _optimizer_design(2, **battery)
 
-    assert app.result()["battery_first_end_of_life_reason"] == "replacement_disabled"
-    assert design.metrics["Projected_First_End_Of_Life_Reason"] == "replacement_disabled"
-    assert app.result()["npv_savings"] == round(design.metrics["Projected_NPV"], 2)
-    pd.testing.assert_series_equal(
-        app._artifacts.yearly_df["Battery_SOH_%"], design.yearly["Battery_SOH_%"], check_exact=True
-    )
-    assert (design.yearly["Replacements"] == 0).all()
+    assert design.yearly["Replacements"].tolist() == replacements
+    for column in ("Replacements", "Battery_SOH_%", "Battery_Discharge_Throughput_kWh"):
+        pd.testing.assert_series_equal(app._artifacts.yearly_df[column], design.yearly[column], check_exact=True)
+    assert result["npv_savings"] == round(design.metrics["Projected_NPV"], 2)
+    assert design.metrics["Projected_First_End_Of_Life_Years"] == 24 / 8760
+    assert result["battery_first_end_of_life_action"] == design.metrics["Projected_First_End_Of_Life_Action"]
+    assert result["battery_first_end_of_life_reason"] == design.metrics["Projected_First_End_Of_Life_Reason"]
+    assert result["battery_first_end_of_life_soh_pct"] == round(design.metrics["Projected_First_End_Of_Life_SOH_%"], 2)
+    record = design.provenance["battery_replacement_treatment"]
+    assert {key: record[key] for key in battery} == battery

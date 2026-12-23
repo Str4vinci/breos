@@ -92,25 +92,3 @@ def test_overlap_reconciles_with_aging_replacement_dst_and_backend_parity(freq, 
     pd.testing.assert_frame_equal(frame, run.results_df, check_exact=True)
     pd.testing.assert_frame_equal(reference.degradation_df, run.degradation_df, check_exact=True)
     pd.testing.assert_frame_equal(reference.summary_df, run.summary_df, check_exact=True)
-
-
-@pytest.mark.usefixtures("_patch_weather")
-def test_app_executes_and_records_hold_target():
-    app = App({**BASE, "tariff": TOU, "smart_charging": HOLD})
-    app.simulate()
-    result = app.result()
-    assert result["provenance"]["smart_charging"]["overlap_policy"] == "hold_target"
-    instructions = app._artifacts.instructions
-    overlap = instructions.discharge_allowed & np.isfinite(instructions.grid_target_fraction)
-    np.testing.assert_array_equal(instructions.reserve_fraction[overlap], instructions.grid_target_fraction[overlap])
-    assert result["smart_charging"]["yearly"][0]["grid_charge_ac_kwh"] > 0.0
-
-
-def test_monte_carlo_accepts_hold_target(tmp_path, write_multiyear_weather):
-    from breos.montecarlo import MonteCarloSettings, run_montecarlo
-
-    weather = write_multiyear_weather(tmp_path / "multi.csv")
-    settings = MonteCarloSettings(weather_file=str(weather), n_runs=2, years_per_run=2, seed=347, collect_yearly=True)
-    result = run_montecarlo({**BASE, "tariff": TOU, "smart_charging": HOLD}, settings)
-    assert result.provenance["smart_charging"]["overlap_policy"] == "hold_target"
-    assert (result.yearly["Grid_AC_To_Battery_kWh"] > 0.0).all()

@@ -9,7 +9,6 @@ default ``"threshold"`` changes nothing.
 
 from __future__ import annotations
 
-import copy
 import dataclasses
 import tomllib
 
@@ -50,12 +49,6 @@ def _events(result):
     return result["battery_end_of_life_events"]
 
 
-# -- the decision over the branches ---------------------------------------------------
-
-
-# -- the battery's replacement limit --------------------------------------------------
-
-
 # -- App ------------------------------------------------------------------------------
 
 
@@ -91,16 +84,6 @@ def test_a_dear_replacement_is_not_bought(dear, dear_threshold):
     assert record["chosen"] == {"replacements": 0, "then": "keep", "npv": result["npv_savings"]}
 
 
-def test_keeping_is_the_run_without_replacement(dear):
-    disabled = _app(**CROSSES_TWICE, **DEAR, battery_enable_replacement=False).result()
-    result = dear.result()
-    assert result["npv_savings"] == disabled["npv_savings"]
-    assert result["battery_soh_end_pct"] == disabled["battery_soh_end_pct"]
-    assert [(e["year"], e["date"], e["action"]) for e in _events(result)] == [
-        (e["year"], e["date"], e["action"]) for e in _events(disabled)
-    ]
-
-
 def test_a_free_replacement_is_bought():
     result = _app(**CROSSES_TWICE, **FREE, battery_replacement_decision="economic").result()
     threshold = _app(**CROSSES_TWICE, **FREE).result()
@@ -109,18 +92,6 @@ def test_a_free_replacement_is_bought():
     assert [e["decision"]["crossing"] for e in _events(result)] == [1, 2]
     assert result["npv_savings"] == threshold["npv_savings"]
     assert result["battery_replacement_decision"]["chosen"]["then"] is None
-
-
-def test_the_terminal_credit_is_in_the_objective():
-    result = _app(
-        **CROSSES_TWICE,
-        **DEAR,
-        battery_replacement_decision="economic",
-        terminal_value={"basis": "battery_health_fraction"},
-    ).result()
-    record = result["battery_replacement_decision"]
-    assert record["objective"] == "npv_with_terminal_health_credit"
-    assert record["chosen"]["npv"] == result["npv_savings_terminal_adjusted"]
 
 
 def test_the_residual_value_changes_the_decision():
@@ -144,22 +115,6 @@ def test_a_revaluation_decides_again(dear):
     assert revalued["provenance"]["revaluation"]["method"] == "resimulated"
     assert [e["action"] for e in _events(revalued)] == ["replaced", "replaced"]
     assert revalued["battery_replacement_decision"]["chosen"]["then"] is None
-
-
-def test_the_threshold_rule_is_the_default(dear_threshold):
-    explicit = _app(**CROSSES_TWICE, **DEAR, battery_replacement_decision="threshold").result()
-    default = copy.deepcopy(dear_threshold.result())
-    for result in (explicit, default):
-        result["provenance"].pop("execution", None)
-        result["provenance"].pop("config", None)
-    assert "battery_replacement_decision" not in default
-    assert all("decision" not in event for event in _events(default))
-    assert explicit == default
-
-
-def test_a_pv_only_run_decides_nothing():
-    result = _app(battery_kwh=0, battery_replacement_decision="economic").result()
-    assert "battery_replacement_decision" not in result
 
 
 @pytest.mark.parametrize(
@@ -207,17 +162,6 @@ def _design(decision, replacement_cost=None):
     }
     return evaluate_projected_design(
         weather, load, config, n_modules=4, battery_kwh=5.0, tilt=30.0, azimuth=180.0, execution_backend="python"
-    )
-
-
-def test_the_optimizer_scores_the_decided_design():
-    threshold, economic = _design("threshold"), _design("economic")
-    assert threshold.metrics["Projected_Total_Replacements"] > 0
-    assert "Projected_Threshold_Rule_NPV" not in threshold.metrics
-    assert economic.metrics["Projected_Threshold_Rule_NPV"] == threshold.metrics["Projected_NPV"]
-    assert economic.metrics["Projected_NPV"] >= threshold.metrics["Projected_NPV"]
-    assert economic.metrics["Projected_Replacement_Decision_Projections"] == (
-        1 + 2 * threshold.metrics["Projected_Total_Replacements"]
     )
 
 

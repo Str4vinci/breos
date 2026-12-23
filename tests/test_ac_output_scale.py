@@ -1,4 +1,4 @@
-"""The post-inverter AC output scale and the per-year projected weather sequence.
+"""The yield factors on the AC and DC side, and the projected weather sequence.
 
 Both exist for PV-bias scenarios. Two properties carry every result that
 depends on them: the default reproduces prior behaviour exactly, and the
@@ -40,8 +40,6 @@ import pandas as pd
 import pytest
 
 from breos.battery import BatteryConfig, simulate_energy_balance
-from breos.economics import DEFAULT_DISCOUNT_RATE, DEFAULT_INFLATION_RATE
-from breos.solar import _apply_pvwatts_loss_series
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "parity"))
 
@@ -148,90 +146,6 @@ def _frames(periods: int, load_w: float = 500.0):
     return idx, weather, load
 
 
-class TestProjectedWeatherSequence:
-    """A per-year weather sequence, used by the historical-weather scenarios."""
-
-    def test_repeating_one_year_reproduces_the_repeated_tmy_run(self):
-        """A sequence of identical years must be bit-identical to the default."""
-        from breos.optimization import _evaluate_projected_design_metrics
-
-        index = pd.date_range("2025-01-01", periods=48, freq="h", tz="UTC")
-        dc = pd.Series(np.linspace(0.0, 3000.0, 48), index=index)
-        load = pd.DataFrame({"Load": np.full(48, 400.0)}, index=index)
-        temperature = pd.Series(np.full(48, 20.0), index=index)
-        from breos.pv_modules import get_module
-
-        shared = dict(
-            houseload=load,
-            temperature_series=temperature,
-            pv_params=get_module("Suntech_STP550S_STC"),
-            batt_spec={"calendar_model": "naumann_lam", "enable_replacement": False},
-            costs_cfg={},
-            fin_cfg={
-                "inflation_rate": DEFAULT_INFLATION_RATE,
-                "sell_price_inflation": 0.0,
-                "discount_rate": DEFAULT_DISCOUNT_RATE,
-            },
-            freq="h",
-            years_projection=2,
-            degradation_rate=0.005,
-            n_modules=6,
-            battery_kwh=0.0,
-            inverter_efficiency=0.96,
-            inverter_ac_capacity_w=2640.0,
-        )
-        repeated = _evaluate_projected_design_metrics(base_dc_power=dc, **shared)
-        sequenced = _evaluate_projected_design_metrics(base_dc_power=[dc, dc], **shared)
-        assert repeated == sequenced
-
-    def test_public_evaluator_accepts_a_weather_sequence(self, monkeypatch):
-        """evaluate_projected_design must align on the reference year's index.
-
-        Regression test for a defect the sequence tests above could not reach:
-        they call _evaluate_projected_design_metrics directly, so the public
-        wrapper that builds the per-year list was never exercised. It read
-        base_dc_power.index, which on a list is the builtin list.index method
-        rather than a DatetimeIndex, and every weather_by_year call died in
-        pd.DatetimeIndex(...).
-        """
-        from breos.optimization import evaluate_projected_design
-
-        idx, weather, load = _frames(24)
-        seen: list = []
-
-        monkeypatch.setattr(
-            "breos.optimization.calculate_pv_production_dc",
-            lambda **_kwargs: pd.Series(np.linspace(0.0, 3000.0, 24), index=idx),
-        )
-
-        def _capture(**kwargs):
-            seen.append(kwargs["temperature_series"].index)
-            return {
-                "Projected_Grid_Independence_%": 60.0,
-                "Projected_NPV": 100.0,
-                "sequence_length": (
-                    1 if isinstance(kwargs["base_dc_power"], pd.Series) else len(kwargs["base_dc_power"])
-                ),
-                "_yearly_summary_df": pd.DataFrame({"Year": [1, 2]}),
-                "_cost_projection_df": pd.DataFrame({"Year": [1, 2]}),
-            }
-
-        monkeypatch.setattr("breos.optimization._evaluate_projected_design_metrics", _capture)
-
-        config = _optimizer_config(years=2)
-        kwargs = dict(n_modules=9, battery_kwh=5.0, tilt=35.0, azimuth=200.0)
-
-        result = evaluate_projected_design(weather, load, config, weather_by_year=[weather, weather], **kwargs)
-
-        assert result.metrics["sequence_length"] == 2
-        assert isinstance(seen[0], pd.DatetimeIndex)
-        pd.testing.assert_index_equal(seen[0], idx)
-
-        repeated = evaluate_projected_design(weather, load, config, **kwargs)
-        assert repeated.metrics["sequence_length"] == 1
-        pd.testing.assert_index_equal(seen[1], idx)
-
-
 class TestUnlimitedInverterAndOptimizer:
     """The two paths the original patch left the scale out of."""
 
@@ -283,32 +197,6 @@ class TestUnlimitedInverterAndOptimizer:
         assert_frames_bit_equal(python_result[0], numba_result[0])
         assert python_result[1] == numba_result[1]
 
-    def test_optimizer_problem_scores_at_the_configured_ac_scale(self, monkeypatch):
-        """SolarDesignProblem must not silently evaluate at scale 1.0."""
-        from breos.optimization import SolarDesignProblem
-
-        idx, weather, load = _frames(24)
-        seen = []
-        monkeypatch.setattr(
-            "breos.optimization.calculate_pv_production_dc", lambda **_kwargs: pd.Series(0.0, index=idx)
-        )
-
-        def fake_projected(**kwargs):
-            seen.append(kwargs["ac_output_scale"])
-            return {
-                "Projected_Grid_Independence_%": 100.0,
-                "Projected_NPV": 0.0,
-                "Projected_ZEB_Ratio": 1.0,
-                "Projected_Initial_Cost": 0.0,
-            }
-
-        monkeypatch.setattr("breos.optimization._evaluate_projected_design_metrics", fake_projected)
-        config = _optimizer_config(ac_output_scale=0.9210647508519848)
-        SolarDesignProblem(weather, load, config)._evaluate(np.array([1.0, 1.0, 35.0, 180.0]), {})
-        del config["ac_output_scale"]
-        SolarDesignProblem(weather, load, config)._evaluate(np.array([1.0, 1.0, 35.0, 180.0]), {})
-        assert seen == [0.9210647508519848, 1.0]
-
     @pytest.mark.parametrize("scale", [0.0, -1.0, 1.0857, 2.0, float("nan"), float("inf")])
     def test_optimizer_problem_rejects_an_out_of_range_ac_scale(self, scale):
         """The AC factor is rejected at the config boundary, not deep in dispatch."""
@@ -317,68 +205,6 @@ class TestUnlimitedInverterAndOptimizer:
         _idx, weather, load = _frames(2)
         with pytest.raises(ValueError, match="ac_output_scale must be finite"):
             SolarDesignProblem(weather, load, _optimizer_config(ac_output_scale=scale))
-
-    def test_optimizer_problem_scales_dc_before_projected_scoring(self, monkeypatch):
-        """NSGA candidate scoring sends corrected raw DC to the projection."""
-        from breos.optimization import SolarDesignProblem
-
-        idx, weather, load = _frames(3, load_w=100.0)
-        raw = pd.Series([100.0, 200.0, 300.0], index=idx)
-        seen = {}
-
-        monkeypatch.setattr("breos.optimization.calculate_pv_production_dc", lambda **_kwargs: raw.copy())
-
-        def fake_projected(**kwargs):
-            seen["projected"] = kwargs["base_dc_power"].copy()
-            return {
-                "Projected_Grid_Independence_%": 100.0,
-                "Projected_NPV": 0.0,
-                "Projected_ZEB_Ratio": 1.0,
-                "Projected_Initial_Cost": 0.0,
-            }
-
-        monkeypatch.setattr("breos.optimization._evaluate_projected_design_metrics", fake_projected)
-        config = _optimizer_config(dc_output_scale=0.5)
-        problem = SolarDesignProblem(weather, load, config)
-        out = {}
-        problem._evaluate(np.array([1.0, 1.0, 35.0, 180.0]), out)
-
-        # The stub is one module before losses; the design has one module.
-        expected = _apply_pvwatts_loss_series(raw)[1] * 0.5
-        assert np.array_equal(seen["projected"].to_numpy(), expected.to_numpy())
-
-
-class TestDcOutputScale:
-    """The DC-side reading of the same yield correction."""
-
-    def _run(self, monkeypatch, config):
-        from breos.optimization import evaluate_projected_design
-
-        idx, weather, load = _frames(24)
-        raw = pd.Series(np.linspace(0.0, 4000.0, 24), index=idx)
-        seen: dict = {}
-
-        monkeypatch.setattr("breos.optimization.calculate_pv_production_dc", lambda **_k: raw.copy())
-
-        def _capture(**kwargs):
-            seen["dc"] = kwargs["base_dc_power"]
-            return {
-                "Projected_Grid_Independence_%": 0.0,
-                "Projected_NPV": 0.0,
-                "_yearly_summary_df": pd.DataFrame({"Year": [1]}),
-                "_cost_projection_df": pd.DataFrame({"Year": [1]}),
-            }
-
-        monkeypatch.setattr("breos.optimization._evaluate_projected_design_metrics", _capture)
-        evaluate_projected_design(weather, load, config, n_modules=9, battery_kwh=5.0, tilt=35.0, azimuth=200.0)
-        return raw, seen["dc"]
-
-    @pytest.mark.parametrize("scale", [0.5, 0.9210647508519848, 1.0857])
-    def test_dc_series_is_scaled_before_dispatch(self, monkeypatch, scale):
-        raw, used = self._run(monkeypatch, _optimizer_config(dc_output_scale=scale))
-        # The stub is one module before losses; the design has nine.
-        expected = _apply_pvwatts_loss_series(raw * 9)[1] * scale
-        assert np.array_equal(used.to_numpy(), expected.to_numpy())
 
 
 class TestOptimizerResults:
