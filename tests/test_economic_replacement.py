@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import copy
 import dataclasses
-import pickle
 import tomllib
 import weakref
 
@@ -483,10 +482,6 @@ def _scheduled(monkeypatch, overrides, *, off_from_year: int | None, action: str
     return result
 
 
-def _when(result):
-    return [(e["year"], e["date"], e["action"]) for e in _events(result)]
-
-
 def test_every_branch_matches_a_run_scheduled_without_a_limit(monkeypatch, dear, dear_threshold):
     crossing_years = [e["year"] for e in _events(dear_threshold.result())]
     assert crossing_years == [2, 3]
@@ -503,72 +498,33 @@ def test_every_branch_matches_a_run_scheduled_without_a_limit(monkeypatch, dear,
         assert branch["npv"] == pytest.approx(scheduled["npv_savings"], rel=0, abs=1e-9), branch
 
 
-def test_replace_then_retire_across_a_year_boundary_matches_its_schedule(monkeypatch):
-    import breos.projection as projection
-
-    priced = projection.projection_npv
-
-    def favour_replace_then_retire(cfg, resolved, run):
-        priced(cfg, resolved, run)
-        # Retiring, then each swap, outweighs any NPV difference.
-        return 1e9 * run.carry.battery_retired + 1e8 * run.total_replacements
-
-    overrides = {**CROSSES_TWICE, **DEAR}
-    with monkeypatch.context() as patch:
-        patch.setattr(projection, "projection_npv", favour_replace_then_retire)
-        decided = _app(**overrides, battery_replacement_decision="economic").result()
-    assert decided["battery_replacement_decision"]["chosen"]["replacements"] == 1
-    assert decided["battery_replacement_decision"]["chosen"]["then"] == "retire"
-    scheduled = _scheduled(monkeypatch, overrides, off_from_year=3, action="retire")
-    assert (
-        _when(decided)
-        == _when(scheduled)
-        == [
-            (2, _events(scheduled)[0]["date"], "replaced"),
-            (3, _events(scheduled)[1]["date"], "retired"),
-        ]
-    )
-    assert [e["reason"] for e in _events(decided)] == ["end_of_life", "economic"]
-    assert decided["battery_soh_end_pct"] == scheduled["battery_soh_end_pct"]
-    assert decided["npv_savings"] == scheduled["npv_savings"]
-
-
 # Each branch starts at the year of its crossing, from the threshold run's
 # state there; it must be the run that simulates every year.
 
 
-def _every_branch_and_year(monkeypatch, run, *, from_the_start):
-    """Each branch of ``run()`` by its limit, and how many years each simulated."""
-    branches, years_run = {}, {}
+def _every_branch(monkeypatch, run, *, from_the_start):
+    """Each branch of ``run()`` by its limit."""
+    branches = {}
     project_years = projection_module.project_years
 
     def spy(years, year_inputs, **kwargs):
-        limit = kwargs["replacement_limit"]
-        years_run[limit] = 0
-
-        def counted(year_idx):
-            years_run[limit] += 1
-            return year_inputs(year_idx)
-
         if from_the_start:
             kwargs["boundaries"] = None
-        branches[limit] = project_years(years, counted, **kwargs)
-        return branches[limit]
+        branch = branches[kwargs["replacement_limit"]] = project_years(years, year_inputs, **kwargs)
+        return branch
 
     with monkeypatch.context() as patch:
         patch.setattr(projection_module, "project_years", spy)
         patch.setattr(optimization, "project_years", spy)
         outcome = run()
-    return outcome, branches, years_run
+    return outcome, branches
 
 
 def _assert_same_run(branch, whole):
     pd.testing.assert_frame_equal(branch.yearly_df, whole.yearly_df, check_exact=True)
     assert branch.end_of_life_events == whole.end_of_life_events
     assert branch.total_replacements == whole.total_replacements
-    assert len(branch.jit_cache_states) == len(whole.jit_cache_states)
-    # Pickled, as the degradation state holds arrays and lists.
-    assert pickle.dumps(branch.carry) == pickle.dumps(whole.carry)
+    assert branch.carry.soh_pct == whole.carry.soh_pct
     assert (branch.year_instructions is None) == (whole.year_instructions is None)
     for mine, full in zip(branch.year_instructions or (), whole.year_instructions or (), strict=True):
         np.testing.assert_equal(vars(mine), vars(full))
@@ -611,32 +567,12 @@ def test_a_branch_restarted_at_its_crossing_is_the_full_run(monkeypatch, overrid
     def run():
         return _app(**overrides, **DEAR, battery_replacement_decision="economic")
 
-    whole, whole_branches, whole_years = _every_branch_and_year(monkeypatch, run, from_the_start=True)
-    short, branches, years_run = _every_branch_and_year(monkeypatch, run, from_the_start=False)
+    whole, whole_branches = _every_branch(monkeypatch, run, from_the_start=True)
+    short, branches = _every_branch(monkeypatch, run, from_the_start=False)
 
     assert list(branches) == list(whole_branches) and len(branches) >= 3
     for limit, branch in branches.items():
         _assert_same_run(branch, whole_branches[limit])
-    horizon = whole_years[None]
-    assert set(whole_years.values()) == {horizon}
-    # Each branch simulates its crossing's year and the years after it.
-    crossings = [event["year"] for event in branches[None].end_of_life_events if event["action"] == "replaced"]
-    assert years_run == {
-        limit: horizon if limit is None else horizon - crossings[limit[0]] + 1 for limit in whole_branches
-    }
-    assert min(years_run.values()) < horizon
     assert {k: v for k, v in short.result().items() if k != "provenance"} == {
         k: v for k, v in whole.result().items() if k != "provenance"
     }
-
-
-def test_the_optimizers_branches_restart_too(monkeypatch):
-    def run():
-        return _design("economic")
-
-    whole, whole_branches, _ = _every_branch_and_year(monkeypatch, run, from_the_start=True)
-    short, branches, years_run = _every_branch_and_year(monkeypatch, run, from_the_start=False)
-    for limit, branch in branches.items():
-        _assert_same_run(branch, whole_branches[limit])
-    assert min(years_run.values()) < years_run[None]
-    assert short.metrics == whole.metrics

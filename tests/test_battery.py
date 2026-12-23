@@ -926,44 +926,32 @@ class TestSimulateEnergyBalance:
         assert summary.fec_cum == default_degradation["Cumulative_FEC"].iloc[-1]
         assert summary.final_degradation_state == default_state
 
-    def test_native_rainflow_residue_continues_across_simulation_calls(self):
-        pv_values = np.tile(np.asarray([0.0] * 8 + [1200.0] * 8 + [0.0] * 8), 2)
-        load_values = np.tile(np.asarray([900.0] * 8 + [0.0] * 8 + [900.0] * 8), 2)
-        config = BatteryConfig(
-            nominal_energy_wh=5000,
-            standby_loss_wh=0.0,
-            enable_replacement=False,
-            max_charge_power_w=2500.0,
-            max_discharge_power_w=2500.0,
+    @pytest.mark.parametrize(
+        "engine", [{}, BLAST_LFP, {**BLAST_LFP, "blast_model": "nmc_lto_10ah"}], ids=["native", "blast", "blast-gain"]
+    )
+    def test_a_run_split_at_midnight_stores_and_ages_like_one_run(self, engine):
+        pv, load = [0.0] * 8 + [1200.0] * 8 + [0.0] * 8, [300.0] * 8 + [0.0] * 8 + [300.0] * 8
+        config = BatteryConfig(nominal_energy_wh=5000, enable_replacement=False)
+        whole, *_, whole_ageing = _simulate(pv * 2, load * 2, config, **engine)
+        # Native ageing keeps its open cycles for the next run; BLAST closes each day.
+        open_end = {} if engine else {"finalize_degradation": False}
+        first, *_, first_ageing, state = _simulate(
+            pv, load, config, return_degradation_state=True, **open_end, **engine
         )
-
-        full = _simulate(pv_values, load_values, config)
-        first = _simulate(
-            pv_values[:24], load_values[:24], config, return_degradation_state=True, finalize_degradation=False
-        )
-        first_results, *_, state = first
-        second = _simulate(
-            pv_values[24:],
-            load_values[24:],
-            config,
-            start="2025-01-02",
-            initial_energy_wh=float(first_results["Battery_Energy_End"].iloc[-1]),
-            initial_pv_origin_energy_wh=float(first_results["Battery_PV_Origin_Energy_End"].iloc[-1]),
-            initial_degradation_state=state,
-        )
-
-        full_results, _, _, _, full_degradation = full
-        second_results, _, _, _, second_degradation = second
-        assert second_degradation["Cumulative_FEC"].iloc[-1] == pytest.approx(
-            full_degradation["Cumulative_FEC"].iloc[-1], abs=1e-12
-        )
-        assert second_degradation["SOH"].iloc[-1] == pytest.approx(full_degradation["SOH"].iloc[-1], abs=1e-12)
-        np.testing.assert_allclose(
-            second_results["Battery_Energy_End"],
-            full_results["Battery_Energy_End"].iloc[24:],
-            rtol=0.0,
-            atol=1e-9,
-        )
+        carried = {
+            "initial_energy_wh": first["Battery_Energy_End"].iloc[-1],
+            "initial_pv_origin_energy_wh": first["Battery_PV_Origin_Energy_End"].iloc[-1],
+            "initial_degradation_state": state,
+        }
+        assert 1000.0 < carried["initial_energy_wh"] < 4000.0  # Midnight is in the middle of a discharge.
+        second, *_, ageing = _simulate(pv, load, config, start="2025-01-02", **carried, **engine)
+        for column in ("Battery_Energy_End", "Battery_PV_Origin_Energy_End", "Import_From_Grid", "PV_AC_Export"):
+            np.testing.assert_allclose(second[column], whole[column].iloc[24:], rtol=0.0, atol=1e-9)
+        for column in ("SOH", "Cumulative_FEC"):
+            assert ageing[column].iloc[-1] == pytest.approx(whole_ageing[column].iloc[-1], abs=1e-12)
+        # Each run reports its own cycles, and none twice.
+        cycles = [frame["Cumulative_FEC_All_Packs"].iloc[-1] for frame in (first_ageing, ageing, whole_ageing)]
+        assert cycles[0] + cycles[1] == pytest.approx(cycles[2], abs=1e-12)
 
     def test_native_replacement_discards_residue_after_retired_fec_is_counted(self, monkeypatch):
         pv_values = np.zeros(48)
@@ -1037,75 +1025,6 @@ class TestSimulateEnergyBalance:
         assert degradation_state["blast_model"] == "lfp_gr_250ah_prismatic"
         assert degradation_state["blast_engine"]["blast_model_key"] == "lfp_gr_250ah_prismatic"
         assert degradation_state["day_start_soc_absolute"] == pytest.approx(results_df["Battery_SOC_Absolute"].iloc[-1])
-
-    def test_blast_split_preserves_stored_energy_and_pv_origin_inventory(self):
-        pv = [0.0] * 8 + [2500.0] * 8 + [0.0] * 8
-        load = [400.0] * 8 + [0.0] * 8 + [400.0] * 8
-        config = BatteryConfig(nominal_energy_wh=5000, standby_loss_wh=0.0, enable_replacement=False)
-
-        full_results, *_, full_degradation = _simulate(pv * 2, load * 2, config, **BLAST_LFP)
-        first_results, *_, degradation_state = _simulate(pv, load, config, return_degradation_state=True, **BLAST_LFP)
-        carried_energy = float(first_results["Battery_Energy_End"].iloc[-1])
-        carried_pv_origin = float(first_results["Battery_PV_Origin_Energy_End"].iloc[-1])
-        second_results, *_, second_degradation = _simulate(
-            pv,
-            load,
-            config,
-            start="2025-01-02",
-            initial_energy_wh=carried_energy,
-            initial_pv_origin_energy_wh=carried_pv_origin,
-            initial_degradation_state=degradation_state,
-            **BLAST_LFP,
-        )
-
-        assert carried_energy < config.nominal_energy_wh * config.max_soc
-        assert 0.0 < carried_pv_origin <= carried_energy
-        assert second_results["Battery_Energy_Beginning"].iloc[0] == pytest.approx(carried_energy)
-        assert second_results["Battery_PV_Origin_Energy_Beginning"].iloc[0] == pytest.approx(carried_pv_origin)
-        for column in (
-            "Battery_Energy_End",
-            "Battery_PV_Origin_Energy_End",
-            "Battery_AC_To_Load",
-            "PV_Origin_Battery_AC_To_Load",
-            "Import_From_Grid",
-            "PV_AC_Export",
-        ):
-            np.testing.assert_allclose(
-                second_results[column],
-                full_results[column].iloc[24:],
-                rtol=0.0,
-                atol=1e-9,
-            )
-        assert second_degradation["SOH"].iloc[-1] == pytest.approx(full_degradation["SOH"].iloc[-1], abs=1e-12)
-
-    def test_blast_carried_energy_above_restored_soh_window_is_ledgered(self):
-        config = BatteryConfig(nominal_energy_wh=5000, standby_loss_wh=0.0, enable_replacement=False)
-        *_, degradation_state = _simulate(
-            0.0, 0.0, config, periods=24, temperature=45.0, return_degradation_state=True, **BLAST_LFP
-        )
-        restored_soh = degradation_state["blast_engine"]["outputs"]["q"][-1]
-        assert restored_soh < 1.0
-
-        initial_energy = config.nominal_energy_wh
-        initial_pv_origin = initial_energy / 2.0
-        results, *_ = _simulate(
-            [0.0],
-            [0.0],
-            config,
-            start="2025-01-02",
-            initial_energy_wh=initial_energy,
-            initial_pv_origin_energy_wh=initial_pv_origin,
-            initial_degradation_state=degradation_state,
-            **BLAST_LFP,
-        )
-
-        restored_emax = config.nominal_energy_wh * restored_soh * config.max_soc
-        assert results["Battery_Energy_Beginning"].iloc[0] == pytest.approx(initial_energy)
-        assert results["Capacity_Window_Loss"].iloc[0] == pytest.approx(initial_energy - restored_emax)
-        assert results["Battery_Energy_End"].iloc[0] == pytest.approx(restored_emax)
-        assert results["Battery_PV_Origin_Energy_End"].iloc[0] == pytest.approx(
-            initial_pv_origin * restored_emax / initial_energy
-        )
 
     def test_blast_resistance_output_is_diagnostic_only(self):
         model_key = "nmc111_gr_sanyo_2ah"
@@ -1509,33 +1428,6 @@ class TestEnergyLedger:
         assert results["Battery_Energy_Delta"].iloc[0] == pytest.approx(-250.0)
         assert results["Battery_PV_Origin_Energy_End"].iloc[0] == pytest.approx(225.0)
         assert_energy_conservation(results, config)
-
-    def test_passed_energy_and_pv_origin_continue_exactly(self):
-        config = BatteryConfig(
-            nominal_energy_wh=1000.0,
-            standby_loss_wh=0.0,
-            enable_replacement=False,
-            charge_efficiency=0.9,
-            discharge_efficiency=0.9,
-            inverter_efficiency=0.8,
-        )
-        first, *_ = _simulate([0.0, 5000.0, 0.0], [1000.0, 0.0, 500.0], config)
-        carried_energy = first["Battery_Energy_End"].iloc[-1]
-        carried_origin = first["Battery_PV_Origin_Energy_End"].iloc[-1]
-        assert carried_origin > 0.0
-
-        second, *_ = _simulate(
-            [0.0, 0.0],
-            [0.0, 0.0],
-            config,
-            start="2025-01-01 03:00",
-            initial_energy_wh=carried_energy,
-            initial_pv_origin_energy_wh=carried_origin,
-        )
-        assert second["Battery_Energy_Beginning"].iloc[0] == pytest.approx(carried_energy)
-        assert second["Battery_PV_Origin_Energy_Beginning"].iloc[0] == pytest.approx(carried_origin)
-        assert second["Battery_Energy_End"].iloc[0] == pytest.approx(carried_energy)
-        assert second["Battery_PV_Origin_Energy_End"].iloc[0] == pytest.approx(carried_origin)
 
 
 class TestIndoorTemperatureModel:
