@@ -47,7 +47,8 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   `Cumulative_FEC` columns of the daily degradation table.
 - Runs with module-shaded strings in parallel on one input are about 10 %
   faster. The voltage at which an inverter starts is now solved only at the
-  steps where it decides whether the inverter starts. Results do not change.
+  steps where it decides whether the inverter starts. Results do not change, but
+  the solver's count of recovered steps can be lower.
 
 ## [0.9.1] - 2026-12-22
 
