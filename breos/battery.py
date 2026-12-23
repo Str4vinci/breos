@@ -25,8 +25,8 @@ from breos._dispatch import (  # noqa: F401  -- the dispatch step moved; its nam
     LEDGER_SCHEMA_VERSION,
     _apply_site_limits,
     _day_arguments,
+    _day_state,
     _dispatch_day_python,
-    _restate_day,
     _run_packed_python,
     _vehicle_charge_ahead,
     _vehicle_charge_steps_ahead,
@@ -2081,7 +2081,7 @@ def _resolve_dispatch_day(execution_backend: str) -> Any:
     return require_numba_dispatch_day()
 
 
-def _resolve_packed_day(dispatch_day: Any) -> Optional[Callable[[List[Any]], None]]:
+def _resolve_packed_day(dispatch_day: Any) -> Optional[Callable[[Sequence[Any]], None]]:
     """The callable that runs a span's packing of ``_day_arguments`` on *dispatch_day*'s backend.
 
     None for any other callable, a test's stand-in for one, which then gets
@@ -3110,7 +3110,7 @@ def _simulate_core(
     # state reaches derived arguments, and a controller can rebind the
     # instructions' scalars each day; both pack every day.
     run_packed = _resolve_packed_day(dispatch_day) if session is None and vehicle_config is None else None
-    packed: Optional[List[Any]] = None
+    packed: Optional[Tuple[Any, ...]] = None
     window_start = 0
     while window_start < n_steps:
         window_end = min(window_start + steps_per_day, n_steps)
@@ -3151,10 +3151,7 @@ def _simulate_core(
                     dispatch_vehicle_only(segment_start, segment_end)
             elif packed is not None:
                 assert run_packed is not None
-                _restate_day(
-                    packed,
-                    segment_start,
-                    segment_end,
+                day = _day_state(
                     Battery_Energy_Wh,
                     Battery_PV_Origin_Energy_Wh,
                     Battery_Grid_Origin_Energy_Wh,
@@ -3162,6 +3159,7 @@ def _simulate_core(
                     eff_charge,
                     eff_discharge,
                 )
+                packed = (packed[0], segment_start, segment_end, day, *packed[4:])
                 run_packed(packed)
             else:
                 day_state: Dict[str, Any] = dict(
@@ -3177,10 +3175,8 @@ def _simulate_core(
                 if run_packed is None:
                     dispatch_day(out, _pv_dc_vals, _load_vals, _temp_vals, segment_start, segment_end, **day_state)
                 else:
-                    packed = list(
-                        _day_arguments(
-                            out, _pv_dc_vals, _load_vals, _temp_vals, segment_start, segment_end, **day_state
-                        )
+                    packed = _day_arguments(
+                        out, _pv_dc_vals, _load_vals, _temp_vals, segment_start, segment_end, **day_state
                     )
                     run_packed(packed)
             if session is not None:
