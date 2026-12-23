@@ -452,9 +452,8 @@ class TestSimulateEnergyBalance:
             max_discharge_power_w=2500.0,
         )
 
-        results, _, _, _, degradation, state = _simulate(
-            pv_values, load_values, config, return_degradation_state=True, finalize_degradation=True
-        )
+        # A caller that asks for the state still gets the open cycles counted, by default.
+        results, _, _, _, degradation, state = _simulate(pv_values, load_values, config, return_degradation_state=True)
 
         ticks, ticks_per_second = _datetime_index_ticks(idx)
         anchor_tick = int(ticks[0]) - round(3600 * ticks_per_second)
@@ -821,6 +820,12 @@ class TestAgingClockAndContinuation:
 
         expected = load["Load"].loc["2024-03-01 00:00":"2024-03-01 02:00"].tolist()
         assert align_simulation_inputs(pv, load).load_w.tolist() == expected
+
+    def test_native_state_resumes_only_under_its_calendar_model(self):
+        saved_with = BatteryConfig(nominal_energy_wh=5000, calendar_model="naumann_lam_field_calibrated")
+        *_, state = _simulate(0.0, 0.0, saved_with, periods=24, return_degradation_state=True)
+        with pytest.raises(ValueError, match="differs from the carried state"):
+            _simulate(0.0, 0.0, BatteryConfig(nominal_energy_wh=5000), periods=24, initial_degradation_state=state)
 
 
 def _resistance_run(**kwargs):
