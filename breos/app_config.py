@@ -4003,8 +4003,8 @@ def resolve_app_revaluation(
         check = APP_CONFIG_FIELDS[key].check
         if check is not None and key in config:
             check(cfg[key], key)
-    _check_used_replacement_price(cfg)
     tariff, reference_tariff, currency = _validate_pricing(cfg, original.timezone)
+    _check_used_replacement_price(cfg)
     smart_charging, vehicle, export = resolve_tariff_controls(cfg, tariff)
     cost_params = replace(resolve_costs(cfg), dc_ac_ratio=original.cost_params.dc_ac_ratio)
     _check_battery_inverter_cost(cost_params, original.battery_inverter_ac_capacity_w)

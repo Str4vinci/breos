@@ -198,6 +198,8 @@ def test_a_used_replacement_is_priced_and_valued_as_a_used_one():
     result = app.result()
     with pytest.raises(ValueError, match="needs 'battery_replacement_cost'"):
         app.revalue({"battery_replacement_cost": None})
+    with pytest.raises(TypeError, match="'terminal_value' must be a table"):
+        app.revalue({"terminal_value": "battery_health_fraction"})
     replacement = result["degradation"]["battery_replacement"]
     assert (replacement["soh_pct"], replacement["years"], replacement["full_cycles"]) == (80.01, 5.8, 1269.6)
     assert result["battery_replacement_cost_t0_prices"] == 1800.0
