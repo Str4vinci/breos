@@ -161,7 +161,10 @@ def _header(config: Mapping[str, Any], inputs: Mapping[str, Any]) -> dict[str, A
 def _first_difference(saved: Mapping[str, Any], current: Mapping[str, Any], may_differ: Collection[str]) -> str | None:
     if saved["breos"] != current["breos"]:
         return f"it was written by BREOS {saved['breos']} and this is {current['breos']}"
-    for name in sorted({*saved["config"], *current["config"]} - set(may_differ)):
+    # The kind of study first: files of two kinds also differ in settings that would only confuse.
+    for name in sorted(
+        {*saved["config"], *current["config"]} - set(may_differ), key=lambda name: (name != "study", name)
+    ):
         # As JSON text, so NaN equals NaN and 1 differs from true.
         old, new = (
             json.dumps(side["config"][name]) if name in side["config"] else "not set" for side in (saved, current)

@@ -149,7 +149,7 @@ def test_a_file_of_another_search_is_refused(inputs, tmp_path):
 
 
 def test_an_economic_search_is_refused_before_it_makes_a_file(inputs, tmp_path):
-    with pytest.raises(ValueError, match="restart_file cannot save a search with battery.replacement_decision"):
+    with pytest.raises(ValueError, match="restart_file cannot save a study with battery.replacement_decision"):
         _search(inputs, tmp_path / "search.db", battery={"replacement_decision": "economic"})
     assert not list(tmp_path.iterdir())
 

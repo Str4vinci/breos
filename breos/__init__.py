@@ -81,6 +81,7 @@ from breos.montecarlo import (
 from breos.optimization import (
     OptimizationResult,
     ProjectedDesignResult,
+    evaluate_design_list,
     evaluate_projected_design,
     extend_search_horizon,
     optimize_system_multi_objective,
@@ -168,6 +169,7 @@ __all__ = [
     "find_payback_year",
     "calculate_lcoe_from_projection",
     # Optimization
+    "evaluate_design_list",
     "extend_search_horizon",
     "optimize_system_multi_objective",
     "evaluate_projected_design",
