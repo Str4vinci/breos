@@ -19,6 +19,7 @@ from typing import Any, Callable, Dict, Iterator, Mapping, Optional, Sequence, T
 import numpy as np
 import pandas as pd
 
+from breos._projection_money import ProjectedMoney, YearColumns, money_from_frames, projected_money
 from breos._restart_file import RestartFile, pack_record, unpack_record
 from breos.app_inputs import require_hourly_weather_on_local_hours, resample_hourly_weather
 from breos.battery import AlignedSimulationInputs, BatteryConfig, align_simulation_inputs
@@ -36,7 +37,6 @@ from breos.economics import (
     calculate_costs,
     cost_analysis_projection,
     cost_params_from_config,
-    find_payback_year_interpolated,
     price_year_rows,
     projection_rates_record,
 )
@@ -379,34 +379,29 @@ def _safe_ratio(numerator: float, denominator: float) -> float:
     return float(numerator) / denominator
 
 
-def _summarize_projected_lifetime_metrics(yearly_summary_df: pd.DataFrame) -> Dict[str, float]:
-    """Summarize lifetime metrics from actual simulated yearly values."""
-    if yearly_summary_df.empty:
-        raise ValueError("yearly_summary_df must contain at least one year")
+def _summarize_projected_lifetime_metrics(yearly: Union[pd.DataFrame, YearColumns]) -> Dict[str, float]:
+    """Summarize lifetime metrics from actual simulated yearly values, as a frame or by column."""
+    if len(yearly) == 0:
+        raise ValueError("the yearly summary must contain at least one year")
 
-    load = yearly_summary_df["Load_kWh"].astype(float)
-    production = yearly_summary_df["PV_Production_kWh"].astype(float)
+    load = np.asarray(yearly["Load_kWh"], dtype=float)
+    production = np.asarray(yearly["PV_Production_kWh"], dtype=float)
     # Load a site limit leaves unserved is not independence, as in the yearly figure.
-    imports = yearly_summary_df["Import_kWh"].astype(float).sum()
-    if "Site_Load_Unserved_kWh" in yearly_summary_df:
-        imports += yearly_summary_df["Site_Load_Unserved_kWh"].sum()
-    demand = site_demand_kwh(yearly_summary_df).sum()
+    imports = np.sum(np.asarray(yearly["Import_kWh"], dtype=float))
+    if "Site_Load_Unserved_kWh" in yearly:
+        imports += np.sum(np.asarray(yearly["Site_Load_Unserved_kWh"], dtype=float))
+    demand = np.sum(np.asarray(site_demand_kwh(yearly), dtype=float))
     lifetime_gi = 100.0 * (1.0 - imports / demand) if demand > 0 else 0.0
-    annual_gi = yearly_summary_df["Grid_Independence_%"].astype(float)
-    annual_zeb = np.divide(
-        production.to_numpy(dtype=float),
-        load.to_numpy(dtype=float),
-        out=np.zeros(len(yearly_summary_df), dtype=float),
-        where=load.to_numpy(dtype=float) > 0.0,
-    )
+    annual_gi = np.asarray(yearly["Grid_Independence_%"], dtype=float)
+    annual_zeb = np.divide(production, load, out=np.zeros(len(load), dtype=float), where=load > 0.0)
 
     return {
         "Projected_Grid_Independence_%": lifetime_gi,
-        "Projected_Grid_Independence_Year1_%": float(annual_gi.iloc[0]),
-        "Projected_Grid_Independence_FinalYear_%": float(annual_gi.iloc[-1]),
-        "Projected_Grid_Independence_Mean_%": float(annual_gi.mean()),
-        "Projected_Grid_Independence_Min_%": float(annual_gi.min()),
-        "Projected_ZEB_Ratio": _safe_ratio(production.sum(), load.sum()),
+        "Projected_Grid_Independence_Year1_%": float(annual_gi[0]),
+        "Projected_Grid_Independence_FinalYear_%": float(annual_gi[-1]),
+        "Projected_Grid_Independence_Mean_%": float(np.mean(annual_gi)),
+        "Projected_Grid_Independence_Min_%": float(np.min(annual_gi)),
+        "Projected_ZEB_Ratio": _safe_ratio(np.sum(production), np.sum(load)),
         "Projected_ZEB_Ratio_Year1": float(annual_zeb[0]),
         "Projected_ZEB_Ratio_FinalYear": float(annual_zeb[-1]),
         "Projected_ZEB_Ratio_Mean": float(np.mean(annual_zeb)),
@@ -602,6 +597,7 @@ def _evaluate_projected_design_metrics(
             site_limited=site_limited,
             record_restart=record_restart,
             restart_from=restart,
+            rows_only=not return_tables,
         )
 
     def value(projection: ProjectionRun) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -618,19 +614,39 @@ def _evaluate_projected_design_metrics(
             baseline_import_price_escalation=reference_import_price_escalation,
         )
 
+    def money_of(projection: ProjectionRun) -> ProjectedMoney:
+        # From the rows when they allow it; the frames give the same figures.
+        money = projected_money(
+            projection.year_rows,
+            costs,
+            **_projection_rates(fin_cfg),
+            battery_inverter_lifetime_years=batt_spec.get("inverter_lifetime_years"),
+            emissions_params=emissions_params,
+            baseline_import_price_escalation=reference_import_price_escalation,
+        )
+        return money_from_frames(*value(projection.with_frame())) if money is None else money
+
     if economic:
         # Each swap is decided on the Projected_NPV the search optimises (ADR 0003 E14).
-        projection = decide_replacements(run, lambda branch: float(value(branch)[1]["Savings_Cumulative_NPV"].iloc[-1]))
+        projection = decide_replacements(run, lambda branch: float(money_of(branch).savings_npv[-1]))
     else:
         projection = run(None)
-    yearly_summary_df, cost_projection = value(projection)
+    if return_tables:
+        yearly_summary_df, cost_projection = value(projection)
+        money = money_from_frames(yearly_summary_df, cost_projection)
+    else:
+        money = money_of(projection)
+    yearly = money.columns
+
+    def year(name: str, position: int) -> float:
+        return float(np.asarray(yearly[name])[position])
+
     total_replacements = projection.total_replacements
     current_soh = float(projection.carry.soh_pct)
-    payback_year = cost_projection.attrs.get("payback_year")
-    payback_interpolated = find_payback_year_interpolated(cost_projection)
+    payback_year, payback_interpolated = money.payback_year, money.payback_year_interpolated
     metrics: Dict[str, Any] = {
-        **_summarize_projected_lifetime_metrics(yearly_summary_df),
-        "Projected_NPV": float(cost_projection["Savings_Cumulative_NPV"].iloc[-1]),
+        **_summarize_projected_lifetime_metrics(yearly),
+        "Projected_NPV": float(money.savings_npv[-1]),
         "Projected_Payback_Year": float(payback_year) if payback_year is not None else np.nan,
         "Projected_Payback_Year_Interpolated": payback_interpolated if payback_interpolated is not None else np.nan,
         "Projected_Initial_Cost": float(costs["total_initial_cost"]),
@@ -643,10 +659,8 @@ def _evaluate_projected_design_metrics(
             if batt_spec.get("coupling", "dc") == "ac"
             else {}
         ),
-        "Projected_Replacement_Cost_T0_Prices": float(cost_projection.attrs["total_replacement_cost"]),
-        "Projected_Inverter_Replacement_Cost_T0_Prices": float(
-            cost_projection.attrs["total_inverter_replacement_cost"]
-        ),
+        "Projected_Replacement_Cost_T0_Prices": float(money.total_replacement_cost),
+        "Projected_Inverter_Replacement_Cost_T0_Prices": float(money.total_inverter_replacement_cost),
         "Projected_Total_Replacements": int(total_replacements),
         "Projected_Final_SOH_%": float(current_soh),
         # The first end-of-life crossing (ADR 0003 E11); NaN and None without one.
@@ -654,25 +668,26 @@ def _evaluate_projected_design_metrics(
             _PROJECTED_END_OF_LIFE_METRICS[name]: value
             for name, value in first_end_of_life_metrics(projection.end_of_life_events).items()
         },
-        "Projected_PV_Production_Year1_kWh": float(yearly_summary_df["PV_Production_kWh"].iloc[0]),
-        "Projected_PV_Production_FinalYear_kWh": float(yearly_summary_df["PV_Production_kWh"].iloc[-1]),
-        "Projected_PV_DC_Year1_kWh": float(yearly_summary_df["PV_DC_Generation_kWh"].iloc[0]),
-        "Projected_PV_DC_FinalYear_kWh": float(yearly_summary_df["PV_DC_Generation_kWh"].iloc[-1]),
-        "Projected_PV_DC_Curtailed_Year1_kWh": float(yearly_summary_df["Curtailment_DC_kWh"].iloc[0]),
-        "Projected_Inverter_Loss_Year1_kWh": float(yearly_summary_df["Inverter_Loss_kWh"].iloc[0]),
-        "Projected_LCOE_per_kWh": float(cost_projection.attrs["lcoe_per_kwh"]),
+        "Projected_PV_Production_Year1_kWh": year("PV_Production_kWh", 0),
+        "Projected_PV_Production_FinalYear_kWh": year("PV_Production_kWh", -1),
+        "Projected_PV_DC_Year1_kWh": year("PV_DC_Generation_kWh", 0),
+        "Projected_PV_DC_FinalYear_kWh": year("PV_DC_Generation_kWh", -1),
+        "Projected_PV_DC_Curtailed_Year1_kWh": year("Curtailment_DC_kWh", 0),
+        "Projected_Inverter_Loss_Year1_kWh": year("Inverter_Loss_kWh", 0),
+        "Projected_LCOE_per_kWh": float(money.lcoe_per_kwh),
     }
     if storage_export is not None:
-        year_one = yearly_summary_df.iloc[0]
         metrics.update(
-            Projected_PV_Export_Year1_kWh=float(year_one.get("PV_Export_kWh", year_one["Export_kWh"])),
-            Projected_Battery_Export_Year1_kWh=float(year_one.get("Battery_Export_kWh", 0.0)),
-            Projected_Battery_Export_Revenue_Year1=float(year_one.get("Battery_Export_Revenue", 0.0)),
+            Projected_PV_Export_Year1_kWh=year("PV_Export_kWh" if "PV_Export_kWh" in yearly else "Export_kWh", 0),
+            Projected_Battery_Export_Year1_kWh=year("Battery_Export_kWh", 0) if "Battery_Export_kWh" in yearly else 0.0,
+            Projected_Battery_Export_Revenue_Year1=(
+                year("Battery_Export_Revenue", 0) if "Battery_Export_Revenue" in yearly else 0.0
+            ),
         )
         if site_limited:
             metrics.update(
-                Projected_Site_Load_Unserved_Year1_kWh=float(year_one["Site_Load_Unserved_kWh"]),
-                Projected_Site_PV_DC_Curtailed_Year1_kWh=float(year_one["Site_PV_DC_Curtailed_kWh"]),
+                Projected_Site_Load_Unserved_Year1_kWh=year("Site_Load_Unserved_kWh", 0),
+                Projected_Site_PV_DC_Curtailed_Year1_kWh=year("Site_PV_DC_Curtailed_kWh", 0),
             )
     if batt_spec.get("replacement_decision", "threshold") == "economic":
         # What the threshold rule would have scored, and the projections the decision ran besides it.
@@ -684,14 +699,10 @@ def _evaluate_projected_design_metrics(
         }
         metrics["Projected_Threshold_Rule_NPV"] = float(decision["threshold_npv"])
         metrics["Projected_Replacement_Decision_Projections"] = int(decision["extra_projections"]) + 1
-    if "CO2_Avoided_Total_Cumulative_kg" in cost_projection:
+    if money.co2_total_kg is not None and money.co2_self_consumed_kg is not None:
         metrics.update(
-            {
-                "Projected_CO2_Avoided_Total_kg": float(cost_projection["CO2_Avoided_Total_Cumulative_kg"].iloc[-1]),
-                "Projected_CO2_Avoided_SelfConsumed_kg": float(
-                    cost_projection["CO2_Avoided_SelfConsumed_Cumulative_kg"].iloc[-1]
-                ),
-            }
+            Projected_CO2_Avoided_Total_kg=money.co2_total_kg,
+            Projected_CO2_Avoided_SelfConsumed_kg=money.co2_self_consumed_kg,
         )
     if return_tables:
         metrics["_yearly_summary_df"] = yearly_summary_df

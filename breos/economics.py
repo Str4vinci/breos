@@ -10,7 +10,7 @@ This module handles:
 
 from copy import deepcopy
 from dataclasses import dataclass
-from typing import Any, Dict, Optional, Sequence, Tuple, Union
+from typing import Any, Dict, Mapping, Optional, Sequence, Tuple, Union
 
 import numpy as np
 import pandas as pd
@@ -619,9 +619,26 @@ def inverter_replacement_years(lifetime_years: Union[int, str], horizon_years: i
 
 def _inverter_outlays_t0(
     year_rows: pd.DataFrame,
-    costs: Dict[str, float],
+    costs: Mapping[str, float],
     lifetimes: InverterLifetimes,
     battery_inverter_lifetime: Union[int, str, None],
+) -> Tuple[np.ndarray, int]:
+    """:func:`_inverter_swaps_t0` of a frame of year rows."""
+    hours = None
+    if battery_inverter_lifetime is not None and "Battery_In_Service_Hours" in year_rows.columns:
+        hours = pd.to_numeric(year_rows["Battery_In_Service_Hours"], errors="coerce").fillna(0.0).to_numpy()
+    return _inverter_swaps_t0(
+        len(year_rows), costs, lifetimes, battery_inverter_lifetime, battery_in_service_hours=hours
+    )
+
+
+def _inverter_swaps_t0(
+    n_years: int,
+    costs: Mapping[str, float],
+    lifetimes: InverterLifetimes,
+    battery_inverter_lifetime: Union[int, str, None],
+    *,
+    battery_in_service_hours: Optional[np.ndarray],
 ) -> Tuple[np.ndarray, int]:
     """Each year's inverter replacements at t = 0 prices, and how many there are (ADR 0003 E15)."""
     shares: list[Tuple[float, Any]] = (
@@ -631,15 +648,14 @@ def _inverter_outlays_t0(
     if not (np.all(parts >= 0.0) and np.isclose(parts.sum(), 1.0)):
         raise ValueError(f"the inverters' shares of the cost must be non-negative and sum to 1, got {parts.tolist()}")
     inverter_cost = costs.get("inverter_cost", 0.0)
-    bought = [(share * inverter_cost, inverter_replacement_years(life, len(year_rows))) for share, life in shares]
+    bought = [(share * inverter_cost, inverter_replacement_years(life, n_years)) for share, life in shares]
     if battery_inverter_lifetime is not None:
-        years = inverter_replacement_years(battery_inverter_lifetime, len(year_rows))
-        if "Battery_In_Service_Hours" in year_rows.columns:
+        years = inverter_replacement_years(battery_inverter_lifetime, n_years)
+        if battery_in_service_hours is not None:
             # No new inverter for a battery that a retirement has switched off.
-            hours = pd.to_numeric(year_rows["Battery_In_Service_Hours"], errors="coerce").fillna(0.0).to_numpy()
-            years = [year for year in years if hours[year] > 0.0]
+            years = [year for year in years if battery_in_service_hours[year] > 0.0]
         bought.append((costs.get("battery_inverter_cost", 0.0), years))
-    outlays, swaps = np.zeros(len(year_rows)), 0
+    outlays, swaps = np.zeros(n_years), 0
     for cost, years in bought:
         if cost > 0.0:
             swaps += len(years)
