@@ -78,6 +78,26 @@ def test_compiled_day_has_the_vendored_models_bits(model_key, steps, monkeypatch
     assert compiled.warning_records() == reference.warning_records()
 
 
+@pytest.mark.parametrize("model_key", BLAST_MODEL_CLASSES)
+def test_absurd_days_give_the_same_numbers_warnings_and_errors(model_key):
+    """Minute noise at hundreds of C: overflows, negative capacities and refused days."""
+    rng = np.random.default_rng(8)
+    reference, compiled = BlastEngine(model_key), BlastEngine(model_key)
+    compiled.compile_days()
+    for _ in range(40):
+        soc, temperature = rng.random(1440) * rng.random(), rng.uniform(0, 40, 1440)
+        outcomes = []
+        for engine in (reference, compiled):
+            try:
+                outcomes.append(_run(engine, [(soc, temperature)], 1440))
+            except BlastNumericalError as error:
+                outcomes.append(str(error))
+        assert outcomes[0] == outcomes[1]
+        assert _state(compiled) == _state(reference)
+        if isinstance(outcomes[0], str):
+            break
+
+
 @pytest.mark.filterwarnings("ignore::breos.degradation.validation.BlastExperimentalRangeWarning")
 def test_a_run_can_change_between_the_two_at_any_day():
     profiles = _profiles(24, 40, seed=3)

@@ -340,21 +340,35 @@ def _interpolate(x, curve):
 
 
 @_compiled
+def _before_zero(y0, dy):
+    """``dy``, cut where it would carry the state across zero; NaN if any of it overflows."""
+    sign = (y0 + dy) * y0
+    if not math.isfinite(sign):
+        return np.nan
+    return -y0 if sign < 0 else dy
+
+
+@_compiled
 def _power_state(y0, dx, k, p, new, loops):
+    """The change of a power-law state, or NaN where numpy would warn of an overflow.
+
+    An infinite step on the way can still end in a finite change. The NaN
+    leaves such a day to the vendored model, warning included.
+    """
     if dx == 0:
         return 0.0
     if y0 == 0:
         return k * _power_of_scalar(dx, p, loops) / dx * dx
+    ratio = y0 / k
     if k == 0:
         new[ZERO_RATES] += 1.0
-    if y0 / k > 0:
-        dydx = k * p * _power_of_scalar(y0 / k, (p - 1) / p, loops)
+    elif not math.isfinite(ratio):
+        return np.nan
+    if ratio > 0:
+        dydx = k * p * _power_of_scalar(ratio, (p - 1) / p, loops)
     else:
         dydx = k * _power_of_scalar(dx, p, loops) / dx
-    dy = dydx * dx
-    if (y0 + dy) * y0 < 0:
-        dy = -y0
-    return dy
+    return _before_zero(y0, dydx * dx)
 
 
 @_compiled
@@ -368,10 +382,7 @@ def _power_b_state(y0, dx, k, p, loops):
         dydx = p * _power_of_scalar(k * z, p, loops) / z
     else:
         dydx = _power_of_scalar(k * dx, p, loops) / dx
-    dy = dydx * dx
-    if (y0 + dy) * y0 < 0:
-        dy = -y0
-    return dy
+    return _before_zero(y0, dydx * dx)
 
 
 @_compiled
@@ -388,8 +399,10 @@ def _sigmoid_state(y0, dx, y_inf, k, p, loops):
     x_inv = (1 / k) * _power_of_scalar(_log_of_scalar(-(2 * y_inf / (y0 - y_inf)) - 1, loops), 1 / p, loops)
     z = _power_of_scalar(k * x_inv, p, loops)
     exp_z = _exp_of_scalar(z, loops)
-    dydx = (2 * y_inf * p * exp_z * z) / (x_inv * _power_of_scalar(exp_z + 1, 2.0, loops))
-    dy = dydx * dx
+    slope = x_inv * _power_of_scalar(exp_z + 1, 2.0, loops)
+    dy = (2 * y_inf * p * exp_z * z) / slope * dx
+    if not (math.isfinite(slope) and math.isfinite(dy)):
+        return np.nan
     if dy > y_inf - y0:
         dy = y_inf - y0
     return dy
@@ -507,7 +520,7 @@ def _begin_day(step_seconds, start_soc, start_temperature_c, soc_day, temperatur
     new[_CRATE] = _trapezoid(abs_rates, days) / delta_t_days * health
     new[_SOC_LOW] = low
     new[_SOC_HIGH] = high
-    new[_CDIS] = abs(_mean_rate(rates, dt, -1.0) * health)
+    new[_CDIS] = abs(_mean_rate(rates, dt, -1.0)) * health
     new[_CCHG] = _mean_rate(rates, dt, 1.0) * health
     return status, t_secs, soc, kelvin
 
@@ -856,7 +869,8 @@ def _day_nmc811_grsi_lgm50(step_s, soc0, temp0, soc_day, temp_day, limits, p, sc
     if status != DAY_DONE:
         return status
     p_cal, q1_b0, q1_b1, q1_b2, q1_b3, q1_b4, p_cyc, q3_b0, q3_b1, q3_b2 = p
-    cdis = new[_CDIS]
+    # This model takes the magnitude after the health, so a negative capacity cannot turn the sign.
+    new[_CDIS] = cdis = abs(new[_CDIS])
     T_n = T / (273.15 + 35)
     ua_n = _anode_potential(soc, new, loops) / 0.123
     cube = _power(T_n, 3.0, loops)
