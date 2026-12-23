@@ -73,7 +73,6 @@ from breos._dispatch import (
     L_PV_AC_EXPORT,
     L_SITE_LOAD_UNSERVED,
     R_GRID_IMPORT,
-    _candidate_arguments,
     _day_arguments,
     _dispatch_day_candidates,
     lfp_capacity_factor,
@@ -437,15 +436,19 @@ class _DayEvaluator:
             "cap_stored_wh": _step_energy_cap(config.stored_power_limit_w, hours),
             "pv_chain": pv_chain,
         }
-        # Packed once: the day bounds, start energies and per-level
-        # instructions are swapped in per call by _candidate_arguments.
+        # Packed once: run_many gives each call its day's bounds, start
+        # energies and per-level instructions.
         self.day_arguments = _day_arguments(
             self.buffers, *self.series, 0, 0, Battery_Energy_Wh=0.0, instructions=problem.instructions, **self.state
         )
         n_steps = len(problem.instructions)
         self.step_arrays = [
             value
-            for value in (*self.day_arguments, problem.import_price_per_kwh, problem.export_price_per_kwh)
+            for value in (
+                *(value for group in self.day_arguments[3:] for value in group),
+                problem.import_price_per_kwh,
+                problem.export_price_per_kwh,
+            )
             if isinstance(value, np.ndarray) and value.ndim == 1 and len(value) == n_steps
         ]
 
@@ -483,17 +486,9 @@ class _DayEvaluator:
             rows, cols = max(n, self.scratch[0].shape[0]), max(width, self.scratch[0].shape[1])
             self.scratch = (*(np.empty((rows, cols)) for _ in range(4)), np.empty(rows))
         imports, exports, discharge, unserved_w, ends = self.scratch
+        matrix, _, _, *groups = self.day_arguments
         self.dispatch_candidates(
-            *_candidate_arguments(
-                self.day_arguments,
-                lo,
-                hi,
-                energies_wh,
-                self.reserve_levels,
-                self.target_levels,
-                levels,
-                self.scratch,
-            )
+            matrix, lo, hi, *groups, energies_wh, self.reserve_levels, self.target_levels, levels, *self.scratch
         )
         hours = problem.hours_per_step
         # np.vecdot runs each row through the dot product ``a @ b`` runs; a
