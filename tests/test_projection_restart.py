@@ -94,6 +94,15 @@ def test_a_restart_in_year_one_keeps_its_first_year_table():
     pd.testing.assert_frame_equal(restarted.first_year_results_df, full.first_year_results_df, check_exact=True)
 
 
+# As a last year, the first pack would close its open cycles, and the second would not be replaced.
+@pytest.mark.parametrize("eol", [NATIVE_EOL, EVERY_DAY])
+def test_year_one_alone_is_the_first_of_all_the_years(eol):
+    battery = {"eol_percentage": eol, "allow_terminal_replacement": False}
+    full, alone = _project(3, battery=battery), _project(3, battery=battery, only_first_year=True)
+    pd.testing.assert_frame_equal(alone.first_year_results_df, full.first_year_results_df, check_exact=True)
+    assert len(alone.yearly_df) == 1 and alone.yearly_df.iloc[0].equals(full.yearly_df.iloc[0])
+
+
 def test_the_lowest_health_is_read_before_a_swap():
     run = _project(4, battery={"eol_percentage": NATIVE_EOL}, record_restart=True)
     lowest = run.restart_record.lowest_soh_pct

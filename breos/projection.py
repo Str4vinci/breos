@@ -1326,6 +1326,7 @@ def project_years(
     boundaries: list[YearBoundary] | None = None,
     record_restart: bool = False,
     restart_from: tuple[RestartRecord, int] | None = None,
+    only_first_year: bool = False,
 ) -> ProjectionRun:
     """Simulate ``years`` project years, carrying both stores from one to the next.
 
@@ -1363,6 +1364,9 @@ def project_years(
     exists only when year 1 runs, and ``jit_cache_states`` cover the years
     simulated. The economic search, vehicles, daily controllers and year
     planners carry state the record does not hold, and are refused.
+
+    ``only_first_year`` stops after year 1, which stays the first of
+    ``years``: it gives the first year's frame that a restarted run lacks.
 
     The battery's ``allow_terminal_replacement`` is the project's policy for
     the final degradation period of its last year. Every earlier year runs a
@@ -1509,7 +1513,7 @@ def project_years(
         earlier_sets = (instructions_for_year(year_idx) for year_idx in range(first_year))
         dispatched.extend(item for item in earlier_sets if isinstance(item, DispatchInstructions))
 
-    for year_idx in range(first_year, years):
+    for year_idx in range(first_year, 1 if only_first_year else years):
         if record_restart:
             # Copied, in case a year changes the state it starts from.
             states.append(deepcopy(carry))
@@ -1755,6 +1759,9 @@ def run_projection(
     record_priced_flows: bool = False,
     vehicle_config: VehicleConfig | None = None,
     grid_import_limit_w: float = math.inf,
+    record_restart: bool = False,
+    restart_from: tuple[RestartRecord, int] | None = None,
+    only_first_year: bool = False,
 ) -> ProjectionRun:
     """Run :func:`project_years` for an App configuration.
 
@@ -1797,6 +1804,9 @@ def run_projection(
             grid_import_limit_w=grid_import_limit_w,
             replacement_limit=replacement_limit,
             boundaries=boundaries,
+            record_restart=record_restart,
+            restart_from=restart_from,
+            only_first_year=only_first_year,
             storage_export=resolved.export,
             site_limited=resolved.export is not None and resolved.export.has_site_limit,
             battery_export=bool(
