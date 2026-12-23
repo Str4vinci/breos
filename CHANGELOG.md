@@ -45,8 +45,9 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   1 kB. Results do not change, and states saved by earlier versions still load.
   Code that read the daily history from the state can use the `SOH` and
   `Cumulative_FEC` columns of the daily degradation table.
-- With Numba, runs with `pv_strings[i].module_shading` are 10 to 20 times
-  faster: two one-year test roofs take 3 to 4 s instead of 48 and 68 s. A new
+- With Numba, runs with `pv_strings[i].module_shading` are 2 to 5
+  times faster: two one-year test roofs take 3.3 and 3.8 s instead of 6.9 and
+  12.0 s. A new
   solver finds the best operating point of a string that is alone on its MPPT
   input. Results change slightly: a string's power is up to 0.31 W higher in an
   hour on the test roofs, and the annual DC energy less than 0.001 % higher. The

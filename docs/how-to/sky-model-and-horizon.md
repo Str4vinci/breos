@@ -221,7 +221,7 @@ table of its own.
 
 With Numba (`execution_backend = "numba"`, or `"auto"` with the `breos[fast]`
 extra), a faster solver finds the best operating point of a string that is alone
-on its MPPT input. A one-year run that took about a minute takes a few seconds.
+on its MPPT input. One-year runs of two test roofs were 2 and 3 times faster.
 
 This is the one case where the two backends give different results. The faster
 solver solves the string's curve directly, and the Python one interpolates a

@@ -198,6 +198,12 @@ it gave up to 28 W less on a string of 4 modules, or 0 W where the range held no
 other point. The same goes for equal minimum and maximum MPPT voltages, where
 the tabled search can find nothing.
 
+The second difference stays small over a year. On the roof of 14 modules with a
+5 kWh battery, the maximum MPPT voltage was lowered in steps from 800 V to 230 V,
+until it limited 95 % of the hours. A string differed by up to 40 W in an hour,
+the annual DC energy by up to 0.008 %, the grid import by up to 0.06 % and the
+savings over 25 years by up to 0.05 %.
+
 Running the compiled code
 uncompiled without Numba would give one answer everywhere, but was expected to
 be much slower than the tables. Because the PV now depends on the backend,
