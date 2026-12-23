@@ -817,10 +817,13 @@ def _validated_year_rows(yearly_summary_df: pd.DataFrame, num_years: int) -> pd.
 
 
 def _values(frame: pd.DataFrame, column: str) -> np.ndarray:
-    """A column's numbers as a numpy array; a missing value in a nullable or object column is NaN."""
+    """A column's numbers as a numpy array of the same precision; a missing value is NaN."""
     series = frame[column]
     if isinstance(series.dtype, np.dtype) and series.dtype != object:
         return series.to_numpy()
+    if pd.api.types.is_float_dtype(series.dtype):
+        precision = getattr(series.dtype, "numpy_dtype", float)
+        return series.to_numpy(dtype=precision, na_value=np.nan)
     return pd.to_numeric(series.astype(object).where(series.notna(), np.nan)).to_numpy()
 
 
