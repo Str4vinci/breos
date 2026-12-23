@@ -4,11 +4,12 @@ import json
 import pickle
 from dataclasses import asdict
 
+import numpy as np
 import pandas as pd
 import pytest
 
 from breos.battery import BatteryConfig, align_simulation_inputs
-from breos.projection import ProjectionYear, horizon_restart_year, project_years
+from breos.projection import ProjectionYear, horizon_restart_year, project_years, restart_year
 from tests.backend_parity import BACKENDS
 from tests.controller_cases import _scenario
 
@@ -85,6 +86,58 @@ def test_a_longer_horizon_from_a_saved_year_is_the_full_run(engine, battery, res
     if engine != BLAST or battery["eol_percentage"] == EVERY_DAY:
         row = restart_year - 1
         assert not short.yearly_df.iloc[row].equals(full.yearly_df.iloc[row])
+
+
+KEPT = {"eol_percentage": NATIVE_EOL, "enable_replacement": False}
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize(
+    ("engine", "old_rule", "new_rule", "years", "first_year"),
+    [
+        ({}, {"eol_percentage": 0.993}, {"eol_percentage": NATIVE_EOL}, OLD_YEARS, 2),
+        ({}, {"eol_percentage": NATIVE_EOL}, {"eol_percentage": 0.993}, NEW_YEARS, 2),
+        ({}, KEPT, {"eol_percentage": NATIVE_EOL}, NEW_YEARS, 2),
+        ({}, KEPT, {**KEPT, "skipped_replacement_action": "retire"}, OLD_YEARS, 2),
+        # The new minimum skips the swaps of years 4 and 6 only, but a rule is not compared event by event.
+        (
+            {},
+            {"eol_percentage": NATIVE_EOL},
+            {"eol_percentage": NATIVE_EOL, "replacement_min_remaining_years": 2.5},
+            6,
+            2,
+        ),
+        ({}, {"eol_percentage": 0.95}, {"eol_percentage": 0.96}, OLD_YEARS, OLD_YEARS),
+        (BLAST, {"eol_percentage": 0.965}, {"eol_percentage": BLAST_EOL}, NEW_YEARS, 2),
+        (BLAST, {"eol_percentage": BLAST_EOL}, {"eol_percentage": 0.965}, OLD_YEARS, 2),
+    ],
+    ids=["stricter", "looser", "replaced", "retired", "minimum", "not-reached", "blast-stricter", "blast-looser"],
+)
+def test_another_end_of_life_rule_from_a_saved_year_is_the_full_run(
+    engine, old_rule, new_rule, years, first_year, backend
+):
+    common = {"engine": engine, "summary": True, "backend": backend, "record_restart": True}
+    old = _project(OLD_YEARS, battery=old_rule, **common)
+    full = _project(years, battery=new_rule, **common)
+    minimum = new_rule.get("replacement_min_remaining_years", 0.0)
+    rule = {"min_remaining_years": minimum, "eol_percentage": new_rule["eol_percentage"]}
+    assert restart_year(old.restart_record, **rule, new_end_of_life_rule=True) == first_year
+    restarted = _project(years, battery=new_rule, **common, restart_from=(old.restart_record, first_year))
+    assert _saved(restarted) == _saved(full)
+    pd.testing.assert_frame_equal(restarted.yearly_df, full.yearly_df, check_exact=True)
+
+
+def test_a_threshold_that_a_year_just_reaches_counts():
+    old = _project(OLD_YEARS, battery={"eol_percentage": 0.95}, record_restart=True).restart_record
+    # From the percentage, so rounding decides whether the check of year 3 reaches this threshold or just misses it.
+    eol = {"eol_percentage": old.lowest_soh_pct[2] / 100.0}
+    assert restart_year(old, min_remaining_years=0.0, **eol, new_end_of_life_rule=True) == 3
+    # The battery holds a double, so a threshold with more digits must not miss a year that it reaches.
+    lower = np.longdouble(eol["eol_percentage"]) - 0.49 * np.spacing(eol["eol_percentage"])
+    assert float(lower) == eol["eol_percentage"]
+    assert restart_year(old, min_remaining_years=0.0, eol_percentage=lower, new_end_of_life_rule=True) == 3
+    full = _project(OLD_YEARS, battery=eol, record_restart=True)
+    assert _saved(_project(OLD_YEARS, battery=eol, record_restart=True, restart_from=(old, 3))) == _saved(full)
 
 
 def test_a_restart_in_year_one_keeps_its_first_year_table():

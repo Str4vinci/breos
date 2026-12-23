@@ -12,10 +12,10 @@ from typing import Any
 
 from breos._restart_file import RestartFile, content_hash, pack_record
 from breos.app import App
-from breos.app_config import ResolvedAppConfig
+from breos.app_config import APP_CONFIG_FIELDS, ResolvedAppConfig
 from breos.app_inputs import PreparedSimulationInputs, _weather_files_fingerprint
 from breos.load_profiles import LOAD_PROFILE_METADATA_KEY
-from breos.projection import RestartRecord
+from breos.projection import END_OF_LIFE_RULE, RestartRecord
 from breos.smart_charging import PLANNER_MODES
 from breos.weather import WEATHER_METADATA_KEY
 
@@ -62,16 +62,17 @@ class SweepRecords:
     """The records of a sweep's simulated runs, each named by its run number and its inputs' content.
 
     A run's inputs are compared when it starts, since a sweep prepares them
-    one design at a time. With ``shorter``, the file of the same sweep over
-    fewer years, a run new to ``file`` starts from its record there.
+    one design at a time. With ``earlier``, the file of the same sweep over
+    fewer years or with another end-of-life rule, a run new to ``file``
+    starts from its record there.
     """
 
-    def __init__(self, file: RestartFile, shorter: RestartFile | None) -> None:
+    def __init__(self, file: RestartFile, earlier: RestartFile | None) -> None:
         self._file = file
-        # This sweep's own records replace those of the shorter one.
+        # This sweep's own records replace those of the earlier one.
         self._saved: dict[int, tuple[RestartFile, str]] = {
             json.loads(name)[0]: (source, name)
-            for source in (shorter, file)
+            for source in (earlier, file)
             if source is not None
             for name in source.names()
         }
@@ -84,7 +85,7 @@ class SweepRecords:
         name = ""
         weather_files = _weather_files_fingerprint(app._resolved.cfg, app._resolved)
 
-        def saved_record(inputs: PreparedSimulationInputs) -> RestartRecord | None:
+        def saved_record(inputs: PreparedSimulationInputs) -> tuple[RestartRecord, bool] | None:
             nonlocal name
             if _weather_files_fingerprint(app._resolved.cfg, app._resolved) != weather_files:
                 raise ValueError(f"a weather file or its metadata changed while run {run} read it; run the sweep again")
@@ -97,7 +98,7 @@ class SweepRecords:
             for key, content in contents.items():
                 if content != saved_contents[key]:
                     raise ValueError(f"cannot restart run {run} from its record: the input {key!r} has other content")
-            return source.read(saved_name)
+            return source.read(saved_name), source.new_end_of_life_rule
 
         app._simulate(restart=saved_record)
         if source is self._file:
@@ -123,20 +124,31 @@ def open_sweep_records(
         # A run's number depends on it.
         "order of the [sweep] keys": list(grid),
     }
+    # The rule that ran: no run has the config's value of a setting that the sweep varies, or misses a default.
+    for name in (f"battery_{name}" for name in END_OF_LIFE_RULE):
+        if name in grid:
+            header.pop(name, None)
+        else:
+            header.setdefault(name, APP_CONFIG_FIELDS[name].default)
     if extend_from is None:
-        shorter = None
+        earlier = None
     elif "projection_years" in grid:
         raise ValueError("--extend-from cannot extend a sweep that varies projection_years")
     else:
-        shorter = RestartFile.open(extend_from, header, {}, may_differ=["projection_years"])
+        earlier = RestartFile.open_earlier(
+            extend_from,
+            header,
+            {},
+            horizon="projection_years",
+            horizon_label="projection_years",
+            battery_prefix="battery_",
+        )
     try:
-        if shorter is not None and years <= (saved_years := shorter.config["projection_years"]):
-            raise ValueError(f"{extend_from} has a horizon of {saved_years} year(s); set projection_years above that")
         opened = (
             RestartFile.open(path, header, {}, writable=True) if path.exists() else RestartFile.create(path, header, {})
         )
         with opened as file:
-            yield SweepRecords(file, shorter)
+            yield SweepRecords(file, earlier)
     finally:
-        if shorter is not None:
-            shorter.close()
+        if earlier is not None:
+            earlier.close()

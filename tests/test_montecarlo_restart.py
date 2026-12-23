@@ -133,10 +133,10 @@ def test_a_study_continued_and_extended_from_its_file_is_a_new_one(
     early = study(config, 5, "early.db", "3.db", **settings)
     _assert_same(early, new_5)
     assert starts == [restart_years[0]] * n_procs + [None] * (3 - n_procs)
-    assert early.provenance["restart"] == {"from_restart_file": 0, "from_shorter_study": n_procs}
+    assert early.provenance["restart"] == {"from_restart_file": 0, "from_earlier_study": n_procs}
     continued = study(config, 3, "3.db", n_procs=n_procs, **settings)
     _assert_same(continued, new_3)
-    assert continued.provenance["restart"] == {"from_restart_file": n_procs, "from_shorter_study": 0}
+    assert continued.provenance["restart"] == {"from_restart_file": n_procs, "from_earlier_study": 0}
 
     stop(config, 5, "5.db", "3.db")
     starts.clear()
@@ -146,6 +146,25 @@ def test_a_study_continued_and_extended_from_its_file_is_a_new_one(
     assert _records(tmp_path / "3.db") == _records(tmp_path / "new3.db")
     for name in ("5.db", "early.db"):
         assert _records(tmp_path / name) == _records(tmp_path / "new5.db")
+
+
+@pytest.mark.parametrize(
+    ("config", "rule"),
+    [
+        (NATIVE, {"battery_eol_percentage": 0.97, "battery_replacement_min_remaining_years": 0.0}),
+        (TARIFF, {"battery_eol_percentage": 0.98}),
+    ],
+    ids=["looser", "tariff-stricter"],
+)
+def test_a_saved_study_takes_another_end_of_life_rule(study, tmp_path, config, rule):
+    old = study(config, 3, "old.db")
+    for years in (3, 4):
+        new = study({**config, **rule}, years, f"new{years}.db")
+        changed = study({**config, **rule}, years, f"rule{years}.db", "old.db", n_procs=2)
+        _assert_same(changed, new)
+        assert _records(tmp_path / f"rule{years}.db") == _records(tmp_path / f"new{years}.db")
+        assert changed.provenance["restart"]["from_earlier_study"] == 3
+        assert not new.runs["total_replacements"].equals(old.runs["total_replacements"])
 
 
 def test_a_study_without_a_seed_keeps_what_its_runs_drew(study):
@@ -260,7 +279,7 @@ def test_the_command_continues_and_extends_a_study(study, tmp_path, capsys):
     started = f"Runs: 3, of which 0 continued from {files['2.db']} and 3 extended from {files['1.db']}\n"
     assert started in command(2, *longer)
     assert (tmp_path / "out.csv").read_bytes() == new
-    assert json.loads(command(2, *longer, "--json"))["restart"] == {"from_restart_file": 3, "from_shorter_study": 0}
+    assert json.loads(command(2, *longer, "--json"))["restart"] == {"from_restart_file": 3, "from_earlier_study": 0}
     assert "conflicts with an input" in command(3, "--restart-file", files["2.db"], "--extend-from", files["2.db"])
     assert "conflicts with an input" in command(2, "--restart-file", files["out.csv"])
     assert "--extend-from also needs --restart-file" in command(2, "--extend-from", files["1.db"])

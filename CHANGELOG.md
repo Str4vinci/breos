@@ -44,6 +44,15 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   20, and draws weather and load only for the new years. With a `seed`, the
   results are bit for bit those of a new study. A study with economic battery
   replacement or a vehicle cannot be saved.
+- A saved study can start another one with a new end-of-life rule for the
+  battery: `eol_percentage`, `enable_replacement`, `allow_terminal_replacement`,
+  `replacement_min_remaining_years` and `skipped_replacement_action`. Change the
+  config and use `extend_search_horizon`, `extend_from` or `--extend-from`, over
+  the same horizon or a longer one. Each design or run simulates again from the
+  first year in which its battery reaches the old or the new `eol_percentage`,
+  or as for a longer horizon if that is earlier.
+  Its values are bit for bit those of a new projection with the new rule. The
+  designs of a search stay the ones that it chose under its own rule.
 
 ### Changed
 

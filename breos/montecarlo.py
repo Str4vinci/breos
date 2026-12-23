@@ -77,7 +77,7 @@ from breos.projection import (
     RestartRecord,
     build_pv_only_battery_config,
     first_end_of_life_metrics,
-    horizon_restart_year,
+    restart_year,
     run_projection,
     site_demand_kwh,
     tariff_records,
@@ -929,14 +929,16 @@ def _simulate_trajectory(
     *,
     record_restart: bool = False,
     saved: RestartRecord | None = None,
+    new_end_of_life_rule: bool = False,
 ) -> tuple[dict[str, Any], pd.DataFrame]:
     """Run one Monte Carlo trajectory and return its summary metrics.
 
     ``pv_model_factor`` scales the trajectory's PV in every year: a model
     bias persists, unlike the weather. ``record_restart`` adds the packed
     restart record to the metrics. With ``saved``, the record of the run over
-    as many years or fewer, only the years that the horizon can change are
-    simulated, and ``rng`` must be in the state the record holds.
+    as many years or fewer, only the years that the horizon, or the
+    ``new_end_of_life_rule``, can change are simulated, and ``rng`` must be
+    in the state the record holds.
     """
     cfg, resolved, settings = study.cfg, study.resolved, study.settings
     available_years, aligned_by_year, pv_chains = study.available_years, study.aligned_by_year, study.pv_chains
@@ -977,8 +979,13 @@ def _simulate_trajectory(
     if resolved.vehicle is None:
         restart_from = None
         if saved is not None:
-            min_remaining_years = cfg["battery_replacement_min_remaining_years"]
-            restart_from = (saved, horizon_restart_year(len(saved.states), min_remaining_years))
+            year = restart_year(
+                saved,
+                min_remaining_years=cfg["battery_replacement_min_remaining_years"],
+                eol_percentage=cfg["battery_eol_percentage"],
+                new_end_of_life_rule=new_end_of_life_rule,
+            )
+            restart_from = (saved, year)
         projection = run_projection(
             cfg,
             resolved,
@@ -1248,7 +1255,11 @@ def _initialize_pool_worker(study: _Study) -> None:
 
 
 def _run_trajectory_index(
-    run_idx: int, study: _Study | None = None, saved_record: bytes | None = None, record_restart: bool = False
+    run_idx: int,
+    study: _Study | None = None,
+    saved_record: bytes | None = None,
+    record_restart: bool = False,
+    new_end_of_life_rule: bool = False,
 ) -> tuple[int, dict[str, Any], pd.DataFrame | None, str | None]:
     """Evaluate one deterministic per-run random stream, from the run's packed restart record if there is one.
 
@@ -1277,7 +1288,12 @@ def _run_trajectory_index(
         assert saved.sampling is not None
         pv_model_factor, rng.bit_generator.state = saved.sampling["pv_model_factor"], saved.sampling["generator"]
     metrics, trajectory = _simulate_trajectory(
-        study, rng, pv_model_factor=pv_model_factor, record_restart=record_restart, saved=saved
+        study,
+        rng,
+        pv_model_factor=pv_model_factor,
+        record_restart=record_restart,
+        saved=saved,
+        new_end_of_life_rule=new_end_of_life_rule,
     )
     # None from a numba run means no compiled dispatch call was observed -- a
     # trajectory can legitimately never enter the kernel. Record that as
@@ -1344,38 +1360,28 @@ def _restart_header(
 _BATCH_RUNS_PER_WORKER = 8
 
 
-def _open_shorter_file(path: str | Path, header: dict[str, Any], inputs: dict[str, Any]) -> RestartFile:
-    """The file of the same study over fewer years than ``header`` has."""
-    years = header["montecarlo"]["years_per_run"]
-    file = RestartFile.open(path, header, inputs, may_differ=["montecarlo.years_per_run"])
-    saved_years = file.config["montecarlo.years_per_run"]
-    if years <= saved_years:
-        file.close()
-        raise ValueError(f"{path} has a horizon of {saved_years} year(s); set years_per_run (--years) above that")
-    return file
-
-
 def _run_with_restart_file(
-    study: _Study, pool: Any, file: RestartFile, shorter: RestartFile | None
+    study: _Study, pool: Any, file: RestartFile, earlier: RestartFile | None
 ) -> tuple[list[tuple[int, dict[str, Any], pd.DataFrame | None, str | None]], dict[str, int]]:
-    """Every run's output, and how many runs started from a record of ``file`` and of ``shorter``.
+    """Every run's output, and how many runs started from a record of ``file`` and of ``earlier``.
 
     Only the parent process calls it, so only the parent uses the files.
     Workers get and return packed records, and each batch is stored whole.
     """
     n_runs, size = study.settings.n_runs, _BATCH_RUNS_PER_WORKER * study.settings.n_procs
-    saved, saved_shorter = set(file.names()), set() if shorter is None else set(shorter.names())
+    saved, saved_earlier = set(file.names()), set() if earlier is None else set(earlier.names())
     outputs = []
-    started = {"from_restart_file": 0, "from_shorter_study": 0}
+    started = {"from_restart_file": 0, "from_earlier_study": 0}
     for start in range(0, n_runs, size):
         names = [str(run_idx + 1) for run_idx in range(start, min(start + size, n_runs))]
         tasks = []
         for run_idx, name in enumerate(names, start):
-            source = file if name in saved else shorter if name in saved_shorter else None
+            source = file if name in saved else earlier if name in saved_earlier else None
             saved_record = None if source is None else source.read_packed(name)
-            tasks.append((run_idx, study if pool is None else None, saved_record, name not in saved))
+            new_rule = source is not None and source.new_end_of_life_rule
+            tasks.append((run_idx, study if pool is None else None, saved_record, name not in saved, new_rule))
             started["from_restart_file"] += source is file
-            started["from_shorter_study"] += source is not None and source is shorter
+            started["from_earlier_study"] += source is not None and source is earlier
         if pool is None:
             batch = [_run_trajectory_index(*task) for task in tasks]
         else:
@@ -1416,11 +1422,17 @@ def run_montecarlo(
             ``seed``, the saved runs keep what they drew and the missing
             ones draw afresh.
         extend_from: The ``restart_file`` of the same study over fewer
-            ``years_per_run``. Each run in it simulates only the years that
-            the longer horizon changes or adds, and only the new years draw;
-            the other runs are simulated in full. The result is bit for bit
-            that of a new study with the same ``seed``. The file is only
-            read, and ``restart_file`` must name another one.
+            ``years_per_run``, or with another end-of-life rule for the
+            battery: ``battery_eol_percentage``,
+            ``battery_enable_replacement``,
+            ``battery_allow_terminal_replacement``,
+            ``battery_replacement_min_remaining_years`` and
+            ``battery_skipped_replacement_action``. Both can change in one
+            call. Each run in it simulates only the years that the change
+            can affect, and only new years draw; the other runs are simulated
+            in full. The result is bit for bit that of a new study with the
+            same ``seed``. The file is only read, and ``restart_file`` must
+            name another one.
 
     The weather, the load and any tariff share the ``settings.target_year``
     calendar. The load is the one an App run of that year would build. The
@@ -1442,20 +1454,21 @@ def run_montecarlo(
         A :class:`MonteCarloResult` with one row per run and summary
         statistics. With ``restart_file``, ``provenance["restart"]`` counts
         the runs that started from it, ``from_restart_file``, and from
-        ``extend_from``, ``from_shorter_study``.
+        ``extend_from``, ``from_earlier_study``.
 
     Raises:
         ValueError: If a file belongs to another study, input or BREOS
             version; the message names the first difference. Also if
             ``extend_from`` is given without another file as ``restart_file``
-            or does not cover fewer years, or if ``restart_file`` is given
-            with ``battery_replacement_decision = "economic"`` or a
-            ``[vehicle]`` table.
+            or covers more years, or as many with the same end-of-life rule,
+            or if ``restart_file`` is given with
+            ``battery_replacement_decision = "economic"`` or a ``[vehicle]``
+            table.
     """
     if extend_from is not None and (
         restart_file is None or Path(restart_file).resolve() == Path(extend_from).resolve()
     ):
-        raise ValueError("extend_from also needs restart_file, a different file for the longer horizon")
+        raise ValueError("extend_from also needs restart_file, a different file for the new settings")
     resolved = resolve_app_config(config)
     _reject_unsupported_vehicle(resolved)
     cfg = resolved.cfg
@@ -1596,12 +1609,21 @@ def run_montecarlo(
             nullcontext()
             if settings.n_procs == 1
             else Pool(settings.n_procs, initializer=_initialize_pool_worker, initargs=(study,)) as pool,
-            nullcontext() if extend_from is None else _open_shorter_file(extend_from, header, inputs) as shorter,
+            nullcontext()
+            if extend_from is None
+            else RestartFile.open_earlier(
+                extend_from,
+                header,
+                inputs,
+                horizon="montecarlo.years_per_run",
+                horizon_label="years_per_run (--years)",
+                battery_prefix="battery_",
+            ) as earlier,
             RestartFile.open(restart_file, header, inputs, writable=True)
             if Path(restart_file).exists()
             else RestartFile.create(restart_file, header, inputs) as file,
         ):
-            outputs, restart_counts = _run_with_restart_file(study, pool, file, shorter)
+            outputs, restart_counts = _run_with_restart_file(study, pool, file, earlier)
     elif settings.n_procs == 1:
         outputs = [_run_trajectory_index(run_idx, study) for run_idx in range(settings.n_runs)]
     else:

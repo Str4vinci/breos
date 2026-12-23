@@ -273,6 +273,33 @@ def test_an_extended_search_scores_its_designs_as_new_projections(
     assert again.details["provenance"]["run_settings"] == {**RUN, "n_offsprings": None}
 
 
+@pytest.mark.parametrize("battery", [NATIVE, BLAST], ids=["native", "blast"])
+def test_a_saved_search_takes_another_end_of_life_rule(inputs, tmp_path, monkeypatch, battery):
+    old, new = tmp_path / "search.db", tmp_path / "rule.db"
+    tables = {"optimization": {}, "battery": battery}
+    scored = _search(inputs, old, **tables).details["problem"].scored
+    starts, project_years = set(), optimization.project_years
+
+    def recorded(*args, restart_from, **kwargs):
+        starts.add(restart_from[1])
+        return project_years(*args, restart_from=restart_from, **kwargs)
+
+    # Stricter, over the same years, and then the horizon of that file.
+    tables["battery"] = {**battery, "eol_percentage": battery["eol_percentage"] + 0.008}
+    monkeypatch.setattr(optimization, "project_years", recorded)
+    changed = _extend(inputs, old, new, 3, **tables)
+    longer = _extend(inputs, new, tmp_path / "longer.db", 5, **tables)
+    monkeypatch.undo()
+    assert {1, 2} <= starts
+    for result, years in ((changed, 3), (longer, 5)):
+        _assert_designs_scored_anew(result, scored, years, inputs, all_feasible=True, **tables)
+        extension = result.details["extension"]
+        # The rule that chose the designs, not the one of the file.
+        assert extension["search_end_of_life_rule"]["eol_percentage"] == battery["eol_percentage"]
+        assert f"eol_percentage {tables['battery']['eol_percentage']} instead of" in extension["description"]
+    assert changed.details["evaluated"]["Projected_Total_Replacements"].max() > 0
+
+
 def test_an_extension_refuses_another_study_and_its_file_is_not_a_search(inputs, tmp_path):
     old, new = tmp_path / "search.db", tmp_path / "longer.db"
     run = {"pop_size": 2, "n_gen": 1, "seed": 2}
@@ -282,8 +309,10 @@ def test_an_extension_refuses_another_study_and_its_file_is_not_a_search(inputs,
     def extend(years=2, path=new, **changed):
         return _extend(inputs, old, path, years, **{"optimization": {}, **changed})
 
-    with pytest.raises(ValueError, match=r"a horizon of 1 year\(s\); set simulation.years_projection above that"):
+    with pytest.raises(ValueError, match="has a horizon of 1 year.* and this end-of-life rule"):
         extend(years=1)
+    with pytest.raises(ValueError, match="and this end-of-life rule"):
+        extend(years=1, battery={"eol_percentage": 0.7})  # the default, written out
     with pytest.raises(ValueError, match=r"optimization\.seed was 2 and is now 3"):
         extend(optimization={"seed": 3})
     with pytest.raises(ValueError, match=r"constraints\.budget was 100000\.0 and is now 9000\.0"):
@@ -301,6 +330,11 @@ def test_an_extension_refuses_another_study_and_its_file_is_not_a_search(inputs,
         _extend(inputs, first, new, 2, optimization={})
     with pytest.raises(ValueError, match="is the file of an extension of a 1-year search, not of a search"):
         _search(inputs, new, run=run, **{**tables, **_years(2)})
+    # The file of an extension of the same search under another rule, extended to the same settings.
+    other = tmp_path / "other.db"
+    _search(inputs, other, run=run, **{**tables, "battery": {"eol_percentage": 0.8}})
+    with pytest.raises(ValueError, match="not of an extension of a 1-year search with another end-of-life rule"):
+        _extend(inputs, other, new, 2, optimization={})
 
 
 def test_an_extension_without_a_feasible_design_raises_with_its_designs(inputs, tmp_path):
