@@ -66,9 +66,9 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 ### Fixed
 
 - `breos sweep` refuses an `--output` that is one of its own inputs: the config,
-  or a weather, load, battery temperature or car trip file that a run reads. It
-  wrote the CSV over that file. `breos montecarlo` now refuses the car trip file
-  too.
+  or a weather, forecast, load, battery temperature or car trip file that a run
+  reads, also one from the `weather/` directory. It wrote the CSV over that
+  file. `breos montecarlo` now refuses the car trip file too.
 
 ## [0.9.1] - 2026-12-22
 

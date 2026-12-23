@@ -1011,6 +1011,39 @@ weather_file = ["weather.csv"]
     assert {path.name: path.read_bytes() for path in tmp_path.iterdir()} == before and not seen_configs
 
 
+def test_a_sweep_knows_the_weather_and_load_files_that_the_config_does_not_name(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    saved = tmp_path / "weather" / "porto_tmy_2005_2023_pvgis-sarah3.csv"
+    saved.parent.mkdir()
+    for path in (saved, saved.with_name("lisbon_tmy_2014_nsrdb.csv"), tmp_path / "lead1.csv"):
+        path.write_text("user data", encoding="utf-8")
+    config = {
+        "location": "porto",
+        "n_modules": 8,
+        "annual_consumption_kwh": 3500,
+        "battery_kwh": 5.0,
+        "start_date": "2026-01-01",
+        "tariff": {
+            "schedule": "pt_mainland_2026_daily_bi",
+            "currency": "EUR",
+            "import_prices": {"peak": 0.3, "off_peak": 0.1},
+            "export_prices": {"all": 0.05},
+        },
+        "smart_charging": {
+            "mode": "daily_persistence",
+            "charge_periods": ["off_peak"],
+            "discharge_periods": ["peak"],
+            "grid_charge_efficiency": 0.95,
+            "forecast": "weather",
+            "forecast_horizon_days": 1,
+            "forecast_weather_files": ["lead1.csv"],
+        },
+    }
+    files = {path.name for path in cli._run_input_files(cli.resolve_app_config(config))}
+    assert {saved.name, f"{saved.name}.metadata.json", "lead1.csv", "h0SLP_demandlib_1000kwh_hourly.csv"} <= files
+    assert "lisbon_tmy_2014_nsrdb.csv" not in files
+
+
 def test_sweep_resolves_every_grid_point_before_the_first_run(monkeypatch, tmp_path, capsys):
     simulated = []
     monkeypatch.setattr(cli.App, "simulate", lambda self: simulated.append(self))

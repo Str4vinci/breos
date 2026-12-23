@@ -741,20 +741,28 @@ def _sweep(args: argparse.Namespace) -> int:
 
 
 def _run_input_files(resolved: ResolvedAppConfig) -> list[Path]:
-    """The user's weather, load, battery temperature and car trip files that a run reads."""
+    """The weather, load, battery temperature and car trip files that a run reads."""
     from breos.vehicle.config import VehicleScheduleSpec
-    from breos.weather import _weather_metadata_sidecar_path
+    from breos.weather import _weather_metadata_sidecar_path, parse_weather_filename
 
     cfg = resolved.cfg
-    files: list[Path] = []
+    cache = Path("weather")
     if cfg["weather_file"] is not None:
-        weather = Path(cfg["weather_file"])
-        files += [weather, _weather_metadata_sidecar_path(weather)]
+        weather = [Path(cfg["weather_file"])]
+    elif resolved.loc_key and cache.is_dir():
+        # Every saved typical year of the site: the run picks one of them.
+        parsed = [(path, parse_weather_filename(path.name)) for path in cache.iterdir()]
+        weather = [p for p, name in parsed if name and (name["location"], name["type"]) == (resolved.loc_key, "tmy")]
+    else:
+        weather = []
+    if resolved.smart_charging is not None:
+        weather += [Path(path) for path in resolved.smart_charging.forecast_weather_files]
+    files = [*weather, *map(_weather_metadata_sidecar_path, weather)]
     try:
         load = resolve_profile_file(
             cfg["load_profile"], cfg["resolution"], cfg["rlp_directory"], cfg["load_profile_file"]
         )
-        if not load.packaged:
+        if isinstance(load.source, (str, Path)):
             files.append(Path(load.source))
     except FileNotFoundError:
         pass  # The run reports it.
