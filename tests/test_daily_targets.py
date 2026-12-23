@@ -181,6 +181,17 @@ def test_one_level_is_the_forced_chain_production_physics_gives():
     assert plan.end_energy_wh == results["Battery_Energy_End"].iloc[-1]
 
 
+def test_one_level_chains_the_days_from_each_end_energy():
+    problem = _problem(3)
+    plan = solve_daily_targets(problem, initial_energy_wh=1200.0, target_levels=1)
+    energy, stage = 1200.0, 0.0
+    for day in range(3):
+        step = solve_daily_targets(problem.horizon(day, 1), initial_energy_wh=energy, target_levels=1)
+        energy, stage = step.end_energy_wh, stage + step.stage_cost
+    assert plan.targets.tolist() == [0.0, 0.0, 0.0]
+    assert (plan.end_energy_wh, plan.stage_cost) == (energy, pytest.approx(stage, rel=1e-12))
+
+
 # --- the end of the horizon --------------------------------------------------
 
 

@@ -22,6 +22,12 @@ def test_the_app_key_reaches_the_battery(field, value):
     assert getattr(build_battery_config(resolved.cfg, resolved, initial_soh=100.0), field) == value
 
 
+@pytest.mark.parametrize("field", ["enable_replacement", "allow_terminal_replacement"])
+def test_the_text_false_does_not_switch_replacement_on(field):
+    with pytest.raises(TypeError, match="must be true or false"):
+        resolve_app_config({**APP, f"battery_{field}": "false"})
+
+
 @pytest.mark.parametrize(("field", "value"), SHARED)
 def test_the_optimizer_key_reaches_the_battery(field, value):
     battery = resolve_optimization_config({**OPTIMIZER, "battery": {field: value}})["battery"]
