@@ -7,6 +7,7 @@ and resampling between hourly and 15-minute intervals.
 """
 
 import calendar
+import datetime as dt
 import functools
 import hashlib
 import math
@@ -405,7 +406,14 @@ def load_profile(
     if day_type is not None and source_start is not None:
         df = _align_day_types(df, new_index, source_start.year, steps_per_hour, source.label, day_type)
     else:
-        df = _place_on_calendar(df, source_start, instants, new_index, timezone, native_freq, source.label)
+        # Rows go to their own dates, offset-stamped ones on the local wall
+        # clock. An undated file is placed by position from 1 January.
+        _check_profile_length(len(df), steps_per_hour, source.label)
+        if instants is not None:
+            df = _instants_to_wall_clock(df, instants, timezone, native_freq, source.label)
+        elif source_start is not None:
+            df = _place_dated_rows(df, source_start, native_freq, source.label)
+        df = _fit_profile_to_calendar(df, new_index, steps_per_hour, source.label)
     df.index = new_index
     df.index.name = "DateTime"
 
@@ -438,70 +446,63 @@ def load_profile(
     return df
 
 
-def _place_on_calendar(
-    df: pd.DataFrame,
-    first: Optional[pd.Timestamp],
-    instants: Optional[pd.DatetimeIndex],
-    new_index: pd.DatetimeIndex,
-    timezone: Optional[str],
-    freq: str,
-    source,
-) -> pd.DataFrame:
-    """Put one year of rows on ``new_index``'s wall-clock year.
-
-    Rows go to their own dates, offset-stamped ones on the local wall clock.
-    An undated file is placed by position from 1 January.
-    """
-    steps_per_hour = 4 if freq == "15min" else 1
-    _check_profile_length(len(df), steps_per_hour, source)
-    if instants is not None:
-        df = _instants_to_wall_clock(df, instants, timezone, freq, source)
-    elif first is not None:
-        df = _place_dated_rows(df, first, freq, source)
-    return _fit_profile_to_calendar(df, new_index, steps_per_hour, source)
-
-
 def load_meter_readings(
     file: str | os.PathLike[str],
     import_column: str,
     export_column: str,
     unit: str,
-    start_date: str,
+    index: pd.DatetimeIndex,
     timezone: str,
 ) -> pd.DataFrame:
-    """Read a year of a house's net 15-minute import and export, in W, on the study year's calendar.
+    """Read a year of a house's net 15-minute import and export, in W, for the study instants ``index``.
 
-    Both columns come from the same rows, so they keep the same source dates.
-    Nothing is scaled. A row that both imports and exports is not a net
-    balance and is refused. Where a clock change averages readings, what is
-    left of both is netted.
+    The first column holds the start of each interval with its UTC offset.
+    Every study instant takes the one reading with the same date and time on a
+    clock without summer time, so no reading is averaged, scaled or moved to
+    another time of the sun. A 29 February that only one of the two years has
+    is dropped, or takes the readings of 28 February.
     """
     path = Path(file)
     if not path.is_file():
         raise FileNotFoundError(f"Meter file not found: {path}")
-    start = pd.Timestamp(start_date)
-    new_index = pd.date_range(start, start + pd.DateOffset(years=1), freq="15min", inclusive="left")
     reads = [
         _read_profile_csv(path, False, ((column, unit),), unit, "15min", False)
         for column in (import_column, export_column)
     ]
     imported, exported = (read[0][LOAD_COLUMN].to_numpy() for read in reads)
+    instants, sha256 = reads[0][-2:]
+    if instants is None:
+        raise ValueError(
+            f"Meter file {path} needs the start of each interval with its UTC offset in the first column, "
+            "such as 2026-07-01T00:15+01:00."
+        )
     both = np.flatnonzero((imported > 0) & (exported > 0))
     if both.size:
         raise ValueError(
             f"Meter file {path} has import and export in the same quarter-hour in {both.size} rows (first at data "
             f"row {int(both[0])}). Give the net balance of each quarter-hour, with one of the two at zero."
         )
-    placed = []
-    for frame, _freq, _column, _unit, first, instants, _sha256 in reads:
-        frame = _place_on_calendar(frame, first, instants, new_index, timezone, "15min", path)
-        frame.index = new_index
-        placed.append(_localize_wall_clock_index(frame, timezone, "15min")[LOAD_COLUMN])
-    readings = pd.DataFrame({"Import": placed[0], "Export": placed[1]})
-    readings = readings.sub(readings.min(axis=1), axis=0)
+
+    winter = cast(dt.timedelta, index[0].tz_convert(timezone).utcoffset())
+    source, study = (
+        (stamps.tz_convert("UTC").tz_localize(None) + winter).strftime("%m-%d %H:%M:%S") for stamps in (instants, index)
+    )
+    if source.has_duplicates:
+        row = int(np.flatnonzero(source.duplicated())[0])
+        raise ValueError(f"Meter file {path} is longer than one year: data row {row} repeats a date of the year.")
+    rows = source.get_indexer(study)
+    for day, other in (("02-29", "02-28"), ("02-28", "02-29")):
+        rows = np.where(rows < 0, source.get_indexer(study.str.replace(day, other)), rows)
+    missing = np.flatnonzero(rows < 0)
+    if missing.size:
+        raise ValueError(
+            f"Meter file {path} has no reading for {missing.size} quarter-hours of the study year (first for "
+            f"{index[missing[0]]}). It needs 365 days of 24 hours, or 366 with a 29 February."
+        )
+    readings = pd.DataFrame({"Import": imported[rows], "Export": exported[rows]}, index=index)
     readings.attrs["meter"] = {
         "file": str(path),
-        "sha256": reads[0][-1],
+        "sha256": sha256,
         "import_column": import_column,
         "export_column": export_column,
         "unit": unit,

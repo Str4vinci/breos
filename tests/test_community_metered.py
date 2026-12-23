@@ -55,7 +55,7 @@ def day_and_night(index):
 
 @pytest.fixture
 def year_file(tmp_path):
-    index = pd.date_range("2026-01-01", periods=35040, freq="15min")
+    index = pd.date_range("2026-01-01", periods=35040, freq="15min", tz="UTC")
     return write(tmp_path / "house.csv", index, *day_and_night(index))
 
 
@@ -97,13 +97,17 @@ def test_a_house_alone_saves_nothing_and_sharing_is_its_only_gain(year_file, off
     assert account.npv_savings == pytest.approx(account.community_benefit)
     assert account.community_benefit != 0.0
     assert account.benefit_residual == pytest.approx(0.0, abs=1e-9)
-    if not tariff:
-        imported, exported = (
-            value.sum() / 4000 for value in day_and_night(pd.date_range("2026", "2027", freq="15min", inclusive="left"))
-        )
-        years = np.arange(3)
-        by_hand = (imported * 0.2 + 365 * 0.3) * 1.02**years - exported * 0.05 * 1.01**years
-        np.testing.assert_allclose(account.alone_cashflows["Cost_System_Annual"], by_hand, rtol=1e-9)
+    index = pd.date_range("2026", "2027", freq="15min", inclusive="left", tz="UTC")
+    imported, exported = (watts / 4000 for watts in day_and_night(index))
+    import_price, day_price = 0.2, 0.3
+    if tariff:
+        # The daily two-rate cycle: off-peak from 22:00 to 08:00 on the legal clock.
+        hour = index.tz_convert("Europe/Lisbon").hour
+        import_price, day_price = np.where((hour >= 8) & (hour < 22), 0.28, 0.11), 0.25
+    years = np.arange(3)
+    bought, sold = (imported * import_price).sum() + 365 * day_price, exported.sum() * 0.05
+    by_hand = bought * 1.02**years - sold * 1.01**years
+    np.testing.assert_allclose(account.alone_cashflows["Cost_System_Annual"], by_hand, rtol=1e-9)
     # The meter does not show these.
     assert account.energy[["Load_Wh", "Own_PV_Production_Wh"]].isna().all(axis=None)
     assert money.yearly["Shared_Coverage_Of_Load"].isna().all()
@@ -118,25 +122,34 @@ def test_export_kept_out_of_the_pool_still_earns_the_house_its_own_price(year_fi
     assert account.npv_savings == pytest.approx(0.0, abs=1e-9)
 
 
-def test_a_december_year_keeps_import_and_export_together_across_clock_changes(tmp_path):
-    index = pd.date_range("2025-12-20", "2026-12-20", freq="15min", inclusive="left", tz="Europe/Lisbon")
+@pytest.mark.parametrize("start", ["2025-12-20 00:00", "2025-03-29 23:00", "2024-10-01 00:00"])
+def test_every_reading_keeps_its_own_instant_of_the_year(tmp_path, start):
+    """Also in the repeated autumn hour, and where the clocks change on other dates in the two years."""
+    index = pd.date_range(start, periods=35040, freq="15min", tz="UTC")
     imported, exported = day_and_night(index)
-    # One reading of the repeated hour imports and the other exports: their mean has both.
-    repeated = np.flatnonzero((index.month == 10) & (index.day == 25) & (index.hour == 1))
-    assert len(repeated) == 8
+    # In the repeated hour of 2026 the first occurrence imports and the second exports.
+    repeated = np.flatnonzero((index.month == 10) & (index.day == 25) & (index.hour < 2))
     imported[repeated], exported[repeated] = np.repeat([400.0, 0.0], 4), np.repeat([0.0, 300.0], 4)
-    path = write(tmp_path / "house.csv", index, imported, exported)
-    readings = load_meter_readings(path, "in", "out", "W", "2026-01-01", "Europe/Lisbon")
-    expected = pd.DataFrame({"Import": imported, "Export": exported}, index=index)
-    # 20 to 31 December 2025 stand for the same dates of 2026.
-    expected.index = [stamp.replace(year=2026) for stamp in index]
-    ordinary = expected.index.difference(expected.index[repeated])
-    pd.testing.assert_frame_equal(
-        readings.loc[ordinary], expected.loc[ordinary], check_freq=False, check_names=False, check_index_type=False
-    )
-    assert (readings.min(axis=1) == 0).all()
-    net = lambda frame: (frame["Import"] - frame["Export"]).sum()  # noqa: E731
-    assert net(readings) == pytest.approx(net(expected))
+    path = write(tmp_path / "house.csv", index.tz_convert("Europe/Lisbon"), imported, exported)
+    study = pd.date_range("2026", "2027", freq="15min", inclusive="left", tz="Europe/Lisbon")
+    readings = load_meter_readings(path, "in", "out", "W", study, "Europe/Lisbon")
+    expected = pd.DataFrame({"Import": imported, "Export": exported}, index=[t.replace(year=2026) for t in index])
+    np.testing.assert_array_equal(readings, expected.sort_index())
+
+
+@pytest.mark.parametrize("zone", ["Europe/Berlin", "Australia/Sydney"])
+def test_a_leap_day_that_one_year_lacks_is_dropped_or_repeats_the_day_before(tmp_path, zone):
+    def year(start, end):
+        return pd.date_range(start, end, freq="15min", inclusive="left", tz=zone)
+
+    common, leap = year("2027", "2028"), year("2027-03-01", "2028-03-01")
+    for source, study, day_read in ((leap, common, None), (common, year("2028", "2029"), "2027-02-28")):
+        path = write(tmp_path / "house.csv", source, np.arange(len(source)), 0.0)
+        readings = load_meter_readings(path, "in", "out", "W", study, zone)["Import"]
+        assert readings.is_unique == (day_read is None)
+        assert len(set(np.arange(len(source))) - set(readings)) == (96 if day_read is None else 0)
+        if day_read:
+            np.testing.assert_array_equal(readings.loc["2028-02-29"], readings.loc["2028-02-28"])
 
 
 @pytest.mark.parametrize(
@@ -146,12 +159,19 @@ def test_a_december_year_keeps_import_and_export_together_across_clock_changes(t
             lambda frame: frame.assign(**{"in": frame["in"] + (frame.index == 40)}),
             r"house.*same quarter-hour in 1 rows.*data row 40",
         ),
-        (lambda frame: frame.drop(index=500), "house.*(not evenly spaced|data rows)"),
-        (lambda frame: frame.iloc[::4], "house.*(not evenly spaced|data rows)"),
+        (lambda frame: frame.drop(index=500), "house.*not evenly spaced"),
+        (lambda frame: frame.iloc[:-1], "house.*no reading for 1 quarter-hours.*2026-12-31 23:45"),
+        (
+            lambda frame: pd.concat([frame, frame.tail(1).assign(time="2027-01-01T00:00+00:00")]),
+            "house.*longer than one",
+        ),
+        (lambda frame: frame.assign(time=frame["time"].str[:-6]), "house.*UTC offset"),
+        (lambda frame: frame.drop(columns="time"), "house.*UTC offset"),
+        (lambda frame: frame.iloc[::4], "house.*not evenly spaced"),
         (lambda frame: frame.assign(out=-frame["out"]), "house.*negative"),
         (lambda frame: frame.rename(columns={"out": "other"}), "house.*'out'"),
     ],
-    ids=["overlap", "gap", "hourly", "negative", "column"],
+    ids=["overlap", "gap", "short", "long", "no offset", "no time", "hourly", "negative", "column"],
 )
 def test_readings_that_are_not_a_net_quarter_hour_year_are_refused(year_file, offline_deps, spoil, match):  # noqa: F811
     spoil(pd.read_csv(year_file)).to_csv(year_file, index=False)
