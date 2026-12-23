@@ -49,8 +49,9 @@ extra still fails before a run starts.
 The original reason, that the reference must not be replaced by ambient
 configuration, no longer outweighs the cost: the two backends are
 bit-identical by test on the same toolchain, so the choice changes run time
-and the recorded toolchain, never a result. A user without Numba sees no
-change and no warning.
+and the recorded toolchain, not a result. A user without Numba sees no
+change and no warning. Since 0.10 there is one exception, the solver of
+module-shaded strings: see the numerical contract below.
 
 `auto` is resolved once, where a run's config is resolved
 (`resolve_app_config`, `run_montecarlo` for an explicit setting, and the
@@ -60,8 +61,9 @@ optimizer entry points). Everything after that, the dispatch included, sees
 and adds `requested_execution_backend`, the name asked for. The recorded
 `resolved_config` keeps the request, as it does for `solar_position`, so a
 stored config replays on a machine with or without Numba; Monte Carlo
-`settings` record the backend that ran, as before. The input caches
-do not key on the backend, as before. The backend is never picked by run size.
+`settings` record the backend that ran, as before. The input caches key on the
+backend that runs, because it also picks the solver of module-shaded strings
+(design record 0009). The backend is never picked by run size.
 The low-level `simulate_energy_balance` and `simulate_energy_balance_summary`
 keep `python` as their default and accept only a backend that runs: they
 write no provenance that could record a resolution.
@@ -72,6 +74,9 @@ The target is bit-identical output from the Python and Numba backends on the
 same machine and toolchain. BREOS does not promise bit identity across Python,
 NumPy, Numba, LLVM, operating-system, or platform-libm versions, so provenance
 records the selected backend and the Numba and llvmlite versions.
+
+The exception is the compiled solver of module-shaded strings, which is another
+algorithm, not a compiled copy: see the addition to design record 0009.
 
 The kernel is compiled with `fastmath=False` and without automatic
 parallelization, so LLVM keeps the Python operation order. One non-obvious

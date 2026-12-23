@@ -700,7 +700,7 @@ def _build_pv_production_breakdown(
     cabled = electrical is not None and any(string.has_cable for string in electrical.strings)
     if string_level:
         assert electrical is not None
-        energy = string_limited_dc(electrical, arrays)
+        energy = string_limited_dc(electrical, arrays, compiled=cfg["execution_backend"] == "numba")
         parallel, shading = energy.parallel_mismatch, energy.shading
         return replace(
             total,

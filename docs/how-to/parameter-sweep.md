@@ -55,7 +55,7 @@ at once. `breos validate-config` checks every combination too.
 Runs that differ only in settings the input stage never reads share one
 preparation of weather, PV, load and battery temperature. Those settings are
 the battery and inverter settings, degradation, the projection length, prices,
-`[tariff]`, `[smart_charging]`, emissions and the execution backend. A tariff
+`[tariff]`, `[smart_charging]` and emissions. A tariff
 or battery-size comparison therefore fetches PVGIS weather and runs the PV
 model once per PV design, not once per run, and writes the same CSV as
 preparing each run afresh. To do so it runs the grid grouped by PV design,

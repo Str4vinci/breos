@@ -1,18 +1,25 @@
-"""The voltage of one unevenly shaded string at a current, compiled.
+"""The compiled maximum power point of one unevenly shaded string.
 
 The model is that of :mod:`breos.pv.mismatch`: substrings in series, each a
 chain of parts or two such chains in parallel, held at minus its bypass
 diode's forward voltage once the current passes what it can carry. That
-module tables each substring; this one solves the diode equation at the
-current asked for.
+module tables each substring and searches the tables; this one solves the
+diode equation where the search needs it, so the two agree to about 0.3 W of
+a string in an hour and not bit for bit.
+
+Between two neighbouring substring limits no bypass diode switches. Every
+part's voltage is there a falling, concave function of the current, so the
+string's is too, its power has one peak, and one search per interval finds
+the global maximum.
 
 Currents are at module level, so each chain of a two-chain substring carries
-half of the current it is given. Arrays have the axes substring, chain and part.
+half of the current it is given. Arrays have the axes step, substring, chain and part.
 Importing this module needs Numba.
 """
 
 import math
 
+import numpy as np
 from numba import njit
 
 # Above this shunt resistance, in ohm, the shunt carries no current worth counting.
@@ -131,3 +138,134 @@ def _string(current, weight, share, photo, shunt, limit, saturation, series, dio
         voltage += weight[u] * v
         slope += weight[u] * dv
     return voltage, slope
+
+
+@njit(cache=True)
+def _crossing(string, low, high, voltage):
+    """The neighbouring currents within ``low`` and ``high`` between which the string passes ``voltage``."""
+    for _ in range(60):
+        middle = 0.5 * (low + high)
+        if _string(middle, *string)[0] > voltage:
+            low = middle
+        else:
+            high = middle
+    return low, high
+
+
+@njit(cache=True)
+def _best(string, limits, v_min, v_max, current_limit):
+    """The highest power within the limits, and its current; ``string`` holds :func:`_string`'s other arguments."""
+    best_power = best_current = 0.0
+    for k in range(limits.size - 1, -1, -1):
+        # The interval's ends, from the first current above the limit below, where that diode conducts.
+        low = np.nextafter(limits[k - 1], math.inf) if k > 0 else 0.0
+        high = min(limits[k], current_limit)
+        if low > high:
+            continue
+        v_low, dv_low = _string(low, *string)
+        v_high, dv_high = _string(high, *string)
+        # At a limit the voltage falls by the diode's switching, and can stop anywhere on the way.
+        if high == limits[k] and v_max < v_high and high * v_max > best_power:
+            if _string(np.nextafter(high, math.inf), *string)[0] <= v_max:
+                best_power, best_current = high * v_max, high
+        # The voltage falls with current: no point here beats high * v_low.
+        if v_low < v_min or v_high > v_max or high * v_low <= best_power:
+            continue
+        if v_low > v_max:
+            low = _crossing(string, low, high, v_max)[1]
+            v_low, dv_low = v_max, _string(low, *string)[1]
+        if v_high < v_min:
+            high = _crossing(string, low, high, v_min)[0]
+            v_high, dv_high = v_min, _string(high, *string)[1]
+        for current, voltage in ((low, v_low), (high, v_high)):
+            if current * voltage > best_power:
+                best_power, best_current = current * voltage, current
+        # The peak, where the slope of the power changes sign: the Illinois method, halving when it stalls.
+        a, b, fa, fb = low, high, v_low + low * dv_low, v_high + high * dv_high
+        if not (fa > 0.0 > fb):
+            continue
+        for step in range(100):
+            if b - a <= 1e-10 * b:
+                break
+            middle = (a * fb - b * fa) / (fb - fa)
+            if step % 8 == 7 or not a < middle < b:
+                middle = 0.5 * (a + b)
+            voltage, dv = _string(middle, *string)
+            if v_min <= voltage <= v_max and middle * voltage > best_power:
+                best_power, best_current = middle * voltage, middle
+            f = voltage + middle * dv
+            if f > 0.0:
+                a, fa, fb = middle, f, 0.5 * fb
+            elif f < 0.0:
+                b, fb, fa = middle, f, 0.5 * fa
+            else:
+                break
+    return best_power, best_current
+
+
+@njit(cache=True)
+def merge_units(share, light):
+    """Each step's distinct units first, in ``share`` and ``light`` themselves; returns how often each occurs."""
+    steps, units = share.shape[:2]
+    weight = np.zeros((steps, units))
+    for t in range(steps):
+        kept = 0
+        for u in range(units):
+            for k in range(kept):
+                if np.array_equal(light[t, k], light[t, u]) and np.array_equal(share[t, k], share[t, u]):
+                    weight[t, k] += 1.0
+                    break
+            else:
+                share[t, kept] = share[t, u]
+                light[t, kept] = light[t, u]
+                weight[t, kept] = 1.0
+                kept += 1
+    return weight
+
+
+@njit(cache=True)
+def solve_steps(weight, share, photo, shunt, saturation, series, diode, bypass_v, cable, v_min, v_max, current_limit):
+    """Each step's best power, its module-level current and the string's open-circuit voltage.
+
+    ``share`` is each part's share of a module's cells, 0 for no part; a unit
+    whose second chain has none is a single chain. ``cable`` is the ohms the
+    module-level current sees.
+    """
+    steps, units = weight.shape
+    power, current, open_circuit = np.zeros(steps), np.zeros(steps), np.zeros(steps)
+    limit = np.empty((units, 2))
+    for t in range(steps):
+        n = 0
+        while n < units and weight[t, n] > 0.0:
+            n += 1
+        # A chain carries at most its weakest part's short-circuit current; -1 marks a missing chain.
+        for u in range(n):
+            for h in range(2):
+                least = math.inf
+                for p in range(share.shape[3]):
+                    if share[t, u, h, p] > 0.0:
+                        isc = module_short_circuit(
+                            photo[t, u, h, p], saturation[t], series[t], shunt[t, u, h, p], diode[t]
+                        )
+                        least = min(least, isc)
+                limit[u, h] = least if least < math.inf else -1.0
+        carries = np.empty(n)
+        for u in range(n):
+            carries[u] = 0.5 * (limit[u, 0] + limit[u, 1]) if limit[u, 1] >= 0.0 else limit[u, 0]
+        carries.sort()
+        string = (
+            weight[t, :n],
+            share[t, :n],
+            photo[t, :n],
+            shunt[t, :n],
+            limit[:n],
+            saturation[t],
+            series[t],
+            diode[t],
+            bypass_v,
+            cable[t],
+        )
+        open_circuit[t] = _string(0.0, *string)[0]
+        if open_circuit[t] >= v_min:
+            power[t], current[t] = _best(string, carries, v_min, v_max, current_limit[t])
+    return power, current, open_circuit

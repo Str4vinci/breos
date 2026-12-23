@@ -1341,18 +1341,20 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         summary="battery.indoor_model",
     ),
     "execution_backend": AppConfigField(
-        affects_inputs=False,
         default=DEFAULT_EXECUTION_BACKEND,
         cli_choices=EXECUTION_BACKENDS,
         cli_help=(
-            "Within-day dispatch implementation. 'auto' runs 'numba' when Numba is installed and "
+            "How the time-step loops run. 'auto' runs 'numba' when Numba is installed and "
             "'python' otherwise; 'python' is the numerical reference; 'numba' is the optional "
-            'compiled path that reproduces it bit for bit and needs the extra: pip install "breos[fast]".'
+            "compiled path that reproduces it bit for bit, except for strings with module shading, "
+            'and needs the extra: pip install "breos[fast]".'
         ),
         doc=(
-            'Within-day dispatch implementation. `"auto"` runs `"numba"` when Numba is installed and `"python"` '
-            'otherwise; `"python"` is the numerical reference; `"numba"` is the optional compiled path that '
-            'reproduces it bit for bit and needs `pip install "breos[fast]"`. Results do not depend on the choice'
+            'How the time-step loops run. `"auto"` runs `"numba"` when Numba is installed and `"python"` '
+            'otherwise; `"python"` is the numerical reference; `"numba"` is the optional compiled path and needs '
+            '`pip install "breos[fast]"`. The compiled path reproduces the reference bit for bit, '
+            "except with `module_shading`: see [Numba and module shading]"
+            "(../how-to/sky-model-and-horizon.md#numba-and-module-shading)"
         ),
         summary="simulation.execution_backend",
     ),
