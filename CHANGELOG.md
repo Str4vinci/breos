@@ -98,8 +98,6 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   breakdown voltage and modules with more than two parallel cell strings keep
   the earlier solver and its results. With module shading, `execution_backend`
   can therefore change the results.
-- Runs with large shading tables start faster. The configuration is checked,
-  copied and recorded in about a quarter of the time. Results do not change.
 
 ### Fixed
 
