@@ -57,6 +57,11 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   its meter readings: `[participants.metered]` names a CSV file with a year of
   net 15-minute import and export. Its export enters the pool, and its savings
   are the gain from sharing alone.
+- `breos convert-meter --source eredes FILE.xlsx house.csv` turns the
+  quarter-hour workbook of an E-REDES supply that injects into that CSV file. It
+  prints the period, the totals, and the estimated and filled readings, and does
+  not copy the supply point or meter number. Reading Excel files needs the new
+  extra: `pip install "breos[excel]"`.
 
 ### Changed
 

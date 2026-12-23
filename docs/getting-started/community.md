@@ -160,10 +160,27 @@ The readings carry the weather of their own year, while the PV of the other
 sites uses the weather file. Sunny days match only if both are from the same
 year, and this changes how much energy is shared.
 
-E-REDES exports for a supply with injection have two pairs of columns. Use the
-two "medido na IC" columns, which are net in each quarter-hour, not the two
-"registado" columns. The workbook must first be converted to a CSV file as
-described above.
+#### Convert a grid operator's file
+
+Every grid operator writes its files differently. `breos convert-meter` turns
+a downloaded file into the CSV above, with the columns `timestamp`,
+`import_kw` and `export_kw`:
+
+```bash
+pip install "breos[excel]"
+breos convert-meter --source eredes Consumos.xlsx house.csv
+```
+
+It prints the period, the totals, the readings that the source marks as
+estimated and every quarter-hour that it filled, then the
+`[participants.metered]` table for the new file. The CSV file does not hold the
+supply point or meter number.
+
+| `--source` | File | What it does |
+| --- | --- | --- |
+| `eredes` | The quarter-hour Excel workbook of an E-REDES supply that injects (mainland Portugal) | Reads the two "medido na IC" columns, which are net in each quarter-hour, not the two "registado" columns. Turns the interval ends on the local clock into interval starts with UTC offsets. Keeps the latest full year. Gives both occurrences of the repeated autumn hour the same readings where the file lists that hour once. Refuses any other missing reading. |
+
+For another source, write a CSV file with the same three columns.
 
 ### Site connection limits
 
