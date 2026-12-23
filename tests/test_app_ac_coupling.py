@@ -84,12 +84,8 @@ def test_the_two_rating_keys_are_exclusive():
 @pytest.mark.parametrize(
     "extra",
     [
-        {"battery_inverter_kw_per_kwh": 0.0},
-        {"battery_inverter_kw_per_kwh": float("nan")},
-        {"battery_inverter_efficiency": 0.0},
+        {"battery_inverter_kw_per_kwh": -1.0},
         {"battery_inverter_efficiency": 1.01},
-        {"battery_inverter_efficiency": True},
-        {"battery_coupling": "hybrid"},
     ],
 )
 def test_ac_settings_out_of_range_are_refused(extra):

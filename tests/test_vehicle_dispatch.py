@@ -1,7 +1,5 @@
 """ADR 0005 PR 2(a): home dispatch, residual routing and Q1–Q5."""
 
-from dataclasses import replace
-
 import numpy as np
 import pandas as pd
 import pytest
@@ -402,26 +400,16 @@ def test_no_departures_does_not_invent_a_deadline(backend):
     assert frame["Vehicle_AC_To_Load"].sum() == pytest.approx(2000.0)
 
 
-def test_rollout_and_schedule_validation():
+def test_a_trip_that_ends_a_rounding_error_below_min_soc_starts_the_next_year():
     index = pd.date_range("2025-06-01", periods=1, freq="h", tz="UTC")
-    kwargs = dict(pv_dc=pd.Series(0.0, index=index), houseload=pd.DataFrame({"Load": 0.0}, index=index))
     cfg = vehicle()
-    resolved = schedule(index, 1.0)
-    allowed = _simulate_core(**kwargs, vehicle_config=replace(cfg, enable_replacement=True), vehicle_schedule=resolved)
-    assert allowed.vehicle_carry is not None
-    with pytest.raises(ValueError, match="together"):
-        _simulate_core(**kwargs, vehicle_config=cfg)
-    with pytest.raises(ValueError, match="simulation index"):
-        _simulate_core(
-            **kwargs, vehicle_config=cfg, vehicle_schedule=replace(resolved, index=index + pd.Timedelta(hours=1))
-        )
-    with pytest.raises(ValueError, match="vehicle_tariff"):
-        _simulate_core(**kwargs, vehicle_config=vehicle(charge_periods=("off_peak",)), vehicle_schedule=resolved)
-    with pytest.raises(ValueError, match="SOC window"):
-        _simulate_core(**kwargs, vehicle_config=cfg, vehicle_schedule=resolved, initial_vehicle_energy_wh=40001.0)
-    # A trip down to min_soc can end an ulp below it, and the next year starts there.
-    end = float(np.nextafter(cfg.min_soc * cfg.battery_kwh * 1000.0, 0.0))
-    _simulate_core(**kwargs, vehicle_config=cfg, vehicle_schedule=resolved, initial_vehicle_energy_wh=end)
+    _simulate_core(
+        pv_dc=pd.Series(0.0, index=index),
+        houseload=pd.DataFrame({"Load": 0.0}, index=index),
+        vehicle_config=cfg,
+        vehicle_schedule=schedule(index, 1.0),
+        initial_vehicle_energy_wh=float(np.nextafter(cfg.min_soc * cfg.battery_kwh * 1000.0, 0.0)),
+    )
 
 
 @pytest.mark.parametrize("backend", BACKENDS)

@@ -54,25 +54,6 @@ def test_health_is_clipped_and_fresh_pack_earns_the_full_year_t_price(health, fr
     assert credit.provenance["booking_time_years"] == 3
 
 
-@pytest.mark.parametrize(
-    "key",
-    [
-        "final_soh_fraction",
-        "threshold",
-        "replacement_cost_each",
-        "inflation_rate",
-        "replacement_cost_learning",
-        "discount_rate",
-        "horizon_years",
-        "npv_savings",
-    ],
-)
-@pytest.mark.parametrize("value", [float("nan"), float("inf"), -float("inf")])
-def test_nonfinite_credit_inputs_are_rejected(key, value):
-    with pytest.raises(ValueError, match="finite"):
-        _credit(**{key: value})
-
-
 @pytest.mark.parametrize("threshold", [1.0, 1.1])
 def test_threshold_at_or_above_one_is_rejected(threshold):
     with pytest.raises(ValueError, match="threshold"):

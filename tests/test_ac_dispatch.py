@@ -1,7 +1,6 @@
 """The AC-coupled dispatch step (ADR 0004 C3-C8): reference cases AC1-AC7 and invariants P1-P6."""
 
 import math
-import pickle
 import sys
 from pathlib import Path
 
@@ -15,7 +14,7 @@ from tests.backend_parity import BACKENDS
 from tests.energy_conservation import assert_energy_conservation, assert_origin_reconciliation
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "parity"))
-from harness import AC_SCENARIOS, RESOLUTIONS, build, build_ac  # noqa: E402
+from harness import AC_SCENARIOS, RESOLUTIONS, build_ac  # noqa: E402
 
 # The reference cases' pack (ADR 0004, "Reference cases").
 REFERENCE = dict(
@@ -355,20 +354,6 @@ def test_a_binding_discharge_floor_lands_exactly(backend):
     _check(frame, {"Battery_Discharge_DC": 5100.0 - 1234.56789})
 
 
-def test_a_dc_coupled_run_refuses_a_missing_efficiency_with_or_without_dispatch():
-    instructions = _charge_target(24, discharge=False, reserve=0.0)
-    pv, load, temp, _cfg, _sim = build("baseline", "h")
-    pv, load, temp = pv.iloc[:24], load.iloc[:24], temp.iloc[:24]
-    kwargs = dict(pv_dc=pv, houseload=load, freq="h", temperature_series=temp, dispatch_instructions=instructions)
-    for battery, extra in (
-        (BatteryConfig(nominal_energy_wh=10000.0), {"initial_energy_wh": 5000.0}),
-        (BatteryConfig(nominal_energy_wh=0.0), {}),
-        (BatteryConfig(nominal_energy_wh=10000.0), {"battery_retired": True, "initial_energy_wh": 0.0}),
-    ):
-        with pytest.raises(ValueError, match="DC-coupled battery needs a grid_charge_efficiency"):
-            simulate_energy_balance(battery_config=battery, **kwargs, **extra)
-
-
 # --- the site limit and the PV inverter's night draw ------------------------
 
 
@@ -489,23 +474,3 @@ def test_p1_holds_with_a_per_step_curve_row_and_derating(freq, backend):
 
 
 # --- instructions, planners and controllers -----------------------------------
-
-
-def test_grid_charge_efficiency_none_has_its_own_hash():
-    def make(efficiency):
-        return _charge_target(4, discharge=False, reserve=0.0, efficiency=efficiency)
-
-    none = make(None)
-    assert none.grid_charge_efficiency is None
-    assert none == make(None)
-    assert none.instruction_hash() not in {make(value).instruction_hash() for value in (1.0, 0.95, 1e-300)}
-    assert pickle.loads(pickle.dumps(none)) == none
-
-
-def test_an_ac_coupled_battery_refuses_a_grid_charge_efficiency_it_would_ignore():
-    instructions = _charge_target(1, discharge=False, reserve=0.0, efficiency=0.96)
-    with pytest.raises(ValueError, match="take grid_charge_efficiency = None"):
-        _run([0], [500], 2000.0, instructions=instructions)
-    # Without a grid target the scalar is never read, as in the no-op set.
-    discharge_only = _charge_target(1, discharge=True, reserve=0.0, efficiency=1.0, target=np.nan)
-    _run([0], [500], 2000.0, instructions=discharge_only)

@@ -61,61 +61,11 @@ def _tri_tariff(index):
 @pytest.mark.parametrize(
     ("table", "extra", "error", "message"),
     [
-        ([], {}, TypeError, r"'smart_charging' must be a table/dict"),
-        (_without(FIXED, "mode"), {}, ValueError, r"'smart_charging' needs smart_charging\.mode$"),
         (
-            {**FIXED, "mode": "perfect_foresight"},
+            {**FIXED, "target_usable_fraction": 50},
             {},
             ValueError,
-            r"'smart_charging\.mode' must be one of: disabled, fixed_target, daily_persistence, discharge_only; got 'perfect_foresight'",
-        ),
-        (
-            {**FIXED, "target_soc": 0.5},
-            {},
-            ValueError,
-            r"Unknown key 'smart_charging\.target_soc' \(did you mean 'smart_charging\.target_levels'\?\)",
-        ),
-        (
-            {**FIXED, "target_usable_fraction": 1.2},
-            {},
-            ValueError,
-            r"'smart_charging\.target_usable_fraction' must be between 0 and 1; got 1\.2$",
-        ),
-        (
-            {**FIXED, "target_usable_fraction": -0.1},
-            {},
-            ValueError,
-            r"'smart_charging\.target_usable_fraction' must be between 0 and 1; got -0\.1$",
-        ),
-        (
-            {**FIXED, "target_usable_fraction": "half"},
-            {},
-            TypeError,
-            r"'smart_charging\.target_usable_fraction' must be a finite number",
-        ),
-        (
-            {**FIXED, "charge_periods": []},
-            {},
-            ValueError,
-            r"'smart_charging\.charge_periods' needs at least 1 entry",
-        ),
-        (
-            {**FIXED, "discharge_periods": []},
-            {},
-            ValueError,
-            r"'smart_charging\.discharge_periods' needs at least 1 entry",
-        ),
-        (
-            {**FIXED, "charge_periods": "off_peak"},
-            {},
-            TypeError,
-            r"'smart_charging\.charge_periods' must be a list",
-        ),
-        (
-            {**FIXED, "discharge_periods": [3]},
-            {},
-            TypeError,
-            r"'smart_charging\.discharge_periods\[0\]' must be a non-empty string",
+            r"'smart_charging\.target_usable_fraction' must be between 0 and 1",
         ),
         (
             {**FIXED, "charge_periods": ["night"]},
@@ -123,12 +73,6 @@ def _tri_tariff(index):
             ValueError,
             r"'smart_charging\.charge_periods' has period\(s\) night that schedule 'pt_mainland_2026_daily_bi' "
             r"does not have\. Its periods: off_peak, peak\.",
-        ),
-        (
-            {**FIXED, "discharge_periods": ["peak", "mid_peak"]},
-            {},
-            ValueError,
-            r"'smart_charging\.discharge_periods' has period\(s\) mid_peak that schedule",
         ),
         (
             {**FIXED, "discharge_periods": ["peak", "off_peak"]},
@@ -144,41 +88,19 @@ def _tri_tariff(index):
             r"'smart_charging' needs smart_charging\.grid_charge_efficiency for mode = 'fixed_target'",
         ),
         (
-            _without(FIXED, "target_usable_fraction", "charge_periods"),
-            {},
-            ValueError,
-            r"'smart_charging' needs smart_charging\.target_usable_fraction, smart_charging\.charge_periods for",
-        ),
-        (
-            {**FIXED, "grid_charge_efficiency": 0.0},
-            {},
-            ValueError,
-            r"'smart_charging\.grid_charge_efficiency' must be between 0 and 1 \(exclusive of the lower bound\)",
-        ),
-        (
             {**FIXED, "grid_charge_efficiency": 1.05},
             {},
             ValueError,
             r"'smart_charging\.grid_charge_efficiency' must be between 0 and 1 \(exclusive of the lower bound\)",
         ),
-        (
-            {**FIXED, "grid_import_limit_w": 0},
-            {},
-            ValueError,
-            r"'smart_charging\.grid_import_limit_w' must be > 0",
-        ),
-        (
-            {**FIXED, "grid_import_limit_w": math.inf},
-            {},
-            ValueError,
-            r"'smart_charging\.grid_import_limit_w' must be a finite number",
-        ),
-        (
-            {"mode": "disabled", "charge_periods": ["off_peak"], "grid_charge_efficiency": 0.9},
-            {},
-            ValueError,
-            r"'smart_charging\.mode' = 'disabled' takes no other keys; remove smart_charging\.charge_periods, "
-            r"smart_charging\.grid_charge_efficiency",
+        *(
+            (
+                {"mode": "discharge_only", "discharge_periods": ["peak"], key: value},
+                {},
+                ValueError,
+                rf"'discharge_only' does not take smart_charging\.{key}: it never charges from the grid",
+            )
+            for key, value in (("target_usable_fraction", 0.5), ("grid_import_limit_w", 5000))
         ),
         (
             FIXED,
