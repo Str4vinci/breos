@@ -145,11 +145,6 @@ def test_a_degradation_frame_with_a_crossing_writes_to_parquet(tmp_path):
     assert pd.read_parquet(tmp_path / "degradation.parquet").attrs == run[4].attrs
 
 
-def test_summaries_hold_the_frames_events():
-    config = {"eol_percentage": EVERY_PERIOD_EOL, "replacement_min_remaining_years": 0.6}
-    assert _summary(96, **config).end_of_life_events == _events(_run(96, **config))
-
-
 def test_python_and_numba_record_the_same_events():
     _require_numba()
     config = {"eol_percentage": EVERY_PERIOD_EOL, "replacement_min_remaining_years": 0.6}

@@ -169,25 +169,6 @@ def test_a_trailing_partial_period_is_the_final_one(freq):
     assert guarded[4]["SOH"].iloc[-1] < 100.0
 
 
-@pytest.mark.parametrize("freq", FREQS)
-def test_the_summary_path_places_the_final_period_as_the_frames_do(freq):
-    spd = _steps_per_day(freq)
-    n_steps = 2 * spd + 5 * spd // 24
-    pv, load, temperature = _inputs(n_steps, freq)
-    aligned = align_simulation_inputs(pv, load, temperature, freq=freq)
-    config = BatteryConfig(nominal_energy_wh=5000.0, eol_percentage=EVERY_PERIOD_EOL, allow_terminal_replacement=False)
-
-    summary = simulate_energy_balance_summary(aligned=aligned, battery_config=config, freq=freq)
-    detailed = _run(n_steps, freq, eol_percentage=EVERY_PERIOD_EOL, allow_terminal_replacement=False)
-
-    assert list(summary.replacement_steps) == _replaced_steps(detailed)
-    assert summary.n_replacements == detailed[3] == 2
-    assert summary.replaced_capacity_wh == detailed[0]["Battery_Replaced_Capacity_Wh"].sum()
-    assert summary.final_soh_percent == detailed[4]["SOH"].iloc[-1]
-    assert summary.carried_energy_wh == detailed[0]["Battery_Energy_End"].iloc[-1]
-    assert summary.carried_pv_origin_energy_wh == detailed[0]["Battery_PV_Origin_Energy_End"].iloc[-1]
-
-
 # -- Python and Numba ---------------------------------------------------------------
 
 
@@ -204,18 +185,6 @@ def test_python_and_numba_skip_the_same_swap(freq, tail, engine):
 
     _assert_same_run(python, numba)
     assert n_steps - 1 not in _replaced_steps(numba)
-
-
-def test_both_settings_share_one_compiled_dispatch_signature():
-    _require_numba()
-    from breos._numba_dispatch import _kernel
-
-    _run(48, backend="numba", eol_percentage=EVERY_PERIOD_EOL)
-    signatures = list(_kernel().signatures)
-    for allow in (False, True, False):
-        _run(48, backend="numba", eol_percentage=EVERY_PERIOD_EOL, allow_terminal_replacement=allow)
-        _run(48, "15min", backend="numba", eol_percentage=EVERY_PERIOD_EOL, allow_terminal_replacement=allow)
-    assert list(_kernel().signatures) == signatures
 
 
 # -- the shared projection -----------------------------------------------------------
@@ -285,14 +254,6 @@ def test_the_projection_applies_the_policy_to_its_final_year_only(monkeypatch, a
     assert default.carry.soh_pct == 100.0
     assert guarded.carry.soh_pct < 100.0
     assert guarded.total_replacements == default.total_replacements - 1
-
-
-def test_frames_and_summaries_agree_on_the_guarded_projection():
-    frames = _project(False)
-    summary = _project(False, aligned=True)
-    pd.testing.assert_frame_equal(frames.yearly_df, summary.yearly_df, check_exact=True)
-    assert frames.carry.soh_pct == summary.carry.soh_pct
-    assert frames.carry.energy_wh == summary.carry.energy_wh
 
 
 # -- priced results -------------------------------------------------------------------

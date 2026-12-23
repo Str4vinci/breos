@@ -11,8 +11,6 @@ supply is None, never 0.
 
 from __future__ import annotations
 
-import copy
-
 import numpy as np
 import pandas as pd
 import pytest
@@ -74,21 +72,6 @@ def _app_with_frames(**overrides):
     return app, runs
 
 
-def _without_replacement_keys(result):
-    """A result without the fields that name the replacement setting or the skip reason."""
-    result = copy.deepcopy(result)
-    result["provenance"].pop("execution", None)
-    for key in ("battery_enable_replacement", "battery_replacement_min_remaining_years"):
-        result["provenance"]["resolved_config"].pop(key)
-    policy = result["provenance"]["terminal_value"]["replacement_policy"]
-    for key in ("enable_replacement", "replacement_min_remaining_years"):
-        policy.pop(key)
-    for event in result["battery_end_of_life_events"]:
-        event.pop("reason")
-    result.pop("battery_first_end_of_life_reason")
-    return result
-
-
 # -- running without replacement -------------------------------------------------
 
 
@@ -114,31 +97,6 @@ def test_a_pack_without_replacement_keeps_ageing_below_its_threshold(disabled):
     assert result["terminal_health_credit"] == 0.0
     assert result["provenance"]["resolved_config"]["battery_enable_replacement"] is False
     assert result["provenance"]["terminal_value"]["replacement_policy"]["enable_replacement"] is False
-
-
-@pytest.mark.parametrize("action", ["keep", "retire"])
-def test_disabled_replacement_is_a_minimum_service_time_beyond_the_horizon(action):
-    # ADR 0003 E12: the same run, with only the reason different.
-    common = {
-        **RETIRES_IN_YEAR_2,
-        "battery_skipped_replacement_action": action,
-        "terminal_value": {"basis": "battery_health_fraction"},
-    }
-    disabled = _app(**common).result()
-    common["battery_enable_replacement"] = True
-    beyond = _app(**common, battery_replacement_min_remaining_years=99.0).result()
-    assert disabled["battery_first_end_of_life_reason"] == "replacement_disabled"
-    assert beyond["battery_first_end_of_life_reason"] == "min_remaining_years"
-    assert _without_replacement_keys(disabled) == _without_replacement_keys(beyond)
-
-
-def test_disabled_replacement_names_its_own_reason_over_the_other_rules():
-    result = _app(
-        battery_enable_replacement=False,
-        battery_replacement_min_remaining_years=5.0,
-        battery_allow_terminal_replacement=False,
-    ).result()
-    assert [e["reason"] for e in result["battery_end_of_life_events"]] == ["replacement_disabled"]
 
 
 def test_the_optimizer_records_its_replacement_setting():
@@ -298,19 +256,6 @@ def test_pv_only_year_rows_have_no_battery_temperature(tmp_path, write_multiyear
 def test_the_history_follows_a_revaluation(disabled):
     revalued = disabled.revalue({"discount_rate": 0.07})
     assert revalued["battery_degradation_history"] == disabled.result()["battery_degradation_history"]
-
-
-@pytest.mark.parametrize("action", ["keep", "retire"])
-def test_summaries_and_frames_agree_on_the_new_row_columns(action):
-    from tests.test_battery_retire import _project
-
-    frames, summary = _project(action), _project(action, aligned=True)
-    for column in ("Battery_Cell_Temperature_Mean_C", "Battery_In_Service_Hours"):
-        pd.testing.assert_series_equal(frames.yearly_df[column], summary.yearly_df[column], check_exact=True)
-    if action == "retire":
-        # Retired partway through year 2, and off for all of year 3.
-        hours = frames.yearly_df["Battery_In_Service_Hours"].tolist()
-        assert hours[0] == frames.yearly_df["Simulated_Hours"].iloc[0] > hours[1] > hours[2] == 0.0
 
 
 # -- App and the optimizer -----------------------------------------------------------

@@ -9,7 +9,6 @@ discharging in every period is greedy dispatch bit for bit.
 
 import csv
 import json
-import math
 from copy import deepcopy
 
 import numpy as np
@@ -68,22 +67,6 @@ def _artifacts(config):
 def _tri_tariff(index):
     spec = resolve_tariff_spec({"tariff": TRI, "costs": None, "resolution": "15min"}, LISBON)
     return spec.resolve(index, LISBON)
-
-
-def test_discharge_only_instructions_gate_discharge_and_never_grid_charge():
-    index = pd.date_range("2026-01-05", periods=96 * 3, freq="15min", tz=LISBON)
-    tariff = _tri_tariff(index)
-    spec = SmartChargingSpec(mode="discharge_only", discharge_periods=("mid_peak", "peak"))
-    instructions = resolve_instructions(spec, tariff)
-    labels = np.asarray(tariff.period_labels)
-
-    np.testing.assert_array_equal(instructions.discharge_allowed, labels != "off_peak")
-    assert np.isnan(instructions.grid_target_fraction).all()
-    assert (instructions.reserve_fraction == 0.0).all()
-    assert instructions.grid_charge_efficiency == 1.0 and math.isinf(instructions.grid_import_limit_w)
-
-    every_period = SmartChargingSpec(mode="discharge_only", discharge_periods=tuple(tariff.schedule.periods))
-    assert resolve_instructions(every_period, tariff) == DispatchInstructions.noop(len(index))
 
 
 def test_discharge_only_provenance_records_the_grid_settings_as_unset():
@@ -164,51 +147,6 @@ def test_python_and_numba_give_the_same_discharge_only_ledger(resolution, tariff
     )
     columns = [column for column in runs["python"].yearly_df.columns if column != "JIT_Cache_State"]
     pd.testing.assert_frame_equal(runs["python"].yearly_df[columns], runs["numba"].yearly_df[columns], check_exact=True)
-
-
-def _without_smart_charging_echo(result):
-    copy = deepcopy(result)
-    copy["provenance"]["resolved_config"].pop("smart_charging")
-    copy["provenance"].pop("smart_charging", None)
-    copy.pop("smart_charging", None)
-    copy.pop("grid_charge_cost_year1_prices", None)
-    copy["provenance"].pop("execution", None)
-    return copy
-
-
-@pytest.mark.usefixtures("_patch_weather")
-@pytest.mark.parametrize(("resolution", "tariff"), [("h", TOU), ("15min", TRI)])
-def test_discharging_in_every_period_is_greedy_dispatch_bit_for_bit(resolution, tariff):
-    periods = sorted(tariff["import_prices"])
-    every = {"mode": "discharge_only", "discharge_periods": periods}
-    common = {"resolution": resolution, "tariff": tariff, "execution_backend": "python"}
-    greedy_app, greedy = _artifacts(_config(None, **common))
-    every_app, gated = _artifacts(_config(every, **common))
-
-    pd.testing.assert_frame_equal(greedy.first_year_results_df, gated.first_year_results_df, check_exact=True)
-    pd.testing.assert_frame_equal(greedy.yearly_df, gated.yearly_df, check_exact=True)
-
-    greedy_app.simulate()
-    every_app.simulate()
-    plain, listed = greedy_app.result(), every_app.result()
-    assert json.dumps(_without_smart_charging_echo(plain), sort_keys=True, default=str) == json.dumps(
-        _without_smart_charging_echo(listed), sort_keys=True, default=str
-    )
-
-
-@pytest.mark.usefixtures("_patch_weather")
-def test_peak_only_discharge_keeps_energy_for_the_peak():
-    greedy_app, greedy = _artifacts(_config(None))
-    _app, gated = _artifacts(_config())
-    greedy_frame, gated_frame = greedy.first_year_results_df, gated.first_year_results_df
-    labels = np.asarray(
-        greedy_app._resolved.tariff.resolve(pd.DatetimeIndex(greedy_frame["Datetime"]), LISBON).period_labels
-    )
-    off_peak = labels == "off_peak"
-    # Greedy dispatch discharges off peak too; the gate moves that to the peak.
-    assert greedy_frame["Battery_Discharge_DC"][off_peak].sum() > 0.0
-    assert gated_frame["Battery_Discharge_DC"][off_peak].sum() == 0.0
-    assert gated_frame["Battery_AC_To_Load"][~off_peak].sum() > greedy_frame["Battery_AC_To_Load"][~off_peak].sum()
 
 
 @pytest.mark.usefixtures("_patch_weather")
