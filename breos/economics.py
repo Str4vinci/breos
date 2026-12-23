@@ -8,6 +8,7 @@ This module handles:
 - Payback period analysis
 """
 
+from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any, Dict, Optional, Sequence, Tuple, Union
 
@@ -815,6 +816,14 @@ def _validated_year_rows(yearly_summary_df: pd.DataFrame, num_years: int) -> pd.
     return rows.reset_index(drop=True)
 
 
+def _values(frame: pd.DataFrame, column: str) -> np.ndarray:
+    """A column's numbers as a numpy array; a missing value in a nullable or object column is NaN."""
+    series = frame[column]
+    if isinstance(series.dtype, np.dtype) and series.dtype != object:
+        return series.to_numpy()
+    return pd.to_numeric(series.astype(object).where(series.notna(), np.nan)).to_numpy()
+
+
 def value_year_rows(
     year_rows: pd.DataFrame,
     costs: Dict[str, float],
@@ -861,11 +870,8 @@ def value_year_rows(
     ``Cost_No_Sys_Annual``. Rows without them value as before, bit for bit.
     """
 
-    def column(name: str) -> np.ndarray:
-        return year_rows[name].to_numpy()
-
     # Arrays until the frame at the end: a pandas column costs far more than its few values.
-    years = column("Year")
+    years = _values(year_rows, "Year")
     rates = resolve_escalation_rates(inflation_rate, import_price_escalation, om_escalation)
     inflation_factors = (1 + rates["import_price_escalation"]) ** (years - 1)
     baseline_factors = (
@@ -876,28 +882,30 @@ def value_year_rows(
     om_factors = (1 + rates["om_escalation"]) ** (years - 1)
     sell_inflation_factors = (1 + sell_price_inflation) ** (years - 1)
 
-    flows: Dict[str, np.ndarray] = {"Year": years}
+    flows: Dict[str, Any] = {"Year": years}
     if "Load_kWh" in year_rows.columns:
-        flows["Load_kWh"] = column("Load_kWh")
+        flows["Load_kWh"] = year_rows["Load_kWh"]
     # Summed before escalating, as the no-system cost always was, so a run
     # without a reference tariff gives the same floats.
-    flows["Cost_No_Sys_Annual"] = (column("Baseline_Import_Cost") + column("Baseline_Fixed_Charge")) * baseline_factors
-    flows["Cost_No_Sys_Import"] = column("Baseline_Import_Cost") * baseline_factors
-    flows["Cost_No_Sys_Fixed_Charge"] = column("Baseline_Fixed_Charge") * baseline_factors
+    flows["Cost_No_Sys_Annual"] = (
+        _values(year_rows, "Baseline_Import_Cost") + _values(year_rows, "Baseline_Fixed_Charge")
+    ) * baseline_factors
+    flows["Cost_No_Sys_Import"] = _values(year_rows, "Baseline_Import_Cost") * baseline_factors
+    flows["Cost_No_Sys_Fixed_Charge"] = _values(year_rows, "Baseline_Fixed_Charge") * baseline_factors
     if "Baseline_Network_Credit" in year_rows.columns:
-        flows["Cost_No_Sys_Network_Charge"] = column("Baseline_Network_Charge") * baseline_factors
-        flows["Cost_No_Sys_Network_Credit"] = column("Baseline_Network_Credit") * baseline_factors
+        flows["Cost_No_Sys_Network_Charge"] = _values(year_rows, "Baseline_Network_Charge") * baseline_factors
+        flows["Cost_No_Sys_Network_Credit"] = _values(year_rows, "Baseline_Network_Credit") * baseline_factors
         flows["Cost_No_Sys_Annual"] = flows["Cost_No_Sys_Annual"] - flows["Cost_No_Sys_Network_Credit"]
-    flows["PV_Production_kWh"] = column("PV_Production_kWh")
-    flows["Export_kWh"] = column("Export_kWh")
-    flows["Degradation_Factor"] = column("PV_Degradation_Factor")
-    flows["Cost_Import"] = column("Import_Cost") * inflation_factors
-    flows["Revenue_Export"] = column("Export_Revenue") * sell_inflation_factors
+    flows["PV_Production_kWh"] = year_rows["PV_Production_kWh"]
+    flows["Export_kWh"] = year_rows["Export_kWh"]
+    flows["Degradation_Factor"] = year_rows["PV_Degradation_Factor"]
+    flows["Cost_Import"] = _values(year_rows, "Import_Cost") * inflation_factors
+    flows["Revenue_Export"] = _values(year_rows, "Export_Revenue") * sell_inflation_factors
     flows["Cost_Operation"] = costs["annual_operation_cost"] * om_factors
-    flows["Cost_Daily"] = column("Fixed_Charge") * inflation_factors
+    flows["Cost_Daily"] = _values(year_rows, "Fixed_Charge") * inflation_factors
     if "Network_Credit" in year_rows.columns:
-        flows["Cost_Network_Charge"] = column("Network_Charge") * inflation_factors
-        flows["Cost_Network_Credit"] = column("Network_Credit") * inflation_factors
+        flows["Cost_Network_Charge"] = _values(year_rows, "Network_Charge") * inflation_factors
+        flows["Cost_Network_Credit"] = _values(year_rows, "Network_Credit") * inflation_factors
 
     # The replacement outlay is booked at the instant the pack is swapped:
     # inflated to it here and discounted from it later. The annual flows
@@ -966,12 +974,12 @@ def discount_cashflows(
     ``replacement_cost_npv``, the totals of :func:`value_year_rows` and
     ``lcoe_per_kwh``, the one LCOE every runner reports.
     """
-    years = flows["Year"].to_numpy()
-    no_system = flows["Cost_No_Sys_Annual"].to_numpy()
-    system = flows["Cost_System_Annual"].to_numpy()
-    replacement = flows["Cost_Replacement"].to_numpy(dtype=float)
+    years = _values(flows, "Year")
+    no_system = _values(flows, "Cost_No_Sys_Annual")
+    system = _values(flows, "Cost_System_Annual")
+    replacement = _values(flows, "Cost_Replacement").astype(float)
     discount_factors = _discount_factor(discount_rate, years)
-    replacement_exponents = _booking_exponents(flows["Replacement_Time_Years"].to_numpy(dtype=float), years)
+    replacement_exponents = _booking_exponents(_values(flows, "Replacement_Time_Years").astype(float), years)
 
     added = {
         "Cost_No_Sys_Cumulative": no_system.cumsum(),
@@ -985,19 +993,20 @@ def discount_cashflows(
     added["Cost_System_Cumulative_NPV"] = total_investment + added["Cost_System_Annual_NPV"].cumsum()
     added["Savings_Cumulative"] = added["Cost_No_Sys_Cumulative"] - added["Cost_System_Cumulative"]
     added["Savings_Cumulative_NPV"] = added["Cost_No_Sys_Cumulative_NPV"] - added["Cost_System_Cumulative_NPV"]
-    present = {*flows.columns, *added}
     proj = pd.DataFrame(
         {
             column: added[column] if column in added else flows[column]
-            for column in (
-                *(column for column in COST_PROJECTION_COLUMNS if column in present),
-                *(column for column in flows.columns if column not in COST_PROJECTION_COLUMNS),
-            )
+            for column in COST_PROJECTION_COLUMNS
+            if column in added or column in flows.columns
         },
         index=flows.index,
     )
+    extra = flows.loc[:, ~flows.columns.isin(COST_PROJECTION_COLUMNS)]
+    if extra.shape[1]:
+        proj = pd.concat([proj, extra], axis=1)
+    proj.columns.name = flows.columns.name
 
-    proj.attrs.update(flows.attrs)
+    proj.attrs = deepcopy(flows.attrs)
     proj.attrs["currency"] = currency
     proj.attrs["total_investment"] = total_investment
     proj.attrs["payback_year"] = find_payback_year(proj)
