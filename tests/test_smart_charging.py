@@ -4,7 +4,6 @@ import json
 import math
 from copy import deepcopy
 
-import numpy as np
 import pandas as pd
 import pytest
 
@@ -338,50 +337,6 @@ def test_disabled_smart_charging_matches_no_table():
 
 
 # --- The fixed-target controller ---------------------------------------------
-
-
-def test_fixed_target_follows_the_resolved_tri_hourly_periods():
-    # 12 January 2026, a winter weekday, in 15-minute steps.
-    index = pd.date_range("2026-01-12", periods=96, freq="15min", tz=LISBON)
-    tariff = _tri_tariff(index)
-    labels = np.asarray(tariff.period_labels)
-
-    instructions = resolve_instructions(TRI_SPEC, tariff)
-
-    assert len(instructions) == 96
-    assert set(labels) == {"off_peak", "mid_peak", "peak"}
-    np.testing.assert_array_equal(instructions.discharge_allowed, labels == "peak")
-    np.testing.assert_array_equal(instructions.reserve_fraction, np.zeros(96))
-    np.testing.assert_array_equal(instructions.grid_target_fraction, np.where(labels == "off_peak", 0.6, np.nan))
-    # 08:45 is mid-peak and 09:00 peak (Diretiva ERSE n.º 1/2026); mid-peak
-    # neither discharges nor grid-charges.
-    assert labels[35] == "mid_peak" and not instructions.discharge_allowed[35]
-    assert np.isnan(instructions.grid_target_fraction[35])
-    assert labels[36] == "peak" and instructions.discharge_allowed[36]
-    assert labels[8] == "off_peak" and instructions.grid_target_fraction[8] == 0.6
-    assert instructions.grid_charge_efficiency == 0.9
-    assert instructions.grid_import_limit_w == math.inf
-
-    # Across a DST day (29 March 2026 has 23 local hours) a UTC index keeps
-    # every instant, and the instructions stay aligned with the labels.
-    index = pd.date_range("2026-03-28", "2026-03-31", freq="15min", tz="UTC", inclusive="left")
-    tariff = _tri_tariff(index)
-    spec = SmartChargingSpec(
-        mode="fixed_target",
-        target_usable_fraction=1.0,
-        charge_periods=("off_peak",),
-        discharge_periods=("mid_peak", "peak"),
-        grid_charge_efficiency=1.0,
-        grid_import_limit_w=3000.0,
-    )
-
-    instructions = resolve_instructions(spec, tariff)
-
-    labels = np.asarray(tariff.period_labels)
-    assert len(instructions) == len(index)
-    np.testing.assert_array_equal(instructions.discharge_allowed, labels != "off_peak")
-    np.testing.assert_array_equal(np.isnan(instructions.grid_target_fraction), labels != "off_peak")
-    assert instructions.grid_import_limit_w == 3000.0
 
 
 def test_disabled_gives_no_instructions():

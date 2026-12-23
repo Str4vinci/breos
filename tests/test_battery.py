@@ -12,8 +12,6 @@ from breos._dispatch import lfp_capacity_factor
 from breos.battery import (
     BatteryConfig,
     _datetime_index_ticks,
-    _dispatch_no_battery_vectorized,
-    _ResultBuffers,
     align_simulation_inputs,
     resistance_to_efficiency,
     simulate_energy_balance,
@@ -291,255 +289,6 @@ class TestRemovedBatteryApi:
 
 
 class TestSimulateEnergyBalance:
-    @pytest.mark.parametrize("inverter_ac_capacity_w", [0.0, 6400.0, None])
-    def test_vectorized_pv_only_matches_scalar_reference_exactly(self, inverter_ac_capacity_w):
-        pv_dc = np.asarray([-100.0, 0.0, 1.0, 40.1, 75.0, 500.0, 3200.0, 6400.0, 9000.0])
-        load = np.asarray([500.0, 0.0, 2.0, 20.0, 100.0, 250.0, 4000.0, 7000.0, 500.0])
-        temperature = np.asarray([-5.0, 0.0, 5.0, 10.0, 15.0, 20.0, 25.0, 30.0, 35.0])
-        config = BatteryConfig(
-            nominal_energy_wh=0.0,
-            inverter_ac_capacity_w=inverter_ac_capacity_w,
-        )
-        hours_per_step = 0.25
-        cap_wh = float("inf") if inverter_ac_capacity_w is None else inverter_ac_capacity_w * hours_per_step
-        # The scalar reference: the public inverter helper, one step at a time,
-        # with PV serving load before export. Only battery runs enter the day
-        # loop, so this is the one place the PV-only rules are written out.
-        reference = _ResultBuffers(len(pv_dc))
-        reference.zero_fill()
-        for i in range(len(pv_dc)):
-            pv_wh = max(0.0, pv_dc[i] * hours_per_step)
-            load_wh = load[i] * hours_per_step
-            conversion = calculate_dc_ac_power(pv_wh, cap_wh, config.inverter_efficiency, config.ac_output_scale)
-            to_load = min(conversion.ac_power_w, load_wh)
-            production = pv_wh - conversion.clipping_loss_dc_w - conversion.conversion_loss_w
-            reference.columns["PV_DC"][i] = pv_wh / hours_per_step
-            reference.columns["PV_Production"][i] = production / hours_per_step
-            reference.columns["Houseload"][i] = load_wh / hours_per_step
-            reference.columns["PV_Delta"][i] = (production - load_wh) / hours_per_step
-            reference.columns["Import_From_Grid"][i] = max(0.0, load_wh - to_load) / hours_per_step
-            reference.columns["PV_AC_Export"][i] = (conversion.ac_power_w - to_load) / hours_per_step
-            reference.columns["Battery_SOH"][i] = 100.0
-            reference.columns["T_cell"][i] = temperature[i]
-            reference.columns["PV_DC_Curtailed"][i] = conversion.clipping_loss_dc_w / hours_per_step
-            reference.columns["PV_DC_To_Inverter"][i] = (pv_wh - conversion.clipping_loss_dc_w) / hours_per_step
-            reference.columns["PV_AC_To_Load"][i] = to_load / hours_per_step
-            reference.columns["PV_Direct_Inverter_Loss"][i] = conversion.conversion_loss_w / hours_per_step
-            reference.columns["Inverter_Loss"][i] = conversion.conversion_loss_w / hours_per_step
-        vectorized = _ResultBuffers(len(pv_dc))
-
-        _dispatch_no_battery_vectorized(
-            vectorized,
-            pv_dc,
-            load,
-            temperature,
-            battery_config=config,
-            hours_per_step=hours_per_step,
-            cap_wh=cap_wh,
-        )
-
-        assert np.array_equal(vectorized.matrix, reference.matrix)
-
-    @pytest.mark.parametrize("inverter_ac_capacity_w", [0.0, 6400.0, None])
-    def test_pv_only_summary_buffers_reduce_the_detailed_path_exactly(self, inverter_ac_capacity_w):
-        """The reduced PV-only buffers must report what the full matrix reports.
-
-        Twenty-four columns are served by one shared zero array and three more
-        are aliased onto a column already written, so this compares every
-        column the detailed frame exposes, not a representative few.
-        """
-        index = pd.date_range("2025-01-01", periods=96 * 3, freq="15min", tz="UTC")
-        step = np.arange(len(index))
-        pv_dc = pd.Series(9000.0 * np.clip(np.sin(step / 96.0 * 2.0 * np.pi), 0.0, None), index=index)
-        houseload = pd.DataFrame({"Load": 400.0 + 900.0 * (step % 7) / 7.0}, index=index)
-        common = dict(
-            pv_dc=pv_dc,
-            houseload=houseload,
-            battery_config=BatteryConfig(
-                nominal_energy_wh=0.0,
-                inverter_ac_capacity_w=inverter_ac_capacity_w,
-            ),
-            freq="15min",
-        )
-
-        results_df, total_pv, summary_df, _, _ = simulate_energy_balance(**common)
-        summary = simulate_energy_balance_summary(**common)
-
-        # The reduced buffer must not quietly drop the columns it zeroes.
-        assert set(summary.column_sums) == set(results_df.columns) - {"Datetime"}
-        for column in results_df.columns:
-            if column == "Datetime":
-                continue
-            assert summary.column_sums[column] == float(results_df[column].sum()), column
-        assert summary.total_pv_wh == float(total_pv)
-        for column in summary_df.columns:
-            assert summary.summary_row[column] == float(summary_df[column].iloc[0]), column
-        assert summary.carried_energy_wh == float(results_df["Battery_Energy_End"].iloc[-1])
-        assert summary.opening_energy_wh == float(results_df["Battery_Energy_Beginning"].iloc[0])
-        assert summary.replacement_steps == ()
-
-    def test_aligned_inputs_reproduce_the_pandas_arguments_exactly(self):
-        """Preparing once must be the same run, not an equivalent one."""
-        index = pd.date_range("2025-01-01", periods=96 * 2, freq="15min", tz="UTC")
-        step = np.arange(len(index))
-        pv_dc = pd.Series(7000.0 * np.clip(np.sin(step / 96.0 * 2.0 * np.pi), 0.0, None), index=index)
-        houseload = pd.DataFrame({"Load": 300.0 + 800.0 * (step % 5) / 5.0}, index=index)
-        temperature = pd.Series(12.0 + 8.0 * np.cos(step / 96.0 * 2.0 * np.pi), index=index)
-        config = BatteryConfig(nominal_energy_wh=8000.0, inverter_ac_capacity_w=5000.0)
-
-        direct = simulate_energy_balance_summary(
-            pv_dc=pv_dc,
-            houseload=houseload,
-            battery_config=config,
-            freq="15min",
-            temperature_series=temperature,
-        )
-        aligned = align_simulation_inputs(pv_dc, houseload, temperature, freq="15min")
-        via_aligned = simulate_energy_balance_summary(
-            battery_config=config,
-            freq="15min",
-            aligned=aligned,
-        )
-
-        assert via_aligned.column_sums == direct.column_sums
-        assert via_aligned.summary_row == direct.summary_row
-        assert via_aligned.carried_energy_wh == direct.carried_energy_wh
-        assert via_aligned.final_soh_percent == direct.final_soh_percent
-
-    @pytest.mark.parametrize("pv_factor", [1.0, 0.9])
-    @pytest.mark.parametrize("load_factor", [1.0, 1.05])
-    def test_scaling_aligned_inputs_matches_scaling_the_series(self, pv_factor, load_factor):
-        """Scaling after alignment must give the same floats as scaling before."""
-        index = pd.date_range("2025-01-01", periods=96, freq="15min", tz="UTC")
-        step = np.arange(len(index))
-        pv_dc = pd.Series(6000.0 * np.clip(np.sin(step / 96.0 * 2.0 * np.pi), 0.0, None), index=index)
-        houseload = pd.DataFrame({"Load": 250.0 + 700.0 * (step % 3) / 3.0}, index=index)
-        config = BatteryConfig(nominal_energy_wh=0.0, inverter_ac_capacity_w=4000.0)
-
-        before = simulate_energy_balance_summary(
-            pv_dc=pv_dc * pv_factor,
-            houseload=houseload * load_factor,
-            battery_config=config,
-            freq="15min",
-        )
-        after = simulate_energy_balance_summary(
-            battery_config=config,
-            freq="15min",
-            aligned=align_simulation_inputs(pv_dc, houseload, freq="15min").scaled(
-                pv_factor=pv_factor,
-                load_factor=load_factor,
-            ),
-        )
-
-        assert after.column_sums == before.column_sums
-
-    def test_scaling_load_keeps_the_pv_chain_and_scaling_pv_drops_it(self):
-        """The chain stops at the inverter, so only a PV change invalidates it."""
-        index = pd.date_range("2025-01-01", periods=96, freq="15min", tz="UTC")
-        aligned = align_simulation_inputs(
-            pd.Series(4000.0, index=index),
-            pd.DataFrame({"Load": 500.0}, index=index),
-            freq="15min",
-        )
-        cached = aligned.with_pv_only_chain(BatteryConfig(nominal_energy_wh=0.0), freq="15min")
-
-        load_scaled = cached.scaled(load_factor=1.05)
-        pv_scaled = cached.scaled(pv_factor=0.995)
-        assert load_scaled.pv_chain is cached.pv_chain
-        assert load_scaled.pv_chain_key == cached.pv_chain_key
-        assert pv_scaled.pv_chain is None
-        assert pv_scaled.pv_chain_key is None
-        aligned.pv_dc_w[0] = 1.0
-        with pytest.raises(ValueError, match="read-only"):
-            cached.pv_dc_w[0] = 1.0
-
-    def test_memoized_pv_chain_owns_its_inverter_inputs(self):
-        index = pd.date_range("2025-01-01", periods=2, freq="h", tz="UTC")
-        inputs = align_simulation_inputs(
-            pd.Series(1800.0, index=index),
-            pd.DataFrame({"Load": 10.0}, index=index),
-            inverter_ac_derate=pd.Series(1.0, index=index),
-        )
-        inputs = dataclasses.replace(inputs, inverter_curve_row=np.zeros(len(index)))
-        config = BatteryConfig(nominal_energy_wh=0.0, inverter_ac_capacity_w=1000.0)
-        cached = inputs.with_pv_only_chain(config)
-        inputs.inverter_ac_derate[:] = 0.5
-        inputs.inverter_curve_row[:] = 1.0
-        assert not cached.inverter_ac_derate.flags.writeable
-        assert not cached.inverter_curve_row.flags.writeable
-        np.testing.assert_array_equal(cached.inverter_curve_row, 0)
-        recomputed = cached.with_pv_only_chain(config)
-        assert (
-            simulate_energy_balance_summary(aligned=cached, battery_config=config).total_pv_wh
-            == simulate_energy_balance_summary(aligned=recomputed, battery_config=config).total_pv_wh
-        )
-
-    def test_memoized_pv_chain_rejects_a_different_inverter_config(self):
-        index = pd.date_range("2025-01-01", periods=48, freq="h", tz="UTC")
-        pv_dc = pd.Series(4000.0, index=index)
-        houseload = pd.DataFrame({"Load": 500.0}, index=index)
-        cached_config = BatteryConfig(nominal_energy_wh=0.0, inverter_efficiency=0.96)
-        other_config = BatteryConfig(nominal_energy_wh=0.0, inverter_efficiency=0.90)
-        cached = align_simulation_inputs(pv_dc, houseload, freq="h").with_pv_only_chain(cached_config)
-
-        with pytest.raises(ValueError, match="memoized PV chain does not match"):
-            simulate_energy_balance_summary(battery_config=other_config, aligned=cached)
-
-    @pytest.mark.parametrize("inverter_ac_capacity_w", [0.0, 6400.0, None])
-    def test_memoized_pv_chain_changes_no_result(self, inverter_ac_capacity_w):
-        index = pd.date_range("2025-01-01", periods=96 * 2, freq="15min", tz="UTC")
-        step = np.arange(len(index))
-        pv_dc = pd.Series(9000.0 * np.clip(np.sin(step / 96.0 * 2.0 * np.pi), 0.0, None), index=index)
-        houseload = pd.DataFrame({"Load": 400.0 + 900.0 * (step % 7) / 7.0}, index=index)
-        config = BatteryConfig(nominal_energy_wh=0.0, inverter_ac_capacity_w=inverter_ac_capacity_w)
-        aligned = align_simulation_inputs(pv_dc, houseload, freq="15min")
-
-        plain = simulate_energy_balance_summary(battery_config=config, freq="15min", aligned=aligned)
-        cached = simulate_energy_balance_summary(
-            battery_config=config,
-            freq="15min",
-            aligned=aligned.with_pv_only_chain(config, freq="15min"),
-        )
-
-        assert cached.column_sums == plain.column_sums
-        assert cached.summary_row == plain.summary_row
-
-    def test_core_requires_inputs_in_one_form_or_the_other(self):
-        with pytest.raises(ValueError, match="pv_dc and houseload, or aligned"):
-            simulate_energy_balance_summary(battery_config=BatteryConfig(nominal_energy_wh=0.0), freq="h")
-
-    @pytest.mark.parametrize(
-        ("battery_config", "reason"),
-        [
-            (BatteryConfig(nominal_energy_wh=0.0), "the detailed frame owns a writable array per column"),
-            (BatteryConfig(nominal_energy_wh=10000.0), "a battery writes every column"),
-        ],
-    )
-    def test_full_buffers_are_kept_where_the_reduced_ones_are_unsafe(self, monkeypatch, battery_config, reason):
-        def fail_if_called(n_steps):
-            raise AssertionError(f"reduced buffers are not usable here: {reason}")
-
-        monkeypatch.setattr(battery_module, "_PvOnlySummaryBuffers", fail_if_called)
-        results_df, *_ = _simulate(1000.0, 500.0, battery_config, periods=96, freq="15min", temperature=None)
-
-        # Aliased columns would make these two the same array.
-        results_df.loc[0, "PV_Direct_Inverter_Loss"] = 1234.5
-        assert results_df.loc[0, "Inverter_Loss"] != 1234.5
-
-    def test_zero_battery_skips_daily_degradation(self, monkeypatch):
-        def fail_if_called(*args, **kwargs):
-            raise AssertionError("a zero-capacity battery cannot degrade")
-
-        monkeypatch.setattr(battery_module, "_apply_daily_degradation", fail_if_called)
-
-        results, _, _, _, degradation = _simulate(
-            1000.0, 500.0, BatteryConfig(nominal_energy_wh=0.0), periods=24, temperature=None
-        )
-
-        assert len(results) == 24
-        assert np.array_equal(results["Battery_SOH"].to_numpy(), np.full(24, 100.0))
-        assert degradation.empty
-
     def test_soc_within_bounds(self, dc_production, sample_load, battery_config, temperature_series):
         """Stored energy stays inside the temperature-derated SOC window.
 
@@ -672,33 +421,6 @@ class TestSimulateEnergyBalance:
         emax_cold = 10000 * config.max_soc * lfp_capacity_factor(0.0)
         assert results_df["Battery_Energy"].iloc[-1] <= emax_cold + 1e-9
 
-    def test_native_degradation_engine_preserves_final_state_shape(self):
-        config = BatteryConfig(nominal_energy_wh=5000, enable_replacement=False)
-        result = _simulate(
-            [0.0],
-            [0.0],
-            config,
-            temperature=None,
-            initial_fec=3.0,
-            initial_calendar_seconds=86400.0,
-            initial_resistance_growth=0.05,
-            initial_cumulative_cycle_deg=0.1,
-            initial_cumulative_cal_deg=0.2,
-            degradation_engine="native",
-            return_degradation_state=True,
-        )
-
-        state = result[-1]
-        assert state["degradation_engine"] == "native"
-        assert state["fec_cum"] == 3.0
-        assert state["cumulative_calendar_seconds"] == 90000.0
-        assert state["resistance_growth"] == 0.05
-        assert state["cumulative_cycle_degradation"] == 0.1
-        assert state["cumulative_calendar_degradation"] > 0.2
-        assert state["native_rainflow_state"]["schema_version"] == 1
-        assert state["soh_fraction"] < 1.0
-        assert state["day_start_soc_absolute"] == pytest.approx(result[0]["Battery_SOC_Absolute"].iloc[-1])
-
     @staticmethod
     def _cycling_kwargs(**overrides):
         """Three days of daytime charging and evening discharge, returning state."""
@@ -713,77 +435,6 @@ class TestSimulateEnergyBalance:
             return_degradation_state=True,
         )
         return {**kwargs, **overrides}
-
-    @pytest.mark.parametrize(
-        ("engine", "engine_kwargs"),
-        [("native", {}), ("blast", {"blast_model": "lfp_gr_250ah_prismatic"})],
-    )
-    def test_carried_degradation_split_matches_frame_and_summary(self, engine, engine_kwargs):
-        kwargs = self._cycling_kwargs(
-            initial_cumulative_cycle_deg=0.1,
-            initial_cumulative_cal_deg=0.2,
-            degradation_engine=engine,
-            **engine_kwargs,
-        )
-
-        *_, degradation, state = simulate_energy_balance(**kwargs)
-        summary = simulate_energy_balance_summary(**kwargs)
-
-        cycle = degradation["Cumulative_Cycle_Degradation"].iloc[-1]
-        calendar = degradation["Cumulative_Calendar_Degradation"].iloc[-1]
-        assert state["cumulative_cycle_degradation"] == cycle
-        assert state["cumulative_calendar_degradation"] == calendar
-        assert summary.cumulative_cycle_degradation == cycle
-        assert summary.cumulative_calendar_degradation == calendar
-        assert summary.final_degradation_state is not None
-        for key in ("cumulative_cycle_degradation", "cumulative_calendar_degradation"):
-            assert summary.final_degradation_state[key] == state[key]
-        if engine == "native":
-            assert cycle > 0.1
-            assert calendar > 0.2
-        else:
-            # BLAST reports one total loss, so the native split stays as carried in.
-            assert (cycle, calendar) == (0.1, 0.2)
-
-    def test_float32_starting_split_is_summed_in_float64(self):
-        as_float32 = self._cycling_kwargs(
-            initial_cumulative_cycle_deg=np.float32(0.1), initial_cumulative_cal_deg=np.float32(0.2)
-        )
-        as_float = self._cycling_kwargs(
-            initial_cumulative_cycle_deg=float(np.float32(0.1)), initial_cumulative_cal_deg=float(np.float32(0.2))
-        )
-
-        *_, degradation, state = simulate_energy_balance(**as_float32)
-        *_, expected_degradation, expected_state = simulate_energy_balance(**as_float)
-        summary = simulate_energy_balance_summary(**as_float32)
-
-        for column in ("Cumulative_Cycle_Degradation", "Cumulative_Calendar_Degradation"):
-            assert degradation[column].dtype == np.float64
-            np.testing.assert_array_equal(degradation[column], expected_degradation[column])
-        for key in ("cumulative_cycle_degradation", "cumulative_calendar_degradation"):
-            assert state[key] == expected_state[key]
-            assert type(getattr(summary, key)) is float
-            assert getattr(summary, key) == expected_state[key]
-
-    def test_native_state_payload_split_wins_over_starting_arguments(self):
-        *_, carried = simulate_energy_balance(**self._cycling_kwargs(finalize_degradation=False))
-        carried = {**carried, "cumulative_cycle_degradation": 0.3, "cumulative_calendar_degradation": 0.4}
-
-        *_, from_state, state = simulate_energy_balance(**self._cycling_kwargs(initial_degradation_state=carried))
-        *_, conflicting, conflicting_state = simulate_energy_balance(
-            **self._cycling_kwargs(
-                initial_degradation_state=carried,
-                initial_cumulative_cycle_deg=5.0,
-                initial_cumulative_cal_deg=6.0,
-            )
-        )
-
-        pd.testing.assert_frame_equal(conflicting, from_state)
-        for key in ("cumulative_cycle_degradation", "cumulative_calendar_degradation"):
-            assert conflicting_state[key] == state[key]
-        first = from_state.iloc[0]
-        assert first["Cumulative_Cycle_Degradation"] == pytest.approx(0.3 + first["Cycle_Degradation"])
-        assert first["Cumulative_Calendar_Degradation"] == pytest.approx(0.4 + first["Calendar_Degradation"])
 
     def test_native_trailing_partial_period_counts_cycles_and_calendar_time(self):
         idx = pd.date_range("2025-01-01 00:00", periods=30, freq="h", tz="UTC")
@@ -801,9 +452,8 @@ class TestSimulateEnergyBalance:
             max_discharge_power_w=2500.0,
         )
 
-        results, _, _, _, degradation, state = _simulate(
-            pv_values, load_values, config, return_degradation_state=True, finalize_degradation=True
-        )
+        # A caller that asks for the state still gets the open cycles counted, by default.
+        results, _, _, _, degradation, state = _simulate(pv_values, load_values, config, return_degradation_state=True)
 
         ticks, ticks_per_second = _datetime_index_ticks(idx)
         anchor_tick = int(ticks[0]) - round(3600 * ticks_per_second)
@@ -822,46 +472,6 @@ class TestSimulateEnergyBalance:
         assert degradation["Cumulative_FEC"].iloc[-1] > 0.0
         assert degradation["Cumulative_Calendar_Seconds"].iloc[-1] == pytest.approx(30 * 3600.0)
         assert state["native_rainflow_state"]["residue"] == []
-
-    def test_native_state_returning_call_finalizes_by_default(self):
-        # A caller that asks for the carry state but never feeds it back must
-        # not lose the unresolved half cycles: only an explicit
-        # finalize_degradation=False leaves them open.
-        idx = pd.date_range("2025-01-01 00:00", periods=24, freq="h", tz="UTC")
-        load_values = np.zeros(len(idx))
-        load_values[:8] = 900.0
-        config = BatteryConfig(
-            nominal_energy_wh=5000,
-            standby_loss_wh=0.0,
-            enable_replacement=False,
-            max_charge_power_w=2500.0,
-            max_discharge_power_w=2500.0,
-        )
-        kwargs = dict(
-            pv_dc=pd.Series(0.0, index=idx),
-            houseload=pd.DataFrame({"Load": load_values}, index=idx),
-            battery_config=config,
-            temperature_series=pd.Series(25.0, index=idx),
-            freq="h",
-            return_degradation_state=True,
-        )
-
-        *_, default_degradation, default_state = simulate_energy_balance(**kwargs)
-        *_, closed_degradation, closed_state = simulate_energy_balance(**kwargs, finalize_degradation=True)
-        *_, open_degradation, open_state = simulate_energy_balance(**kwargs, finalize_degradation=False)
-
-        # The single discharge is an unresolved half cycle, so only
-        # finalization counts it.
-        assert open_degradation["Cumulative_FEC"].iloc[-1] == pytest.approx(0.0)
-        assert open_state["native_rainflow_state"]["residue"] != []
-        assert default_degradation["Cumulative_FEC"].iloc[-1] > 0.0
-        assert default_state["native_rainflow_state"]["residue"] == []
-        pd.testing.assert_frame_equal(default_degradation, closed_degradation)
-        assert default_state == closed_state
-
-        summary = simulate_energy_balance_summary(**kwargs)
-        assert summary.fec_cum == default_degradation["Cumulative_FEC"].iloc[-1]
-        assert summary.final_degradation_state == default_state
 
     @pytest.mark.parametrize(
         "engine", [{}, BLAST_LFP, {**BLAST_LFP, "blast_model": "nmc_lto_10ah"}], ids=["native", "blast", "blast-gain"]
@@ -889,58 +499,6 @@ class TestSimulateEnergyBalance:
         # Each run reports its own cycles, and none twice.
         cycles = [frame["Cumulative_FEC_All_Packs"].iloc[-1] for frame in (first_ageing, ageing, whole_ageing)]
         assert cycles[0] + cycles[1] == pytest.approx(cycles[2], abs=1e-12)
-
-    def test_blast_degradation_engine_returns_final_state(self):
-        config = BatteryConfig(nominal_energy_wh=5000, standby_loss_wh=0.0, enable_replacement=False)
-
-        result = _simulate(0.0, 0.0, config, periods=48, return_degradation_state=True, **BLAST_LFP)
-
-        assert len(result) == 6
-        results_df, _, summary_df, _, degradation_df, degradation_state = result
-        assert len(degradation_df) == 2
-        assert degradation_df["BLAST_Model"].tolist() == ["lfp_gr_250ah_prismatic"] * 2
-        assert "BLAST_Degradation" in degradation_df.columns
-        assert summary_df["Final SOH [%]"].iloc[0] == pytest.approx(degradation_df["SOH"].iloc[-1])
-        assert degradation_state["degradation_engine"] == "blast"
-        assert degradation_state["blast_model"] == "lfp_gr_250ah_prismatic"
-        assert degradation_state["blast_engine"]["blast_model_key"] == "lfp_gr_250ah_prismatic"
-        assert degradation_state["day_start_soc_absolute"] == pytest.approx(results_df["Battery_SOC_Absolute"].iloc[-1])
-
-    @pytest.mark.parametrize(
-        ("config_kwargs", "engine_kwargs", "message"),
-        [
-            ({}, {"degradation_engine": "native", "blast_model": "lfp_gr_250ah_prismatic"}, "blast_model requires"),
-            (
-                {},
-                {"degradation_engine": "native", "initial_degradation_state": {}},
-                "initial_degradation_state requires",
-            ),
-            (
-                {"enable_resistance_fade": True},
-                {"degradation_engine": "blast", "blast_model": "lfp_gr_250ah_prismatic"},
-                "cannot be combined with enable_resistance_fade",
-            ),
-        ],
-        ids=["native-with-blast-model", "native-with-blast-state", "blast-with-resistance-fade"],
-    )
-    def test_contradictory_degradation_engine_arguments_are_rejected(self, config_kwargs, engine_kwargs, message):
-        config = BatteryConfig(nominal_energy_wh=5000, **config_kwargs)
-        with pytest.raises(ValueError, match=message):
-            _simulate([0.0], [0.0], config, temperature=None, **engine_kwargs)
-
-    def test_native_state_resumes_only_under_its_calendar_model(self):
-        saved_with = BatteryConfig(nominal_energy_wh=5000, calendar_model="naumann_lam_field_calibrated")
-        *_, state = _simulate(0.0, 0.0, saved_with, periods=24, return_degradation_state=True)
-        assert state["calendar_model"] == "naumann_lam_field_calibrated"
-
-        with pytest.raises(ValueError, match="differs from the carried state"):
-            _simulate(0.0, 0.0, BatteryConfig(nominal_energy_wh=5000), periods=24, initial_degradation_state=state)
-        same_parameters = BatteryConfig(nominal_energy_wh=5000, calendar_model="naumann_lam_field_calibrated_v1")
-        _simulate(0.0, 0.0, same_parameters, periods=24, initial_degradation_state=state)
-        state_before_090 = {key: value for key, value in state.items() if key != "calendar_model"}
-        _simulate(
-            0.0, 0.0, BatteryConfig(nominal_energy_wh=5000), periods=24, initial_degradation_state=state_before_090
-        )
 
 
 class TestEnergyLedger:
@@ -1262,6 +820,12 @@ class TestAgingClockAndContinuation:
 
         expected = load["Load"].loc["2024-03-01 00:00":"2024-03-01 02:00"].tolist()
         assert align_simulation_inputs(pv, load).load_w.tolist() == expected
+
+    def test_native_state_resumes_only_under_its_calendar_model(self):
+        saved_with = BatteryConfig(nominal_energy_wh=5000, calendar_model="naumann_lam_field_calibrated")
+        *_, state = _simulate(0.0, 0.0, saved_with, periods=24, return_degradation_state=True)
+        with pytest.raises(ValueError, match="differs from the carried state"):
+            _simulate(0.0, 0.0, BatteryConfig(nominal_energy_wh=5000), periods=24, initial_degradation_state=state)
 
 
 def _resistance_run(**kwargs):

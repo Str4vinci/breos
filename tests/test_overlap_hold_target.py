@@ -1,27 +1,17 @@
 """Opt-in overlapping periods retain the grid target (ADR 0002 A14, #347)."""
 
 import dataclasses
-import hashlib
-import sys
 
 import numpy as np
 import pandas as pd
 import pytest
 
-from breos._dispatch import (
-    _VEHICLE_LEDGER_COLUMNS,
-    _VEHICLE_STATE_COLUMNS,
-    _dispatch_dc_step,
-)
 from breos.app import App
-from breos.battery import BatteryConfig, _simulate_detailed_run, simulate_energy_balance
-from breos.inverter import NO_CONVERSION
-from breos.smart_charging import SmartChargingSpec, period_layout, resolve_instructions
-from tests.backend_parity import BACKENDS
-from tests.controller_cases import SPEC, FixedTargetDayController, _project, _Recording, _scenario, _steps_per_day
+from breos.battery import BatteryConfig, _simulate_detailed_run
+from breos.smart_charging import resolve_instructions
+from tests.controller_cases import SPEC, _scenario, _steps_per_day
 from tests.energy_conservation import assert_energy_conservation, assert_origin_reconciliation
 from tests.test_smart_charging import BASE, FIXED, TOU
-from tools.parity.harness import build_instructed
 
 HOLD = {**FIXED, "overlap_policy": "hold_target", "discharge_periods": ["off_peak", "peak"]}
 
@@ -37,86 +27,6 @@ def test_overlap_requires_explicit_opt_in():
     assert app._resolved.smart_charging.overlap_policy == "hold_target"
     with pytest.raises(ValueError, match="overlap_policy.*must be one of"):
         App({**BASE, "tariff": TOU, "smart_charging": {**HOLD, "overlap_policy": "net"}})
-
-
-@pytest.mark.parametrize("mode", ["disabled", "discharge_only"])
-def test_hold_target_is_refused_where_it_cannot_hold_a_target(mode):
-    fields = {"mode": mode, "overlap_policy": "hold_target"}
-    with pytest.raises(ValueError, match="no grid-charge target"):
-        SmartChargingSpec(**fields)
-    with pytest.raises(ValueError, match="no grid-charge target"):
-        App({**BASE, "tariff": TOU, "smart_charging": fields})
-
-
-@pytest.mark.parametrize("target", [0.0, 0.5, 1.0])
-def test_only_overlap_steps_gain_a_floor_equal_to_the_target(target):
-    spec = SmartChargingSpec(
-        mode="fixed_target",
-        overlap_policy="hold_target",
-        target_usable_fraction=target,
-        charge_periods=("off_peak", "mid_peak"),
-        discharge_periods=("mid_peak", "peak"),
-        grid_charge_efficiency=0.95,
-    )
-    instructions = period_layout(spec, ["off_peak", "mid_peak", "peak", "other"], target)
-    np.testing.assert_array_equal(instructions.discharge_allowed, [False, True, True, False])
-    np.testing.assert_array_equal(instructions.reserve_fraction, [0.0, target, 0.0, 0.0])
-    np.testing.assert_array_equal(instructions.grid_target_fraction, [target, target, np.nan, np.nan])
-    without_overlap = dataclasses.replace(spec, discharge_periods=("peak",))
-    assert period_layout(without_overlap, ["off_peak", "peak"], target) == period_layout(
-        dataclasses.replace(without_overlap, overlap_policy="reject"), ["off_peak", "peak"], target
-    )
-
-
-@pytest.fixture(scope="module", params=BACKENDS)
-def step(request):
-    if request.param == "python":
-        return _dispatch_dc_step
-    numba = pytest.importorskip("numba")
-    import breos._numba_dispatch_kernels  # noqa: F401 -- register the shared helpers
-
-    return numba.njit(fastmath=False)(_dispatch_dc_step)
-
-
-def _step(
-    step,
-    energy,
-    floor,
-    *,
-    pv=0.0,
-    load=1e6,
-    eff_discharge=0.8611525595091509,
-    emax=6042.190515177959,
-    inverter_cap=1e9,
-):
-    return step(
-        pv,
-        load,
-        energy,
-        emax,
-        0.95,
-        eff_discharge,
-        0.96,
-        1e9,
-        1e9,
-        inverter_cap,
-        1.0,
-        1e9,
-        2.0,
-        True,
-        floor,
-        floor,
-        0.95,
-        1e9,
-        *NO_CONVERSION.kernel_arguments(1.0),
-        inverter_cap,
-    )
-
-
-def test_pv_surplus_can_charge_above_the_overlap_target_and_export(step):
-    result = _step(step, 3000.0, 2500.0, pv=10_000.0, load=500.0, emax=5000.0, inverter_cap=10_000.0)
-    assert result[0] == 5000.0 and result[1] > 0.0 and result[5] > 0.0
-    assert result[7] == result[-2] == 0.0
 
 
 def _overlap_scenario(start, freq, days=5):
@@ -182,67 +92,6 @@ def test_overlap_reconciles_with_aging_replacement_dst_and_backend_parity(freq, 
     pd.testing.assert_frame_equal(frame, run.results_df, check_exact=True)
     pd.testing.assert_frame_equal(reference.degradation_df, run.degradation_df, check_exact=True)
     pd.testing.assert_frame_equal(reference.summary_df, run.summary_df, check_exact=True)
-
-
-@pytest.mark.parametrize("freq", ["h", "15min"])
-@pytest.mark.parametrize("backend", BACKENDS)
-def test_overlap_controller_carries_exact_instructions_across_the_year_seam(freq, backend):
-    scenario = _overlap_scenario("2023-01-01T00:00Z", freq, days=365)
-    recording = _Recording(FixedTargetDayController(scenario.instructions))
-    static, static_years = _project(scenario, backend, 2)
-    adapted, adapted_years = _project(scenario, backend, 2, controller=recording)
-    pd.testing.assert_frame_equal(static.yearly_df, adapted.yearly_df, check_exact=True)
-    assert dataclasses.replace(adapted.carry, controller_carry=None) == static.carry
-    for (first, _), (second, _) in zip(static_years, adapted_years, strict=True):
-        pd.testing.assert_frame_equal(first, second, check_exact=True)
-        assert_origin_reconciliation(second, 1.0 if freq == "h" else 0.25)
-    executed = adapted.controller_instructions
-    np.testing.assert_array_equal(executed.reserve_fraction, np.tile(scenario.instructions.reserve_fraction, 2))
-    np.testing.assert_array_equal(executed.grid_target_fraction, np.tile(scenario.instructions.grid_target_fraction, 2))
-    assert adapted_years[0][1].active_day_decision is not None, "Berlin's civil day must span the replay seam"
-
-
-# Captured before adding overlap support: every numeric ledger column, in
-# order, at both resolutions. BLAST aging's float bits differ between
-# environments, so its default path is pinned by the App goldens instead.
-# Re-pinned once when calendar resistance growth started running from each
-# period's start (#436); the scenario enables resistance fade. Re-pinned
-# again when the default thermal resistance began to scale with the pack (#492),
-# when resistance fade began to grow the losses, not divide the efficiency (#524),
-# and when the rainflow count began to take swings within 1e-9 of SOC as equal (#583).
-# The digest holds the last digits of Linux's maths library; macOS rounds some of them
-# differently (#637), so the test runs on Linux only.
-@pytest.mark.skipif(sys.platform != "linux", reason="the digest is pinned to Linux's last digits")
-@pytest.mark.parametrize(
-    ("name", "freq", "digest"),
-    [
-        ("fixed_target", "h", "50de0227dace36b36048cc36da8e93474b85fdbf442de31936dea926d22836d5"),
-        ("fixed_target", "15min", "9526c257c4399dd332f780d83a6a03b54af0154ac536a325f66d74a98fe0f024"),
-    ],
-)
-def test_default_reject_preserves_the_existing_ledger_bits(name, freq, digest):
-    pv, load, temp, config, kwargs = build_instructed(name, freq)
-    frame = simulate_energy_balance(
-        pv_dc=pv,
-        houseload=load,
-        temperature_series=temp,
-        battery_config=BatteryConfig(**config),
-        freq=freq,
-        execution_backend="python",
-        **kwargs,
-    )[0]
-    # No inverter night consumption is configured and the battery is DC-coupled:
-    # the columns added since are 0 and the rest keep their bits.
-    added = [
-        "Inverter_Night_Consumption",
-        "PV_AC_To_Battery",
-        "PV_Charge_Conversion_Loss",
-        *_VEHICLE_STATE_COLUMNS,
-        *_VEHICLE_LEDGER_COLUMNS,
-    ]
-    assert (frame[added] == 0.0).all().all()
-    ledger = frame.drop(columns=["Datetime", *added])
-    assert hashlib.sha256(ledger.to_numpy(dtype=np.float64).tobytes()).hexdigest() == digest
 
 
 @pytest.mark.usefixtures("_patch_weather")

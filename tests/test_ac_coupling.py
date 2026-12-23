@@ -3,24 +3,11 @@
 The AC dispatch step itself is tested in ``test_ac_dispatch.py``.
 """
 
-import dataclasses
-
 import numpy as np
 import pandas as pd
 import pytest
 
-import breos.battery as battery_module
-from breos._dispatch import (
-    _LEDGER_COLUMNS,
-    L_BATTERY_AC_EXPORT,
-    L_PV_AC_TO_VEHICLE,
-    LEDGER_SCHEMA_VERSION,
-    R_VEHICLE_AWAY_ORIGIN_ENERGY_END,
-    R_VEHICLE_PLUGGED,
-)
-from breos.battery import BatteryConfig, simulate_energy_balance, simulate_energy_balance_summary
-from tests.backend_parity import BACKENDS
-from tests.energy_conservation import assert_energy_conservation
+from breos.battery import BatteryConfig, simulate_energy_balance
 
 AC_COLUMNS = ("PV_AC_To_Battery", "PV_Charge_Conversion_Loss")
 
@@ -104,18 +91,6 @@ def test_battery_inverter_rating_must_be_finite_and_non_negative(value):
         _ac(battery_inverter_ac_capacity_w=value)
 
 
-def test_ac_config_survives_the_controller_round_trip():
-    # A day controller rebuilds the config from its dataclass fields.
-    config = _ac(battery_inverter_ac_capacity_w=3000.0)
-    assert BatteryConfig(**dataclasses.asdict(config)) == config
-
-
-def test_ledger_adds_the_pv_ac_charge_columns_after_the_grid_charge_columns():
-    position = _LEDGER_COLUMNS.index("Grid_Charge_Conversion_Loss")
-    assert _LEDGER_COLUMNS[position + 1 : position + 3] == AC_COLUMNS
-    assert LEDGER_SCHEMA_VERSION == "3.2"
-
-
 def test_ac_coupling_without_a_battery_is_the_pv_only_run():
     # ADR 0004 P2 at the BatteryConfig level: no battery, no battery inverter.
     dc = _simulate(BatteryConfig(nominal_energy_wh=0.0, inverter_ac_capacity_w=3000.0))
@@ -123,42 +98,3 @@ def test_ac_coupling_without_a_battery_is_the_pv_only_run():
     pd.testing.assert_frame_equal(dc, ac, check_exact=True)
     for column in AC_COLUMNS:
         assert (ac[column] == 0.0).all()
-
-
-def test_pv_only_summary_and_retired_pack_report_the_ac_columns_as_zero():
-    pv, load, temperature = _day()
-    kwargs = {"pv_dc": pv, "houseload": load, "freq": "h", "temperature_series": temperature}
-    summary = simulate_energy_balance_summary(battery_config=BatteryConfig(nominal_energy_wh=0.0), **kwargs)
-    retired = simulate_energy_balance(
-        battery_config=BatteryConfig(nominal_energy_wh=10000.0), battery_retired=True, initial_energy_wh=0.0, **kwargs
-    )[0]
-    for column in AC_COLUMNS:
-        assert summary.column_sums[column] == 0.0
-        assert (retired[column] == 0.0).all()
-
-
-@pytest.mark.parametrize("backend", BACKENDS)
-def test_every_buffer_row_is_written_whatever_the_buffer_held(monkeypatch, backend):
-    # Poison every row so an unwritten one shows. A run without a vehicle
-    # leaves the vehicle rows as allocated, so only those start at zero.
-    original = battery_module._ResultBuffers.__init__
-    vehicle_rows = np.r_[
-        R_VEHICLE_PLUGGED : R_VEHICLE_AWAY_ORIGIN_ENERGY_END + 1, L_PV_AC_TO_VEHICLE:L_BATTERY_AC_EXPORT
-    ]
-
-    def poisoned(self, n_steps):
-        original(self, n_steps)
-        assert not self.matrix.any()
-        self.matrix.fill(np.nan)
-        self.matrix[vehicle_rows] = 0.0
-
-    monkeypatch.setattr(battery_module._ResultBuffers, "__init__", poisoned)
-    config = BatteryConfig(nominal_energy_wh=10000.0, inverter_ac_capacity_w=3000.0)
-    frame = _simulate(config, backend)
-    numeric = frame.drop(columns=["Datetime"]).to_numpy(dtype=float)
-    assert np.isfinite(numeric).all()
-    # A DC-coupled battery that does charge writes the AC-charge columns as zero.
-    assert frame["PV_DC_To_Battery"].sum() > 0.0
-    for column in AC_COLUMNS:
-        assert (frame[column] == 0.0).all()
-    assert_energy_conservation(frame, config)

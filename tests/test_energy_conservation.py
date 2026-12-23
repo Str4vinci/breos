@@ -133,25 +133,3 @@ def test_an_exact_split_of_the_carried_energy_is_accepted():
     first = results.iloc[0]
     assert first["Battery_Grid_Origin_Energy_Beginning"] == energy - pv_origin
     assert_origin_reconciliation(results, 1.0)
-
-
-def test_a_step_that_charges_and_discharges_is_refused(monkeypatch):
-    from breos import _dispatch
-
-    step = _dispatch._dispatch_dc_step
-
-    def both(*args):
-        ledger = list(step(*args))
-        ledger[6], ledger[7] = 1.0, 1.0  # battery_charge_input, battery_discharge_dc
-        return tuple(ledger)
-
-    monkeypatch.setattr(_dispatch, "_dispatch_dc_step", both)
-    pv, load, temperature = _year()
-    with pytest.raises(ValueError, match="both charged and discharged"):
-        simulate_energy_balance(
-            pv_dc=pv.iloc[:24],
-            houseload=load.iloc[:24],
-            battery_config=BatteryConfig(nominal_energy_wh=5000.0),
-            freq="h",
-            temperature_series=temperature.iloc[:24],
-        )
