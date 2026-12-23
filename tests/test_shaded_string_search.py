@@ -95,6 +95,16 @@ def test_a_voltage_on_the_way_through_a_switch_is_reached_at_the_switch(volts):
     assert _solve(WEAK, volts, volts, 4.99, series=0.0, weight=COUNT) == (0.0, 0.0)
 
 
+@pytest.mark.parametrize("above", [1e-8, 1e-4])
+def test_the_currents_just_above_a_switch_are_searched(above):
+    # The highest voltage allowed is just below the switch's lower end, so the best point is just above 5 A.
+    clear, _ = kernel.module_voltage(5.0 * (1 + above / 2), 10.0, SATURATION, 0.0, 300.0, DIODE)
+    volts = 11 / 3 * clear - BYPASS
+    power, current = _solve(WEAK, 100.0, volts, 5.0 * (1 + above), series=0.0, weight=COUNT)
+    assert 5.0 < current <= 5.0 * (1 + above)
+    assert power == pytest.approx(5.0 * volts, rel=above)
+
+
 @pytest.mark.parametrize("saturation", [1e-10, 1e-14, 1e-18])
 @pytest.mark.parametrize("weak", [0.0, 1e-3, 4.0])
 def test_exchanging_a_module_s_two_halves_changes_nothing(saturation, weak):
