@@ -170,6 +170,7 @@ def test_vehicle_python_numba_and_summary_agree(freq, kind):
     python = _simulate_core(**kwargs)
     compiled = _simulate_core(**kwargs, execution_backend="numba")
     assert_frames_bit_equal(python.buffers.to_frame(python.rng), compiled.buffers.to_frame(compiled.rng))
+    assert python.buffers.columns["Vehicle_AC_To_Load"].sum() > 0.0  # also beside a retired house battery
     summary = _build_simulation_summary(_simulate_core(**kwargs, summary_only=True), return_degradation_state=False)
     for name, values in python.buffers.columns.items():
         assert summary.column_sums[name] == float(np.sum(values)), name

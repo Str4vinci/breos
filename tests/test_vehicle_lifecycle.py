@@ -149,15 +149,18 @@ def test_an_app_run_leaves_every_trip_after_retirement_unserved():
     assert [car["drive_unserved_kwh"] for car in cars] == pytest.approx([3597.0 - served, 3597.0])
 
 
-def test_kept_pack_retires_at_zero_health_and_cannot_revive(scripted):
+@pytest.mark.parametrize("freq", ["h", "15min"])
+def test_kept_pack_retires_at_zero_health_and_cannot_revive(scripted, freq):
     scripted[0][:] = [0.7, 0.0, 0.0]
-    pv, load, temp = inputs("h")
+    pv, load, temp = inputs(freq)
     cfg = vehicle(enable_replacement=False, away_charging=AWAY)
     resolved = resolve_vehicle_schedule(cfg, pv.index, timezone="UTC", reference_year=2025)
     core, frame = run(cfg, resolved, "python", pv=pv, load=load, temp=temp)
     assert [event.reason for event in core.vehicle_end_of_life_events] == ["replacement_disabled", "zero_health"]
     assert core.vehicle_carry.retired
-    assert frame["Vehicle_Drive_Unserved"].iloc[48:].sum() > 0.0
+    # The trip of 9 kWh on the third day.
+    third_day = frame["Vehicle_Drive_Unserved"].iloc[len(frame) * 2 // 3 :]
+    assert third_day.sum() * resolved.hours_per_step == pytest.approx(9000.0)
     continued, _ = run(replace(cfg, enable_replacement=True), resolved, "python", carry=core.vehicle_carry)
     assert continued.vehicle_carry.retired
     assert continued.vehicle_end_of_life_events == ()
@@ -277,13 +280,24 @@ def test_the_car_battery_ages_at_its_own_temperature(tmp_path, source, expected)
     assert core.vehicle_degradation_tracking[0]["Mean_Temperature_C"] == expected
 
 
+def test_the_minimum_service_time_counts_a_part_of_a_year(scripted):
+    pv, _, _ = inputs("h", days=2)
+    cfg = vehicle(enable_replacement=True, replacement_min_remaining_years=0.75)
+    # The first day closes with half of the simulated span left.
+    core, _ = run(cfg, timeline(pv.index, np.ones(len(pv), dtype=bool)), "python")
+    assert [(event.action, event.reason) for event in core.vehicle_end_of_life_events] == [
+        ("kept", "min_remaining_years")
+    ]
+
+
+@pytest.mark.parametrize("plugged", [True, False])
 @pytest.mark.parametrize("energy,expected", [(20000.0, 20000.0), (0.0, 4000.0)])
-def test_zero_capacity_swap_uses_last_measured_soc_without_unbooked_energy(scripted, energy, expected):
+def test_zero_capacity_swap_uses_last_measured_soc_without_unbooked_energy(scripted, energy, expected, plugged):
     scripted[0][:] = [0.0]
     idx = pd.date_range("2025-01-01", periods=1, freq="h", tz="UTC")
     cfg = vehicle(enable_replacement=True)
-    seed = VehicleCarry(energy, soh_fraction=1.0 if energy > 0.0 else 0.0)
-    core, frame = run(cfg, timeline(idx, [True]), "python", carry=seed)
+    seed = VehicleCarry(energy, soh_fraction=1.0 if energy > 0.0 else 0.0, plugged=plugged)
+    core, frame = run(cfg, timeline(idx, [plugged]), "python", carry=seed)
     assert core.vehicle_carry.energy_wh == expected
     assert frame["Vehicle_Replacement_Energy_Added"].iloc[0] == expected
     assert frame["Vehicle_Capacity_Window_Loss"].iloc[0] == energy

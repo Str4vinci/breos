@@ -316,6 +316,12 @@ def test_vg5_a_site_import_limit_makes_a_departure_short(backend):
     assert (v2h["Vehicle_Departure_Shortfall"] == 0.0).all()
 
 
+def test_a_car_without_discharge_periods_supplies_the_house_in_every_period():
+    cfg = vehicle("v2h", discharge_periods=())
+    frame = run(("peak", "standard"), [1000.0, 1000.0], 40000.0, vehicle_config=cfg)
+    np.testing.assert_allclose(frame["Vehicle_AC_To_Load"], 1000.0, rtol=REL)
+
+
 # --- invariants -----------------------------------------------------------------
 
 
