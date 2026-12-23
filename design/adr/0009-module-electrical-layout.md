@@ -188,21 +188,14 @@ test roofs, of 14 and 28 modules, it found up to 0.31 W more in an hour and
 never less beyond rounding. The error adds up over the modules: with one half of every
 substring of 20 modules shaded by 50 %, the difference is 0.51 W of 6004 W.
 
-A second difference shows only where a voltage limit falls on a bypass diode's
-switch. At the current where the weakest cell stops a substring, its voltage
-drops from what its other cells still give to minus the diode's forward
-voltage, more than 10 V where one cell is shaded. The compiled solver lets the
-string stop anywhere on that drop, as the curve of a shared input does. The
-tabled search has no point there. In random cases with a binding maximum voltage
-it gave up to 28 W less on a string of 4 modules, or 0 W where the range held no
-other point. The same goes for equal minimum and maximum MPPT voltages, where
-the tabled search can find nothing.
-
-The second difference stays small over a year. On the roof of 14 modules with a
-5 kWh battery, the maximum MPPT voltage was lowered in steps from 800 V to 230 V,
-until it limited 95 % of the hours. A string differed by up to 40 W in an hour,
-the annual DC energy by up to 0.008 %, the grid import by up to 0.06 % and the
-savings over 25 years by up to 0.05 %.
+Where a voltage limit falls on a bypass diode's switch, both let the string stop
+on the drop. At the current where the weakest cell stops a substring, its
+voltage drops from what its other cells still give to minus the diode's forward
+voltage, more than 10 V where one cell is shaded. The current stays the same on
+the way, as in the curve of a shared input. The tabled search had no point
+there at first: with a binding maximum voltage it gave too little power, or
+0 W where the range held no other point. It now also takes the current just
+above the maximum voltage, which is at most the current at that voltage.
 
 Running the compiled code
 uncompiled without Numba would give one answer everywhere, but was expected to

@@ -702,8 +702,7 @@ class ShadedStringCurve:
             brackets.append((k - 1, k, np.isfinite(current_limit) & (grid[:, -1] > current_limit)))
 
         def at(current: np.ndarray) -> np.ndarray:
-            # The power at ``current``; -inf where the limits do not allow it,
-            # as where the voltage jumps across the range at a part's cap.
+            # The power at ``current``; -inf where the limits do not allow it.
             voltage = self._terminal_voltage(current, select, cabled)
             allowed = (voltage >= v_min) & (voltage <= v_max) & (current <= current_limit)
             return np.where(allowed, scale * current * voltage, -np.inf)
@@ -726,7 +725,14 @@ class ShadedStringCurve:
             if np.isfinite(v_max):
                 cut = ok & (v_low > v_max)
                 if cut.any():
-                    low = np.where(cut, bisect(low.copy(), high.copy(), v_max)[1], low)
+                    above, below = bisect(low.copy(), high.copy(), v_max)
+                    low = np.where(cut, below, low)
+                    # The current at v_max is at least the one just above it, also where the voltage
+                    # falls past v_max at a bypass diode's switch.
+                    value = np.where(cut & (above <= current_limit), scale * above * v_max, -np.inf)
+                    better = value > best_power
+                    best_power = np.where(better, value, best_power)
+                    best_current = np.where(better, above, best_current)
             if np.isfinite(v_min):
                 cut = ok & (v_high < v_min)
                 if cut.any():
@@ -768,7 +774,7 @@ class ShadedStringCurve:
         selected = np.flatnonzero(rows)
         out = np.zeros(selected.size)
         voltage = np.zeros(selected.size)
-        feasible = (self.v_oc[selected] >= v_min) & (current_limit >= 0.0)
+        feasible = (self.v_oc[selected] >= v_min) & (current_limit >= 0.0) & (v_min <= v_max)
         mismatched = np.isin(selected, self.mismatched) & feasible
         if mismatched.any():
             select = np.searchsorted(self.mismatched, selected[mismatched])
