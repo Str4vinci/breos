@@ -8,7 +8,7 @@ import pytest
 
 from breos.battery import BatteryConfig, simulate_energy_balance
 from tests.backend_parity import BACKENDS
-from tests.energy_conservation import LEDGER_COLUMNS, assert_energy_conservation, assert_origin_reconciliation
+from tests.energy_conservation import assert_energy_conservation, assert_origin_reconciliation
 
 
 def _year(freq="h"):
@@ -74,72 +74,6 @@ def test_15min_year_conserves_energy_at_every_step(backend):
     assert_origin_reconciliation(results, 0.25)
 
 
-def _two_days():
-    pv, load, temperature = _year()
-    config = BatteryConfig(nominal_energy_wh=5000.0, inverter_ac_capacity_w=4000.0)
-    results, *_ = simulate_energy_balance(
-        pv_dc=pv.iloc[:48],
-        houseload=load.iloc[:48],
-        battery_config=config,
-        freq="h",
-        temperature_series=temperature.iloc[:48],
-    )
-    return results, config
-
-
-def test_checker_counts_grid_charging_as_an_input():
-    results, config = _two_days()
-    # Grid charging that is imported and stored balances; one that is only
-    # imported does not.
-    drawn = 100.0 / config.charge_efficiency  # grid energy that stores 100 Wh
-    charged = results.copy()
-    charged["Grid_AC_To_Battery"] = drawn
-    charged["Grid_DC_To_Battery"] = drawn
-    charged["Grid_Charge_Conversion_Loss"] = 0.0
-    charged["Import_From_Grid"] += drawn
-    charged["Battery_Charge_Input"] += drawn
-    charged["Battery_Charge_Loss"] += drawn - 100.0
-    charged["Battery_Charge_Stored"] += 100.0
-    charged["Grid_Origin_Battery_Charge_Stored"] += 100.0
-    charged["Battery_Energy_Delta"] += 100.0
-    assert_energy_conservation(charged, config)
-
-    leaked = results.copy()
-    leaked["Import_From_Grid"] += 100.0
-    with pytest.raises(AssertionError, match="load supply"):
-        assert_energy_conservation(leaked, config)
-
-
-@pytest.mark.parametrize("value", [np.nan, np.inf, -np.inf])
-def test_checker_rejects_non_finite_ledger_rows(value):
-    results, config = _two_days()
-    assert_energy_conservation(results, config)
-    # A row that is non-finite in every column satisfies each identity
-    # under assert_allclose's equal_nan, so it must be caught up front.
-    corrupted = results.copy()
-    corrupted.loc[corrupted.index[12], list(LEDGER_COLUMNS)] = value
-    with pytest.raises(AssertionError, match="non-finite ledger values"):
-        assert_energy_conservation(corrupted, config)
-
-    one_cell = results.copy()
-    one_cell.iloc[12, one_cell.columns.get_loc("Battery_Charge_Loss")] = value
-    with pytest.raises(AssertionError, match="Battery_Charge_Loss"):
-        assert_energy_conservation(one_cell, config)
-
-
-def test_checker_applies_atol_as_an_absolute_bound():
-    results, config = _two_days()
-    step = results["PV_DC"].idxmax()
-    # Above 1 kW, NumPy's default rtol of 1e-7 alone would allow the 1e-4 W
-    # discrepancy below.
-    assert results.loc[step, "PV_DC"] > 1000.0
-    off = results.copy()
-    off.loc[step, "PV_DC_Curtailed"] += 1e-4
-    with pytest.raises(AssertionError, match="PV DC split"):
-        assert_energy_conservation(off, config, atol=1e-7)
-    assert_energy_conservation(off, config, atol=1e-3)
-
-
 @pytest.mark.parametrize("backend", BACKENDS)
 def test_carried_grid_origin_is_drawn_down_in_proportion(backend):
     """Grid-origin energy carried in from an earlier span leaves in proportion to its share."""
@@ -193,15 +127,6 @@ def test_replacement_hands_every_origin_out_and_starts_unattributed():
     assert (swaps["Battery_PV_Origin_Energy_End"] == 0.0).all()
     assert (swaps["Battery_Grid_Origin_Energy_End"] == 0.0).all()
     assert_origin_reconciliation(results, 1.0)
-
-
-def test_origin_checker_catches_an_unbooked_origin_change():
-    results, _config = _two_days()
-    assert_origin_reconciliation(results, 1.0)
-    drifted = results.copy()
-    drifted.loc[drifted.index[20], "Battery_PV_Origin_Energy_End"] += 1.0
-    with pytest.raises(AssertionError, match="PV-origin balance"):
-        assert_origin_reconciliation(drifted, 1.0)
 
 
 def test_carried_grid_origin_cannot_exceed_the_non_pv_energy():

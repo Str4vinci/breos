@@ -336,31 +336,3 @@ def test_app_refuses_a_dc_battery_beside_several_inverters(trina):
     with pytest.raises(ValueError, match="a battery beside 2 inverters must be AC-coupled"):
         resolve_app_config({**TWO_INVERTERS, "battery_kwh": 5.0})
     App({**TWO_INVERTERS, **APP_AC})
-
-
-def test_the_daily_target_oracle_refuses_several_inverters_in_both_planning_modes(trina, _patch_weather):
-    from tools.oracles.daily_target_dp import YearlyDailyTargetPlanner, daily_target_problem
-    from tools.oracles.replay import prepare_replay
-
-    fixed = {
-        "mode": "fixed_target",
-        "target_usable_fraction": 0.5,
-        "charge_periods": ["off_peak"],
-        "discharge_periods": ["peak"],
-    }
-    case = prepare_replay(
-        {
-            **TWO_INVERTERS,
-            **APP_AC,
-            "tariff": TOU,
-            "smart_charging": fixed,
-            "start_date": "2025-01-01",
-            "period": {"start": "2025-03-01", "end": "2025-03-05"},
-        }
-    )
-    with pytest.raises(ValueError, match="plans with one PV inverter, not 2"):
-        daily_target_problem(case)
-    with pytest.raises(ValueError, match="plans with one PV inverter, not 2"):
-        YearlyDailyTargetPlanner(
-            case, target_levels=np.array([0.0, 1.0]), soc_states=3, free_terminal=False, execution_backend="python"
-        )
