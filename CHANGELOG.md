@@ -66,6 +66,9 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   faster. The voltage at which an inverter starts is now solved only at the
   steps where it decides whether the inverter starts. Results do not change, but
   the solver's count of recovered steps can be lower.
+- The yearly cost projection takes about a third of the time, 1.6 instead of
+  4.9 ms for 25 years. The optimizer runs it once per design and Monte Carlo
+  once per run. Results do not change.
 
 ### Fixed
 
