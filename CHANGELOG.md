@@ -83,6 +83,10 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 
 ### Fixed
 
+- Strings with module shading in parallel on one MPPT input could lose power, or
+  deliver nothing, in hours when the input's or a string's maximum current
+  limited them. The search now also looks at the voltages where the exact
+  currents meet those limits (#634).
 - `breos sweep` refuses an `--output` that is one of its own inputs: the config,
   or a weather, forecast, load, battery temperature or car trip file that a run
   reads, also one from the `weather/` directory. It wrote the CSV over that
