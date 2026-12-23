@@ -4,6 +4,7 @@ Utility functions for breos library.
 
 import re
 from importlib.metadata import PackageNotFoundError, version
+from typing import cast
 
 import numpy as np
 import pandas as pd
@@ -100,6 +101,13 @@ def _remap_years_vectorized(index: "pd.DatetimeIndex", year_offset: int):
 
     kept = index if keep.all() else index[keep]
     return keep, kept + pd.DateOffset(years=year_offset)
+
+
+def dominant_year(index: pd.DatetimeIndex) -> int:
+    """The calendar year most of ``index``'s labels fall in, read on its own clock."""
+    if len(index) and index.is_monotonic_increasing and index[0].year == index[-1].year:
+        return int(index[0].year)
+    return int(cast(int, index.year.value_counts().idxmax()))
 
 
 def remap_datetime_index_years(obj, year_offset: int):

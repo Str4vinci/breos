@@ -39,6 +39,7 @@ from breos.constants import (
 )
 from breos.utils import (
     _datetime_index_seconds,
+    dominant_year,
     find_irradiance_column,
     find_met_column,
     get_hours_per_step,
@@ -676,9 +677,11 @@ def fill_leap_day(weather: pd.DataFrame) -> pd.DataFrame:
     index = weather.index
     if not isinstance(index, pd.DatetimeIndex) or index.empty:
         return weather
-    year = int(cast(int, index.year.value_counts().idxmax()))
+    year = dominant_year(index)
+    if not is_leap_year(year):
+        return weather
     february = index.month == 2
-    if not is_leap_year(year) or (february & (index.day == 29)).any():
+    if (february & (index.day == 29)).any():
         return weather
     source = weather[february & (index.day == 28) & (index.year == year)]
     if source.empty:
@@ -1897,6 +1900,9 @@ def _align_temperature_to_index(
     if not finite.all():
         first = source.index[int(np.argmin(finite))]
         raise ValueError(f"{label} has {int((~finite).sum())} readings that are not finite numbers (first at {first})")
+    if len(index) and index.is_monotonic_increasing and index.is_unique and source.index.equals(index):
+        # Each step has its own reading, so the search below would find it.
+        return pd.Series(values.to_numpy(), index=index, name=source.name)
     if align_calendar_year:
         # A representative year is restamped on its own clock, by its dominant
         # year, as the App restamps a TMY: converting it first can split it

@@ -70,7 +70,7 @@ from breos.inverter import (
     as_inverter_conversion,
     convert_units,
 )
-from breos.utils import _datetime_index_ticks, get_hours_per_step, remap_datetime_index_years
+from breos.utils import _datetime_index_ticks, dominant_year, get_hours_per_step, remap_datetime_index_years
 from breos.vehicle import VehicleCarry, VehicleConfig, VehicleSchedule
 
 if TYPE_CHECKING:
@@ -574,8 +574,7 @@ def _align_input_arrays(
             rng_utc[0].tz_convert(load_idx.tz) < first or rng_utc[-1].tz_convert(load_idx.tz) > last
         )
         if extends_past_record and last.tz_localize(None) < first.tz_localize(None) + pd.DateOffset(years=1):
-            load_dominant_year = cast(int, load_utc.year.value_counts().idxmax())
-            sim_dominant_year = cast(int, rng_utc.year.value_counts().idxmax())
+            load_dominant_year, sim_dominant_year = dominant_year(load_utc), dominant_year(rng_utc)
             if load_dominant_year != sim_dominant_year:
                 year_offset = sim_dominant_year - load_dominant_year
                 houseload_series = remap_datetime_index_years(houseload_series, year_offset)

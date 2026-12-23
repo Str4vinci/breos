@@ -38,7 +38,7 @@ from breos.solar import (
     _PVArray,
     _sum_pv_breakdowns,
 )
-from breos.utils import _has_fixed_utc_offset, get_hours_per_step, remap_datetime_index_years
+from breos.utils import _has_fixed_utc_offset, dominant_year, get_hours_per_step, remap_datetime_index_years
 from breos.weather import (
     WEATHER_METADATA_KEY,
     AmbiguousWeatherError,
@@ -169,7 +169,7 @@ def remap_tmy_year(df: pd.DataFrame, target_year: int) -> pd.DataFrame:
         return df
     was_tz = idx.tz
     own_clock = was_tz is not None and _has_fixed_utc_offset(was_tz)
-    dominant_year: int | None = None
+    source_year: int | None = None
     if own_clock:
         idx_shift = idx
     elif was_tz is not None:
@@ -177,13 +177,13 @@ def remap_tmy_year(df: pd.DataFrame, target_year: int) -> pd.DataFrame:
         # day, and the shift moves every other instant as a UTC shift would.
         # The year is the zone's own: rows at local New Year can read as the
         # year before on a February offset that differs from January's.
-        dominant_year = cast(int, idx.year.value_counts().idxmax())
-        idx_shift = idx.tz_convert(_leap_day_clock(was_tz, dominant_year))
+        source_year = dominant_year(idx)
+        idx_shift = idx.tz_convert(_leap_day_clock(was_tz, source_year))
     else:
         idx_shift = idx.tz_localize("UTC")
-    if dominant_year is None:
-        dominant_year = cast(int, idx_shift.year.value_counts().idxmax())
-    offset = target_year - dominant_year
+    if source_year is None:
+        source_year = dominant_year(idx_shift)
+    offset = target_year - source_year
     if offset == 0:
         return fill_leap_day(df)
     weather_metadata = deepcopy(df.attrs.get(WEATHER_METADATA_KEY))
@@ -317,6 +317,13 @@ def _format_utc_offset(seconds: int) -> str:
     return f"UTC{'-' if seconds < 0 else '+'}{hours}:{minutes:02d}"
 
 
+def _whole_hour_offsets(index: pd.DatetimeIndex, timezone: str) -> bool:
+    """Whether ``timezone`` is a whole number of hours from UTC at every one of ``index``'s instants."""
+    ticks_per_hour = {"s": 3600, "ms": 3_600_000, "us": 3_600_000_000, "ns": 3_600_000_000_000}[index.unit]
+    clock = index.tz_convert(timezone).tz_localize(None)
+    return not ((clock.asi8 - index.asi8) % ticks_per_hour).any()  # type: ignore[attr-defined]  # pandas-stubs omits asi8
+
+
 def require_hourly_weather_on_local_hours(weather: pd.DataFrame, freq: str, timezone: str) -> None:
     """Raise when hourly weather cannot share an instant with the location's local hours.
 
@@ -331,6 +338,8 @@ def require_hourly_weather_on_local_hours(weather: pd.DataFrame, freq: str, time
     if get_hours_per_step(freq) != 1.0:
         return
     index = cast(pd.DatetimeIndex, weather.index)
+    if _whole_hour_offsets(index, timezone):
+        return
     utc = index.tz_convert("UTC").tz_localize(None)
     offsets = np.asarray((index.tz_convert(timezone).tz_localize(None) - utc) // pd.Timedelta(seconds=1), np.int64)
     utc_seconds = np.asarray((utc - pd.Timestamp(0)) // pd.Timedelta(seconds=1), np.int64)
@@ -440,6 +449,10 @@ def resample_hourly_weather(
     if not weather.index.is_monotonic_increasing:
         weather = weather.sort_index()
     index = weather.index
+    ticks = np.diff(index.asi8)  # type: ignore[attr-defined]  # pandas-stubs omits asi8
+    if freq != "15min" and ticks[0] > 0 and (ticks == ticks[0]).all() and index[1] - index[0] <= pd.Timedelta(hours=1):
+        # Evenly stepped weather for an hourly study, which the checks below return as it is.
+        return weather
     gaps = index.to_series().diff().iloc[1:].reset_index(drop=True)
     # The most common interval is the step, so neither a missing row nor one
     # stray extra row changes it.
