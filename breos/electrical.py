@@ -1017,7 +1017,8 @@ def string_limited_dc(setup: ElectricalSetup, arrays: Sequence[Any]) -> StringEn
         assert inverter.mppts is not None and inverter.min_mppt_voltage_v is not None
         assert inverter.max_mppt_voltage_v is not None and inverter.startup_voltage_v is not None
         delivered = np.zeros(len(index))
-        open_circuit = np.zeros(len(index))
+        can_start = np.zeros(len(index), dtype=bool)
+        start_v = inverter.startup_voltage_v - _TOLERANCE
         # The inputs' operating voltages, weighted by the power each delivers.
         voltage_power = np.zeros(len(index))
         by_input: dict[int, list[PVString]] = defaultdict(list)
@@ -1077,10 +1078,10 @@ def string_limited_dc(setup: ElectricalSetup, arrays: Sequence[Any]) -> StringEn
                         curves.append(curve)
                     sources: list[Any] = [_GroupSource(group) for group in groups] + [_CurveSource(c) for c in curves]
                     solve: Callable[..., tuple[np.ndarray, np.ndarray, np.ndarray]] = partial(_curves_power, sources)
-                    input_open_circuit = _sources_open_circuit(sources)
+                    voltage_to_start = partial(_sources_open_circuit, sources)
                 else:
                     solve = partial(_input_power, groups, members[0].modules)
-                    input_open_circuit = None
+                    voltage_to_start = partial(_open_circuit_voltage, groups, members[0].modules)
                 unconstrained, limited, input_voltage = solve(
                     inverter.min_mppt_voltage_v, inverter.max_mppt_voltage_v, spec.max_input_current_a, string_limit
                 )
@@ -1100,9 +1101,7 @@ def string_limited_dc(setup: ElectricalSetup, arrays: Sequence[Any]) -> StringEn
                 delivered += limited
                 voltage_power += limited * input_voltage
                 if inverter.startup_voltage_v > 0:
-                    if input_open_circuit is None:
-                        input_open_circuit = members[0].modules * _open_circuit_voltage(groups)
-                    open_circuit = np.maximum(open_circuit, input_open_circuit)
+                    can_start |= voltage_to_start(start_v) >= start_v
         # The inputs' operating voltage, weighted by what each delivers before the
         # inverter's own cap, which sheds power from all of them alike.
         with np.errstate(divide="ignore", invalid="ignore"):
@@ -1111,7 +1110,7 @@ def string_limited_dc(setup: ElectricalSetup, arrays: Sequence[Any]) -> StringEn
             cost += _excess(delivered, inverter.max_usable_dc_power_w)
             delivered = np.minimum(delivered, inverter.max_usable_dc_power_w)
         if inverter.startup_voltage_v > 0:
-            idle = ~_running(delivered > 0, open_circuit >= inverter.startup_voltage_v - _TOLERANCE)
+            idle = ~_running(delivered > 0, can_start)
             cost += np.where(idle, delivered, 0.0)
             delivered = np.where(idle, 0.0, delivered)
             voltage = np.where(idle, 0.0, voltage)
@@ -1900,13 +1899,24 @@ def _curves_power(
     return unconstrained, result, operating_v
 
 
-def _sources_open_circuit(sources: list[Any]) -> np.ndarray:
-    """An input's open-circuit voltage at each step, in V: where its strings' currents cancel; 0 in the dark."""
+def _sources_open_circuit(sources: list[Any], threshold: float | None = None) -> np.ndarray:
+    """An input's open-circuit voltage at each step, in V: where its strings' currents cancel; 0 in the dark.
+
+    It lies between the strings' own open-circuit voltages. With a
+    ``threshold``, a step where all of those are on the same side of it returns
+    the lowest of them, which is on that side too, and is not solved.
+    """
     own = np.asarray([source.v_oc for source in sources], dtype=float)
     lit = np.any(own > 0, axis=0)
     voltage = np.zeros(own.shape[1])
     if len(sources) == 1 or not lit.any():
         return np.where(lit, own.max(axis=0), 0.0) if len(sources) > 1 else own[0]
+    if threshold is not None:
+        lowest = own.min(axis=0)
+        voltage[lit] = lowest[lit]
+        lit = lit & (lowest < threshold) & (own.max(axis=0) >= threshold)
+        if not lit.any():
+            return voltage
     low, high = own[:, lit].min(axis=0), own[:, lit].max(axis=0)
     for _ in range(_BISECTION_STEPS):
         middle = 0.5 * (low + high)
@@ -1917,11 +1927,11 @@ def _sources_open_circuit(sources: list[Any]) -> np.ndarray:
     return voltage
 
 
-def _open_circuit_voltage(groups: list[_StringGroup]) -> np.ndarray:
-    """One module's open-circuit voltage on an input at each step, in V; 0 in the dark.
+def _open_circuit_voltage(groups: list[_StringGroup], modules: int, threshold: float | None = None) -> np.ndarray:
+    """The open-circuit voltage at each step, in V, of an input whose strings have ``modules`` modules; 0 in the dark.
 
     Strings in parallel settle where their currents cancel, between their own
-    open-circuit voltages.
+    open-circuit voltages. ``threshold`` is the one of :func:`_sources_open_circuit`.
     """
     lit = np.any([np.asarray(g.operating.photocurrent, dtype=float) > 0 for g in groups], axis=0)
     voltage = np.zeros(len(lit))
@@ -1934,9 +1944,17 @@ def _open_circuit_voltage(groups: list[_StringGroup]) -> np.ndarray:
     ]
     if len(groups) == 1:
         voltage[lit] = own[0]
-        return voltage
-    scales = [g.parallel * g.string_scale[lit] for g in groups]
+        return modules * voltage
     low, high = np.min(own, axis=0), np.max(own, axis=0)
+    if threshold is not None:
+        voltage[lit] = low
+        between = (modules * low < threshold) & (modules * high >= threshold)
+        if not between.any():
+            return modules * voltage
+        lit[np.flatnonzero(lit)] = between
+        low, high = low[between], high[between]
+        params = [[p[between] for p in group] for group in params]
+    scales = [g.parallel * g.string_scale[lit] for g in groups]
     for _ in range(_BISECTION_STEPS):
         middle = 0.5 * (low + high)
         current = sum(
@@ -1949,7 +1967,7 @@ def _open_circuit_voltage(groups: list[_StringGroup]) -> np.ndarray:
         positive = np.asarray(current) > 0
         low, high = np.where(positive, middle, low), np.where(positive, high, middle)
     voltage[lit] = 0.5 * (low + high)
-    return voltage
+    return modules * voltage
 
 
 def _diode_params(operating: Any) -> tuple[np.ndarray, ...]:
