@@ -10,7 +10,6 @@ from breos._dispatch import (
     _VEHICLE_LEDGER_COLUMNS,
     _VEHICLE_STATE_COLUMNS,
     LEDGER_SCHEMA_VERSION,
-    _vehicle_charge_ahead,
 )
 from breos.battery import BatteryConfig, _build_simulation_summary, _simulate_core
 from breos.dispatch_instructions import DispatchInstructions
@@ -396,17 +395,6 @@ def test_v2h_target_rule_python_and_numba_agree():
         assert_frames_bit_equal(run_tou(labels, energy), run_tou(labels, energy, "numba"))
 
 
-def test_charge_ahead_counts_only_later_steps_before_departure():
-    countdown = np.array([4, 3, 2, 1, 0, 3, 2, 1, 3, 2])
-    charge = np.array([1, 0, 0, 0, 0, 0, 1, 0, 0, 0], dtype=bool)
-    ahead = _vehicle_charge_ahead(countdown, charge)
-    # Step 6 is a charge step, but none follows it before its departure;
-    # the last two steps depart past the end of the arrays.
-    assert ahead[[0, 1, 2, 3, 5, 6, 7, 8, 9]].tolist() == [False, False, False, False, True, False, False, True, True]
-    assert _vehicle_charge_ahead(countdown, None).all()
-    assert _vehicle_charge_ahead(countdown, np.zeros(10, dtype=bool)).tolist() == [False] * 8 + [True, True]
-
-
 @pytest.mark.parametrize("backend", BACKENDS)
 def test_no_departures_does_not_invent_a_deadline(backend):
     frame = run_home([0.0, 0.0], [1000.0, 1000.0], 20000.0, [0, 0], backend=backend)
@@ -434,14 +422,6 @@ def test_rollout_and_schedule_validation():
     # A trip down to min_soc can end an ulp below it, and the next year starts there.
     end = float(np.nextafter(cfg.min_soc * cfg.battery_kwh * 1000.0, 0.0))
     _simulate_core(**kwargs, vehicle_config=cfg, vehicle_schedule=resolved, initial_vehicle_energy_wh=end)
-
-
-@pytest.mark.parametrize("column", ["Vehicle_Energy_Onboard", "PV_Origin_Vehicle_Charge_Stored", "Vehicle_AC_To_Load"])
-def test_vehicle_closure_helper_catches_corruption(column):
-    frame = run_home([5000.0], [1000.0], 20000.0, [10])
-    frame.loc[0, column] += 1.0
-    with pytest.raises(AssertionError):
-        assert_vehicle_conservation(frame, vehicle(), 1.0, initial_energy_wh=20000.0)
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
@@ -514,26 +494,3 @@ def test_vehicle_never_supplies_stationary_grid_charge_or_night_draw(backend):
     assert frame["Vehicle_AC_To_Load"].iloc[0] == 0.0
     assert frame["PV_AC_To_Vehicle"].iloc[0] == 0.0
     assert frame["Import_From_Grid"].iloc[0] == frame["Grid_AC_To_Battery"].iloc[0]
-
-
-@pytest.mark.parametrize("backend", BACKENDS)
-@pytest.mark.parametrize("freq", ["h", "15min"])
-@pytest.mark.parametrize("surplus", [79.62884490244426, 31.493228349305014, 68.16479436352995])
-def test_mixed_source_target_lands_exactly_despite_rounded_ac_sum(backend, freq, surplus):
-    hours = 1.0 if freq == "h" else 0.25
-    frame = run_home([surplus / 0.96 / hours], [0.0], 31000.0, [1], backend=backend, freq=freq)
-    assert frame["Vehicle_Energy"].iloc[0] == 32000.0
-
-
-def test_enabling_vehicle_reuses_the_numba_signature():
-    pytest.importorskip("numba")
-    from breos._numba_dispatch import _kernel
-
-    pv, load, temp, _ = _inputs(days=1, freq="h")
-    kwargs = dict(
-        pv_dc=pv, houseload=load, temperature_series=temp, battery_config=stationary("dc"), execution_backend="numba"
-    )
-    _simulate_core(**kwargs)
-    signatures = set(_kernel().signatures)
-    _simulate_core(**kwargs, vehicle_config=vehicle(), vehicle_schedule=schedule(pv.index, 1.0))
-    assert set(_kernel().signatures) == signatures

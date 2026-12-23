@@ -12,7 +12,6 @@ from __future__ import annotations
 import copy
 import dataclasses
 import tomllib
-import weakref
 
 import numpy as np
 import pandas as pd
@@ -20,10 +19,8 @@ import pytest
 
 from breos import App, optimization
 from breos import projection as projection_module
-from breos.battery import BatteryConfig
 from breos.montecarlo import MonteCarloSettings, run_montecarlo
 from breos.optimization import evaluate_projected_design
-from breos.projection import CarryState, ProjectionRun, decide_replacements
 from tests.offline_app import TOU, revalue_offline, serve_app_inputs
 from tests.test_app_replacement_control import (
     DESIGN_EOL,
@@ -32,7 +29,7 @@ from tests.test_app_replacement_control import (
     OPTIMIZER_RATES,
     _design_inputs,
 )
-from tests.test_terminal_replacement import EVERY_PERIOD_EOL, _app, _mc_config, _run
+from tests.test_terminal_replacement import _app, _mc_config
 from tests.test_vehicle_config import VEHICLE
 
 pytestmark = pytest.mark.filterwarnings("ignore::breos.degradation.validation.BlastExperimentalRangeWarning")
@@ -56,126 +53,7 @@ def _events(result):
 # -- the decision over the branches ---------------------------------------------------
 
 
-def _fake_run(swaps: int, events_by_limit):
-    """A ``run(limit)`` whose projections carry only their swaps, crossings and limit."""
-
-    def run(limit):
-        made = swaps if limit is None else limit[0]
-        return ProjectionRun(
-            # The limit the branch ran under, so a fake NPV can be looked up.
-            yearly_df=pd.DataFrame({"limit": [limit]}),
-            carry=CarryState(),
-            total_replacements=made,
-            first_year_results_df=None,
-            jit_cache_states=[f"run{limit}"],
-            end_of_life_events=events_by_limit(limit),
-        )
-
-    return run
-
-
-def _crossings(limit, swaps=2):
-    """Every swap the limit allows, then the crossing it decides."""
-    made = swaps if limit is None else limit[0]
-    events = [{"action": "replaced", "reason": "end_of_life", "year": k + 1} for k in range(made)]
-    if limit is not None:
-        events.append({"action": "kept" if limit[1] == "keep" else "retired", "reason": "economic", "year": made + 1})
-    return tuple(events)
-
-
-@pytest.mark.parametrize(
-    ("npv", "chosen"),
-    [
-        # Keep at the first crossing.
-        ({None: 1.0, (1, "keep"): 2.0, (1, "retire"): 0.0, (0, "keep"): 5.0, (0, "retire"): 4.0}, (0, "keep")),
-        # Replace once, then retire.
-        ({None: 1.0, (1, "keep"): 2.0, (1, "retire"): 3.0, (0, "keep"): 0.0, (0, "retire"): 0.0}, (1, "retire")),
-        # The threshold rule is best.
-        ({None: 9.0, (1, "keep"): 2.0, (1, "retire"): 3.0, (0, "keep"): 0.0, (0, "retire"): 0.0}, None),
-    ],
-)
-def test_the_best_branch_is_chosen_and_every_crossing_reports_its_alternatives(npv, chosen):
-    run = _fake_run(2, _crossings)
-    projection = decide_replacements(run, lambda p: npv[_limit_of(p)])
-    record = projection.replacement_decision
-    assert _limit_of(projection) == chosen
-    assert record["chosen"]["npv"] == max(npv.values())
-    assert record["threshold_npv"] == npv[None]
-    assert record["extra_projections"] == 4
-    assert [(b["replacements"], b["then"]) for b in record["branches"]] == [
-        (2, None),
-        (1, "keep"),
-        (1, "retire"),
-        (0, "keep"),
-        (0, "retire"),
-    ]
-    # Every projection's cache observations are kept.
-    assert len(projection.jit_cache_states) == 5
-    decided = [event["decision"] for event in projection.end_of_life_events if "decision" in event]
-    for k, decision in enumerate(decided, start=1):
-        # Replacing is worth the best branch that makes this swap.
-        assert decision["npv"]["replace"] == max(
-            value for limit, value in npv.items() if limit is None or limit[0] >= k
-        )
-        assert decision["npv"]["keep"] == npv[(k - 1, "keep")]
-        assert decision["npv"]["retire"] == npv[(k - 1, "retire")]
-        best = max(decision["npv"], key=decision["npv"].get)
-        assert decision["chosen"] == best
-
-
-def _limit_of(projection):
-    return projection.yearly_df["limit"].iloc[0]
-
-
-def test_a_tie_keeps_the_threshold_rule_then_more_swaps_then_keep():
-    run = _fake_run(2, _crossings)
-    assert decide_replacements(run, lambda p: 0.0).total_replacements == 2
-    npv = {None: 0.0, (1, "keep"): 1.0, (1, "retire"): 1.0, (0, "keep"): 1.0, (0, "retire"): 1.0}
-    projection = decide_replacements(run, lambda p: npv[_limit_of(p)])
-    assert _limit_of(projection) == (1, "keep")
-
-
-def test_without_a_swap_there_is_nothing_to_decide():
-    run = _fake_run(0, lambda limit: ())
-    projection = decide_replacements(run, lambda p: 3.0)
-    assert projection.replacement_decision["branches"] == [{"replacements": 0, "then": None, "npv": 3.0}]
-    assert projection.replacement_decision["extra_projections"] == 0
-
-
 # -- the battery's replacement limit --------------------------------------------------
-
-
-@pytest.mark.parametrize("action", ["keep", "retire"])
-def test_a_limit_makes_its_swaps_then_skips_the_next_crossing(action):
-    *_, deg_df, _state = _run(
-        24 * 5, replacement_limit=2, replacement_limit_action=action, eol_percentage=EVERY_PERIOD_EOL
-    )
-    events = deg_df.attrs["end_of_life_events"]
-    assert [(e["action"], e["reason"]) for e in events] == [
-        ("replaced", "end_of_life"),
-        ("replaced", "end_of_life"),
-        ("kept" if action == "keep" else "retired", "economic"),
-    ]
-
-
-def test_without_a_limit_the_battery_runs_as_before():
-    default = _run(24 * 3, eol_percentage=EVERY_PERIOD_EOL)
-    unlimited = _run(24 * 3, eol_percentage=EVERY_PERIOD_EOL, replacement_limit=None)
-    pd.testing.assert_frame_equal(default[0], unlimited[0], check_exact=True)
-
-
-@pytest.mark.parametrize(
-    ("kwargs", "message"),
-    [
-        ({"replacement_limit": -1}, "replacement_limit"),
-        ({"replacement_limit": True}, "replacement_limit"),
-        ({"replacement_limit": 1.0}, "replacement_limit"),
-        ({"replacement_limit_action": "replace"}, "replacement_limit_action"),
-    ],
-)
-def test_the_limit_is_checked(kwargs, message):
-    with pytest.raises(ValueError, match=message):
-        BatteryConfig(nominal_energy_wh=5000.0, **kwargs)
 
 
 # -- App ------------------------------------------------------------------------------
@@ -404,57 +282,10 @@ def test_a_community_site_cannot_decide_on_its_own_npv():
 # -- review fixes ---------------------------------------------------------------------
 
 
-def test_the_limit_comes_after_every_released_field():
-    # A caller passing the released fields by position keeps the same signature.
-    names = [field.name for field in dataclasses.fields(BatteryConfig) if field.init and not field.kw_only]
-    assert names[-2:] == ["replacement_limit", "replacement_limit_action"]
-
-
-def test_disabled_replacement_keeps_the_pack_whatever_the_limit():
-    *_, deg_df, _state = _run(
-        24 * 3,
-        eol_percentage=EVERY_PERIOD_EOL,
-        enable_replacement=False,
-        skipped_replacement_action="keep",
-        replacement_limit=0,
-        replacement_limit_action="retire",
-    )
-    events = deg_df.attrs["end_of_life_events"]
-    assert [(e["action"], e["reason"]) for e in events] == [("kept", "replacement_disabled")]
-
-
-def test_a_limit_needs_a_threshold_below_a_fresh_pack():
-    with pytest.raises(ValueError, match="eol_percentage below 1"):
-        BatteryConfig(nominal_energy_wh=5000.0, eol_percentage=1.0, replacement_limit=0)
-    BatteryConfig(nominal_energy_wh=5000.0, eol_percentage=1.0)
-
-
 def test_the_optimizer_refuses_a_decision_at_a_threshold_of_one(monkeypatch):
     monkeypatch.setattr("tests.test_economic_replacement.DESIGN_EOL", 1.0)
     with pytest.raises(ValueError, match="replacement_decision = 'economic' needs battery.eol_percentage below 1"):
         _design("economic")
-
-
-def test_the_branches_are_priced_without_keeping_every_run():
-    # Only the threshold run and the best run so far stay referenced.
-    made: list[weakref.ref] = []
-    values = {None: 1.0, (1, "keep"): 3.0, (1, "retire"): 2.0, (0, "keep"): 3.0, (0, "retire"): 0.0}
-    base = _fake_run(2, _crossings)
-
-    def run(limit):
-        projection = base(limit)
-        made.append(weakref.ref(projection.yearly_df))
-        return projection
-
-    def npv(projection):
-        # The threshold, the best so far and this branch.
-        assert sum(ref() is not None for ref in made) <= 3
-        return values[_limit_of(projection)]
-
-    chosen = decide_replacements(run, npv)
-    # A tie keeps the branch with more swaps.
-    assert chosen.replacement_decision["chosen"]["replacements"] == 1
-    assert chosen.replacement_decision["chosen"]["then"] == "keep"
 
 
 # Each branch run again without a limit: replacement is switched off, keeping

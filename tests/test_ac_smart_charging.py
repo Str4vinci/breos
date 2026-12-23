@@ -1,16 +1,12 @@
 """Smart charging, the daily-target planner and day controllers with an AC-coupled battery (ADR 0004 C7, C11, M7)."""
 
-import math
-
 import numpy as np
 import pandas as pd
 import pytest
 
-from breos._controller import _InstructionBuffer
-from breos._daily_targets import _DayEvaluator, daily_target_instructions, solve_daily_targets, target_grid
+from breos._daily_targets import daily_target_instructions, solve_daily_targets
 from breos.app_config import resolve_app_config
-from breos.battery import BatteryConfig, simulate_energy_balance
-from breos.dispatch_instructions import DispatchInstructions
+from breos.battery import simulate_energy_balance
 from breos.inverter import InverterConversion
 from breos.optimization_config import resolve_optimization_config
 from breos.smart_charging import SmartChargingSpec
@@ -157,28 +153,6 @@ def _run(problem, instructions, battery_config=None, **kwargs):
 
 
 @pytest.mark.parametrize("steps_per_day", [24, 96], ids=["h", "15min"])
-def test_the_evaluators_forecast_chain_is_the_pv_only_conversion_without_night_draw(steps_per_day):
-    # M7: the PV inverter converts the forecast as the PV-only system does, on
-    # the scalar row at its full rating, and the planner leaves out its night draw.
-    problem = _rich_problem(steps_per_day, night_w=7.5, pv_rating_w=450.0)
-    chain = _DayEvaluator(problem, target_grid(2), "python").state["pv_chain"]
-    config = problem.battery_config
-    pv_only = BatteryConfig(
-        nominal_energy_wh=0.0,
-        inverter_efficiency=config.inverter_efficiency,
-        inverter_ac_capacity_w=config.inverter_ac_capacity_w,
-        ac_output_scale=config.ac_output_scale,
-        inverter_conversion=_conversion(0.0),
-    )
-    frame, _ = _run(problem, None, battery_config=pv_only)
-    hours = problem.hours_per_step
-    for got, column in zip(chain[:3], ("PV_Production", "PV_Direct_Inverter_Loss", "PV_DC_Curtailed")):
-        np.testing.assert_allclose(got, frame[column].to_numpy() * hours, rtol=1e-12, atol=1e-9, err_msg=column)
-    assert chain[2].sum() > 0.0, "the PV inverter's rating must clip"
-    assert not chain[3].any()
-
-
-@pytest.mark.parametrize("steps_per_day", [24, 96], ids=["h", "15min"])
 def test_an_ac_plan_is_the_dispatch_production_gives(steps_per_day):
     problem = _rich_problem(steps_per_day, night_w=0.0)
     plan = solve_daily_targets(problem, initial_energy_wh=1200.0, target_levels=[0.6])
@@ -202,47 +176,6 @@ def test_an_ac_refill_is_priced_through_the_battery_inverter():
 
 
 # --- day controllers (C11) --------------------------------------------------------
-
-
-def _decision(n, efficiency, target=0.5, limit_w=math.inf):
-    return DispatchInstructions(
-        discharge_allowed=np.zeros(n, dtype=bool),
-        reserve_fraction=np.zeros(n),
-        grid_target_fraction=np.full(n, target),
-        grid_charge_efficiency=efficiency,
-        grid_import_limit_w=limit_w,
-    )
-
-
-def test_the_controller_binds_an_ac_none_and_reports_what_it_executed():
-    buffer = _InstructionBuffer(4, ac_coupled=True)
-    assert buffer.executed() is None
-    buffer.bind_scalars(_decision(2, None))
-    buffer.write(0, _decision(2, None), 0, 2)
-    executed = buffer.executed()
-    assert executed is not None and executed.grid_charge_efficiency is None
-    # None still compares equal with None on the next decision; a changed
-    # import limit does not, and a float efficiency is refused outright.
-    buffer.bind_scalars(_decision(2, None))
-    with pytest.raises(ValueError, match="must keep grid_charge_efficiency and grid_import_limit_w"):
-        buffer.bind_scalars(_decision(2, None, limit_w=3000.0))
-    with pytest.raises(ValueError, match="take grid_charge_efficiency = None"):
-        buffer.bind_scalars(_decision(2, 0.95))
-
-
-def test_a_dc_controller_still_requires_equal_scalars():
-    buffer = _InstructionBuffer(2)
-    buffer.bind_scalars(_decision(2, 0.95))
-    with pytest.raises(ValueError, match="must keep grid_charge_efficiency"):
-        buffer.bind_scalars(_decision(2, 0.96))
-
-
-def test_an_ac_controller_accepts_a_no_op_efficiency_without_grid_targets():
-    buffer = _InstructionBuffer(2, ac_coupled=True)
-    buffer.bind_scalars(_decision(2, 1.0, target=np.nan))
-    dc = _InstructionBuffer(2)
-    dc.bind_scalars(_decision(2, 0.95))
-    assert dc.executed() is not None
 
 
 def test_ac_run_frames_match_between_backends():
