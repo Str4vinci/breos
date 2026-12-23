@@ -297,6 +297,13 @@ def test_export_from_the_other_inverter_blocks_grid_charging_and_its_absence_all
     assert partly["PV_AC_Export"] == pytest.approx(100.0) and partly["Grid_AC_To_Battery"] == 0.0
 
 
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_a_site_without_load_or_export_curtails_all_pv_that_the_battery_cannot_take(backend):
+    step = one_step(4000.0, (0.5, 0.5), (True, False), backend, limit=0.0)
+    assert step["PV_AC_To_Battery"] > 0.0 and step["PV_AC_Export"] == 0.0
+    assert step["Site_PV_DC_Curtailed"] == pytest.approx(2000.0)
+
+
 @needs_numba
 @pytest.mark.parametrize("limit", [math.inf, 300.0], ids=["no-limit", "export-limit"])
 @pytest.mark.parametrize("rich", [False, True], ids=["plain", "curve-derate-cable-night"])
