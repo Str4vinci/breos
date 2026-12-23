@@ -198,13 +198,8 @@ def _check_calendar(index: pd.DatetimeIndex, expected: pd.DatetimeIndex) -> None
 def _run_metered(site: HouseholdConfig, index: pd.DatetimeIndex) -> SiteRun:
     cfg, metered = _thaw(site.cfg), site.metered
     assert metered is not None
-    readings = load_meter_readings(**asdict(metered), start_date=cfg["start_date"], timezone=site.timezone)
-    _check_calendar(pd.DatetimeIndex(readings.index), _calendar(cfg, site.timezone))
-    # The same alignment as a load, so both follow the legal clock.
-    import_w, export_w = (
-        align_simulation_inputs(pd.Series(0.0, index=index), readings[[name]], freq="15min").load_w.copy()
-        for name in ("Import", "Export")
-    )
+    readings = load_meter_readings(**asdict(metered), index=index, timezone=site.timezone)
+    import_w, export_w = (readings[name].to_numpy(copy=True) for name in ("Import", "Export"))
     return SiteRun(
         site,
         index,

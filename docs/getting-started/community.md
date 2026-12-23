@@ -140,14 +140,16 @@ unit = "kW"
 
 | Rule | Details |
 | --- | --- |
-| Rows | One full year of 15-minute rows, starting on any date. Missing rows, hourly rows and negative values are refused. |
-| Time | A first column with the start of each interval. With UTC offsets, the file has 23 hours on the spring clock-change day and 25 on the autumn one. Without offsets, every day has 24 hours. |
+| Rows | One full year of 15-minute rows, starting on any date: 365 days of 24 hours, or 366 with a 29 February. Missing rows, hourly rows and negative values are refused. |
+| Time | A first column with the start of each interval and its UTC offset, such as `2026-07-01T00:15+01:00`. |
 | Balance | Import and export are net at the meter, so one of them is zero in every row. A row with both is refused. |
 | `unit` | `W`, `kW`, `Wh` or `kWh`, for both columns. |
 | Other keys | Only `costs`, `cost_preset` and `tariff`. The readings already hold the effect of the load, the equipment and the connection. |
 
-BREOS does not scale the readings, and every project year repeats them. They
-move to the study year by date, import and export together.
+BREOS does not scale or average the readings, and every project year repeats
+them. Each reading moves to the same date and time of the study year, on a clock
+without summer time. If the clocks change on other dates in the two years, the
+readings of the few days in between are one hour off on the legal clock.
 
 The household's reference is the household itself: it buys its import and sells
 its export at its own supplier prices. `npv_alone` is therefore zero, and
