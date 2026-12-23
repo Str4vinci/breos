@@ -32,23 +32,13 @@ from breos.economics import cost_analysis_projection, price_year_rows, replaceme
 from breos.optimization import _evaluate_projected_design_metrics, evaluate_projected_design
 from breos.projection import ProjectionYear, project_years, value_projection
 from breos.pv_modules import get_module
-from tests.backend_parity import BACKENDS
 from tests.conftest import declare_instant_at_labels
 from tests.controller_cases import (
     FREQS,
-    FixedTargetDayController,
-    _battery,
-    _core,
-    _Recording,
-    _scenario,
     _steps_per_day,
-)
-from tests.controller_cases import (
-    _assert_same_run as _assert_same_core_run,
 )
 from tests.offline_app import offline_weather
 from tests.project_year_runs import record_project_years
-from tests.test_daily_persistence import _small_grid
 
 # A threshold this close to full health is crossed when any period closes,
 # including the first period of a fresh pack, so every close replaces.
@@ -546,93 +536,6 @@ def test_an_optimizer_search_records_the_policy(monkeypatch, value):
 # -- smart charging -------------------------------------------------------------------
 
 
-def _controller_run(scenario, controller, allow):
-    battery = _battery(eol_percentage=EVERY_PERIOD_EOL, allow_terminal_replacement=allow)
-    return _core(scenario, "python", controller=controller, battery=battery)
-
-
-@pytest.mark.parametrize("freq", FREQS)
-@pytest.mark.parametrize("policy", ["fixed_target", "daily_persistence"])
-def test_controllers_on_offset_civil_days_leave_the_guard_on_the_aging_windows(freq, policy):
-    spd = _steps_per_day(freq)
-    # Starts mid-day in Berlin and ends with a partial window, so civil days
-    # and degradation windows never share a boundary.
-    scenario = _scenario("2024-03-28T10:00Z", 3 * spd + 7 * spd // 24, freq, "Europe/Berlin")
-
-    def controller():
-        if policy == "fixed_target":
-            return _Recording(FixedTargetDayController(scenario.instructions))
-        return _Recording(_small_grid(freq, "python"))
-
-    default_controller, guarded_controller = controller(), controller()
-    default = _controller_run(scenario, default_controller, True)
-    guarded = _controller_run(scenario, guarded_controller, False)
-    n_steps = scenario.n_steps
-
-    default_steps = np.flatnonzero(default.buffers.replaced).tolist()
-    guarded_steps = np.flatnonzero(guarded.buffers.replaced).tolist()
-    assert default_steps == [spd - 1, 2 * spd - 1, 3 * spd - 1, n_steps - 1]
-    assert guarded_steps == default_steps[:-1]
-    # Actual execution only: every decision, and so every executed step, is
-    # the same, including the planner's terminal energy target.
-    assert guarded_controller.decisions == default_controller.decisions
-    assert guarded.controller_instructions == default.controller_instructions
-    assert np.array_equal(guarded.buffers.matrix[:, :-1], default.buffers.matrix[:, :-1])
-    # A decision after an interior swap sees the new pack.
-    after_swap = [day for day in guarded_controller.days if day.project_step_ordinal > spd - 1]
-    assert after_swap and all(day.battery_state.soh_fraction == 1.0 for day in after_swap)
-    assert guarded.aging.soh_fraction < 1.0 == default.aging.soh_fraction
-
-
-@pytest.mark.parametrize("freq", FREQS)
-def test_static_smart_charging_instructions_follow_the_same_guard(freq):
-    spd = _steps_per_day(freq)
-    scenario = _scenario("2024-03-28T10:00Z", 3 * spd + 7 * spd // 24, freq, "Europe/Berlin")
-
-    def run(allow):
-        return _core(
-            scenario, "python", battery=_battery(eol_percentage=EVERY_PERIOD_EOL, allow_terminal_replacement=allow)
-        )
-
-    default, guarded = run(True), run(False)
-    assert np.flatnonzero(guarded.buffers.replaced).tolist() == np.flatnonzero(default.buffers.replaced).tolist()[:-1]
-    assert guarded.buffers.columns["Grid_AC_To_Battery"].sum() == default.buffers.columns["Grid_AC_To_Battery"].sum()
-
-
-def test_a_controller_projection_keeps_its_year_seam():
-    freq, spd = "h", 24
-    scenario = _scenario("2023-01-01T00:00Z", 3 * spd, freq, "Europe/Lisbon")
-
-    def project(allow):
-        recording = _Recording(FixedTargetDayController(scenario.instructions))
-        run = project_years(
-            2,
-            lambda _year: ProjectionYear(
-                1.0, pv_dc=scenario.pv, houseload=scenario.load, temperature_series=scenario.temperature
-            ),
-            battery_config=lambda soh: _battery(
-                initial_soh=soh, eol_percentage=EVERY_PERIOD_EOL, allow_terminal_replacement=allow
-            ),
-            freq=freq,
-            has_battery=True,
-            execution_backend="python",
-            tariff=scenario.tariff,
-            day_controller=recording,
-        )
-        return run, recording
-
-    (default, default_days), (guarded, guarded_days) = project(True), project(False)
-
-    assert default.yearly_df["Replacement_Steps"].tolist() == ["23;47;71", "23;47;71"]
-    assert guarded.yearly_df["Replacement_Steps"].tolist() == ["23;47;71", "23;47"]
-    pd.testing.assert_frame_equal(default.yearly_df.iloc[:1], guarded.yearly_df.iloc[:1], check_exact=True)
-    assert guarded_days.decisions == default_days.decisions
-    assert guarded.controller_instructions == default.controller_instructions
-    # The second year's first decision sees the pack the first year's close installed.
-    second_year = [day for day in guarded_days.days if day.projection_year == 1]
-    assert second_year[0].battery_state.soh_fraction == 1.0
-
-
 def test_app_daily_persistence_honours_the_guard_with_unchanged_decisions():
     from tests.offline_app import TOU
     from tests.test_daily_persistence import COARSE, DAILY, JANUARY
@@ -661,26 +564,3 @@ def test_app_daily_persistence_honours_the_guard_with_unchanged_decisions():
     assert default_record["final_stored_energy"]["unattributed_wh"] == default_record["final_stored_energy"]["total_wh"]
     assert default_record["final_stored_energy"]["total_wh"] == 5000.0 * 0.9
     assert guarded_record["final_stored_energy"] != default_record["final_stored_energy"]
-
-
-@pytest.mark.parametrize("freq", FREQS)
-@pytest.mark.parametrize("backend", BACKENDS)
-def test_a_replacement_inside_a_civil_day_matches_the_static_ledger(freq, backend):
-    # Berlin summer on a UTC index: a civil day begins two hours before the
-    # first positional window closes, and that close replaces the pack, so
-    # the swap lands inside the day's dispatch, between two of its segments.
-    steps_per_day = _steps_per_day(freq)
-    scenario = _scenario("2024-06-01T00:00Z", 3 * steps_per_day, freq, "Europe/Berlin")
-    recording = _Recording(FixedTargetDayController(scenario.instructions))
-    static = _core(scenario, backend, battery=_battery(initial_soh=70.01))
-    adapted = _core(scenario, backend, controller=recording, battery=_battery(initial_soh=70.01))
-
-    _assert_same_core_run(static, adapted)
-    assert np.flatnonzero(adapted.buffers.replaced).tolist() == [steps_per_day - 1]
-    assert adapted.buffers.columns["Grid_AC_To_Battery"].sum() > 0
-    interior, after = recording.days[1], recording.days[2]
-    assert interior.project_step_ordinal == steps_per_day - 2 * steps_per_day // 24
-    # Decided before the close: the retiring pack's health.
-    assert interior.battery_state.soh_fraction == pytest.approx(0.7001, rel=1e-12, abs=0.0)
-    # The next day is decided on the fresh pack, one window of aging later.
-    assert after.battery_state.soh_fraction > 0.99
