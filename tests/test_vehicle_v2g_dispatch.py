@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from breos._dispatch import _vehicle_charge_steps_ahead
+from breos._dispatch import _vehicle_charge_ahead, _vehicle_charge_steps_ahead
 from breos.battery import BatteryConfig, _simulate_core
 from breos.dispatch_instructions import DispatchInstructions
 from breos.tariffs import TariffPrices, TariffSchedule, resolve_tariff
@@ -104,6 +104,18 @@ def assert_close(frame, expected):
 
 
 VG1_LABELS = ("peak", "peak", "off_peak", "off_peak", "standard")
+
+
+def test_charge_steps_ahead_counts_charge_period_steps_before_the_departure():
+    charge = np.array([False, False, True, True, False])
+    np.testing.assert_array_equal(_vehicle_charge_steps_ahead(np.arange(5, 0, -1), charge), [2, 2, 1, 0, 0])
+    # No charge periods configured: export only above the target (decision 3).
+    np.testing.assert_array_equal(_vehicle_charge_steps_ahead(np.arange(5, 0, -1), None), [0] * 5)
+    # No departure, and a departure past the arrays: only the steps the run holds count.
+    np.testing.assert_array_equal(_vehicle_charge_steps_ahead(np.array([0, 9, 9, 9, 9]), charge), [0, 2, 1, 0, 0])
+    # Where c > 0 a charge-period step is ahead, as A17's mask says.
+    steps = _vehicle_charge_steps_ahead(np.arange(5, 0, -1), charge)
+    assert ((steps > 0) <= _vehicle_charge_ahead(np.arange(5, 0, -1), charge)).all()
 
 
 # Full-precision values of ADR 0010's reference cases, from the helper scripts
