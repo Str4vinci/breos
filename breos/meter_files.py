@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import os
 import re
-import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -36,9 +35,9 @@ class MeterYear:
     filled: pd.DatetimeIndex
 
     def write_csv(self, path: str | os.PathLike[str]) -> None:
-        """Write the plain meter CSV."""
+        """Write the plain meter CSV to a new file."""
         stamps = [stamp.isoformat() for stamp in self.readings.index]
-        self.readings.set_axis(pd.Index(stamps, name="timestamp")).to_csv(path)
+        self.readings.set_axis(pd.Index(stamps, name="timestamp")).to_csv(path, mode="x")
 
     def summary(self) -> str:
         """The period, the totals, and the estimated and filled readings."""
@@ -68,104 +67,109 @@ def read_eredes(file: str | os.PathLike[str]) -> MeterYear:
 
     Times are the ends of the intervals on the Portuguese clock. The export
     lists the repeated autumn hour once, so both of its occurrences take that
-    reading. Where it is listed twice, summer time comes first. Supply point
-    and meter numbers are not read.
+    reading. Where it is listed twice, summer time comes first. File names and
+    cells can hold the supply point or meter number, so messages give the row
+    and never what it holds.
     """
     rows = _eredes_rows(file)
-    try:
-        ends = pd.DatetimeIndex(pd.to_datetime(rows.pop("end"), format="%Y/%m/%d %H:%M"))
-    except ValueError as exc:
-        raise ValueError(f"The E-REDES file has a date or time that is not YYYY/MM/DD HH:MM: {exc}") from None
+    ends = pd.DatetimeIndex(pd.to_datetime(rows.pop("end"), format="%Y/%m/%d %H:%M", errors="coerce"))
+    _refuse_eredes_rows(rows, ends.isna(), "has no date and time in the form YYYY/MM/DD HH:MM")
+    _refuse_eredes_rows(rows, ends != ends.floor(STEP), "does not end on a quarter-hour")
     local = ends.tz_localize(_EREDES_ZONE, ambiguous=~ends.duplicated(), nonexistent="NaT")
-    if local.hasnans:
-        skipped = ends[local.isna()][0]
-        raise ValueError(f"The E-REDES file has a reading at {skipped}, in the hour that the spring change skips.")
-    rows.index = local.tz_convert("UTC") - STEP
-    if rows.index.has_duplicates:
-        twice = local[rows.index.duplicated()][0]
-        raise ValueError(f"The E-REDES file has more than one reading for the quarter-hour that ends at {twice}.")
+    _refuse_eredes_rows(rows, local.isna(), "is in the hour that the spring clock change skips")
+    starts = local.tz_convert("UTC") - STEP
+    _refuse_eredes_rows(rows, starts.duplicated(), "repeats a quarter-hour")
 
-    # The latest year that ends at a midnight. A year that ends inside a leap
-    # day would hold 28 February twice.
-    last = local.max().tz_localize(None).normalize()
-    if (last.month, last.day) == (2, 29):
-        last -= pd.Timedelta(days=1)
-    year = pd.date_range(
-        (last - pd.DateOffset(years=1)).tz_localize(_EREDES_ZONE),
-        last.tz_localize(_EREDES_ZONE),
-        freq=STEP,
-        inclusive="left",
+    # A year of whole days of 24 hours up to the last midnight. A year that
+    # ends inside a leap day would hold 28 February twice.
+    end = local.max().normalize().tz_convert("UTC")
+    if (end.month, end.day) == (2, 29):
+        end -= pd.Timedelta(days=1)
+    year = pd.date_range(end - pd.DateOffset(years=1), end, freq=STEP, inclusive="left").tz_convert(_EREDES_ZONE)
+    listed = np.asarray(year.isin(starts))
+    _refuse_eredes_rows(
+        rows,
+        starts.isin(year) & (rows["import_kw"] > 0) & (rows["export_kw"] > 0),
+        "has import and export at once, which is not a net balance",
     )
-    rows = rows.reindex(year.tz_convert("UTC")).set_axis(year)
-
-    estimated = {name: int(rows[f"{name}_estimated"].sum()) for name in _EREDES_COLUMNS}
+    rows = rows.set_axis(starts).reindex(year.tz_convert("UTC")).set_axis(year)
 
     # The label of an interval that the export leaves out is the clock time of the interval one hour before.
     readings = rows[list(_EREDES_COLUMNS)].astype(float)
-    readings[readings.isna().any(axis=1)] = np.nan
     labels, hour = year + STEP, pd.Timedelta(hours=1)
     repeated = np.asarray(labels.tz_localize(None) == (labels - hour).tz_localize(None))
-    left_out = year[repeated & np.asarray(readings["import_kw"].isna())]
-    readings.loc[left_out] = readings.reindex(left_out - hour).to_numpy()
-    missing = year[readings["import_kw"].isna()]
+    filled = year[repeated & ~listed]
+    readings.loc[filled] = readings.reindex(filled - hour).to_numpy()
+    missing = year[readings.isna().any(axis=1)]
     if len(missing):
         raise ValueError(
-            f"The E-REDES file has no reading for {len(missing)} quarter-hours of the year from "
-            f"{year[0]:%Y-%m-%d} to {year[-1]:%Y-%m-%d} (first at {missing[0]}). BREOS does not invent missing readings."
+            f"The E-REDES file has no reading for {len(missing)} quarter-hours of the year from {year[0]} to "
+            f"{year[-1] + STEP} (first at {missing[0]}). BREOS does not invent missing readings."
         )
-    return MeterYear(readings, estimated, left_out)
+    estimated = {name: int(rows[f"{name}_estimated"].sum()) for name in _EREDES_COLUMNS}
+    return MeterYear(readings, estimated, filled)
+
+
+def _refuse_eredes_rows(rows: pd.DataFrame, bad: Any, problem: str) -> None:
+    """Raise when a row is ``bad``, naming the first by its number in the sheet."""
+    places = np.flatnonzero(np.asarray(bad))
+    if places.size:
+        raise ValueError(f"Row {rows.index[places[0]]} of the E-REDES file {problem} ({places.size} such rows).")
 
 
 def _eredes_rows(file: str | os.PathLike[str]) -> pd.DataFrame:
-    """The dated readings of the workbook in file order, with NaN where it marks a reading as absent."""
+    """The readings of the workbook by row number, with NaN where it marks a reading as absent."""
     try:
         from openpyxl import load_workbook
-        from openpyxl.utils.exceptions import InvalidFileException
     except ImportError as exc:
         raise ImportError('Reading an Excel file needs openpyxl: pip install "breos[excel]"') from exc
     try:
-        workbook = load_workbook(file, read_only=True, data_only=True)
-    except (InvalidFileException, KeyError, zipfile.BadZipFile) as exc:
-        raise ValueError(f"The E-REDES file is not an Excel workbook (.xlsx): {exc}") from None
-    try:
-        if _EREDES_SHEET not in workbook.sheetnames:
-            raise ValueError(f"The E-REDES file has no sheet {_EREDES_SHEET!r}.")
-        places: dict[str, int] | None = None
-        rows: list[dict[str, Any]] = []
-        for number, cells in enumerate(workbook[_EREDES_SHEET].iter_rows(values_only=True), start=1):
-            names = [str(cell).strip() for cell in cells]
-            if names[1:3] == ["Data", "Hora"]:
-                absent = [title for title in _EREDES_COLUMNS.values() if title not in names[:-1]]
-                if absent:
-                    raise ValueError(
-                        f"The E-REDES file has no column {absent[0]!r}. Export the quarter-hour consumption and "
-                        "injection of a supply that injects."
-                    )
-                places = {name: names.index(title) for name, title in _EREDES_COLUMNS.items()}
-            elif places is not None and any(cell is not None for cell in cells):
-                row: dict[str, Any] = {"end": " ".join(names[1:3])}
-                for name, place in places.items():
-                    status = names[place + 1]
-                    if status not in ("Real", "Estimada", "-"):
-                        raise ValueError(f"Row {number} of the E-REDES file has the unknown status {status!r}.")
-                    row[name] = np.nan if status == "-" else _eredes_power(cells[place], number)
-                    row[f"{name}_estimated"] = status == "Estimada"
-                rows.append(row)
-    finally:
-        workbook.close()
+        with open(file, "rb") as handle:
+            workbook = load_workbook(handle, read_only=True, data_only=True)
+            found = _EREDES_SHEET in workbook.sheetnames
+            sheet = list(workbook[_EREDES_SHEET].iter_rows(values_only=True)) if found else []
+    except OSError as exc:
+        raise OSError(f"The E-REDES file cannot be opened: {exc.strerror}.") from None
+    except Exception:  # A damaged workbook fails in many ways, inside zipfile, the XML parser or openpyxl.
+        raise ValueError("The E-REDES file is not a readable Excel workbook (.xlsx).") from None
+    if not found:
+        raise ValueError(f"The E-REDES file has no sheet {_EREDES_SHEET!r}.")
+
+    places: dict[str, int] | None = None
+    rows: dict[int, dict[str, Any]] = {}
+    for number, cells in enumerate(sheet, start=1):
+        names = ["" if cell is None else str(cell).strip() for cell in cells]
+        if names[1:3] == ["Data", "Hora"]:
+            absent = [title for title in _EREDES_COLUMNS.values() if title not in names[:-1]]
+            if absent:
+                raise ValueError(
+                    f"The E-REDES file has no column {absent[0]!r}. Export the quarter-hour consumption and "
+                    "injection of a supply that injects."
+                )
+            places = {name: names.index(title) for name, title in _EREDES_COLUMNS.items()}
+        elif places is not None and any(names):
+            short = max(places.values()) + 2 - len(names)
+            names, cells = names + [""] * short, (*cells, *[None] * short)
+            row: dict[str, Any] = {"end": " ".join(names[1:3])}
+            for name, place in places.items():
+                status = names[place + 1]
+                if status not in ("Real", "Estimada", "-"):
+                    raise ValueError(f"Row {number} of the E-REDES file has an unknown status in {name}.")
+                row[name] = np.nan if status == "-" else _eredes_power(cells[place])
+                if status != "-" and np.isnan(row[name]):
+                    raise ValueError(f"Row {number} of the E-REDES file has no power in kW in {name}.")
+                row[f"{name}_estimated"] = status == "Estimada"
+            rows[number] = row
     if not rows:
         raise ValueError(f"The E-REDES file has no readings below the columns Data and Hora of {_EREDES_SHEET!r}.")
-    return pd.DataFrame(rows)
+    return pd.DataFrame.from_dict(rows, orient="index")
 
 
-def _eredes_power(cell: Any, number: int) -> float:
-    """A power in kW, written as a number or as text with a decimal comma."""
-    text = str(cell).strip()
-    if isinstance(cell, (int, float)) or re.fullmatch(r"[0-9]+(,[0-9]+)?", text):
-        power = float(text.replace(",", "."))
-        if 0 <= power < np.inf:
-            return power
-    raise ValueError(f"Row {number} of the E-REDES file has {text!r} where a power in kW belongs.")
+def _eredes_power(cell: Any) -> float:
+    """A power written as a number or as text with a decimal comma; NaN for anything else."""
+    if isinstance(cell, str) and re.fullmatch(r"[0-9]+(,[0-9]+)?", cell.strip()):
+        return float(cell.replace(",", "."))
+    return float(cell) if isinstance(cell, (int, float)) and 0 <= cell < np.inf else np.nan
 
 
 METER_SOURCES: dict[str, Callable[[str | os.PathLike[str]], MeterYear]] = {"eredes": read_eredes}

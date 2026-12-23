@@ -1052,8 +1052,6 @@ def _cache_command(args: argparse.Namespace) -> int:
 
 
 def _convert_meter(args: argparse.Namespace) -> int:
-    if args.output.exists():
-        raise FileExistsError(f"{args.output} exists already; give another name.")
     year = METER_SOURCES[args.source](args.file)
     year.write_csv(args.output)
     print(year.summary())

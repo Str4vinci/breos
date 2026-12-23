@@ -1,6 +1,7 @@
 """The adaptors that turn a grid operator's meter file into the plain meter CSV. All readings are made up."""
 
 import sys
+import zipfile
 
 import numpy as np
 import pandas as pd
@@ -76,61 +77,118 @@ def test_an_eredes_export_becomes_a_year_that_breos_reads(tmp_path, capsys, list
     assert all((stamp.isoformat() in printed) == (listed == 1) for stamp in autumn)
     assert not any(name in text for name in (CPE, METER) for text in (printed, output.read_text()))
 
-    read = load_meter_readings(output, "import_kw", "export_kw", "kW", "2026-01-01", "Europe/Lisbon")
-    np.testing.assert_allclose(read.sum() / 1000, year.sum(), rtol=1e-12)
+    study = pd.date_range("2026", "2027", freq="15min", inclusive="left", tz="Europe/Lisbon")
+    read = load_meter_readings(output, "import_kw", "export_kw", "kW", study, "Europe/Lisbon")
+    # 21 to 31 December 2025 stand for the same dates of 2026; the rest of the year is in its place.
+    np.testing.assert_allclose(read / 1000, np.roll(year, -11 * 96, axis=0), rtol=1e-12)
 
 
-def test_a_year_with_a_gap_is_refused(tmp_path):
-    _, rows = export()
-    rows[10_000][6] = "-"
-    del rows[9000]
-    with pytest.raises(ValueError, match=r"no reading for 2 quarter-hours .*first at 2026-03-23 18:00:00\+00:00"):
-        meter_files.read_eredes(write(tmp_path / "gap.xlsx", rows))
-
-
-@pytest.mark.parametrize("end, first_day", [("2028-02-29", "2027-02-28"), ("2028-03-01", "2027-03-01")])
-def test_a_year_that_ends_around_a_leap_day_is_one_breos_reads(tmp_path, monkeypatch, end, first_day):
-    expected, rows = export("2027-02-01", end)
+def as_rows(expected, rows):
+    """What the workbook reader returns for these rows, without the workbook."""
     frame = expected.assign(import_kw_estimated=False, export_kw_estimated=False)
     frame["end"] = [f"{row[1]} {row[2]}" for row in rows]
-    monkeypatch.setattr(meter_files, "_eredes_rows", lambda file: frame.reset_index(drop=True))
+    return frame.set_axis(range(6, 6 + len(frame)))
+
+
+def test_only_the_repeated_hour_that_the_file_leaves_out_is_filled(monkeypatch):
+    frame = as_rows(*export())
+    monkeypatch.setattr(meter_files, "_eredes_rows", lambda file: frame.copy())
+    second = frame.index[frame["end"] == "2026/10/25 01:15"][1]
+    frame.loc[second, "export_kw"] = np.nan
+    with pytest.raises(ValueError, match=r"no reading for 1 quarter-hours .*first at 2026-10-25 01:00:00\+00:00"):
+        meter_files.read_eredes("unused")
+    frame.drop(index=[second, 9000], inplace=True)
+    with pytest.raises(ValueError, match=r"no reading for 1 quarter-hours .*first at 2026-03-23"):
+        meter_files.read_eredes("unused")
+
+
+@pytest.mark.parametrize(
+    "end, first",
+    [
+        ("2028-02-29", "2027-02-28 00:00"),
+        ("2028-03-01", "2027-03-01 00:00"),
+        ("2026-03-30", "2025-03-29 23:00"),
+        ("2026-10-26", "2025-10-26 00:00"),
+    ],
+)
+def test_a_year_to_any_day_is_one_breos_reads(tmp_path, monkeypatch, end, first):
+    expected, rows = export(pd.Timestamp(end) - pd.Timedelta(days=370), end)
+    frame = as_rows(expected, rows)
+    monkeypatch.setattr(meter_files, "_eredes_rows", lambda file: frame)
     year = meter_files.read_eredes("unused")
-    assert str(year.readings.index[0].date()) == first_day
+    assert year.readings.index[0] == pd.Timestamp(first, tz="UTC")
     year.write_csv(tmp_path / "house.csv")
-    load_meter_readings(tmp_path / "house.csv", "import_kw", "export_kw", "kW", "2027-01-01", "Europe/Lisbon")
+    study = pd.date_range("2027", "2028", freq="15min", inclusive="left", tz="Europe/Lisbon")
+    load_meter_readings(tmp_path / "house.csv", "import_kw", "export_kw", "kW", study, "Europe/Lisbon")
 
 
 @pytest.mark.parametrize(
     "rows, changes, match",
     [
-        ([reading(status="Anulada")], {}, "Row 6 .*unknown status 'Anulada'"),
-        ([reading(imported="1.234,5")], {}, "Row 6 .*'1.234,5' where a power"),
-        ([reading(imported=-1)], {}, "Row 6 .*'-1' where a power"),
-        ([reading(imported=None)], {}, "Row 6 .*'None' where a power"),
-        ([reading(day="01-01-2026")], {}, "not YYYY/MM/DD"),
-        ([reading("2026/03/29", "01:15")], {}, "spring change skips"),
-        ([reading(), reading()], {}, "more than one reading"),
+        ([reading(status=CPE)], {}, "Row 6 .*unknown status in import_kw"),
+        ([reading()[:5]], {}, "Row 6 .*unknown status in export_kw"),
+        ([reading(imported="1.234,5")], {}, "Row 6 .*no power in kW in import_kw"),
+        ([reading(imported="1.234")], {}, "Row 6 .*no power in kW in import_kw"),
+        ([reading(imported=-1)], {}, "Row 6 .*no power in kW in import_kw"),
+        ([reading(imported=None)], {}, "Row 6 .*no power in kW in import_kw"),
+        ([reading(), reading(day=CPE)], {}, "Row 7 .*no date and time"),
+        ([reading(), reading(time="12:07")], {}, "Row 7 .*not end on a quarter-hour"),
+        ([reading("2026/03/29", "01:15")], {}, "Row 6 .*spring clock change skips"),
+        ([reading(), reading()], {}, "Row 7 .*repeats a quarter-hour"),
+        (
+            [reading(), [*reading(time="00:30")[:5], 0.5, *reading()[6:]], reading("2026/01/02", "00:00")],
+            {},
+            "Row 7 .*at once",
+        ),
+        ([reading(imported=0.5), reading("2026/01/02", "00:00")], {}, "no reading for 35038 quarter-hours"),
         ([], {}, "no readings"),
         ([reading()[:3] + ["1", "Real"]], {"header": [*HEADER[:3], *HEADER[7:9]]}, "no column 'Consumo medido na IC"),
         ([reading()], {"sheet": "Outra"}, "no sheet 'Dados de Energia'"),
     ],
 )
 def test_an_unexpected_eredes_file_is_refused(tmp_path, rows, changes, match):
-    with pytest.raises(ValueError, match=match):
+    with pytest.raises(ValueError, match=match) as refusal:
         meter_files.read_eredes(write(tmp_path / "odd.xlsx", rows, **changes))
+    assert not any(name in str(refusal.value) for name in (CPE, METER))
 
 
-@pytest.mark.parametrize("name", ["text.xlsx", "text.csv"])
-def test_the_command_explains_what_it_cannot_do(tmp_path, capsys, monkeypatch, name):
-    source, output = tmp_path / name, tmp_path / "house.csv"
-    source.write_text("Contador;Data;Hora")
-    command = ["convert-meter", "--source", "eredes", str(source), str(output)]
-    assert main(command) == 1
-    assert "not an Excel workbook" in capsys.readouterr().err
+def damaged(path):
+    """A workbook whose sheet ends in the middle of a row."""
+    whole = write(path.with_suffix(".whole"), [reading()])
+    with zipfile.ZipFile(whole) as old, zipfile.ZipFile(path, "w") as new:
+        for name in old.namelist():
+            new.writestr(name, old.read(name)[: -40 if "sheet1" in name else None])
+
+
+@pytest.mark.parametrize(
+    "make, message",
+    [
+        (lambda path: None, "cannot be opened: No such file"),
+        (lambda path: path.mkdir(), "cannot be opened: Is a directory"),
+        (lambda path: path.write_text("Contador;Data;Hora"), "not a readable Excel workbook"),
+        (damaged, "not a readable Excel workbook"),
+    ],
+    ids=["missing", "folder", "text", "damaged"],
+)
+def test_the_command_explains_a_file_it_cannot_read_without_its_name(tmp_path, capsys, make, message):
+    source = tmp_path / f"Consumos_{CPE}.xlsx"
+    make(source)
+    assert main(["convert-meter", "--source", "eredes", str(source), str(tmp_path / "house.csv")]) == 1
+    printed = capsys.readouterr()
+    assert message in printed.err
+    assert CPE not in printed.err + printed.out
+
+
+def test_the_command_names_the_missing_extra(capsys, monkeypatch):
     monkeypatch.setitem(sys.modules, "openpyxl", None)
-    assert main(command) == 1
+    assert main(["convert-meter", "--source", "eredes", "in.xlsx", "out.csv"]) == 1
     assert 'pip install "breos[excel]"' in capsys.readouterr().err
+
+
+def test_an_existing_file_is_not_overwritten(tmp_path):
+    output = tmp_path / "house.csv"
     output.write_text("kept")
-    assert main(command) == 1
-    assert "exists already" in capsys.readouterr().err
+    index = pd.date_range("2026", periods=4, freq="15min", tz="UTC")
+    with pytest.raises(FileExistsError):
+        meter_files.MeterYear(truth(index), {"import_kw": 0, "export_kw": 0}, index[:0]).write_csv(output)
     assert output.read_text() == "kept"

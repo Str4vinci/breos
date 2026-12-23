@@ -180,7 +180,7 @@ supply point or meter number.
 
 | `--source` | File | What it does |
 | --- | --- | --- |
-| `eredes` | The quarter-hour Excel workbook of an E-REDES supply that injects (mainland Portugal) | Reads the two "medido na IC" columns, which are net in each quarter-hour, not the two "registado" columns. Turns the interval ends on the local clock into interval starts with UTC offsets. Keeps the latest full year. Gives both occurrences of the repeated autumn hour the same readings where the file lists that hour once. Refuses any other missing reading. |
+| `eredes` | The quarter-hour Excel workbook of an E-REDES supply that injects (mainland Portugal) | Reads the two "medido na IC" columns, which are net in each quarter-hour, not the two "registado" columns. Turns the interval ends on the local clock into interval starts with UTC offsets. Keeps the latest full year, so download at least 366 days. Gives both occurrences of the repeated autumn hour the same readings where the file lists that hour once. Refuses any other missing reading, and a row with both import and export. |
 
 For another source, write a CSV file with the same three columns.
 
