@@ -937,6 +937,9 @@ class RestartRecord:
     end_of_life_events: tuple[dict[str, Any], ...]
     # As ProjectionRun.period_energy; None when the run did not keep it.
     period_energy: tuple[dict[str, float], ...] | None = None
+    # Monte Carlo only, which adds it: the run's PV model factor, and the state
+    # of its random generator after the last year.
+    sampling: dict[str, Any] | None = None
 
 
 def horizon_restart_year(old_years: int, min_remaining_years: float) -> int:
@@ -948,6 +951,44 @@ def horizon_restart_year(old_years: int, min_remaining_years: float) -> int:
     moves back by the minimum, rounded up to whole years.
     """
     return max(1, old_years - max(1, math.ceil(min_remaining_years)) + 1)
+
+
+# The battery settings that decide what happens at its end of life. App
+# configs name them ``battery_<name>`` and optimizer configs ``battery.<name>``.
+END_OF_LIFE_RULE = (
+    "eol_percentage",
+    "enable_replacement",
+    "allow_terminal_replacement",
+    "replacement_min_remaining_years",
+    "skipped_replacement_action",
+)
+
+
+def restart_year(
+    saved: RestartRecord, *, min_remaining_years: float, eol_percentage: float, new_end_of_life_rule: bool
+) -> int:
+    """The first project year, counted from 1, that a longer horizon or another end-of-life rule can change.
+
+    ``min_remaining_years`` and ``eol_percentage`` are the new rule's. A run
+    reads its end-of-life rule only when a pack's health reaches the
+    threshold. Until then, two rules give the same years, so the first year
+    that either rule can change is the one of the saved run's first
+    end-of-life event, or an earlier one whose lowest health is at or below
+    the new threshold. It is never later than :func:`horizon_restart_year`.
+    """
+    year = horizon_restart_year(len(saved.states), min_remaining_years)
+    if not new_end_of_life_rule:
+        return year
+    events = [event["year"] for event in saved.end_of_life_events]
+    # A double, as BatteryConfig holds it, and in percent, as saved. Rounding can
+    # only make a year count that did not reach the threshold.
+    threshold_pct = float(eol_percentage) * 100.0
+    reached = [
+        number
+        for number, lowest in enumerate(saved.lowest_soh_pct, start=1)
+        if lowest is not None and lowest <= threshold_pct
+    ]
+    return min([year, *events, *reached])
 
 
 @dataclass(frozen=True)

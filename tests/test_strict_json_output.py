@@ -161,7 +161,7 @@ def test_montecarlo_provenance_and_json_write_nonfinite_statistics_as_null(monke
         }
     )
 
-    def fake_run(_config, settings):
+    def fake_run(_config, settings, **_files):
         summary = _summarize(runs)
         # A statistic with no defined value, the case the CLI must still write.
         summary["npv_savings"]["std"] = float("nan")
