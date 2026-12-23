@@ -72,6 +72,20 @@ def test_a_current_limit_equal_to_a_switch_but_for_rounding_reaches_it(saturatio
     assert lower == (0.0, 0.0)
 
 
+@pytest.mark.parametrize("limit", [np.nextafter(5.0, 0.0), 5.0])
+def test_switches_a_last_digit_apart_at_the_current_limit_are_all_reached(limit):
+    # Three weak substrings, whose diodes switch at 5 A and the next two numbers: the string falls by 0.5 V at each.
+    after = np.nextafter(5.0, np.inf)
+    photo = [[5.0], [after], [np.nextafter(after, np.inf)], [10.0]]
+    clear, _ = kernel.module_voltage(5.0, 10.0, SATURATION, 0.0, 300.0, DIODE)
+    for below in (0.1, 0.4, 0.6, 0.9, 1.1, 1.4):
+        volts = 9 / 3 * clear - below
+        for v_min in (100.0, volts):
+            power, current = _solve(photo, v_min, volts, limit, series=0.0, weight=[1, 1, 1, 9])
+            assert current <= limit
+            assert power == pytest.approx(5.0 * volts, rel=1e-9)
+
+
 @pytest.mark.parametrize("volts", [161.9, 162.1, 162.39])
 def test_a_voltage_on_the_way_through_a_switch_is_reached_at_the_switch(volts):
     power, current = _solve(WEAK, volts, volts, np.inf, series=0.0, weight=COUNT)

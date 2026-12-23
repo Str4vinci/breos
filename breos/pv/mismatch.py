@@ -275,16 +275,17 @@ class ShadedStringCurve:
         weight = merge_units(share, light)
         kept = int((weight > 0).sum(axis=1).max())
         params = self.parts.diode_parameters(np.moveaxis(light[:, :kept], 0, -1), rows)
-        _solver.check_inputs(params, "module_shading", steps=rows, location=self._solver_location)
-        photo, saturation, series, shunt, diode = params
+        # Steps first: the check names the step from the first axis.
+        photo, saturation, series, shunt, diode = by_step = [np.moveaxis(p, -1, 0) for p in params]
+        _solver.check_inputs(by_step, "module_shading", steps=rows, location=self._solver_location)
         return _CompiledSteps(
             weight[:, :kept].copy(),
             share[:, :kept].copy(),
-            np.moveaxis(photo, -1, 0).copy(),
-            np.moveaxis(shunt, -1, 0).copy(),
-            saturation[0, 0, 0].copy(),
-            series[0, 0, 0].copy(),
-            diode[0, 0, 0].copy(),
+            photo.copy(),
+            shunt.copy(),
+            saturation[:, 0, 0, 0].copy(),
+            series[:, 0, 0, 0].copy(),
+            diode[:, 0, 0, 0].copy(),
         )
 
     def _solve_compiled(

@@ -162,15 +162,21 @@ def _best(string, limits, v_min, v_max, current_limit):
         # The interval's ends, from the first current above the limit below, where that diode conducts.
         low = np.nextafter(limits[k - 1], math.inf) if k > 0 else 0.0
         high = min(limits[k], current_limit)
+        reached = limits[k] <= current_limit * (1.0 + _LIMIT_ROUNDING)
+        if low > high and not reached:
+            continue
+        v_high, dv_high = _string(high, *string)
+        if reached:
+            # At a limit the voltage falls by the diode's switching, and can stop anywhere on the way. This also
+            # holds where rounding leaves no interval: the limit below is then the current limit itself.
+            top = v_high if high == limits[k] else _string(limits[k], *string)[0]
+            voltage = min(top, v_max)
+            if voltage >= v_min and high * voltage > best_power:
+                if top <= v_max or _string(np.nextafter(limits[k], math.inf), *string)[0] <= v_max:
+                    best_power, best_current = high * voltage, high
         if low > high:
             continue
         v_low, dv_low = _string(low, *string)
-        v_high, dv_high = _string(high, *string)
-        # At a limit the voltage falls by the diode's switching, and can stop anywhere on the way.
-        reached = limits[k] <= current_limit * (1.0 + _LIMIT_ROUNDING)
-        if reached and v_max < v_high and high * v_max > best_power:
-            if _string(np.nextafter(limits[k], math.inf), *string)[0] <= v_max:
-                best_power, best_current = high * v_max, high
         # The voltage falls with current: no point here beats high * v_low.
         if v_low < v_min or v_high > v_max or high * v_low <= best_power:
             continue

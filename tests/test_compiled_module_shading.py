@@ -90,6 +90,26 @@ def test_a_non_finite_diode_parameter_is_refused(monkeypatch):
         _pair(monkeypatch, 7, 3, 1, backends=(True,))
 
 
+def test_a_non_finite_parameter_is_reported_at_its_own_step(monkeypatch):
+    from breos.solar import IrradianceParts
+
+    known = IrradianceParts.diode_parameters
+    seen = {}
+
+    def broken(self, light, rows):
+        photo, saturation, series, shunt, diode = known(self, light, rows)
+        shunt = np.array(np.broadcast_to(shunt, photo.shape))
+        seen["step"] = rows[-1]
+        shunt[..., -1] = np.nan
+        return photo, saturation, series, shunt, diode
+
+    monkeypatch.setattr(IrradianceParts, "diode_parameters", broken)
+    monkeypatch.setattr(ShadedStringCurve, "_uniform_curve", lambda self: None)
+    with pytest.raises(ValueError, match="non-finite diode parameters at module_shading") as error:
+        _pair(monkeypatch, 7, 3, 1, backends=(True,))
+    assert f"step {seen['step']}:" in str(error.value).replace(",", ":")
+
+
 def test_steps_with_the_same_shade_on_every_module_solve_one_substring(monkeypatch):
     _, compiled = _pair(monkeypatch, 7, 3, 1)
     steps = compiled._compiled
