@@ -141,7 +141,9 @@ every few minutes find the highest. BREOS assumes the highest peak inside the
 window on every step: hourly and 15-minute steps cannot resolve what a tracker
 does between sweeps. Its search refines the best few peaks of each curve, so a
 curve with more peaks, or a very narrow one, can still have its highest peak
-missed.
+missed. With Numba, a string with module shading that is alone on its input is
+[searched between every two bypass switches](../how-to/sky-model-and-horizon.md#numba-and-module-shading)
+instead.
 
 With several inverters, each clips and converts its own strings' DC, and
 their AC outputs add up; a battery beside them must be AC-coupled (see

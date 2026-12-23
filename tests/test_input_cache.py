@@ -114,7 +114,6 @@ CHANGES = {
     "smart_charging": {"tariff": TOU, "smart_charging": FIXED_TARGET},
     "emissions_country": {"emissions_country": "ES"},
     "export_emissions_factor_gco2_kwh": {"export_emissions_factor_gco2_kwh": 100.0},
-    "execution_backend": {"execution_backend": "numba"},
 }
 
 

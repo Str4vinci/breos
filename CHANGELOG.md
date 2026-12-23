@@ -71,6 +71,24 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   1 kB. Results do not change, and states saved by earlier versions still load.
   Code that read the daily history from the state can use the `SOH` and
   `Cumulative_FEC` columns of the daily degradation table.
+- Runs with module-shaded strings in parallel on one input are about 10 %
+  faster. The voltage at which an inverter starts is now solved only at the
+  steps where it decides whether the inverter starts. Results do not change, but
+  the solver's count of recovered steps can be lower.
+- The yearly cost projection takes about a third of the time, 1.6 instead of
+  4.9 ms for 25 years. The optimizer runs it once per design and Monte Carlo
+  once per run. Results do not change.
+- With Numba, runs with `pv_strings[i].module_shading` are 2 to 5
+  times faster: two one-year test roofs take 3.3 and 3.8 s instead of 6.9 and
+  12.0 s. A new
+  solver finds the best operating point of a string that is alone on its MPPT
+  input. Results change slightly: a string's power is up to 0.31 W higher in an
+  hour on the test roofs, and the annual DC energy less than 0.001 % higher. The
+  gain can be larger where the maximum MPPT voltage limits the string.
+  Runs without Numba, strings that share an input, modules with a stated
+  breakdown voltage and modules with more than two parallel cell strings keep
+  the earlier solver and its results. For a shaded string
+  alone on its input, `execution_backend` can therefore change the results.
 
 ### Fixed
 

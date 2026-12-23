@@ -170,3 +170,41 @@ caller that needs it.
   limiting fraction over its cell count, without a new key.
 - A module whose `N_Cells` does not divide into whole chains on every diode
   is refused.
+
+## Addition, 2026-12-23: a compiled solver
+
+With `execution_backend = "numba"`, a module-shaded string alone on its MPPT
+input is solved by `breos/pv/_shaded_string_kernel.py`. The model is the same.
+The solver differs: it evaluates the diode equation where its search needs it,
+and searches each interval between two bypass switches once, where the power has
+one peak. The tabled solver stays for a run without Numba, for strings that
+share an input, for a stated breakdown voltage and for more than two parallel
+cell strings.
+
+The two do not agree bit for bit, unlike every other pair of backends. The
+tabled solver interpolates a half-cut substring's voltage, which lies slightly
+below the curve, so the compiled one finds slightly more. Over a year of two
+test roofs, of 14 and 28 modules, it found up to 0.31 W more in an hour and
+never less beyond rounding. The error adds up over the modules: with one half of every
+substring of 20 modules shaded by 50 %, the difference is 0.51 W of 6004 W.
+
+A second difference shows only where a voltage limit falls on a bypass diode's
+switch. At the current where the weakest cell stops a substring, its voltage
+drops from what its other cells still give to minus the diode's forward
+voltage, more than 10 V where one cell is shaded. The compiled solver lets the
+string stop anywhere on that drop, as the curve of a shared input does. The
+tabled search has no point there. In random cases with a binding maximum voltage
+it gave up to 28 W less on a string of 4 modules, or 0 W where the range held no
+other point. The same goes for equal minimum and maximum MPPT voltages, where
+the tabled search can find nothing.
+
+The second difference stays small over a year. On the roof of 14 modules with a
+5 kWh battery, the maximum MPPT voltage was lowered in steps from 800 V to 230 V,
+until it limited 95 % of the hours. A string differed by up to 40 W in an hour,
+the annual DC energy by up to 0.008 %, the grid import by up to 0.06 % and the
+savings over 25 years by up to 0.05 %.
+
+Running the compiled code
+uncompiled without Numba would give one answer everywhere, but was expected to
+be much slower than the tables. Because the PV now depends on the backend,
+`execution_backend` is part of the prepared-input and Monte Carlo cache keys.
