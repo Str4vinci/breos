@@ -54,6 +54,23 @@ def test_an_error_in_a_thread_reaches_the_caller(monkeypatch):
         solve_in_threads(lambda part: 1 // 0, 100, 10)
 
 
+def test_each_step_keeps_its_own_limit_and_cable(monkeypatch):
+    pytest.importorskip("numba")
+    from breos.pv.mismatch import ShadedStringCurve
+    from tests import solver_cases
+
+    monkeypatch.setattr(solver_cases, "ShadedStringCurve", lambda *a, **k: ShadedStringCurve(*a, **k, compiled=True))
+    curve = solver_cases.represented(5, 3, 2, None, cases=150, cable_ohm=2.0)
+    steps, scale = curve._compiled, curve.scale[curve.mismatched]
+    limit = np.linspace(1.0, 12.0, scale.size)
+    solved = []
+    for threads in (1, 3):
+        monkeypatch.setattr(execution, "solver_threads", lambda threads=threads: threads)
+        solved.append(curve._solve_compiled(steps, scale, 2.0, 20.0, 150.0, limit))
+    for one, several in zip(*solved, strict=True):
+        assert one.tobytes() == several.tobytes()
+
+
 @pytest.mark.parametrize("shared", [False, True], ids=["alone", "in parallel"])
 def test_the_result_does_not_depend_on_the_number_of_threads(_patch_weather, monkeypatch, shared):
     pytest.importorskip("numba")

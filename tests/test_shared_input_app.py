@@ -69,8 +69,9 @@ def _energies(config, monkeypatch):
         {},
         {"max_input_current_a": 11.0},
         {"max_mppt_voltage_v": 240, "startup_voltage_v": 235, "min_mppt_voltage_v": 200},
+        {"startup_voltage_v": 335},
     ],
-    ids=["free", "current", "voltage"],
+    ids=["free", "current", "voltage", "start"],
 )
 def test_a_run_gives_at_least_the_tabled_power(_patch_weather, monkeypatch, build, limits):
     tabled, compiled, counts = _energies(build(**limits), monkeypatch)

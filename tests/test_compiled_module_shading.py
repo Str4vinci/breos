@@ -125,6 +125,10 @@ def test_only_units_alike_in_light_and_cells_are_merged():
     np.testing.assert_array_equal(kernel.merge_units(share, light), [[2.0, 1.0, 1.0, 0.0]])
     np.testing.assert_array_equal(light[0, :3, 0, 0], [900.0, 900.0, 300.0])
     np.testing.assert_array_equal(share[0, :3, 0, 0], [0.3, 0.2, 0.3])
+    # Alike in the first parallel cell string only.
+    light, share = np.full((1, 2, 2, 2), 900.0), np.full((1, 2, 2, 2), 0.3)
+    light[0, 1, 1, 1] = 300.0
+    np.testing.assert_array_equal(kernel.merge_units(share, light), [[1.0, 1.0]])
 
 
 def test_a_breakdown_voltage_and_other_layouts_keep_the_tabled_solver(monkeypatch):
@@ -199,6 +203,24 @@ def test_two_halves_shaded_evenly_but_differently():
     # The lone split substring, and the eleven clear ones as one.
     assert sorted(compiled._compiled.weight[0]) == [1.0, 11.0]
     np.testing.assert_allclose(compiled.mpp, tabled.mpp, rtol=2e-4)
+
+
+def test_a_substring_without_halves_keeps_its_fractions_beside_one_with_halves():
+    from breos.pv.shading import ModuleShading
+    from breos.pv_modules import get_module
+    from tests.cell_reference import half, parts
+
+    module = get_module("Generic_400W")
+    grid = {"azimuth_deg": [0], "elevation_deg": [0]}
+    limited = {"beam_shaded_fraction": [[0.2]], "limiting_shaded_fraction": [[0.9]]}
+    clear = {"beam_shaded_fraction": [[0.0]]}
+    halved = {"halves": [half(0.1), half(0.7)]}
+    shading = ModuleShading.from_mapping({**grid, "modules": [{"substrings": [limited, halved, clear]}] * 2})
+    light = parts(module)
+    curve = ShadedStringCurve(shading, light, np.ones(len(light.beam)), 2, compiled=True)
+    _, mean, limiting = curve._halves
+    np.testing.assert_allclose(mean[0, :, :, 0], [[0.2, 0.2], [0.1, 0.7], [0.0, 0.0]])
+    np.testing.assert_allclose(limiting[0, 0, :, 0], 0.9)
 
 
 def test_a_year_cache_built_for_the_other_backend_is_not_reused(tmp_path, write_multiyear_weather, monkeypatch):
