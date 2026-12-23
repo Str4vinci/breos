@@ -6,6 +6,12 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 
 ### Added
 
+- `battery_initial_soh` starts a project with a used battery, for example 0.8
+  for one with 80 % of its capacity left. The battery continues its ageing curve:
+  BREOS repeats a reference day (25 °C, one cycle between 80 % and 20 %) until a
+  new battery reaches that health. `[battery_history]` describes another past.
+  The result reports the years and full cycles the past implies. This works with
+  the native and the BLAST models.
 - `optimize_system_multi_objective(restart_file=...)` saves every design the
   search scores, so that an interrupted search can continue. The same call made
   again simulates the missing designs, and only the last project year of the
@@ -53,6 +59,15 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   or as for a longer horizon if that is earlier.
   Its values are bit for bit those of a new projection with the new rule. The
   designs of a search stay the ones that it chose under its own rule.
+- A community household that already has PV of unknown size can take part with
+  its meter readings: `[participants.metered]` names a CSV file with a year of
+  net 15-minute import and export. Its export enters the pool, and its savings
+  are the gain from sharing alone.
+- `breos convert-meter --source eredes FILE.xlsx house.csv` turns the
+  quarter-hour workbook of an E-REDES supply that injects into that CSV file. It
+  prints the period, the totals, and the estimated and filled readings, and does
+  not copy the supply point or meter number. Reading Excel files needs the new
+  extra: `pip install "breos[excel]"`.
 
 ### Changed
 
@@ -86,6 +101,11 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   nothing, in hours when the maximum MPPT voltage fell inside the voltage drop
   at a bypass diode's switch. It now runs at that voltage, with and without
   Numba.
+- Strings with module shading in parallel on one MPPT input could lose power, or
+  deliver nothing, in hours when the input's or a string's maximum current
+  limited them. The search no longer drops a voltage range because a tabled
+  current reads slightly too high, and looks again where such a limit binds
+  (#634).
 - `breos sweep` refuses an `--output` that is one of its own inputs: the config,
   or a weather, forecast, load, battery temperature or car trip file that a run
   reads, also one from the `weather/` directory. It wrote the CSV over that

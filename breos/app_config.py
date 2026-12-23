@@ -54,8 +54,9 @@ from breos.constants import (
     SKIPPED_REPLACEMENT_ACTIONS,
     default_power_limit_c_rate,
 )
+from breos.degradation.history import MAX_CYCLES_PER_DAY, BatteryHistory
 from breos.degradation.native import CALENDAR_PARAMETERS
-from breos.degradation.profiles import ENABLED_BLAST_MODEL_KEYS
+from breos.degradation.profiles import ENABLED_BLAST_MODEL_KEYS, SECOND_LIFE_BLAST_MODEL
 from breos.economics import (
     COST_CONFIG_KEY_TO_PARAM,
     DEFAULT_DISCOUNT_RATE,
@@ -1224,6 +1225,27 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         ),
         summary="battery.eol_percentage",
     ),
+    "battery_initial_soh": AppConfigField(
+        affects_inputs=False,
+        check=number(minimum=0, maximum=1, min_exclusive=True),
+        default=1.0,
+        doc=(
+            "State of health at which the first battery starts, as a fraction: 0.8 is a used battery with 80 % of "
+            "`battery_kwh` left. Must be above `battery_eol_percentage`. Its past is one repeated day, see "
+            "[`[battery_history]`](#battery_history). A replacement is a new battery. Has no effect with "
+            "`battery_kwh = 0`"
+        ),
+        summary="battery.initial_soh",
+    ),
+    "battery_history": AppConfigField(
+        affects_inputs=False,
+        default=None,
+        doc=(
+            "What a used battery did before the project. `None` uses the reference day. Only with "
+            "`battery_initial_soh` below 1. See [`[battery_history]`](#battery_history)"
+        ),
+        summary="battery.history",
+    ),
     "battery_enable_replacement": AppConfigField(
         affects_inputs=False,
         check=boolean,
@@ -1466,6 +1488,39 @@ INDOOR_MODEL_TABLE = TableSpec(
         ),
         "floor_c": f"Lowest indoor temperature in °C (default {DEFAULT_INDOOR_FLOOR_C:g})",
         "ceiling_c": f"Highest indoor temperature in °C (default {DEFAULT_INDOOR_CEILING_C:g}); not below `floor_c`",
+    },
+)
+
+
+def _check_history_soc(table: dict[str, Any], where: str) -> None:
+    history = BatteryHistory(**table)
+    if history.min_soc >= history.max_soc:
+        raise ValueError(
+            f"'{where}.min_soc' ({history.min_soc:g}) must be below '{where}.max_soc' ({history.max_soc:g}); "
+            "a battery that was only stored has cycles_per_day = 0 and rests at max_soc"
+        )
+
+
+BATTERY_HISTORY_TABLE = TableSpec(
+    "battery_history",
+    keys={
+        "temperature": number(),
+        "min_soc": number(minimum=0, maximum=1),
+        "max_soc": number(minimum=0, maximum=1),
+        "cycles_per_day": number(minimum=0, maximum=MAX_CYCLES_PER_DAY),
+    },
+    check=_check_history_soc,
+    docs={
+        "temperature": f"Battery temperature in °C (default {BatteryHistory.temperature:g})",
+        "min_soc": f"State of charge at the bottom of each cycle (default {BatteryHistory.min_soc:g})",
+        "max_soc": (
+            f"State of charge at the top of each cycle, and between cycles (default {BatteryHistory.max_soc:g})"
+        ),
+        "cycles_per_day": (
+            f"Cycles between `max_soc` and `min_soc` per day, from 0 to {MAX_CYCLES_PER_DAY} "
+            f"(default {BatteryHistory.cycles_per_day:g}). 0.5 is one cycle every second day; 0 is a battery that "
+            "was only stored, at `max_soc`"
+        ),
     },
 )
 
@@ -2894,6 +2949,7 @@ TERMINAL_VALUE_TABLE = TableSpec(
 NESTED_TABLE_SPECS: Mapping[str, TableSpec] = {
     "costs": COSTS_TABLE,
     "battery_indoor_model": INDOOR_MODEL_TABLE,
+    "battery_history": BATTERY_HISTORY_TABLE,
     "tariff": TARIFF_TABLE,
     "reference_tariff": REFERENCE_TARIFF_TABLE,
     "export": EXPORT_TABLE,
@@ -3245,6 +3301,23 @@ def _validate_battery_and_degradation(cfg: dict[str, Any]) -> None:
         raise FileNotFoundError(f"battery_temperature file not found: {battery_temperature}")
     if cfg["battery_indoor_model"] is not None:
         INDOOR_MODEL_TABLE.validate(cfg["battery_indoor_model"])
+    if cfg["battery_history"] is not None:
+        cfg["battery_history"] = BATTERY_HISTORY_TABLE.validate(cfg["battery_history"])
+    # A plain float, since NumPy numbers of another precision compare equal to it.
+    initial_soh = cfg["battery_initial_soh"] = float(cfg["battery_initial_soh"])
+    if initial_soh == 1:
+        if cfg["battery_history"] is not None:
+            raise ValueError("'battery_history' describes a used battery; it needs 'battery_initial_soh' below 1")
+    elif initial_soh <= cfg["battery_eol_percentage"]:
+        raise ValueError(
+            f"'battery_initial_soh' ({initial_soh:g}) must be above 'battery_eol_percentage' "
+            f"({cfg['battery_eol_percentage']:g})"
+        )
+    elif cfg["blast_model"] == SECOND_LIFE_BLAST_MODEL:
+        raise ValueError(
+            f"blast_model = '{SECOND_LIFE_BLAST_MODEL}' already starts as a used battery; leave out "
+            "'battery_initial_soh' and give the capacity left today as 'battery_kwh'"
+        )
     check_calendar_model(cfg["calendar_model"], "calendar_model")
     start_date = cfg["start_date"]
     # datetime subclasses date, so it is excluded before the date case.

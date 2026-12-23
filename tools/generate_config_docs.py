@@ -29,6 +29,7 @@ from breos.app_config import (  # noqa: E402
     AC_CABLE_TABLE,
     ANNUAL_NETWORK_CREDIT_TABLE,
     APP_CONFIG_FIELDS,
+    BATTERY_HISTORY_TABLE,
     COSTS_TABLE,
     ELECTRICAL_ENVIRONMENT_TABLE,
     INDOOR_MODEL_TABLE,
@@ -83,6 +84,13 @@ TABLES: tuple[tuple[str, TableSpec, str], ...] = (
         "The indoor-buffering model, as `[battery_indoor_model]` in TOML. It remaps the resolved "
         "`battery_temperature` (weather, fixed or CSV) to an indoor battery temperature. Omitting the table applies "
         "it with the defaults.",
+    ),
+    (
+        "battery_history",
+        BATTERY_HISTORY_TABLE,
+        "What a used battery did before the project, as `[battery_history]` in TOML. BREOS repeats this day on a new "
+        "battery until it reaches `battery_initial_soh`, and starts the project from that state. A key you omit comes "
+        "from the reference day, the defaults shown. See [A used battery](configuration.md#a-used-battery).",
     ),
     (
         "pv_arrays",

@@ -73,6 +73,12 @@ def test_a_later_layer_replaces_the_other_sizing_key():
     assert resolve_app_config(swept).inverter_ac_capacity_w == 3000.0
 
 
+def test_a_swept_table_replaces_the_whole_table():
+    base = {"smart_charging": {"mode": "discharge_only", "discharge_periods": ["peak"]}}
+    disabled = {"smart_charging": {"mode": "disabled"}}
+    assert _apply_sweep_values(base, disabled) == disabled
+
+
 def test_a_cli_flag_replaces_the_file_ratio(tmp_path):
     config_file = tmp_path / "system.toml"
     config_file.write_text(

@@ -44,6 +44,7 @@ from breos.projection import (
     reprice_tariff_year_rows,
     restart_year,
     run_projection,
+    starting_pack,
     tariff_records,
     value_projection,
 )
@@ -1064,6 +1065,7 @@ def run_app_simulation(
         final_soh_pct=current_soh,
         replacement_events=replacement_events,
         state=degradation_state,
+        used_pack=starting_pack(cfg) if has_battery else None,
     )
 
     if execution_backend == "numba":

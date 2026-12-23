@@ -12,7 +12,7 @@ import hashlib
 import json
 from collections.abc import Iterator, Mapping
 from copy import deepcopy
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from types import MappingProxyType
 from typing import Any, cast
 
@@ -35,8 +35,8 @@ from breos.community.config import CommunityConfig, HouseholdConfig, _thaw
 from breos.community.settlement import SETTLEMENT_SCHEMA_VERSION, MeterBalances, settle_meter_balances
 from breos.degradation.results import DegradationEngineName, build_degradation_summary_from_state
 from breos.execution import aggregate_jit_cache_states, backend_provenance, config_has_battery
-from breos.load_profiles import LOAD_PROFILE_METADATA_KEY, load_profile
-from breos.projection import ProjectionRun, ProjectionYear, run_projection
+from breos.load_profiles import LOAD_PROFILE_METADATA_KEY, load_meter_readings, load_profile
+from breos.projection import ProjectionRun, ProjectionYear, run_projection, starting_pack
 from breos.pv.model_options import solar_position_record, solar_position_warning_scope, warn_solar_position_fallback
 from breos.runners.app import _bifacial_summary, _series_energy_kwh
 from breos.smart_charging import (
@@ -61,7 +61,8 @@ class SiteRun:
     """A site's standalone physics and the unrounded inputs PR 4 will price.
 
     ``projection`` is absent for a load-only household. Its ``load_w`` and
-    ``meters`` hold step flows and its unserved load repeats each year.
+    ``meters`` hold step flows and its unserved load repeats each year. A
+    metered household's ``load_w`` is its measured import, all that is known.
     PV sites retain full-horizon priced flows in W, year rows, carry and
     event records. The first dispatch frame is kept with ``retain_site_frames=True``.
     ``meters`` are Wh and own their arrays, separate from projection powers.
@@ -194,6 +195,27 @@ def _check_calendar(index: pd.DatetimeIndex, expected: pd.DatetimeIndex) -> None
         raise ValueError("site does not cover the community's full 15-minute calendar")
 
 
+def _run_metered(site: HouseholdConfig, index: pd.DatetimeIndex) -> SiteRun:
+    cfg, metered = _thaw(site.cfg), site.metered
+    assert metered is not None
+    readings = load_meter_readings(**asdict(metered), index=index, timezone=site.timezone)
+    import_w, export_w = (readings[name].to_numpy(copy=True) for name in ("Import", "Export"))
+    return SiteRun(
+        site,
+        index,
+        None,
+        (_meter_balances(import_w, export_w),) * cfg["projection_years"],
+        pd.Series(import_w, index=index, name="Metered_Import"),
+        site.tariff.resolve(index, site.timezone) if site.tariff else None,
+        None,
+        {
+            "config_hash": _config_hash(site),
+            "meter": dict(readings.attrs["meter"]),
+            "execution": {"effective": "metered"},
+        },
+    )
+
+
 def _run_household(site: HouseholdConfig, deps: AppRuntimeDependencies, index: pd.DatetimeIndex) -> SiteRun:
     cfg = _thaw(site.cfg)
     load = load_consumption_profile(cfg, deps, site.timezone)
@@ -314,6 +336,7 @@ def _run_pv_site(site: ResolvedAppConfig, deps: AppRuntimeDependencies, *, retai
                 if count
             ],
             state=projection.carry.degradation_state,
+            used_pack=starting_pack(cfg) if has_battery else None,
         ),
     }
     if spec is not None and tariff is not None and (controller is not None or instructions is not None):
@@ -438,7 +461,7 @@ def run_community(
         site = definitions[site_id]
         if isinstance(site, HouseholdConfig):
             try:
-                sites[site_id] = _run_household(site, deps, index)
+                sites[site_id] = _run_metered(site, index) if site.metered else _run_household(site, deps, index)
             except (ValueError, TypeError, OSError) as exc:
                 raise type(exc)(f"site '{site_id}': {exc}") from exc
     sites = {key: sites[key] for key in sorted(sites)}

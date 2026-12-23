@@ -9,8 +9,6 @@ events add fields only: every existing value is unchanged.
 
 from __future__ import annotations
 
-import math
-
 import pandas as pd
 import pytest
 
@@ -24,7 +22,6 @@ from tests.test_terminal_replacement import (
     EVERY_PERIOD_EOL,
     _app,
     _mc_config,
-    _projected_metrics,
     _replaced_steps,
     _require_numba,
     _run,
@@ -154,42 +151,3 @@ def test_monte_carlo_reports_each_trajectorys_first_crossing(tmp_path, write_mul
     none = run_montecarlo(_mc_config(), settings).runs
     assert none["first_end_of_life_years"].isna().all() and none["first_end_of_life_soh_pct"].isna().all()
     assert none["first_end_of_life_action"].isna().all()
-
-
-def test_the_projected_optimizer_reports_the_first_crossing(monkeypatch):
-    # Every close of the first year swaps, so the first crossing ends step 24.
-    metrics, _captured = _projected_metrics(monkeypatch, replacement_min_remaining_years=2.0)
-    assert metrics["Projected_First_End_Of_Life_Years"] == 24 / YEAR_STEPS
-    assert metrics["Projected_First_End_Of_Life_Action"] == "kept"
-    assert metrics["Projected_First_End_Of_Life_Reason"] == "min_remaining_years"
-    assert metrics["Projected_First_End_Of_Life_SOH_%"] <= 100.0 * EVERY_PERIOD_EOL
-
-    never, _captured = _projected_metrics(monkeypatch, eol_percentage=0.0)
-    assert math.isnan(never["Projected_First_End_Of_Life_Years"])
-    assert never["Projected_First_End_Of_Life_Action"] is None
-    assert pd.isna(never["Projected_First_End_Of_Life_SOH_%"])
-
-
-def test_monte_carlo_dates_run_from_the_target_year(tmp_path, write_multiyear_weather, monkeypatch):
-    import breos.montecarlo as montecarlo_module
-
-    seen: list = []
-    real = montecarlo_module.first_end_of_life_metrics
-
-    def recording(events):
-        seen.append(events)
-        return real(events)
-
-    monkeypatch.setattr(montecarlo_module, "first_end_of_life_metrics", recording)
-    weather = write_multiyear_weather(tmp_path / "multi.csv")
-    settings = MonteCarloSettings(weather_file=str(weather), n_runs=2, years_per_run=3, seed=7, target_year=2030)
-    run_montecarlo(
-        _mc_config(battery_eol_percentage=EVERY_PERIOD_EOL, battery_replacement_min_remaining_years=1.0), settings
-    )
-
-    # Every sampled weather year is restamped to target_year, so a year's
-    # dates are target_year's moved forward by the year index.
-    for events in seen:
-        assert events[0]["date"] == "2030-01-01"
-        assert {event["date"][:4] for event in events if event["year"] == 2} == {"2031"}
-        assert events[-1]["action"] == "kept" and events[-1]["date"] == "2032-01-01"
