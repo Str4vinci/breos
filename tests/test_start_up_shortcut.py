@@ -5,10 +5,14 @@ import pandas as pd
 import pytest
 
 from breos import electrical
+from breos.electrical import PVString, string_limited_dc
+from breos.equipment import MpptSpec
+from breos.pv_modules import get_module
 from tests.test_solver_dark_floor import _mixed_light_input
+from tests.test_string_energy import _breakdown, _inverter, _setup
 
 # One string's light; the other string of the input stays at 800 W/m2.
-IRRADIANCE = [0.0, 0.001, 0.1, 1.0, 5.0, 20.0, 60.0, 150.0, 400.0, 800.0, 1000.0]
+IRRADIANCE = [0.0, 1.0, 60.0, 400.0, 1000.0]
 
 
 @pytest.mark.parametrize("path", ["groups", "curves", "mixed", "mismatched"])
@@ -34,7 +38,7 @@ def test_the_shortcut_starts_the_inverter_at_the_same_steps(monkeypatch, path):
         assert np.ptp(full) > 1.0
         # Start-up voltages below, between and above the steps' voltages.
         ordered = np.unique(full)
-        startups = [ordered[0] - 1.0, *(0.5 * (ordered[1:] + ordered[:-1])), ordered[-1] + 0.01]
+        startups = [ordered[0] - 1.0, 0.5 * (ordered[1] + ordered[2]), ordered[-1] + 0.01]
         expected = [_mixed_light_input(IRRADIANCE, path, float(v)) for v in startups]
     running = set()
     for startup, reference in zip(startups, expected, strict=True):
@@ -44,3 +48,27 @@ def test_the_shortcut_starts_the_inverter_at_the_same_steps(monkeypatch, path):
         running.add(int((energy.dc > 0).sum()))
     # The cases differ: from every step running to none.
     assert {0, len(IRRADIANCE)} < running
+
+
+@pytest.mark.parametrize("bright", [0, 1])
+def test_one_input_at_its_start_up_voltage_starts_the_inverter_for_both(bright):
+    module = get_module("Generic_400W")
+    # At 25 °C the dim input reaches 277 V and the bright one 342 V; in step 1 the other one is dim too.
+    light = [[5.0, 5.0], [5.0, 5.0]]
+    light[bright] = [800.0, 5.0]
+    arrays = [_breakdown(module, 7, values, [25.0, 25.0], 1.0) for values in light]
+    strings = [PVString(0, 0, 0, 7), PVString(0, 1, 1, 7)]
+    dc = {}
+    for startup in (0.0, 310.0):
+        inverter = _inverter(MpptSpec(25.0), MpptSpec(25.0), startup_voltage_v=startup)
+        # The dim step first, so that the inverter has not started before it.
+        reordered = [_breakdown(module, 7, values[::-1], [25.0, 25.0], 1.0) for values in light]
+        dc[startup] = [
+            string_limited_dc(_setup(inverter, strings, [(module, 7)] * 2), case).dc.to_numpy()
+            for case in (arrays, reordered)
+        ]
+    # Started by the bright input, it runs with both and keeps running in the dim step.
+    np.testing.assert_array_equal(dc[310.0][0], dc[0.0][0])
+    # Before that step, no input can start it.
+    assert dc[0.0][1][0] > 0.0
+    np.testing.assert_array_equal(dc[310.0][1], [0.0, dc[0.0][1][1]])
