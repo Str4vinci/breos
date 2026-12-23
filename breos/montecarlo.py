@@ -1620,7 +1620,7 @@ def run_montecarlo(
                 battery_prefix="battery_",
             ) as earlier,
             RestartFile.open(restart_file, header, inputs, writable=True)
-            if Path(restart_file).exists()
+            if RestartFile.has_study(restart_file)
             else RestartFile.create(restart_file, header, inputs) as file,
         ):
             outputs, restart_counts = _run_with_restart_file(study, pool, file, earlier)

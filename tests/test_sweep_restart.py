@@ -133,6 +133,7 @@ def test_a_sweep_continued_and_extended_from_its_file_is_a_new_one(
     rows = len(new_3[1]["rows"])
     assert rows > simulated and new_3[0] != new_5[0]
 
+    (tmp_path / "3.db").touch()  # As a sweep that stopped while it made the file.
     stop(base, grid, 3, "3.db")
     starts.clear()
     # From the interrupted sweep: only its first run has a shorter record.

@@ -2122,7 +2122,7 @@ def _open_restart_file(
     path: str | Path, config: Mapping[str, Any], inputs: Mapping[str, Any], may_differ: Sequence[str] = ()
 ) -> RestartFile:
     """A new restart file, or the one an earlier run of the same study left."""
-    if not Path(path).exists():
+    if not RestartFile.has_study(path):
         return RestartFile.create(path, config, inputs)
     origin = ("search_years", "search_end_of_life_rule")
     file = RestartFile.open(path, config, inputs, may_differ=[*origin, *may_differ], writable=True)

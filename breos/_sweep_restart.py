@@ -145,7 +145,9 @@ def open_sweep_records(
         )
     try:
         opened = (
-            RestartFile.open(path, header, {}, writable=True) if path.exists() else RestartFile.create(path, header, {})
+            RestartFile.open(path, header, {}, writable=True)
+            if RestartFile.has_study(path)
+            else RestartFile.create(path, header, {})
         )
         with opened as file:
             yield SweepRecords(file, earlier)

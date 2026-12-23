@@ -80,6 +80,7 @@ def test_an_interrupted_search_continues_as_the_uninterrupted_one(inputs, tmp_pa
         batches.append(len(packed))
         write(file, packed, used)
 
+    path.touch()  # As a search that stopped while it made the file.
     with monkeypatch.context() as patch:
         patch.setattr(RestartFile, "write", interrupted)
         with pytest.raises(KeyboardInterrupt):

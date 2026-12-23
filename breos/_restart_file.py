@@ -196,12 +196,21 @@ class RestartFile:
         # From open_earlier: the study that starts from these records has another end-of-life rule.
         self.new_end_of_life_rule = False
 
+    @staticmethod
+    def has_study(path: str | Path) -> bool:
+        """Whether ``path`` holds something to continue.
+
+        An empty file does not: a study that stops while it makes its file leaves one.
+        """
+        return Path(path).exists() and Path(path).stat().st_size > 0
+
     @classmethod
     def create(cls, path: str | Path, config: Mapping[str, Any], inputs: Mapping[str, Any]) -> RestartFile:
-        """A new file for the study of ``config`` and ``inputs``; an existing file is never replaced."""
+        """A new file for the study of ``config`` and ``inputs``; a file with content is never replaced."""
         header = _header(config, inputs)
-        with open(path, "xb"):
-            pass
+        with open(path, "ab") as file:
+            if file.tell():
+                raise FileExistsError(f"{path} already exists")
         connection = sqlite3.connect(path)
         with connection:
             connection.execute("BEGIN")
