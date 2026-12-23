@@ -113,10 +113,14 @@ def test_only_the_repeated_hour_that_the_file_leaves_out_is_filled(monkeypatch):
 )
 def test_a_year_to_any_day_is_one_breos_reads(tmp_path, monkeypatch, end, first):
     expected, rows = export(pd.Timestamp(end) - pd.Timedelta(days=370), end)
-    frame = as_rows(expected, rows)
+    frame = as_rows(expected, rows).drop_duplicates("end")
     monkeypatch.setattr(meter_files, "_eredes_rows", lambda file: frame)
     year = meter_files.read_eredes("unused")
     assert year.readings.index[0] == pd.Timestamp(first, tz="UTC")
+    # A year from the autumn change day on holds the repeated hour of both years, or part of it.
+    assert len(year.filled) == (8 if end == "2026-10-26" else 4)
+    expected.loc[year.filled] = expected.loc[year.filled - pd.Timedelta(hours=1)].to_numpy()
+    pd.testing.assert_frame_equal(year.readings, expected.loc[year.readings.index], check_freq=False)
     year.write_csv(tmp_path / "house.csv")
     study = pd.date_range("2027", "2028", freq="15min", inclusive="left", tz="Europe/Lisbon")
     load_meter_readings(tmp_path / "house.csv", "import_kw", "export_kw", "kW", study, "Europe/Lisbon")
@@ -131,6 +135,8 @@ def test_a_year_to_any_day_is_one_breos_reads(tmp_path, monkeypatch, end, first)
         ([reading(imported="1.234")], {}, "Row 6 .*no power in kW in import_kw"),
         ([reading(imported=-1)], {}, "Row 6 .*no power in kW in import_kw"),
         ([reading(imported=None)], {}, "Row 6 .*no power in kW in import_kw"),
+        ([reading(imported=True)], {}, "Row 6 .*no power in kW in import_kw"),
+        ([reading(imported="9" * 310)], {}, "Row 6 .*no power in kW in import_kw"),
         ([reading(), reading(day=CPE)], {}, "Row 7 .*no date and time"),
         ([reading(), reading(time="12:07")], {}, "Row 7 .*not end on a quarter-hour"),
         ([reading("2026/03/29", "01:15")], {}, "Row 6 .*spring clock change skips"),
@@ -179,10 +185,27 @@ def test_the_command_explains_a_file_it_cannot_read_without_its_name(tmp_path, c
     assert CPE not in printed.err + printed.out
 
 
+def test_a_meter_number_formatted_as_a_date_is_not_shown_in_a_warning(tmp_path, recwarn):
+    book = Workbook()
+    page = book.active
+    page.title = "Dados de Energia"
+    for row in (HEADER, [123456789, *reading()[1:]], reading("2026/01/02", "00:00")):
+        page.append(row)
+    page["A2"].number_format = "yyyy-mm-dd"
+    book.save(tmp_path / "meter.xlsx")
+    with pytest.raises(ValueError, match="no reading for"):
+        meter_files.read_eredes(tmp_path / "meter.xlsx")
+    assert not list(recwarn)
+
+
 def test_the_command_names_the_missing_extra(capsys, monkeypatch):
     monkeypatch.setitem(sys.modules, "openpyxl", None)
     assert main(["convert-meter", "--source", "eredes", "in.xlsx", "out.csv"]) == 1
     assert 'pip install "breos[excel]"' in capsys.readouterr().err
+
+
+def test_a_whole_number_too_large_for_a_power_is_not_one():
+    assert np.isnan(meter_files._eredes_power(10**309))
 
 
 def test_an_existing_file_is_not_overwritten(tmp_path):
