@@ -23,13 +23,13 @@ Usage:
 >>> result = app.result()
 """
 
-from typing import TYPE_CHECKING, Any
+import typing as _typing
 
 # The names below are imported on first use: PEP 562 keeps ``import breos`` and
 # the command line from loading pandas, pvlib and SciPy before they are needed.
 # Type checkers read this block; at run time ``_EXPORTS`` says where a name
 # lives, and tests/test_lazy_imports.py keeps the two and ``__all__`` equal.
-if TYPE_CHECKING:
+if _typing.TYPE_CHECKING:
     __version__: str
     from breos.app import App
     from breos.battery import (
@@ -302,7 +302,7 @@ __all__ = [
 ]
 
 
-def _import(module: str) -> Any:
+def _import(module: str) -> _typing.Any:
     """Import ``module`` with the cyclic garbage collector paused.
 
     Loading pandas, pvlib and SciPy creates a few hundred thousand objects that
@@ -321,8 +321,8 @@ def _import(module: str) -> Any:
             gc.enable()
 
 
-def __getattr__(name: str) -> Any:
-    value: Any
+def __getattr__(name: str) -> _typing.Any:
+    value: _typing.Any
     if name in _EXPORTS:
         value = getattr(_import(_EXPORTS[name]), name)
     elif name in _SUBMODULES:
