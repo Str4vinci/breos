@@ -36,6 +36,7 @@ import numpy as np
 import pandas as pd
 from pvlib.location import Location
 
+from breos._projection_money import money_from_frames
 from breos._restart_file import RestartFile, pack_record, unpack_record
 from breos.app import App
 from breos.app_config import ResolvedAppConfig, resolve_app_config
@@ -59,7 +60,7 @@ from breos.battery import (
     simulate_energy_balance_summary,
 )
 from breos.dispatch_instructions import DispatchInstructions
-from breos.economics import find_payback_year, find_payback_year_interpolated, projection_rates_record
+from breos.economics import projection_rates_record
 from breos.exceedance import yield_exceedance
 from breos.execution import (
     aggregate_jit_cache_states,
@@ -83,6 +84,7 @@ from breos.projection import (
     site_demand_kwh,
     tariff_records,
     value_projection,
+    value_year_rows_only,
 )
 from breos.pv._solver import SolverDiagnostics
 from breos.pv.decomposition import decompose_ghi
@@ -940,8 +942,8 @@ def _simulate_trajectory(
     record_restart: bool = False,
     saved: RestartRecord | None = None,
     new_end_of_life_rule: bool = False,
-) -> tuple[dict[str, Any], pd.DataFrame]:
-    """Run one Monte Carlo trajectory and return its summary metrics.
+) -> tuple[dict[str, Any], pd.DataFrame | None]:
+    """Run one Monte Carlo trajectory; return its summary metrics and, if the study keeps them, its years.
 
     ``pv_model_factor`` scales the trajectory's PV in every year: a model
     bias persists, unlike the weather. ``record_restart`` adds the packed
@@ -1008,8 +1010,8 @@ def _simulate_trajectory(
             reference_tariff=study.reference_tariff,
             record_restart=record_restart,
             restart_from=restart_from,
+            rows_only=not settings.collect_yearly,
         )
-        value = value_projection(cfg, resolved, projection)
     else:
         # Consume precisely the original year/scale draws, once. Household
         # callbacks only read these materialised years; none resamples them.
@@ -1060,19 +1062,37 @@ def _simulate_trajectory(
             cfg, resolved, VehicleHouseholds(runs, study.vehicle_schedule), study.tariff, study.reference_tariff
         )
 
+    # From the rows alone unless the study keeps the years or the frames have
+    # to value them; both give the same figures.
+    rows_value = value_year_rows_only(cfg, resolved, projection) if projection.year_rows else None
+    trajectory = None
+    if rows_value is not None:
+        money, terminal = rows_value.money, rows_value.terminal_health
+    else:
+        if vehicle_result is None:
+            projection = projection.with_frame()
+            value = value_projection(cfg, resolved, projection)
+        money, terminal = money_from_frames(value.yearly_df, value.cost_projection), value.terminal_health
+        if settings.collect_yearly:
+            trajectory = value.yearly_df.merge(
+                value.cost_projection, on="Year", how="left", suffixes=("", "_Financial")
+            )
+    yearly = money.columns
+
+    def total(name: str) -> float:
+        return float(np.sum(np.asarray(yearly[name], dtype=float)))
+
+    def mean(name: str) -> float:
+        return float(np.mean(np.asarray(yearly[name], dtype=float)))
+
     current_soh = projection.carry.soh_pct
     total_replacements = projection.total_replacements
-    cost_projection, lcoe, yearly_df = value.cost_projection, value.lcoe, value.yearly_df
-    total_replacement_cost = value.total_replacement_cost
-    payback_year = find_payback_year(cost_projection)
-    payback_year_interpolated = find_payback_year_interpolated(cost_projection)
-    npv_savings = float(cost_projection["Savings_Cumulative_NPV"].iloc[-1])
-
-    trajectory = yearly_df.merge(cost_projection, on="Year", how="left", suffixes=("", "_Financial"))
-    lifetime_load = float(site_demand_kwh(yearly_df).sum())
-    lifetime_import = float(yearly_df["Import_kWh"].sum())
-    if "Site_Load_Unserved_kWh" in yearly_df:
-        lifetime_import += float(yearly_df["Site_Load_Unserved_kWh"].sum())
+    payback_year, payback_year_interpolated = money.payback_year, money.payback_year_interpolated
+    npv_savings = float(money.savings_npv[-1])
+    lifetime_load = float(np.sum(np.asarray(site_demand_kwh(yearly), dtype=float)))
+    lifetime_import = total("Import_kWh")
+    if "Site_Load_Unserved_kWh" in yearly:
+        lifetime_import += total("Site_Load_Unserved_kWh")
     lifetime_gi = 100.0 * (1.0 - lifetime_import / lifetime_load) if lifetime_load > 0.0 else 0.0
 
     metrics = {
@@ -1081,32 +1101,31 @@ def _simulate_trajectory(
         "payback_year_interpolated": payback_year_interpolated
         if payback_year_interpolated is not None
         else float("nan"),
-        "lcoe_per_kwh": float(lcoe),
+        "lcoe_per_kwh": money.lcoe_per_kwh,
         "final_soh_pct": float(current_soh) if has_battery else float("nan"),
-        "mean_grid_independence_pct": float(yearly_df["Grid_Independence_%"].mean()),
+        "mean_grid_independence_pct": mean("Grid_Independence_%"),
         "lifetime_grid_independence_pct": lifetime_gi,
         "total_replacements": int(total_replacements),
-        "total_replacement_cost_t0_prices": float(total_replacement_cost),
+        "total_replacement_cost_t0_prices": money.total_replacement_cost,
         "pv_model_factor": float(pv_model_factor),
         # The trajectory's first end-of-life crossing (ADR 0003 E11); NaN
         # and None without one.
         **first_end_of_life_metrics(projection.end_of_life_events),
-        "mean_pv_dc_generation_kwh": float(yearly_df["PV_DC_Generation_kWh"].mean()),
-        "mean_direct_pv_ac_load_kwh": float(yearly_df["Direct_PV_AC_Load_kWh"].mean()),
-        "mean_pv_origin_battery_ac_load_kwh": float(yearly_df["PV_Origin_Battery_AC_Load_kWh"].mean()),
-        "mean_self_consumption_kwh": float(yearly_df["Self_Consumption_kWh"].mean()),
-        "mean_usable_ac_system_production_kwh": float(yearly_df["PV_Production_kWh"].mean()),
-        "mean_import_kwh": float(yearly_df["Import_kWh"].mean()),
-        "mean_export_kwh": float(yearly_df["Export_kWh"].mean()),
+        "mean_pv_dc_generation_kwh": mean("PV_DC_Generation_kWh"),
+        "mean_direct_pv_ac_load_kwh": mean("Direct_PV_AC_Load_kWh"),
+        "mean_pv_origin_battery_ac_load_kwh": mean("PV_Origin_Battery_AC_Load_kWh"),
+        "mean_self_consumption_kwh": mean("Self_Consumption_kWh"),
+        "mean_usable_ac_system_production_kwh": mean("PV_Production_kWh"),
+        "mean_import_kwh": mean("Import_kWh"),
+        "mean_export_kwh": mean("Export_kWh"),
     }
     for name in ("Site_Load_Unserved", "Site_PV_DC_Curtailed"):
-        if (column := f"{name}_kWh") in yearly_df:
-            metrics[f"mean_{name.lower()}_kwh"] = float(yearly_df[column].mean())
+        if (column := f"{name}_kWh") in yearly:
+            metrics[f"mean_{name.lower()}_kwh"] = mean(column)
     for source in ("PV", "Battery", "Vehicle"):
         column = f"{source}_Export_kWh"
-        if column in yearly_df:
-            metrics[f"mean_{source.lower()}_export_kwh"] = float(yearly_df[column].mean())
-    terminal = value.terminal_health
+        if column in yearly:
+            metrics[f"mean_{source.lower()}_export_kwh"] = mean(column)
     metrics.update(
         terminal_health_credit=terminal.nominal if terminal else float("nan"),
         terminal_health_credit_npv=terminal.npv if terminal else float("nan"),
@@ -1313,7 +1332,7 @@ def _run_trajectory_index(
     jit_cache_state = None
     if settings.execution_backend == "numba":
         jit_cache_state = observed_jit_cache_state(settings.execution_backend) or "unknown"
-    return run_idx, metrics, trajectory if settings.collect_yearly else None, jit_cache_state
+    return run_idx, metrics, trajectory, jit_cache_state
 
 
 def _input_file_digests(cfg: dict[str, Any], settings: MonteCarloSettings) -> dict[str, dict[str, Any]]:

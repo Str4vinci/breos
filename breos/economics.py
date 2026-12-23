@@ -431,9 +431,9 @@ def replacement_fraction_from_steps(replacement_steps, n_steps: int) -> float:
     Returns:
         Fraction in ``(0, 1]``, or NaN when the year holds no replacement.
     """
-    steps = np.asarray(replacement_steps, dtype=float)
-    if steps.size == 0 or n_steps <= 0:
+    if len(replacement_steps) == 0 or n_steps <= 0:
         return float("nan")
+    steps = np.asarray(replacement_steps, dtype=float)
     return float(np.mean((steps + 1.0) / float(n_steps)))
 
 

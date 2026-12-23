@@ -12,7 +12,7 @@ import signal
 import threading
 from collections import OrderedDict
 from contextlib import contextmanager, nullcontext
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, Mapping, Optional, Sequence, Tuple, Union, cast
 
@@ -90,6 +90,7 @@ from breos.solar import (
     PVModuleParams,
     _apply_pvwatts_loss_series,
     calculate_pv_production_dc,
+    resolve_pvwatts_losses,
 )
 from breos.tariffs import DEFAULT_CURRENCY, ExportSpec, ResolvedTariff, reference_tariff_provenance, tariff_provenance
 from breos.utils import package_version
@@ -436,7 +437,7 @@ def _projection_rates(fin_cfg: Dict[str, Any]) -> Dict[str, Any]:
 
 def _evaluate_projected_design_metrics(
     *,
-    base_dc_power: Union[pd.Series, Sequence[pd.Series]],
+    base_dc_power: Union[pd.Series, Sequence[pd.Series], AlignedSimulationInputs],
     houseload: pd.DataFrame,
     temperature_series: pd.Series,
     pv_params: PVModuleParams,
@@ -477,7 +478,9 @@ def _evaluate_projected_design_metrics(
     instead runs a real weather sequence, one entry per projected year, so a
     study can keep observed inter-annual variability rather than repeating a
     single year. The sequence must have exactly ``years_projection`` entries.
-    A one-year sequence is equivalent to passing that series directly.
+    A one-year sequence is equivalent to passing that series directly. One
+    weather year already aligned with the load and temperature is repeated in
+    the same way.
 
     A ``reference_tariff``, resolved on the tariff's calendar, prices the
     no-system household, so ``Projected_NPV`` is the saving against it. Its
@@ -491,9 +494,11 @@ def _evaluate_projected_design_metrics(
     """
     if years_projection < 1:
         raise ValueError("projected optimization requires at least one project year")
+    aligned_year = base_dc_power if isinstance(base_dc_power, AlignedSimulationInputs) else None
+    dc_by_year: Sequence[pd.Series] = ()
     if isinstance(base_dc_power, pd.Series):
-        dc_by_year: Sequence[pd.Series] = [base_dc_power] * years_projection
-    else:
+        dc_by_year = [base_dc_power] * years_projection
+    elif not isinstance(base_dc_power, AlignedSimulationInputs):
         dc_by_year = list(base_dc_power)
         if len(dc_by_year) != years_projection:
             raise ValueError(f"projected weather sequence has {len(dc_by_year)} years, expected {years_projection}")
@@ -550,10 +555,12 @@ def _evaluate_projected_design_metrics(
 
     def year_inputs(year_idx: int) -> ProjectionYear:
         degradation_factor = (1.0 - float(degradation_rate)) ** year_idx
-        series = dc_by_year[year_idx]
-        aligned = aligned_by_series.get(id(series))
+        aligned = aligned_year
         if aligned is None:
-            aligned = aligned_by_series[id(series)] = align_year(series, has_battery)
+            series = dc_by_year[year_idx]
+            aligned = aligned_by_series.get(id(series))
+            if aligned is None:
+                aligned = aligned_by_series[id(series)] = align_year(series, has_battery)
         # Scaling after alignment is exact: reindexing only selects elements.
         return ProjectionYear(
             pv_degradation_factor=degradation_factor, aligned=aligned.scaled(pv_factor=degradation_factor)
@@ -994,6 +1001,8 @@ def _exact_key(value: Any) -> Any:
     return type(value).__name__, np.float64(value).tobytes()
 
 
+# The losses _apply_pvwatts_loss_series takes off in turn when a study overrides none.
+_DEFAULT_LOSS_PERCENTS = tuple(float(value) for value in resolve_pvwatts_losses(None)["components_pct"].values())
 # With these the PV model returns the module power it starts the losses from.
 _NO_PV_LOSSES = dict.fromkeys(DEFAULT_PVWATTS_LOSSES, 0.0)
 
@@ -1297,24 +1306,9 @@ class _DesignStudy:
 
         def dc_for(frame: pd.DataFrame, frame_index: int) -> pd.Series:
             def array_dc(modules: int, tilt: Any, azimuth: Any) -> pd.Series:
-                # One module before losses, which every count at this orientation
-                # shares. Scaling and then losses is the PV model's own order, so
-                # the floats are those of a run with this count.
-                module_dc = self.dc_cache.get(
-                    (frame_index, _exact_key(tilt), _exact_key(azimuth)),
-                    lambda: calculate_pv_production_dc(
-                        weather_data=frame,
-                        location=self.location,
-                        tilt=tilt,
-                        surface_azimuth=azimuth,
-                        n_modules=1,
-                        pv_params=self.pv_params,
-                        freq=self.config["simulation"]["resolution"],
-                        loss_overrides=_NO_PV_LOSSES,
-                        **self.model_options,
-                    ),
-                )
-                return _apply_pvwatts_loss_series(module_dc * modules)[1]
+                # Scaling and then losses is the PV model's own order, so the
+                # floats are those of a run with this count.
+                return _apply_pvwatts_loss_series(self._module_dc(frame, frame_index, tilt, azimuth) * modules)[1]
 
             series = _layout_dc_production(arrays, array_dc)
             # A copy: a stored series must not take the index set below, nor any later edit.
@@ -1331,6 +1325,50 @@ class _DesignStudy:
             year_dc.index = reference.index
             series.append(year_dc)
         return series
+
+    def _module_dc(self, frame: pd.DataFrame, frame_index: int, tilt: Any, azimuth: Any) -> pd.Series:
+        """One module's DC output before losses, which every module count at this orientation shares."""
+        return self.dc_cache.get(
+            (frame_index, _exact_key(tilt), _exact_key(azimuth)),
+            lambda: calculate_pv_production_dc(
+                weather_data=frame,
+                location=self.location,
+                tilt=tilt,
+                surface_azimuth=azimuth,
+                n_modules=1,
+                pv_params=self.pv_params,
+                freq=self.config["simulation"]["resolution"],
+                loss_overrides=_NO_PV_LOSSES,
+                **self.model_options,
+            ),
+        )
+
+    def _aligned_design(
+        self, arrays: Sequence[Tuple[int, Any, Any]], has_battery: bool
+    ) -> Optional[AlignedSimulationInputs]:
+        """A design's aligned inputs from arrays alone, or None when :meth:`dc_power` has to build them.
+
+        :meth:`dc_power` and :meth:`align_year` do the same operations through
+        pandas, on an index that every design of a study shares. The first
+        design goes through them and leaves the calendar here. So does any
+        output that is not on that calendar or not finite, for the error.
+        """
+        calendar = self.calendars.get(has_battery)
+        if self.weather_by_year is not None or calendar is None:
+            return None
+        total: Optional[np.ndarray] = None
+        for modules, tilt, azimuth in arrays:
+            module_dc = self._module_dc(self.weather, 0, tilt, azimuth)
+            if module_dc.dtype != np.float64 or not module_dc.index.equals(calendar.index):
+                return None
+            remaining = module_dc.to_numpy() * modules
+            for percent in _DEFAULT_LOSS_PERCENTS:
+                remaining = remaining - remaining * (percent / 100.0)
+            total = remaining if total is None else total + remaining
+        scale = self.config["dc_output_scale"]
+        if total is None or not np.isfinite(total).all():
+            return None
+        return replace(calendar, pv_dc_w=total if scale == 1.0 else total * scale)
 
     def align_year(self, dc: pd.Series, has_battery: bool) -> AlignedSimulationInputs:
         """One year's DC output on the study calendar; the load and temperature are aligned once per study."""
@@ -1361,9 +1399,10 @@ class _DesignStudy:
     ) -> Dict[str, Any]:
         """The projected metrics of one design: its arrays, module count and battery."""
         config = self.config
+        aligned = self._aligned_design(arrays, battery_kwh > 0.0)
         return _evaluate_projected_design_metrics(
             execution_backend=self.execution_backend,
-            base_dc_power=self.dc_power(arrays),
+            base_dc_power=self.dc_power(arrays) if aligned is None else aligned,
             houseload=self.houseload,
             temperature_series=self.temperature_series,
             pv_params=self.pv_params,

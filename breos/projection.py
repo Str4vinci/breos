@@ -13,6 +13,7 @@ import calendar
 import math
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
+from datetime import date
 from typing import Any, Callable, Mapping, Sequence, TypeAlias, cast
 
 import numpy as np
@@ -481,8 +482,8 @@ def _tariff_weights(
     # prices, and Grid_Charge_Cost is the part of Import_Cost bought to
     # charge the battery.
     prices = {
-        "import": np.asarray(tariff.import_price_per_kwh, dtype=float),
-        "export": np.asarray(tariff.export_price_per_kwh, dtype=float),
+        "import": tariff.import_prices,
+        "export": tariff.export_prices,
     }
     weights = {name: (_billed_column(column), prices[kind]) for name, (column, kind) in _PRICED_FLOWS.items()}
     weights["Baseline_Import_Cost"] = (baseline_flow, prices["import"])
@@ -491,8 +492,8 @@ def _tariff_weights(
         weights.update(
             {_STORAGE_EXPORT_FLOWS[column]: (_billed_column(column), storage_prices) for column in storage_columns}
         )
-    if tariff.network_price_per_kwh is not None:
-        network_prices = np.asarray(tariff.network_price_per_kwh, dtype=float)
+    network_prices = tariff.network_prices
+    if network_prices is not None:
         # The network part of each household's import, which caps its annual
         # network credit (ADR 0002 A15).
         weights[_NETWORK_IMPORT] = (_billed_column("Import_From_Grid"), network_prices)
@@ -624,9 +625,9 @@ def _reference_weights(
     reference: ResolvedTariff, baseline_flow: str = "Houseload"
 ) -> dict[str, tuple[str, np.ndarray]]:
     # The no-system household buys its whole load at the reference prices.
-    weights = {"Baseline_Import_Cost": (baseline_flow, np.asarray(reference.import_price_per_kwh, dtype=float))}
-    if reference.network_price_per_kwh is not None:
-        weights[_BASELINE_NETWORK_IMPORT] = (baseline_flow, np.asarray(reference.network_price_per_kwh, dtype=float))
+    weights = {"Baseline_Import_Cost": (baseline_flow, reference.import_prices)}
+    if reference.network_prices is not None:
+        weights[_BASELINE_NETWORK_IMPORT] = (baseline_flow, reference.network_prices)
     return weights
 
 
@@ -1037,6 +1038,14 @@ class ProjectionRun:
         return replace(self, yearly_df=pd.DataFrame(list(self.year_rows)), year_rows=()) if self.year_rows else self
 
 
+def _years_later(day: date, years: int) -> date:
+    """``day`` moved forward by whole years, 29 February to 28 February in a common year, as ``pd.DateOffset`` does."""
+    year = day.year + years
+    if day.month == 2 and day.day == 29 and not calendar.isleap(year):
+        return date(year, 2, 28)
+    return day.replace(year=year)
+
+
 def end_of_life_record(event: EndOfLifeEvent, year_idx: int, n_steps: int) -> dict[str, Any]:
     """One span's end-of-life crossing on the project clock.
 
@@ -1053,7 +1062,7 @@ def end_of_life_record(event: EndOfLifeEvent, year_idx: int, n_steps: int) -> di
     return {
         "year": year_idx + 1,
         "time_years": year_idx + (event.step + 1.0) / n_steps,
-        "date": (event.timestamp + pd.DateOffset(years=year_idx)).date().isoformat(),
+        "date": _years_later(event.timestamp.date(), year_idx).isoformat(),
         "action": event.action,
         "reason": event.reason,
         "soh_pct": float(event.soh_pct),
