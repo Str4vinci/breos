@@ -19,7 +19,11 @@ from pathlib import Path
 
 OPTIONAL = ("matplotlib", "numba", "pymoo", "rainflow", "timezonefinder", "requests_cache", "openmeteo_requests")
 # Modules that exist for one extra and say so when it is missing.
-EXTRA_ONLY = {"breos._numba_dispatch_kernels": "numba", "breos.plotting": "matplotlib"}
+EXTRA_ONLY = {
+    "breos._numba_dispatch_kernels": "numba",
+    "breos.pv._shaded_string_kernel": "numba",
+    "breos.plotting": "matplotlib",
+}
 WEATHER = (
     Path(__file__).resolve().parents[1] / "validation" / "data" / "weather" / "porto_tmy_2005_2023_pvgis-sarah3.csv.gz"
 )
