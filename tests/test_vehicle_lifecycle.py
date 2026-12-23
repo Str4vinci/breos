@@ -13,6 +13,7 @@ from breos.projection import CarryState, ProjectionYear, project_years
 from breos.vehicle import VehicleCarry, VehicleSchedule, resolve_vehicle_schedule
 from tests.backend_parity import BACKENDS, assert_frames_bit_equal
 from tests.energy_conservation import assert_energy_conservation, assert_vehicle_conservation
+from tests.offline_app import SCENARIOS, simulate_offline
 from tests.test_ac_several_inverters import _inputs as multi_inputs
 from tests.test_vehicle_away import AWAY, timeline
 from tests.test_vehicle_dispatch import VEHICLE_COLUMNS, stationary, vehicle
@@ -178,6 +179,37 @@ def test_skipped_swap_keeps_or_retires_and_retired_trips_are_unserved(scripted, 
         assert frame["Vehicle_Away_Charge_Purchased"].sum() == 0.0
     else:
         assert frame["Vehicle_Drive_Unserved"].sum() == 0.0
+
+
+def test_an_app_run_leaves_every_trip_after_retirement_unserved():
+    """The real ageing model takes the car battery below its threshold in the first spring."""
+
+    def app_run(action):
+        config = {key: value for key, value in SCENARIOS["vehicle_v2g_h"].items() if key != "export"}
+        car = {
+            key: value
+            for key, value in config["vehicle"].items()
+            if key not in ("reference_mode", "export_periods", "v2g_min_soc", "v2g_cost")
+        }
+        car |= {
+            "mode": "v2h",
+            "eol_percentage": 0.985,
+            "enable_replacement": False,
+            "skipped_replacement_action": action,
+        }
+        return simulate_offline({**config, "projection_years": 2, "vehicle": car}).result()
+
+    kept, retired = app_run("keep"), app_run("retire")
+    # 9 kWh on each of 261 weekdays and 12 kWh on each of 104 weekend days.
+    assert [row["vehicle"]["drive_served_kwh"] for row in kept["yearly"]] == pytest.approx([3597.0, 3597.0])
+    (event,) = retired["vehicle"]["households"]["R2"]["replacement_history"]
+    assert event["action"] == "retired"
+    days = pd.date_range("2025-01-01", event["date"])
+    served = np.where(days.dayofweek < 5, 9.0, 12.0).sum()
+    assert 0.0 < served < 3597.0
+    cars = [row["vehicle"] for row in retired["yearly"]]
+    assert [car["drive_served_kwh"] for car in cars] == pytest.approx([served, 0.0])
+    assert [car["drive_unserved_kwh"] for car in cars] == pytest.approx([3597.0 - served, 3597.0])
 
 
 def test_kept_pack_retires_at_zero_health_and_cannot_revive(scripted):
