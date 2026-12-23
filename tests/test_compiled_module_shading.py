@@ -8,6 +8,7 @@ import pytest
 pytest.importorskip("numba")
 
 from breos.pv import _shaded_string_kernel as kernel  # noqa: E402
+from breos.pv import _shared_input_kernel as shared_kernel  # noqa: E402
 from breos.pv.mismatch import ShadedStringCurve  # noqa: E402
 from tests import solver_cases  # noqa: E402
 from tests.test_module_shading import CHIMNEY, _module_shaded_config  # noqa: E402
@@ -150,14 +151,20 @@ def test_app_uses_it_with_numba_for_strings_alone_on_their_input(_patch_weather,
     numba, _ = _dc_kwh(config, "numba")
     assert calls
     assert numba == pytest.approx(python, rel=2e-5)
-    # Both strings on one input share its voltage: the tabled solver, on either backend.
+    # Both strings on one input share its voltage, which has a solver of its own.
     calls.clear()
+    shared_calls = []
+    solve_inputs = shared_kernel.solve_inputs
+    monkeypatch.setattr(shared_kernel, "solve_inputs", lambda *args: shared_calls.append(1) or solve_inputs(*args))
     shared = copy.deepcopy(config)
     shared["inverters"][0]["mppts"] = [{"max_input_current_a": 32, "max_short_circuit_current_a": 40, "max_strings": 2}]
     for string in shared["pv_strings"]:
         string["mppt"] = 0
-    assert _dc_kwh(shared, "numba")[0] == _dc_kwh(shared, "python")[0]
-    assert not calls
+    python, _ = _dc_kwh(shared, "python")
+    assert not shared_calls
+    numba, _ = _dc_kwh(shared, "numba")
+    assert shared_calls and not calls
+    assert numba == pytest.approx(python, rel=2e-5)
 
 
 def test_a_monte_carlo_study_prepares_pv_with_its_own_backend(tmp_path, write_multiyear_weather, monkeypatch):
