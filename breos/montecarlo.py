@@ -59,6 +59,7 @@ from breos.battery import (
     align_simulation_inputs,
     simulate_energy_balance_summary,
 )
+from breos.degradation.results import used_battery_provenance
 from breos.dispatch_instructions import DispatchInstructions
 from breos.economics import projection_rates_record
 from breos.exceedance import yield_exceedance
@@ -80,9 +81,11 @@ from breos.projection import (
     RestartRecord,
     build_pv_only_battery_config,
     first_end_of_life_metrics,
+    replacement_pack,
     restart_year,
     run_projection,
     site_demand_kwh,
+    starting_pack,
     tariff_records,
     value_projection,
     value_year_rows_only,
@@ -1534,6 +1537,12 @@ def run_montecarlo(
     # optional dependency stops a 10,000-trajectory study immediately rather
     # than hours into it.
     has_battery = config_has_battery(cfg)
+    # Computed before the workers start, which then share the packs where a process is forked.
+    used_batteries = (
+        used_battery_provenance(cfg["degradation_engine"], starting_pack(cfg), replacement_pack(cfg))
+        if has_battery
+        else {}
+    )
     execution = backend_provenance(
         cast(str, settings.execution_backend),
         pv_only=not has_battery and resolved.vehicle is None,
@@ -1721,6 +1730,7 @@ def run_montecarlo(
             ),
             "execution": execution,
             **({} if restart_counts is None else {"restart": restart_counts}),
+            **used_batteries,
             "economics": projection_rates_record(cfg),
             **(
                 {"terminal_value": {"basis": "battery_health_fraction", "trajectories": terminal_records}}

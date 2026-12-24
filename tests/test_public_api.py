@@ -68,7 +68,7 @@ expected = {
 }
 public_non_module_names = {
     name
-    for name, value in vars(breos).items()
+    for name, value in ((name, getattr(breos, name)) for name in dir(breos))
     if not isinstance(value, types.ModuleType) and (not name.startswith("_") or name in breos.__all__)
 }
 assert public_non_module_names == set(breos.__all__)

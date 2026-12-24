@@ -4,7 +4,7 @@ CI runs this after ``uv sync --locked`` (no extras): every module imports except
 those that name their extra, and an App run completes at both resolutions
 with each degradation engine. A runtime import of an optional package
 (matplotlib, numba, pymoo, rainflow, timezonefinder, requests-cache,
-openmeteo-requests) on a core path fails here.
+openmeteo-requests, openpyxl) on a core path fails here.
 
 Usage: python tools/check_core_install.py
 """
@@ -17,11 +17,21 @@ import pkgutil
 import sys
 from pathlib import Path
 
-OPTIONAL = ("matplotlib", "numba", "pymoo", "rainflow", "timezonefinder", "requests_cache", "openmeteo_requests")
+OPTIONAL = (
+    "matplotlib",
+    "numba",
+    "pymoo",
+    "rainflow",
+    "timezonefinder",
+    "requests_cache",
+    "openmeteo_requests",
+    "openpyxl",
+)
 # Modules that exist for one extra and say so when it is missing.
 EXTRA_ONLY = {
     "breos._numba_dispatch_kernels": "numba",
     "breos.pv._shaded_string_kernel": "numba",
+    "breos.pv._shared_input_kernel": "numba",
     "breos.plotting": "matplotlib",
 }
 WEATHER = (

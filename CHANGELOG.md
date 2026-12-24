@@ -6,6 +6,22 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 
 ### Added
 
+- `battery_initial_soh` starts a project with a used battery, for example 0.8
+  for one with 80 % of its capacity left. The battery continues its ageing curve:
+  BREOS repeats a reference day (25 °C, one cycle between 80 % and 20 %) until a
+  new battery reaches that health. `[battery_history]` describes another past.
+  The result reports the years and full cycles the past implies. This works with
+  the native and the BLAST models.
+- The optimizer starts every design with a used battery when `battery.initial_soh`
+  is below 1, with its past in `[battery.history]`. `battery.replacement_soh`
+  replaces a worn battery with a used one, and `battery.replacement_cost_per_kwh`
+  prices each replacement by the capacity of the design. `calculate_costs` takes
+  the same price as `replacement_cost_per_kwh`. With used batteries, the
+  provenance of the optimizer and of Monte Carlo records their health and past.
+- `battery_replacement_soh` replaces a worn battery with a used one, which brings
+  its own age, use and resistance. It needs `battery_replacement_cost`, the price
+  of that battery. The estimated residual value then uses that price and the
+  health left compared with the health of the used battery.
 - `optimize_system_multi_objective(restart_file=...)` saves every design the
   search scores, so that an interrupted search can continue. The same call made
   again simulates the missing designs, and only the last project year of the
@@ -57,36 +73,70 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   its meter readings: `[participants.metered]` names a CSV file with a year of
   net 15-minute import and export. Its export enters the pool, and its savings
   are the gain from sharing alone.
+- `breos convert-meter --source eredes FILE.xlsx house.csv` turns the
+  quarter-hour workbook of an E-REDES supply that injects into that CSV file. It
+  prints the period, the totals, and the estimated and filled readings, and does
+  not copy the supply point or meter number. Reading Excel files needs the new
+  extra: `pip install "breos[excel]"`.
 
 ### Changed
 
+- The optimizer's `battery.initial_soh` is a fraction, as in App: 0.8 instead of
+  80. A value above 1 is refused. Below 1 the battery now starts with the age and
+  use of its past, not only with less capacity, so results change, and it must be
+  above `battery.eol_percentage`.
+- The optimizer refuses `battery.enable_resistance_fade` with the BLAST engine
+  when it reads the config, as App does, and takes only true or false for it.
 - The BLAST state that `return_degradation_state=True` returns holds only the
   newest value of each model array, as the native state does. It held one value
   per simulated day, 1.6 to 3.5 MB as JSON after 19 years, and is now about
   1 kB. Results do not change, and states saved by earlier versions still load.
   Code that read the daily history from the state can use the `SOH` and
   `Cumulative_FEC` columns of the daily degradation table.
-- Runs with module-shaded strings in parallel on one input are about 10 %
-  faster. The voltage at which an inverter starts is now solved only at the
+- Without Numba, runs with module-shaded strings in parallel on one input are
+  about 10 % faster. The voltage at which an inverter starts is now solved only at the
   steps where it decides whether the inverter starts. Results do not change, but
   the solver's count of recovered steps can be lower.
 - The yearly cost projection takes about a third of the time, 1.6 instead of
   4.9 ms for 25 years. The optimizer runs it once per design and Monte Carlo
   once per run. Results do not change.
-- With Numba, runs with `pv_strings[i].module_shading` are 2 to 5
-  times faster: two one-year test roofs take 3.3 and 3.8 s instead of 6.9 and
-  12.0 s. A new
-  solver finds the best operating point of a string that is alone on its MPPT
-  input. Results change slightly: a string's power is up to 0.31 W higher in an
-  hour on the test roofs, and the annual DC energy less than 0.001 % higher. The
-  gain can be larger where the maximum MPPT voltage limits the string.
-  Runs without Numba, strings that share an input, modules with a stated
+- With Numba, runs with `pv_strings[i].module_shading` are much faster. A year
+  of a test roof with 28 modules takes about 1 s instead of 25 s when its four
+  strings share two MPPT inputs, and about 1.4 s instead of 12 s when each has
+  its own. Two new solvers find the best operating point: one for a string
+  alone on its input, one for strings in parallel. They use up to 8 of the CPUs
+  that the process may use, and one in the worker processes of the optimizer
+  and Monte Carlo. The number of CPUs does not change the results.
+  Results change slightly. On the test roofs, a string alone on its input gives
+  up to 0.31 W more in an hour, and an input with several strings up to 1.2 W
+  more. The annual DC energy is up to 0.001 % higher, and 0.0024 % where tight
+  current limits hold the input back. Runs without Numba, modules with a stated
   breakdown voltage and modules with more than two parallel cell strings keep
-  the earlier solver and its results. For a shaded string
-  alone on its input, `execution_backend` can therefore change the results.
+  the earlier solver and its results. With module shading, `execution_backend`
+  can therefore change the results.
+- Runs start faster. `import breos` takes 0.02 instead of 0.9 s, because pandas,
+  pvlib and SciPy load only when they are needed, and `breos --help` takes 0.5
+  instead of 0.8 s. A run of 25 years, hourly, takes 37 instead of 73 ms with PV
+  only and 240 instead of 285 ms with a battery: load, temperature and inverter
+  data are prepared once per projection, not once per year. Results do not
+  change.
+- Configurations with large shading tables are copied and recorded faster.
+  Results do not change.
+- The `breos` command starts through `breos.__main__`, and `python -m breos` now
+  works too. An editable installation needs `uv sync` or `pip install -e .` once
+  more.
 
 ### Fixed
 
+- A module-shaded string alone on its MPPT input lost power, or delivered
+  nothing, in hours when the maximum MPPT voltage fell inside the voltage drop
+  at a bypass diode's switch. It now runs at that voltage, with and without
+  Numba.
+- Strings with module shading in parallel on one MPPT input could lose power, or
+  deliver nothing, in hours when the input's or a string's maximum current
+  limited them. The search no longer drops a voltage range because a tabled
+  current reads slightly too high, and looks again where such a limit binds
+  (#634).
 - `breos sweep` refuses an `--output` that is one of its own inputs: the config,
   or a weather, forecast, load, battery temperature or car trip file that a run
   reads, also one from the `weather/` directory. It wrote the CSV over that

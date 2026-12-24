@@ -41,6 +41,7 @@ from breos.degradation import get_battery_model_profile, list_battery_models
 from breos.execution import EXECUTION_BACKENDS
 from breos.io import nonfinite_to_none
 from breos.load_profiles import PROFILES, resolve_profile_file
+from breos.meter_files import METER_SOURCES
 from breos.pv_modules import MODULES
 from breos.resources import load_config_json, rlp_resource
 from breos.solar import resolve_pvwatts_losses
@@ -1050,6 +1051,17 @@ def _cache_command(args: argparse.Namespace) -> int:
     return 0
 
 
+def _convert_meter(args: argparse.Namespace) -> int:
+    year = METER_SOURCES[args.source](args.file)
+    year.write_csv(args.output)
+    print(year.summary())
+    print(f"\nWrote {args.output}. In a community configuration:\n")
+    print("[participants.metered]")
+    print(f"file = {json.dumps(str(args.output), ensure_ascii=False)}")
+    print('import_column = "import_kw"\nexport_column = "export_kw"\nunit = "kW"')
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="breos", description="Run BREOS simulations from the command line.")
     parser.add_argument("--version", action="version", version=f"breos {package_version()}")
@@ -1094,6 +1106,18 @@ def build_parser() -> argparse.ArgumentParser:
     cache = subparsers.add_parser("cache", help="Find or clear the PVGIS weather kept between runs.")
     cache.add_argument("action", choices=("path", "clear"), help="Print the cache folder, or delete what it holds.")
     cache.set_defaults(func=_cache_command)
+
+    meter = subparsers.add_parser(
+        "convert-meter",
+        help="Turn a grid operator's meter file into the CSV of a metered community household.",
+        description="Turn a grid operator's meter file into the CSV of a metered community household, and print its\n"
+        "period, totals, and estimated and filled readings. Supply point and meter numbers are not copied.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    meter.add_argument("--source", choices=tuple(METER_SOURCES), required=True, help="Where the file comes from.")
+    meter.add_argument("file", type=Path, help="The file as downloaded.")
+    meter.add_argument("output", type=Path, help="The CSV file to write; it must not exist yet.")
+    meter.set_defaults(func=_convert_meter)
 
     sweep = subparsers.add_parser("sweep", help="Run a parameter-grid sweep from a config [sweep] section.")
     sweep.add_argument("--config", type=Path, required=True, help="TOML or JSON config file with a [sweep] section.")

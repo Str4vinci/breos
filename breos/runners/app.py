@@ -40,10 +40,12 @@ from breos.projection import (
     build_pv_only_battery_config,
     price_reference_year_rows,
     price_tariff_year_rows_by_step,
+    replacement_pack,
     reprice_network_credit_year_rows,
     reprice_tariff_year_rows,
     restart_year,
     run_projection,
+    starting_pack,
     tariff_records,
     value_projection,
 )
@@ -1064,6 +1066,8 @@ def run_app_simulation(
         final_soh_pct=current_soh,
         replacement_events=replacement_events,
         state=degradation_state,
+        used_pack=starting_pack(cfg) if has_battery else None,
+        replacement_pack=replacement_pack(cfg) if has_battery else None,
     )
 
     if execution_backend == "numba":

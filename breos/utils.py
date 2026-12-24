@@ -3,7 +3,9 @@ Utility functions for breos library.
 """
 
 import re
+from functools import lru_cache
 from importlib.metadata import PackageNotFoundError, version
+from typing import Callable, cast
 
 import numpy as np
 import pandas as pd
@@ -18,9 +20,15 @@ def package_version() -> str:
     so they cannot report different versions for one run.
     """
     try:
-        return version("breos")
+        return _read_version(version)
     except PackageNotFoundError:
         return "0.0.0+unknown"
+
+
+@lru_cache(maxsize=1)
+def _read_version(read: Callable[[str], str]) -> str:
+    """``read("breos")``, once: it opens and parses the package's metadata file at each call."""
+    return read("breos")
 
 
 def safe_path_slug(name: str) -> str:
@@ -100,6 +108,13 @@ def _remap_years_vectorized(index: "pd.DatetimeIndex", year_offset: int):
 
     kept = index if keep.all() else index[keep]
     return keep, kept + pd.DateOffset(years=year_offset)
+
+
+def dominant_year(index: pd.DatetimeIndex) -> int:
+    """The calendar year most of ``index``'s labels fall in, read on its own clock."""
+    if len(index) and index.is_monotonic_increasing and index[0].year == index[-1].year:
+        return int(index[0].year)
+    return int(cast(int, index.year.value_counts().idxmax()))
 
 
 def remap_datetime_index_years(obj, year_offset: int):

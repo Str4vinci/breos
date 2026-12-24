@@ -220,11 +220,13 @@ def test_q2_standalone_identity_closure_and_asset_physics(community_case, offlin
         assert_bits(rows["Supplier_Import"], roof.meters[year_idx - 1].import_wh)
 
 
-@pytest.mark.parametrize("kind", ["pv", "load"])
+@pytest.mark.parametrize("kind", ["pv", "used", "load"])
 def test_q3_single_site_no_sharing_is_exactly_alone(kind, offline_deps):
     participant = {"id": "alone", "annual_consumption_kwh": 3500, "tariff": deepcopy(TOU)}
-    if kind == "pv":
+    if kind != "load":
         participant.update(n_modules=8, battery_kwh=3)
+    if kind == "used":
+        participant.update(battery_initial_soh=0.71, battery_replacement_soh=0.8, battery_replacement_cost=600.0)
     raw = {
         "community": {
             "location": "porto",
@@ -256,7 +258,9 @@ def test_q3_single_site_no_sharing_is_exactly_alone(kind, offline_deps):
                 ]
             ]
         )
-    if kind == "pv":
+    if kind == "used":
+        assert run.sites["alone"].projection.yearly_df["Replacements"].sum() == 1
+    if kind != "load":
         app = App({**parsed.community.shared.app_payload(), **{k: v for k, v in participant.items() if k != "id"}})
         app.simulate()
         assert_same_projection(run.sites["alone"].projection, app._artifacts.projection)

@@ -9,7 +9,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from breos._used_battery import used_pack
 from breos.battery import BatteryConfig, simulate_energy_balance
+from breos.degradation.history import BatteryHistory
 from breos.economics import DEFAULT_DISCOUNT_RATE, DEFAULT_INFLATION_RATE
 from breos.optimization import ProjectedDesignResult, _evaluate_projected_design_metrics
 from breos.pv_modules import get_module
@@ -82,7 +84,7 @@ def test_lifetime_fec_keeps_the_retired_pack_when_cumulative_fec_resets():
     assert all_packs[-1] > float(degradation["Cumulative_FEC"].iloc[-1])
 
 
-def _projected_result(*, battery_kwh: float, batt_spec: dict, years: int = 2, days: int = 30):
+def _projected_result(*, battery_kwh: float, batt_spec: dict, years: int = 2, days: int = 30, starting_pack=None):
     idx, base_dc, houseload, temperature = _cycling_span(days)
     metrics = _evaluate_projected_design_metrics(
         base_dc_power=base_dc,
@@ -100,6 +102,7 @@ def _projected_result(*, battery_kwh: float, batt_spec: dict, years: int = 2, da
         inverter_efficiency=0.96,
         inverter_ac_capacity_w=2640.0,
         return_tables=True,
+        starting_pack=starting_pack,
     )
     return ProjectedDesignResult(
         metrics=metrics,
@@ -114,13 +117,14 @@ def test_projected_annual_fec_spans_a_replacement_inside_one_year():
     # FEC only ever reports the pack currently installed, so the retired
     # pack's part-year cycles survive only if annual FEC is accumulated
     # separately.
+    pack = used_pack(0.71, BatteryHistory(), calendar_model=BatteryConfig.calendar_model)
     result = _projected_result(
         battery_kwh=5.0,
+        starting_pack=pack,
         batt_spec={
             "min_soc": 0.1,
             "max_soc": 0.9,
-            "initial_soh": 70.000001,
-            "eol_percentage": 0.70,
+            "eol_percentage": pack.soh - 1e-8,
             "enable_replacement": True,
         },
     )

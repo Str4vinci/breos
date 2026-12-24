@@ -7,6 +7,7 @@ configuration, or replacement behavior.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from copy import deepcopy
 from typing import Any
 
@@ -98,6 +99,16 @@ def build_endpoint_day(
     return t_secs, soc, temperature_c
 
 
+def check_snapshot(blast_model_key: str, snapshot: Mapping[str, Any]) -> None:
+    """Refuse a ``state_snapshot`` of another BLAST model or of another layout."""
+    snapshot_key = snapshot.get("blast_model_key")
+    if snapshot_key is not None and snapshot_key != blast_model_key:
+        raise ValueError(f"Snapshot blast_model_key {snapshot_key!r} does not match {blast_model_key!r}")
+    schema_version = snapshot.get("schema_version", BLAST_STATE_SCHEMA_VERSION)
+    if schema_version != BLAST_STATE_SCHEMA_VERSION:
+        raise ValueError(f"Unsupported BLAST state schema {schema_version!r}; expected {BLAST_STATE_SCHEMA_VERSION!r}")
+
+
 class BlastEngine:
     """Thin wrapper around one vendored BLAST model instance.
 
@@ -186,10 +197,21 @@ class BlastEngine:
 
         return float(self.model.outputs["q"][-1])
 
-    def reset(self) -> None:
-        """Reset to a fresh beginning-of-life model instance."""
+    def reset(self, snapshot: Mapping[str, Any] | None = None) -> None:
+        """Reset to a fresh beginning-of-life model instance, or to the pack of ``snapshot``.
+
+        The run's warnings stay, and those of the snapshot join them.
+        """
 
         self.model = self._new_model()
+        if snapshot is not None:
+            self._load_model_state(snapshot)
+            self._warning_collector.add(snapshot.get("warnings", ()))
+
+    def _load_model_state(self, snapshot: Mapping[str, Any]) -> None:
+        for group_name in self._ARRAY_GROUPS:
+            group = {key: np.asarray(value, dtype=float) for key, value in snapshot[group_name].items()}
+            setattr(self.model, group_name, group)
 
     def state_snapshot(self, *, serializable: bool = True) -> dict[str, Any]:
         """Copy the model state a later run continues from: the newest value of each array."""
@@ -211,22 +233,8 @@ class BlastEngine:
     def from_snapshot(cls, blast_model_key: str, snapshot: dict[str, Any]) -> "BlastEngine":
         """Rebuild an engine from a previous ``state_snapshot`` result."""
 
-        snapshot_key = snapshot.get("blast_model_key")
-        if snapshot_key is not None and snapshot_key != blast_model_key:
-            raise ValueError(f"Snapshot blast_model_key {snapshot_key!r} does not match {blast_model_key!r}")
-        schema_version = snapshot.get("schema_version", BLAST_STATE_SCHEMA_VERSION)
-        if schema_version != BLAST_STATE_SCHEMA_VERSION:
-            raise ValueError(
-                f"Unsupported BLAST state schema {schema_version!r}; expected {BLAST_STATE_SCHEMA_VERSION!r}"
-            )
-
+        check_snapshot(blast_model_key, snapshot)
         engine = cls(blast_model_key, **snapshot.get("model_kwargs", {}))
         engine._warning_collector = BlastWarningCollector(blast_model_key, snapshot.get("warnings", []))
-        for group_name in cls._ARRAY_GROUPS:
-            group = snapshot[group_name]
-            setattr(
-                engine.model,
-                group_name,
-                {key: np.asarray(value, dtype=float) for key, value in group.items()},
-            )
+        engine._load_model_state(snapshot)
         return engine

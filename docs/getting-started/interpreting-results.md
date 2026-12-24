@@ -62,7 +62,7 @@ Money is in the currency named in the economics line (`provenance.currency`).
 | `yearly` | Per-year breakdown of production, load, imports, exports |
 | `pv_loss_waterfall` | Year 1 PV loss waterfall from the irradiance reference through the static PVWatts losses, with inverter and dispatch blocks beside it (see [PV loss waterfall](#pv-loss-waterfall)) |
 | `electrical` | How energy was modelled and the result of the string topology check (see [Electrical check](#electrical-check)) |
-| `degradation` | Battery degradation engine, model, initial and final state of health and replacement events |
+| `degradation` | Battery degradation engine, model, initial and final state of health and replacement events. With `battery_initial_soh` below 1 also `battery_history`: the past of the [used battery](configuration.md#a-used-battery), with the `years` and `full_cycles` it implies. With `battery_replacement_soh` below 1 also `battery_replacement`: the health and past of the used replacement |
 | `smart_charging` | Present with [smart charging](configuration.md#smart-charging): grid charging, delivery by origin and stored energy by origin |
 | `pv_arrays` | Present with `pv_arrays` (see [Multi-array systems](#multi-array-systems)) |
 | `period` | Present on a [period run](#period-runs) |
@@ -395,10 +395,10 @@ every pack that served in it.
 | `charge_throughput_kwh` | Energy stored in the cells in the year, after charging losses |
 | `discharge_throughput_kwh` | Energy drawn from the cells in the year, before inverter losses |
 | `fec` | Full equivalent cycles in the year, over every pack, as the degradation model counts them (below) |
-| `cumulative_fec` | Full equivalent cycles of the installed pack since it was installed |
+| `cumulative_fec` | Full equivalent cycles of the installed pack since it was new, so with the past of a [used battery](configuration.md#a-used-battery) |
 | `mean_soc_pct` | Mean state of charge over the steps the pack served in the year, as a share of the pack's aged capacity; the SOC the ageing model sees. None for a year the pack never served |
 | `mean_cell_temperature_c` | Mean cell temperature over the steps the pack served in the year, the temperature the ageing model sees. None for a year the pack never served |
-| `cycle_loss_pct` | State of health the installed pack has lost to cycling, in percentage points. Native engine only; None with BLAST |
+| `cycle_loss_pct` | State of health the installed pack has lost to cycling since it was new, in percentage points. Native engine only; None with BLAST |
 | `calendar_loss_pct` | The same for calendar ageing. Native engine only; None with BLAST |
 | `resistance_growth_pct` | Growth of the installed pack's internal resistance, in percent. Only with `enable_resistance_fade` (native engine); None otherwise |
 | `round_trip_efficiency` | Cell round-trip efficiency at that resistance, as the dispatch applies it. Only with `enable_resistance_fade`; None otherwise |
@@ -407,7 +407,7 @@ A field is None when the degradation model does not supply it, never 0. The
 BLAST models report a state of health but no split into cycle and calendar
 loss, and only the native engine has a resistance model. For the native
 engine `cycle_loss_pct + calendar_loss_pct` is the state of health lost
-since the pack was installed, to rounding. The year rows behind the history
+since the pack was new, to rounding. The year rows behind the history
 also carry `Battery_Cell_Temperature_Mean_C` and `Battery_In_Service_Hours`,
 both None without a battery. In a year that starts with the pack retired,
 `Battery_In_Service_Hours` is 0 and `Battery_Cell_Temperature_Mean_C` is

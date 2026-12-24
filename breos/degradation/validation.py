@@ -33,6 +33,12 @@ _RANGE_FIELDS = ("temperature_c", "soc", "dod", "c_rate_charge", "c_rate_dischar
 _RANGE_CODES = {field: experimental_range_code(field) for field in _RANGE_FIELDS}
 
 
+WARNING_CLASSES: dict[str, type[Warning]] = {
+    "experimental_range": BlastExperimentalRangeWarning,
+    "aging_horizon": BlastAgingHorizonWarning,
+}
+
+
 class BlastWarningCollector:
     """Evaluate BLAST validity limits and retain deduplicated JSON-safe warnings.
 
@@ -49,6 +55,13 @@ class BlastWarningCollector:
         self.blast_model_key = blast_model_key
         self._profile = BATTERY_MODEL_REGISTRY[blast_model_key]
         self._records = {str(record["code"]): deepcopy(dict(record)) for record in records}
+
+    def add(self, records: Iterable[Mapping[str, Any]]) -> None:
+        """Take over the warnings of a used pack's past, each condition once."""
+        for record in records:
+            if record["code"] not in self._records:
+                self._records[str(record["code"])] = deepcopy(dict(record))
+                warnings.warn(record["message"], WARNING_CLASSES[record["category"]], stacklevel=3)
 
     def _record(
         self,

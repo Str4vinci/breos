@@ -45,7 +45,8 @@ import pandas as pd
 
 from breos.equipment import InverterSpec
 from breos.pv import _solver
-from breos.pv.mismatch import DEFAULT_BYPASS_DIODE_VOLTAGE_V, ShadedStringCurve
+from breos.pv._shared_input import KernelString, solve_shared
+from breos.pv.mismatch import DEFAULT_BYPASS_DIODE_VOLTAGE_V, ShadedStringCurve, compiled_solver_applies
 from breos.pv.shading import ModuleShading
 from breos.pv_modules import PVModuleParams
 
@@ -971,9 +972,9 @@ def string_limited_dc(setup: ElectricalSetup, arrays: Sequence[Any], *, compiled
     which applies after the limits, so the unconstrained power equals the
     aggregate model's.
 
-    ``compiled`` solves a string with module shading that is alone on its input
-    with another algorithm, in Numba: its power is close to the tabled
-    solver's, not equal.
+    ``compiled`` solves the inputs that have a string with module shading with
+    other algorithms, in Numba: their power is close to the tabled solver's,
+    not equal.
 
     A string with a cable has the cable's loop resistance in series: the input
     sees the string's voltage less the cable's drop, so the cable moves the
@@ -1057,6 +1058,14 @@ def string_limited_dc(setup: ElectricalSetup, arrays: Sequence[Any], *, compiled
                         wiring += np.clip(
                             group.power_at_mpp(group.bare) - group.power_at_mpp(group.operating), 0.0, None
                         )
+                # Strings in parallel go to the compiled solver together, or none of them does.
+                in_parallel = len(groups) + len(shaded) > 1
+                shared = (
+                    compiled
+                    and in_parallel
+                    and bool(shaded)
+                    and all(compiled_solver_applies(arrays[s.array].irradiance_parts) for s in shaded)
+                )
                 if shaded:
                     curves = []
                     for string in shaded:
@@ -1072,7 +1081,8 @@ def string_limited_dc(setup: ElectricalSetup, arrays: Sequence[Any], *, compiled
                                 string.modules,
                                 resistance[id(string)],
                                 setup.environment.bypass_diode_v,
-                                compiled=compiled and len(members) == 1,
+                                compiled=compiled and (shared or not in_parallel),
+                                shared=shared,
                             )
                         reference = _StringGroup(breakdown, 1, 0.0, string.modules).power_at_mpp(
                             breakdown.module_operating
@@ -1087,17 +1097,27 @@ def string_limited_dc(setup: ElectricalSetup, arrays: Sequence[Any], *, compiled
                 else:
                     solve = partial(_input_power, groups, members[0].modules)
                     voltage_to_start = partial(_open_circuit_voltage, groups, members[0].modules)
-                unconstrained, limited, input_voltage = solve(
-                    inverter.min_mppt_voltage_v, inverter.max_mppt_voltage_v, spec.max_input_current_a, string_limit
+                limits = (
+                    inverter.min_mppt_voltage_v,
+                    inverter.max_mppt_voltage_v,
+                    spec.max_input_current_a,
+                    string_limit,
                 )
+                if shared:
+                    unconstrained, limited, input_voltage, unlimited, starts = _shared_input_power(
+                        sources, *limits, start_v, setup.environment.bypass_diode_v
+                    )
+                else:
+                    unconstrained, limited, input_voltage = solve(*limits)
                 lost = np.clip(unconstrained - limited, 0.0, None)
-                if len(groups) + len(shaded) > 1:
+                if in_parallel:
                     # Strings on different curves share the input's voltage. What that
                     # costs before any limit is the parallel mismatch; the limits cost
                     # the rest, so the two add up to the input's whole loss.
-                    _, shared, _ = solve(0.0, math.inf, math.inf, math.inf)
+                    if not shared:
+                        _, unlimited, _ = solve(0.0, math.inf, math.inf, math.inf)
                     key = (number, mppt_index)
-                    input_parallel[key] = np.minimum(np.clip(unconstrained - shared, 0.0, None), lost)
+                    input_parallel[key] = np.minimum(np.clip(unconstrained - unlimited, 0.0, None), lost)
                     lost = lost - input_parallel[key]
                 cost += lost
                 if spec.max_usable_dc_power_w is not None:
@@ -1106,7 +1126,7 @@ def string_limited_dc(setup: ElectricalSetup, arrays: Sequence[Any], *, compiled
                 delivered += limited
                 voltage_power += limited * input_voltage
                 if inverter.startup_voltage_v > 0:
-                    can_start |= voltage_to_start(start_v) >= start_v
+                    can_start |= starts if shared else voltage_to_start(start_v) >= start_v
         # The inputs' operating voltage, weighted by what each delivers before the
         # inverter's own cap, which sheds power from all of them alike.
         with np.errstate(divide="ignore", invalid="ignore"):
@@ -1499,7 +1519,19 @@ class _GroupSource:
         self.scale = group.string_scale
         self.params = [np.asarray(p, dtype=float) for p in _diode_params(operating)]
         self.mpp = group.power_at_mpp(operating)
-        self.v_oc = self.modules * _solver.voltage(0.0, *self.params, stage="group_voc", location=self.location)
+        self.v_mp, self.i_mp = np.asarray(operating.v_mp, dtype=float), np.asarray(operating.i_mp, dtype=float)
+
+    @cached_property
+    def v_oc(self) -> np.ndarray:
+        return self.modules * _solver.voltage(0.0, *self.params, stage="group_voc", location=self.location)
+
+    def kernel_string(self) -> KernelString:
+        """These strings for the compiled solver of strings in parallel."""
+        none = np.zeros(0, dtype=int)
+        every = [(np.arange(self.scale.size), self.params)]
+        return KernelString(
+            self.count, self.modules, self.scale, every, none, None, 0.0, self.modules * self.v_mp, self.i_mp
+        )
 
     def current(self, voltage: np.ndarray, rows: np.ndarray, signed: bool = False) -> np.ndarray:
         shape = (-1,) + (1,) * (voltage.ndim - 1)
@@ -1526,6 +1558,9 @@ class _CurveSource:
         self.mpp = curve.mpp
         self.v_oc = curve.v_oc
 
+    def kernel_string(self) -> KernelString:
+        return self.curve.kernel_string()
+
     def current(self, voltage: np.ndarray, rows: np.ndarray, signed: bool = False) -> np.ndarray:
         return self.curve.current(voltage, rows, signed)
 
@@ -1542,6 +1577,8 @@ _EXACT_POINTS = 17
 _EXACT_SAMPLES = 33
 _EXACT_LEVELS = 20
 _EXACT_WIDTH = 1e-10
+# How far, relative to itself, a current read off a table can be above the exact one.
+_CHORD_ERROR = 0.05
 
 
 def _sample_bounds(
@@ -1565,6 +1602,7 @@ def _exact_peaks(
     b: np.ndarray,
     current_limit: float,
     string_limit: float,
+    reopened: int = 1,
 ) -> tuple[np.ndarray, np.ndarray]:
     """The best power within the limits in each voltage bracket ``[a, b]`` at ``steps``, and its voltage.
 
@@ -1608,7 +1646,8 @@ def _exact_peaks(
             break
         grid = a[live, None] + (b - a)[live, None] * unit
         total, largest = np.zeros_like(grid), np.full_like(grid, -np.inf)
-        most, least, most_largest = np.zeros_like(grid), np.zeros_like(grid), np.full_like(grid, -np.inf)
+        most, least = np.zeros_like(grid), np.zeros_like(grid)
+        most_largest, least_largest = np.full_like(grid, -np.inf), np.full_like(grid, -np.inf)
         samples: list[tuple[np.ndarray, np.ndarray, np.ndarray] | None] = []
         for source, table in zip(sources, tables, strict=True):
             here = np.zeros_like(grid)
@@ -1658,11 +1697,16 @@ def _exact_peaks(
             least += source.count * low
             largest = np.maximum(largest, here)
             most_largest = np.maximum(most_largest, high)
+            least_largest = np.maximum(least_largest, low)
         allowed = (total <= current_limit + _TOLERANCE) & (largest <= string_limit + _TOLERANCE)
         values = np.where(allowed, grid * np.clip(total, 0.0, None), -np.inf)
         best = values.argmax(axis=1)
         row = np.arange(live.size)
         power[live], voltage[live] = values[row, best], grid[row, best]
+        # A chord can lie above a limit that the curve meets: narrow such a bracket
+        # around the lowest voltage whose samples do not rule it out.
+        possible = (least <= current_limit + _TOLERANCE) & (least_largest <= string_limit + _TOLERANCE)
+        best = np.where(np.isfinite(power[live]), best, possible.argmax(axis=1))
         # Bounds on the power from the samples either side of each voltage.
         certain = (most <= current_limit + _TOLERANCE) & (most_largest <= string_limit + _TOLERANCE)
         floor[live] = np.max(np.where(certain, grid * np.clip(least, 0.0, None), -np.inf), axis=1)
@@ -1670,12 +1714,12 @@ def _exact_peaks(
         ceiling = np.maximum(ceiling, grid[:, 0] * np.clip(most[:, 0], 0.0, None))
         reached = np.full(count, -np.inf)
         np.maximum.at(reached, steps, floor)
-        keep = np.isfinite(power[live]) & (ceiling >= reached[steps[live]] * (1.0 - 1e-12))
+        keep = possible.any(axis=1) & (ceiling >= reached[steps[live]] * (1.0 - 1e-12))
         # Read off the first, coarse chords, the best voltage can be far from
         # the curve's own: there, the intervals outside the narrowed bracket
         # whose bound still reaches that power become brackets too.
         parents, child_a, child_b, child_slot = [], [], [], []
-        if level == 0:
+        if level < reopened:
             cells = grid[:, 1:] * np.clip(most[:, :-1], 0.0, None) >= reached[steps[live]][:, None] * (1 - 1e-12)
             cell = np.arange(points - 1)[None, :]
             for side, outside in enumerate((cell < best[:, None] - 2, cell > best[:, None] + 1)):
@@ -1779,11 +1823,12 @@ def _curves_power(
     def input_current(voltage: np.ndarray, subset: np.ndarray = everywhere) -> np.ndarray:
         return sum(source.count * i for source, i in zip(sources, currents(voltage, subset), strict=True))
 
-    def allowed(voltage: np.ndarray, subset: np.ndarray = everywhere) -> np.ndarray:
+    def allowed(voltage: np.ndarray, subset: np.ndarray = everywhere, margin: float = 0.0) -> np.ndarray:
         each = currents(voltage, subset)
         total = sum(source.count * i for source, i in zip(sources, each, strict=True))
         largest = np.max(each, axis=0)
-        return (total <= current_limit + _TOLERANCE) & (largest <= string_limit + _TOLERANCE)
+        slack = 1.0 - margin
+        return (total * slack <= current_limit + _TOLERANCE) & (largest * slack <= string_limit + _TOLERANCE)
 
     v_oc = np.max([source.v_oc[index] for source in sources], axis=0)
     lower = np.full(index.size, float(v_min))
@@ -1803,6 +1848,12 @@ def _curves_power(
             low = np.where(ok, low, middle)
         lower[blocked] = high
     feasible = window & (lower <= upper) & allowed(np.minimum(lower, upper))
+    # A tabled current can be too high by its chord's error: there, only the exact search rules a step out.
+    tabled = np.zeros(index.size, dtype=bool)
+    for source in sources:
+        if isinstance(source, _CurveSource):
+            tabled |= np.isin(index, source.curve.mismatched)
+    feasible |= window & tabled & allowed(upper, margin=_CHORD_ERROR)
     lower = np.where(feasible, lower, upper)
 
     def power(voltage: np.ndarray, subset: np.ndarray = everywhere) -> np.ndarray:
@@ -1820,10 +1871,6 @@ def _curves_power(
     ranked = np.argsort(np.where(peak, values, -np.inf), axis=1)[:, ::-1][:, :_CURVE_PEAKS]
     ratio = (math.sqrt(5.0) - 1.0) / 2.0
     # The steps where a string's curve is tabled are refined on the exact curves.
-    tabled = np.zeros(index.size, dtype=bool)
-    for source in sources:
-        if isinstance(source, _CurveSource):
-            tabled |= np.isin(index, source.curve.mismatched)
     plain, keep = ~tabled, np.flatnonzero(~tabled)
     for j in range(ranked.shape[1]):
         best = ranked[keep, j]
@@ -1881,7 +1928,8 @@ def _curves_power(
         edge = ((found_v <= bracket_low + tolerance) & (bracket_low > float(v_min))) | (
             (found_v >= bracket_high - tolerance) & (bracket_high < upper[exact[line]])
         )
-        retry = np.unique(line[np.isfinite(found) & edge & (column == pick[line])])
+        # Where a current limit binds, the exact limit can lie outside every bracket.
+        retry = np.union1d(line[np.isfinite(found) & edge & (column == pick[line])], np.flatnonzero(blocked[exact]))
         if retry.size:
             wider, wider_v = _exact_peaks(
                 sources,
@@ -1891,10 +1939,12 @@ def _curves_power(
                 upper[exact[retry]].copy(),
                 current_limit,
                 string_limit,
+                reopened=3,
             )
             # Keep the original bits when only rounding at the search's
             # stopping precision differs between the two brackets.
-            better = wider > chosen[retry] + _EXACT_WIDTH * np.maximum(np.abs(chosen[retry]), 1.0)
+            known = np.where(np.isfinite(chosen[retry]), chosen[retry], 0.0)
+            better = wider > known + _EXACT_WIDTH * np.maximum(np.abs(known), 1.0)
             chosen[retry] = np.where(better, wider, chosen[retry])
             chosen_v[retry] = np.where(better, wider_v, chosen_v[retry])
         best_power[exact] = np.where(np.isfinite(chosen), chosen, 0.0)
@@ -1902,6 +1952,41 @@ def _curves_power(
     result[index] = np.minimum(np.where(feasible, best_power, 0.0), unconstrained[index])
     operating_v[index] = np.where(result[index] > 0, best_v, 0.0)
     return unconstrained, result, operating_v
+
+
+def _shared_input_power(
+    sources: list[Any],
+    v_min: float,
+    v_max: float,
+    current_limit: float,
+    string_limit: float,
+    start_v: float,
+    bypass_v: float,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """An input's DC as :func:`_curves_power` gives it, from the compiled solver, for strings in parallel.
+
+    Also its power without limits, and whether its open-circuit voltage
+    reaches ``start_v``.
+    """
+    unconstrained = np.asarray(sum(source.mpp for source in sources), dtype=float)
+    limited, unlimited, voltage = (np.zeros(unconstrained.size) for _ in range(3))
+    starts = np.zeros(unconstrained.size, dtype=bool)
+    steps = np.flatnonzero(unconstrained > 0)
+    if steps.size:
+        solved = solve_shared(
+            [source.kernel_string() for source in sources],
+            steps,
+            bypass_v,
+            v_min,
+            v_max,
+            current_limit,
+            string_limit,
+            start_v,
+        )
+        unlimited[steps] = np.minimum(solved.free, unconstrained[steps])
+        limited[steps] = np.minimum(solved.power, unconstrained[steps])
+        voltage[steps], starts[steps] = solved.voltage, solved.starts
+    return unconstrained, limited, voltage, unlimited, starts
 
 
 def _sources_open_circuit(sources: list[Any], threshold: float | None = None) -> np.ndarray:

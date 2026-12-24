@@ -54,6 +54,7 @@ optional packages for some workflows:
 | `optimization` | pymoo multi-objective sizing |
 | `weather` | Open-Meteo historical weather |
 | `fast` | Numba dispatch accelerator |
+| `excel` | Excel meter files for `breos convert-meter` |
 
 Name one extra, or several separated by commas:
 

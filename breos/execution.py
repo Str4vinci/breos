@@ -14,16 +14,20 @@ low-level ``simulate_energy_balance`` takes a resolved name and defaults to
 ``"python"``. The Python path stays the numerical
 reference, and the two are bit-identical by test, so the choice changes run
 time and the recorded toolchain, not a result. The one exception is a string
-with module shading, which Numba solves with another algorithm
-(:mod:`breos.pv._shaded_string_kernel`). ``"auto"`` is resolved once,
+with module shading, which Numba solves with other algorithms
+(:mod:`breos.pv._shaded_string_kernel`, and
+:mod:`breos.pv._shared_input_kernel` for strings in parallel). ``"auto"`` is resolved once,
 when a run's config is resolved, so the dispatch only ever sees ``"python"``
 or ``"numba"``, and provenance records both what was asked for and what ran.
 """
 
 from __future__ import annotations
 
+import multiprocessing
+import os
 import platform
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from typing import Any
 
@@ -146,6 +150,45 @@ def limit_worker_threads() -> None:
     limit lasts for the worker's lifetime; the parent keeps its own pools.
     """
     threadpool_limits(limits=1)
+
+
+#: The most threads :func:`solve_in_threads` starts. Beyond this the rest of a run takes longer than the solve.
+MAX_SOLVER_THREADS = 8
+
+
+def solver_threads() -> int:
+    """How many threads a compiled solver may use: the CPUs this process may run on, at most :data:`MAX_SOLVER_THREADS`.
+
+    One in a worker process of a study, a search or a caller's own pool, which has a CPU for each worker.
+    """
+    if multiprocessing.parent_process() is not None:
+        return 1
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except AttributeError:
+        # macOS and Windows do not tell.
+        cpus = os.cpu_count() or 1
+    return min(cpus, MAX_SOLVER_THREADS)
+
+
+def solve_in_threads(
+    solve: Callable[[slice], tuple[np.ndarray, ...]], steps: int, steps_per_thread: int
+) -> tuple[np.ndarray, ...]:
+    """The arrays that ``solve`` gives for all the steps, from threads that each take a few of them at a time.
+
+    ``solve`` takes a slice of the steps and must release the GIL. It solves
+    each step on its own, so the result does not depend on the number of
+    threads. With fewer than ``steps_per_thread`` steps for a second thread,
+    all of them are solved in this one.
+    """
+    threads = min(solver_threads(), steps // steps_per_thread)
+    if threads <= 1:
+        return solve(slice(0, steps))
+    # Several turns for each thread: some steps, as those near sunset, take longer than others.
+    edges = np.linspace(0, steps, 4 * threads + 1).astype(int)
+    with ThreadPoolExecutor(threads, thread_name_prefix="breos-solver") as pool:
+        parts = list(pool.map(solve, (slice(a, b) for a, b in zip(edges[:-1], edges[1:], strict=True))))
+    return tuple(np.concatenate(column) for column in zip(*parts, strict=True))
 
 
 _BLAS_CONTROLLER: ThreadpoolController | None = None

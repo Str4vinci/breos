@@ -26,6 +26,7 @@ from breos._controller import (
     concatenate_instructions,
 )
 from breos._projection_money import ProjectedMoney, YearColumns, projected_money
+from breos._used_battery import UsedPack, used_pack, warn_about_past
 from breos.app_config import ResolvedAppConfig, build_costs_dict, inverter_lifetime_arguments
 from breos.battery import (
     _BATTERY_EXPORT_ORIGIN_FLOWS,
@@ -35,16 +36,19 @@ from breos.battery import (
     BatteryConfig,
     EndOfLifeEvent,
     SimulationSummary,
+    _aligned_values,
     _build_simulation_summary,
     _CoreRun,
     _simulate_core,
     _simulate_detailed_run,
+    align_simulation_inputs,
     frame_replaced_capacity_wh,
     retiring_step,
     simulate_energy_balance,
     simulate_energy_balance_summary,
     weighted_column_sums,
 )
+from breos.degradation.history import BatteryHistory
 from breos.dispatch_instructions import DispatchInstructions
 from breos.economics import (
     TerminalHealthCredit,
@@ -67,6 +71,29 @@ def _site_limits_w(resolved: ResolvedAppConfig) -> tuple[float, float]:
     return (math.inf, math.inf) if resolved.export is None else resolved.export.site_limits_w
 
 
+def starting_pack(cfg: dict[str, Any]) -> UsedPack | None:
+    """The used pack an App configuration starts with, or None for a new one."""
+    return _pack_at(cfg, cfg.get("battery_initial_soh", 1.0))
+
+
+def replacement_pack(cfg: dict[str, Any]) -> UsedPack | None:
+    """The used pack that replaces a worn one, or None for a new one."""
+    return _pack_at(cfg, cfg.get("battery_replacement_soh", 1.0))
+
+
+def _pack_at(cfg: dict[str, Any], soh: float) -> UsedPack | None:
+    if soh == 1:
+        return None
+    return used_pack(
+        soh,
+        BatteryHistory(**(cfg.get("battery_history") or {})),
+        calendar_model=cfg["calendar_model"],
+        enable_resistance_fade=bool(cfg.get("enable_resistance_fade", False)),
+        degradation_engine=str(cfg.get("degradation_engine", "native")).strip().lower(),
+        blast_model=cfg.get("blast_model"),
+    )
+
+
 def build_battery_config(cfg: dict[str, Any], resolved: ResolvedAppConfig, *, initial_soh: float) -> BatteryConfig:
     """Build the battery one projection year runs, starting at ``initial_soh``.
 
@@ -82,6 +109,7 @@ def build_battery_config(cfg: dict[str, Any], resolved: ResolvedAppConfig, *, in
     any of the three skips.
     """
     battery_kwh = cfg["battery_kwh"]
+    replacement = replacement_pack(cfg)
     efficiency: dict[str, Any] = {}
     if cfg["battery_rte"] is not None:
         one_way = math.sqrt(cfg["battery_rte"])
@@ -96,6 +124,8 @@ def build_battery_config(cfg: dict[str, Any], resolved: ResolvedAppConfig, *, in
         inverter_efficiency=cfg["inverter_efficiency"],
         inverter_ac_capacity_w=resolved.inverter_ac_capacity_w,
         enable_replacement=cfg.get("battery_enable_replacement", True),
+        # A copy: the used pack is shared between runs.
+        replacement_state=None if replacement is None else deepcopy(replacement.degradation_state),
         allow_terminal_replacement=cfg.get("battery_allow_terminal_replacement", True),
         replacement_min_remaining_years=cfg.get("battery_replacement_min_remaining_years", 0.0),
         skipped_replacement_action=cfg.get("battery_skipped_replacement_action", "keep"),
@@ -1242,6 +1272,47 @@ def _summary_outcome(
     )
 
 
+class _SharedAlignment:
+    """The per-step inputs of a projection's years, aligned once for as long as only the PV changes.
+
+    App's years repeat the same load, temperature and inverter series object
+    by object, and only the PV output ages. Those years take the calendar and
+    those series from the first year that aligned them. A year whose PV is not
+    finite on that same calendar is aligned in full, which raises what it did.
+    """
+
+    def __init__(self) -> None:
+        self._sources: tuple[Any, ...] = ()
+        self._aligned: AlignedSimulationInputs | None = None
+
+    def align(self, year: ProjectionYear, temperature_series: pd.Series | None, freq: str) -> AlignedSimulationInputs:
+        assert year.pv_dc is not None and year.houseload is not None
+        sources = (
+            year.houseload,
+            temperature_series,
+            year.inverter_ac_derate,
+            year.inverter_curve_row,
+            year.inverter_units,
+        )
+        known = self._aligned
+        if known is not None and all(new is old for new, old in zip(sources, self._sources, strict=True)):
+            pv_dc_w = _aligned_values(year.pv_dc, known.index)
+            if pv_dc_w is not None:
+                return replace(known, pv_dc_w=pv_dc_w)
+        aligned = align_simulation_inputs(
+            year.pv_dc,
+            year.houseload,
+            temperature_series,
+            freq=freq,
+            inverter_ac_derate=year.inverter_ac_derate,
+            inverter_curve_row=year.inverter_curve_row,
+        )
+        if year.inverter_units is not None:
+            aligned = replace(aligned, inverter_units=year.inverter_units.aligned(aligned.index))
+        self._sources, self._aligned = sources, aligned
+        return aligned
+
+
 def _run_frame_year(
     year: ProjectionYear,
     year_idx: int,
@@ -1255,13 +1326,15 @@ def _run_frame_year(
     tariff: ResolvedTariff | None,
     replay_seam: bool,
     keep_frame: bool = True,
+    shared: _SharedAlignment | None = None,
 ) -> _YearOutcome:
     """Run one year step by step: greedy or on static instructions, from a year planner, or day by day.
 
     With ``keep_frame`` false the year is reduced from the core's arrays as a
     summary year is, without building its per-step frame: only the first
     year's frame is kept, and building one costs about a fifth of a 15-minute
-    battery year. Both reductions report the same floats.
+    battery year. Both reductions report the same floats. ``shared`` keeps
+    what those years align once.
     """
     assert year.pv_dc is not None and year.houseload is not None
     step_inputs: dict[str, Any] = {
@@ -1301,7 +1374,10 @@ def _run_frame_year(
     else:
         run_kwargs = {}
     if not keep_frame:
-        core = _simulate_core(**step_inputs, **run_kwargs, **core_kwargs, summary_only=True)
+        aligned = (shared or _SharedAlignment()).align(year, step_inputs["temperature_series"], common["freq"])
+        if "vehicle_temperature_series" in step_inputs:
+            run_kwargs["vehicle_temperature_series"] = step_inputs["vehicle_temperature_series"]
+        core = _simulate_core(aligned=aligned, **run_kwargs, **core_kwargs, summary_only=True)
         outcome = _summary_outcome(
             core,
             _build_simulation_summary(core, return_degradation_state=True, weights=weights),
@@ -1633,6 +1709,7 @@ def project_years(
             record.extend(saved)
     states: list[CarryState] = []
     lowest_soh_pct: list[float | None] = []
+    shared_alignment = _SharedAlignment()
     # Years that share one calendar object check it once.
     checked_calendar: pd.DatetimeIndex | None = None
     if restart_from is not None:
@@ -1762,6 +1839,7 @@ def project_years(
                 # one a restarted run simulates; later years are reduced from
                 # the core's arrays.
                 keep_frame=year_idx == 0,
+                shared=shared_alignment,
             )
             if first_year_results_df is None:
                 first_year_results_df = outcome.results_df
@@ -1896,6 +1974,18 @@ def project_years(
     )
 
 
+def used_pack_carry(pack: UsedPack | None) -> CarryState | None:
+    """The state year one starts from: the pack's age and health, with no energy or project history.
+
+    None for a new pack. Warns once about what a BLAST pack's past did outside its model's range.
+    """
+    if pack is None:
+        return None
+    warn_about_past(pack)
+    # Copied: every project with this pack shares the computed state.
+    return CarryState(soh_pct=pack.soh * 100.0, degradation_state=deepcopy(pack.degradation_state))
+
+
 def run_projection(
     cfg: dict[str, Any],
     resolved: ResolvedAppConfig,
@@ -1933,6 +2023,7 @@ def run_projection(
             return build_battery_config(cfg, resolved, initial_soh=soh_pct)
         return build_pv_only_battery_config(cfg, resolved)
 
+    initial_carry = used_pack_carry(starting_pack(cfg)) if has_battery else None
     economic = has_battery and cfg.get("battery_replacement_decision", "threshold") == "economic"
     # Every economic branch runs the years the threshold run drew: Monte
     # Carlo samples a year each time it is asked for one.
@@ -1966,6 +2057,7 @@ def run_projection(
             only_first_year=only_first_year,
             rows_only=rows_only,
             pv_only_years=pv_only_years,
+            initial_carry=initial_carry,
             storage_export=resolved.export,
             site_limited=resolved.export is not None and resolved.export.has_site_limit,
             battery_export=bool(
@@ -2203,13 +2295,20 @@ def _terminal_health(
     """The terminal health credit of a run, None when the configuration asks for none."""
     if not _terminal_credit_on(cfg, resolved):
         return None
+    replacement_soh = cfg.get("battery_replacement_soh", 1.0)
     return terminal_health_credit(
         final_soh_fraction=run.carry.soh_pct / 100 if config_has_battery(cfg) else None,
         threshold=cfg["battery_eol_percentage"],
+        replacement_health=replacement_soh,
         # The terminal credit values the pack alone at battery_cost_per_kwh,
         # whatever battery_replacement_cost prices a replacement at; no
-        # inverter is credited (ADR 0004 C9 amends ADR 0003 E10).
-        replacement_cost_each=replacement_event_cost(cfg["battery_kwh"], resolved.cost_params.battery_cost_per_kwh),
+        # inverter is credited (ADR 0004 C9 amends ADR 0003 E10). A used
+        # pack has no price per kWh, so its replacement cost stands.
+        replacement_cost_each=replacement_event_cost(
+            cfg["battery_kwh"],
+            resolved.cost_params.battery_cost_per_kwh,
+            None if replacement_soh == 1 else cfg["battery_replacement_cost"],
+        ),
         inflation_rate=cfg["inflation_rate"],
         replacement_cost_learning=cfg.get("replacement_cost_learning", 0.0),
         discount_rate=cfg["discount_rate"],

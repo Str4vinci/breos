@@ -50,6 +50,8 @@ temperature = 25.0
 indoor_model = { enabled = false }
 enable_replacement = true
 replacement_cost = "calculate"
+# replacement_cost_per_kwh = 150.0  # price of a replacement, when it differs from the storage cost per kWh
+# replacement_soh = 0.8  # replace a worn battery with a used one; needs a replacement price
 
 [optimization]
 # Candidates are scored over the whole horizon from simulated yearly values.

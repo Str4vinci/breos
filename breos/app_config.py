@@ -7,6 +7,7 @@ import math
 import os
 import re
 import warnings
+from copy import deepcopy
 from dataclasses import dataclass, fields, replace
 from datetime import date, datetime
 from functools import partial
@@ -54,8 +55,9 @@ from breos.constants import (
     SKIPPED_REPLACEMENT_ACTIONS,
     default_power_limit_c_rate,
 )
+from breos.degradation.history import MAX_CYCLES_PER_DAY, BatteryHistory
 from breos.degradation.native import CALENDAR_PARAMETERS
-from breos.degradation.profiles import ENABLED_BLAST_MODEL_KEYS
+from breos.degradation.profiles import ENABLED_BLAST_MODEL_KEYS, SECOND_LIFE_BLAST_MODEL
 from breos.economics import (
     COST_CONFIG_KEY_TO_PARAM,
     DEFAULT_DISCOUNT_RATE,
@@ -1224,6 +1226,38 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         ),
         summary="battery.eol_percentage",
     ),
+    "battery_initial_soh": AppConfigField(
+        affects_inputs=False,
+        check=number(minimum=0, maximum=1, min_exclusive=True),
+        default=1.0,
+        doc=(
+            "State of health at which the first battery starts, as a fraction: 0.8 is a used battery with 80 % of "
+            "`battery_kwh` left. Must be above `battery_eol_percentage`. Its past is one repeated day, see "
+            "[`[battery_history]`](#battery_history). `battery_replacement_soh` sets a used replacement. Has no effect with "
+            "`battery_kwh = 0`"
+        ),
+        summary="battery.initial_soh",
+    ),
+    "battery_replacement_soh": AppConfigField(
+        affects_inputs=False,
+        check=number(minimum=0, maximum=1, min_exclusive=True),
+        default=1.0,
+        doc=(
+            "State of health of the battery that replaces a worn one, as a fraction: 1.0 is a new battery, 0.8 a used "
+            "one of the same `battery_kwh`. Below 1 it must be above `battery_eol_percentage` and needs "
+            "`battery_replacement_cost`. Its past is the same day as for `battery_initial_soh`"
+        ),
+        summary="battery.replacement_soh",
+    ),
+    "battery_history": AppConfigField(
+        affects_inputs=False,
+        default=None,
+        doc=(
+            "What a used battery did before the project. `None` uses the reference day. Only with "
+            "`battery_initial_soh` or `battery_replacement_soh` below 1. See [`[battery_history]`](#battery_history)"
+        ),
+        summary="battery.history",
+    ),
     "battery_enable_replacement": AppConfigField(
         affects_inputs=False,
         check=boolean,
@@ -1470,6 +1504,39 @@ INDOOR_MODEL_TABLE = TableSpec(
 )
 
 
+def _check_history_soc(table: dict[str, Any], where: str) -> None:
+    history = BatteryHistory(**table)
+    if history.min_soc >= history.max_soc:
+        raise ValueError(
+            f"'{where}.min_soc' ({history.min_soc:g}) must be below '{where}.max_soc' ({history.max_soc:g}); "
+            "a battery that was only stored has cycles_per_day = 0 and rests at max_soc"
+        )
+
+
+BATTERY_HISTORY_TABLE = TableSpec(
+    "battery_history",
+    keys={
+        "temperature": number(),
+        "min_soc": number(minimum=0, maximum=1),
+        "max_soc": number(minimum=0, maximum=1),
+        "cycles_per_day": number(minimum=0, maximum=MAX_CYCLES_PER_DAY),
+    },
+    check=_check_history_soc,
+    docs={
+        "temperature": f"Battery temperature in °C (default {BatteryHistory.temperature:g})",
+        "min_soc": f"State of charge at the bottom of each cycle (default {BatteryHistory.min_soc:g})",
+        "max_soc": (
+            f"State of charge at the top of each cycle, and between cycles (default {BatteryHistory.max_soc:g})"
+        ),
+        "cycles_per_day": (
+            f"Cycles between `max_soc` and `min_soc` per day, from 0 to {MAX_CYCLES_PER_DAY} "
+            f"(default {BatteryHistory.cycles_per_day:g}). 0.5 is one cycle every second day; 0 is a battery that "
+            "was only stored, at `max_soc`"
+        ),
+    },
+)
+
+
 def _period_date(value: Any, where: str) -> date:
     # TOML and Python give dates; JSON and the CLI give ISO strings. A window
     # starts and ends at local midnight, so a time of day is refused.
@@ -1683,6 +1750,26 @@ class ResolvedAppConfig:
     export: ExportSpec | None = None
 
 
+#: What a configuration holds beside tables and lists.
+_PLAIN_TYPES = frozenset({float, int, str, bool, type(None)})
+
+
+def is_plain_list(value: Any) -> bool:
+    """Whether ``value`` is a list or tuple of plain numbers and texts only: a shading table has thousands of them."""
+    return type(value) in (list, tuple) and _PLAIN_TYPES.issuperset(map(type, value))
+
+
+def copy_config(value: Any) -> Any:
+    """A deep copy of a configuration, much faster than :func:`copy.deepcopy` where it holds long lists of numbers."""
+    if is_plain_list(value):
+        return type(value)(value)
+    if type(value) is dict:
+        return {key: copy_config(child) for key, child in value.items()}
+    if type(value) is list:
+        return [copy_config(child) for child in value]
+    return deepcopy(value)
+
+
 def normalize_config_keys(config: dict[str, Any]) -> dict[str, Any]:
     """Return a copy with hyphens changed to underscores in every table key.
 
@@ -1707,6 +1794,8 @@ def normalize_config_keys(config: dict[str, Any]) -> dict[str, Any]:
                 child_path = f"{path}.{normalized_key}" if path else normalized_key
                 normalized[normalized_key] = normalize_value(child, child_path)
             return normalized
+        if is_plain_list(value):
+            return type(value)(value)
         if isinstance(value, list):
             return [normalize_value(child, f"{path}[{index}]") for index, child in enumerate(value)]
         if isinstance(value, tuple):
@@ -2894,6 +2983,7 @@ TERMINAL_VALUE_TABLE = TableSpec(
 NESTED_TABLE_SPECS: Mapping[str, TableSpec] = {
     "costs": COSTS_TABLE,
     "battery_indoor_model": INDOOR_MODEL_TABLE,
+    "battery_history": BATTERY_HISTORY_TABLE,
     "tariff": TARIFF_TABLE,
     "reference_tariff": REFERENCE_TARIFF_TABLE,
     "export": EXPORT_TABLE,
@@ -3245,6 +3335,30 @@ def _validate_battery_and_degradation(cfg: dict[str, Any]) -> None:
         raise FileNotFoundError(f"battery_temperature file not found: {battery_temperature}")
     if cfg["battery_indoor_model"] is not None:
         INDOOR_MODEL_TABLE.validate(cfg["battery_indoor_model"])
+    if cfg["battery_history"] is not None:
+        cfg["battery_history"] = BATTERY_HISTORY_TABLE.validate(cfg["battery_history"])
+    used = False
+    for key in ("battery_initial_soh", "battery_replacement_soh"):
+        # A plain float, since NumPy numbers of another precision compare equal to it.
+        soh = cfg[key] = float(cfg[key])
+        if soh == 1:
+            continue
+        used = True
+        if soh <= cfg["battery_eol_percentage"]:
+            raise ValueError(
+                f"'{key}' ({soh:g}) must be above 'battery_eol_percentage' ({cfg['battery_eol_percentage']:g})"
+            )
+        if cfg["blast_model"] == SECOND_LIFE_BLAST_MODEL:
+            raise ValueError(
+                f"blast_model = '{SECOND_LIFE_BLAST_MODEL}' already starts as a used battery; leave out "
+                f"'{key}' and give the capacity left today as 'battery_kwh'"
+            )
+    if cfg["battery_history"] is not None and not used:
+        raise ValueError(
+            "'battery_history' describes a used battery; it needs 'battery_initial_soh' or "
+            "'battery_replacement_soh' below 1"
+        )
+    _check_used_replacement_price(cfg)
     check_calendar_model(cfg["calendar_model"], "calendar_model")
     start_date = cfg["start_date"]
     # datetime subclasses date, so it is excluded before the date case.
@@ -3297,6 +3411,25 @@ BATTERY_INVERTER_KEYS: tuple[str, ...] = (
     "battery_inverter_efficiency",
     "battery_inverter_lifetime_years",
 )
+
+
+def _check_used_replacement_price(cfg: Mapping[str, Any]) -> None:
+    """A used replacement needs a price of its own, and with a residual value one without an inverter in it."""
+    if cfg["battery_replacement_soh"] == 1:
+        return
+    if cfg["battery_replacement_cost"] is None:
+        raise ValueError(
+            "'battery_replacement_soh' below 1 needs 'battery_replacement_cost', the price of that used battery"
+        )
+    if (
+        (cfg["terminal_value"] or {}).get("basis", "none") != "none"
+        and cfg["battery_coupling"] == "ac"
+        and cfg["battery_inverter_lifetime_years"] is None
+    ):
+        raise ValueError(
+            "a residual value with 'battery_replacement_soh' below 1 needs 'battery_inverter_lifetime_years' "
+            "for an AC-coupled battery, so that 'battery_replacement_cost' prices the battery alone"
+        )
 
 
 def _refuse_dc_battery_inverter_keys(cfg: Mapping[str, Any]) -> None:
@@ -3894,6 +4027,7 @@ def resolve_app_revaluation(
         if check is not None and key in config:
             check(cfg[key], key)
     tariff, reference_tariff, currency = _validate_pricing(cfg, original.timezone)
+    _check_used_replacement_price(cfg)
     smart_charging, vehicle, export = resolve_tariff_controls(cfg, tariff)
     cost_params = replace(resolve_costs(cfg), dc_ac_ratio=original.cost_params.dc_ac_ratio)
     _check_battery_inverter_cost(cost_params, original.battery_inverter_ac_capacity_w)

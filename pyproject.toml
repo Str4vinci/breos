@@ -54,10 +54,11 @@ Issues = "https://github.com/Str4vinci/breos/issues"
 Changelog = "https://github.com/Str4vinci/breos/blob/main/CHANGELOG.md"
 
 [project.scripts]
-breos = "breos.cli:main"
+breos = "breos.__main__:main"
 
 [project.optional-dependencies]
 fast = ["numba>=0.63.1"]
+excel = ["openpyxl>=3.1.5"]
 plots = ["matplotlib>=3.10.8"]
 optimization = ["pymoo>=0.6.1.6"]
 weather = [
@@ -74,6 +75,7 @@ dev = [
     "pandas-stubs>=2.3",
     "matplotlib>=3.10.8",
     "numba>=0.63.1",
+    "openpyxl>=3.1.5",
     "openmeteo-requests>=1.7.4",
     "pymoo>=0.6.1.6",
     "rainflow>=3.2.0",
@@ -178,6 +180,7 @@ warn_unused_ignores = true
 [[tool.mypy.overrides]]
 module = [
     "llvmlite.*",
+    "openpyxl.*",
     "mpl_toolkits.*",
     "pvlib.*",
     "pymoo.*",
