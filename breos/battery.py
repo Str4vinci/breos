@@ -10,7 +10,8 @@ This module handles battery energy storage simulation including:
 
 import math
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Tuple, Union
+from functools import partial
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 import numpy as np
 import pandas as pd
@@ -654,6 +655,7 @@ def _build_degradation_lifecycle(
     default_day_start_soc: float,
     default_day_start_t_cell: float,
     debug: bool,
+    execution_backend: str = "python",
 ) -> Tuple[DegradationLifecycle, float, float]:
     """Construct the degradation backend and its first day-boundary state.
 
@@ -664,6 +666,11 @@ def _build_degradation_lifecycle(
     a carried snapshot overrides them.
     """
     if engine_key != "blast":
+        cycle_step: Callable[..., Tuple[float, float, float]] = _update_battery_soh_cyclewise_arrays
+        if execution_backend == "numba":
+            from breos._numba_dispatch import require_numba_day_cycles
+
+            cycle_step = partial(_update_battery_soh_cyclewise_arrays, detect_cycles=require_numba_day_cycles())
         lifecycle: DegradationLifecycle = NativeDegradationAdapter(
             model_key=battery_config.calendar_model,
             initial_soh_fraction=battery_soh_decimal,
@@ -674,7 +681,7 @@ def _build_degradation_lifecycle(
             nominal_energy_wh=battery_config.nominal_energy_wh,
             battery_type=battery_config.battery_type,
             **_native_degradation_kwargs(battery_config.calendar_model),
-            cycle_step=_update_battery_soh_cyclewise_arrays,
+            cycle_step=cycle_step,
             calendar_step=update_battery_soh_calendar,
             debug=debug,
         )
@@ -1410,7 +1417,8 @@ def _apply_daily_degradation(
     *,
     step_index: int,
     step_time: pd.Timestamp,
-    day_index: pd.DatetimeIndex,
+    time_ticks: np.ndarray,
+    ticks_per_second: float,
     soc_absolute_day: np.ndarray,
     t_cell_day: np.ndarray,
     t_cell_day_sum: float,
@@ -1433,11 +1441,11 @@ def _apply_daily_degradation(
     starting boundary; a replacement moves that endpoint to the fresh pack's
     max SOC, since the recorded state was rewritten to match.
     """
-    time_ticks, ticks_per_second = _datetime_index_ticks(day_index)
     day_end_soc_absolute = float(soc_absolute_day[steps_per_day - 1])
     day_end_t_cell = float(t_cell_day[steps_per_day - 1])
 
-    mean_soc_abs = float(np.mean(soc_absolute_day))
+    # What np.mean computes, without its per-call checks.
+    mean_soc_abs = float(np.add.reduce(soc_absolute_day) / len(soc_absolute_day))
     mean_t_cell = t_cell_day_sum / steps_per_day
     effective_rte = battery_config.charge_efficiency * battery_config.discharge_efficiency
 
@@ -1450,6 +1458,7 @@ def _apply_daily_degradation(
             step_seconds=hours_per_step * 3600.0,
             start_soc=aging.day_start_soc,
             start_temperature_c=aging.day_start_t_cell,
+            soc_mean=mean_soc_abs,
         )
     )
     aging.soh_fraction = degradation_step.soh_fraction
@@ -1877,6 +1886,7 @@ def _simulate_core(
         default_day_start_soc=degradation_day_start_soc,
         default_day_start_t_cell=degradation_day_start_t_cell,
         debug=debug,
+        execution_backend=execution_backend,
     )
 
     battery_soh_decimal = degradation_lifecycle.soh()
@@ -1947,6 +1957,9 @@ def _simulate_core(
     # for the whole window and advanced here, between windows, so every
     # scientifically sensitive transition stays on this path regardless of
     # which backend ran the arithmetic inside the window.
+    span_ticks, ticks_per_second = _datetime_index_ticks(rng)
+    # Each whole day's closing timestamp, converted together rather than once per day.
+    day_ends = list(rng[steps_per_day - 1 :: steps_per_day]) if has_battery else []
     window_start = 0
     while window_start < n_steps:
         window_end = min(window_start + steps_per_day, n_steps)
@@ -1991,10 +2004,9 @@ def _simulate_core(
                 out,
                 degradation_tracking,
                 step_index=last_step,
-                # Timestamps are read once per closed day rather than once per
-                # step; nothing inside the window depends on the calendar.
-                step_time=rng[last_step],
-                day_index=rng[window_start:window_end],
+                step_time=day_ends[last_step // steps_per_day],
+                time_ticks=span_ticks[window_start:window_end],
+                ticks_per_second=ticks_per_second,
                 # Copied before the call so a replacement rewriting the closing
                 # step's recorded state cannot reach the day the aging model saw.
                 soc_absolute_day=out.soc_absolute[window_start:window_end].copy(),
@@ -2711,11 +2723,16 @@ def _update_battery_soh_cyclewise_arrays(
     min_DoD_fraction: float = 0.01,
     battery_type: str = "lfp",
     debug: bool = False,
+    detect_cycles: Optional[Callable[..., List[Dict]]] = None,
 ) -> Tuple[float, float, float]:
-    """Run native rainflow degradation without constructing pandas objects."""
+    """Run native rainflow degradation without constructing pandas objects.
+
+    ``detect_cycles`` replaces :func:`_detect_cycles_rainflow_arrays` with a
+    counter that returns the same cycles; the numba backend passes its own.
+    """
     if len(soc_values) < 2:
         return soh_start_fraction, 0.0, fec_cum
-    cycles = _detect_cycles_rainflow_arrays(
+    cycles = (detect_cycles or _detect_cycles_rainflow_arrays)(
         soc_values,
         time_ticks,
         ticks_per_second,

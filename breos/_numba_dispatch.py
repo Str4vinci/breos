@@ -247,3 +247,34 @@ def require_numba_dispatch_day() -> Any:
             'Install it with: pip install "breos[fast]"'
         )
     return _dispatch_day_numba
+
+
+def _detect_day_cycles(
+    soc_values: np.ndarray, time_ticks: np.ndarray, ticks_per_second: float, min_doc_fraction: float = 0.01
+) -> list[dict[str, Any]]:
+    """:func:`breos.battery._detect_cycles_rainflow_arrays` with the count compiled; the same cycles, bit for bit."""
+    from breos._numba_dispatch_kernels import _day_cycles_kernel
+
+    soc = np.ascontiguousarray(soc_values, dtype=np.float64)
+    ticks = np.ascontiguousarray(time_ticks, dtype=np.int64)
+    out_f = np.empty((len(soc), 4))
+    out_i = np.empty((len(soc), 2), dtype=np.int64)
+    found = _day_cycles_kernel(soc, ticks, float(ticks_per_second), float(min_doc_fraction), out_f, out_i)
+    # NumPy scalars where the reference has them, so later powers and products take the same path.
+    return [
+        {
+            "doc": out_f[row, 0],
+            "mean_soc": out_f[row, 1],
+            "count": float(out_f[row, 2]),
+            "mean_c_rate": out_f[row, 3],
+            "start_idx": int(out_i[row, 0]),
+            "end_idx": int(out_i[row, 1]),
+        }
+        for row in range(found)
+    ]
+
+
+def require_numba_day_cycles() -> Any:
+    """Return the compiled day's cycle count, or explain what is missing."""
+    require_numba_dispatch_day()
+    return _detect_day_cycles

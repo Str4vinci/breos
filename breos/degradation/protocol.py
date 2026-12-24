@@ -32,14 +32,16 @@ class DegradationDay:
     step_seconds: float
     start_soc: float
     start_temperature_c: float
+    # The caller has usually taken this mean already.
+    soc_mean: float | None = None
 
     @property
     def mean_soc(self) -> float:
-        return float(np.mean(self.soc))
+        return float(np.mean(self.soc)) if self.soc_mean is None else self.soc_mean
 
     @property
     def mean_temperature_c(self) -> float:
-        return float(np.mean(self.temperature_c))
+        return float(np.add.reduce(self.temperature_c) / len(self.temperature_c))
 
 
 @dataclass(frozen=True)

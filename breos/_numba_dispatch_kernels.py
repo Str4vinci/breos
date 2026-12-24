@@ -24,7 +24,9 @@ import math  # noqa: F401  -- used inside the compiled kernels
 
 import numpy as np
 from numba import njit
+from numba.extending import register_jitable
 
+from breos import _rainflow_day
 from breos._numba_dispatch import (
     L_BATTERY_AC_TO_LOAD,
     L_BATTERY_AC_TO_LOAD_PV,
@@ -432,3 +434,7 @@ def _dispatch_day_kernel(
         matrix[L_BATTERY_ENERGY_DELTA, i] = battery_energy_delta / hours_per_step
 
     return battery_energy, pv_origin, t_cell_day_sum, battery_energy_beginning
+
+
+register_jitable(fastmath=False)(_rainflow_day._store)
+_day_cycles_kernel = njit(cache=True, fastmath=False)(_rainflow_day.day_cycles)
