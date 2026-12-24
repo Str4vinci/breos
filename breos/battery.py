@@ -1061,6 +1061,7 @@ def _build_degradation_lifecycle(
         initial_state=state_payload,
         initial_fec=initial_fec,
         initial_calendar_seconds=initial_calendar_seconds,
+        compiled=rainflow_kernel is not None,
     )
     return (
         lifecycle,

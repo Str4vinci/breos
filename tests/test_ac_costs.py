@@ -110,6 +110,27 @@ def test_an_explicit_zero_price_is_a_bundled_inverter():
     assert costs["battery_inverter_cost"] == 0.0
 
 
+def test_a_pv_price_per_installed_kwp_adds_up_to_the_quote():
+    # A quote of 5706 plus 1760 per kWp, less the inverter, which is priced apart.
+    prices = CostParams(
+        module_cost_per_w=0.0,
+        installation_cost_per_module=0.0,
+        other_cost_per_module=0.0,
+        inverter_cost_per_kw_nobatt=50.0,
+        installation_cost_per_kwp=1710.0,
+        installation_cost_pv=5706.0,
+    )
+    system = {"module_power_w": 500.0, "inverter_ac_capacity_w": 5000.0}
+    costs = calculate_costs(n_modules=10, battery_capacity_wh=0.0, cost_params=prices, **system)
+    assert costs["total_initial_cost"] == 5706.0 + 5 * 1760.0
+    # Without modules, neither part is paid.
+    assert calculate_costs(n_modules=0, battery_capacity_wh=0.0, cost_params=prices, **system)["installation_cost"] == 0
+    with pytest.raises(ValueError, match="installation_cost_per_kwp must be"):
+        calculate_costs(
+            n_modules=10, battery_capacity_wh=0.0, cost_params=CostParams(installation_cost_per_kwp=-1), **system
+        )
+
+
 def test_a_battery_replacement_pays_its_own_fixed_price():
     prices = CostParams(
         battery_cost_per_kwh=268.0, battery_installation_cost=1321.0, battery_replacement_cost_fixed=np.int8(100)

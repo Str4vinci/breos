@@ -51,6 +51,7 @@ def _build_vehicle_lifecycle(
             initial_state=state,
             initial_fec=float(state.get("fec_cum", 0.0)),
             initial_calendar_seconds=float(state.get("cumulative_calendar_seconds", 0.0)),
+            compiled=rainflow_kernel is not None,
         )
     check_carried_calendar_model(state, config.calendar_model, "vehicle")
     if (

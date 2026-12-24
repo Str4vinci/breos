@@ -1458,6 +1458,13 @@ COSTS_TABLE = TableSpec(
             "installation, nor for a battery inverter replaced with its battery"
         ),
         "installation_cost_per_module": "Installation cost per PV module",
+        "installation_cost_per_kwp": (
+            "Installation cost per kWp of modules, added to the cost per module. For a quote per installed kWp, set "
+            "`module_cost_per_w` and the costs per module to 0 and leave out the inverter, which BREOS prices apart"
+        ),
+        "installation_cost_pv": (
+            "Fixed PV installation cost, whatever the number of modules; not paid by a system without modules"
+        ),
         "installation_cost_battery": (
             "Fixed battery installation cost, for a system with a battery. A battery replacement does not repeat it; "
             "see `battery_replacement_cost_fixed`"
