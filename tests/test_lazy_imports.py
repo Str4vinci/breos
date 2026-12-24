@@ -50,7 +50,7 @@ def test_every_module_can_be_the_first_one_imported():
     """Before, ``import breos`` loaded every module in one fixed order, which could hide an import cycle."""
     modules = [f"breos.{path.stem}" for path in PACKAGE.glob("*.py") if path.stem not in ("__init__", "__main__")]
     modules += [f"breos.{path.parent.name}" for path in PACKAGE.glob("*/__init__.py")]
-    skip = {"breos._numba_dispatch_kernels", "breos.plotting"}  # need an optional extra
+    skip = {"breos._numba_dispatch_kernels", "breos._numba_span_kernels", "breos.plotting"}  # need an optional extra
     code = f"""
 import importlib, sys
 import pandas, pvlib
