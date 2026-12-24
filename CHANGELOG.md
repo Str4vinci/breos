@@ -18,8 +18,9 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   prices each replacement by the capacity of the design. `calculate_costs` takes
   the same price as `replacement_cost_per_kwh`. With used batteries, the
   provenance of the optimizer and of Monte Carlo records their health and past.
-- Cost presets for homes in Austria, France, Great Britain and Switzerland:
-  `residential_at`, `residential_fr`, `residential_gb` (GBP) and
+- Cost presets for homes in Austria, Belgium (Flanders), France, Great Britain,
+  the Netherlands and Switzerland: `residential_at`, `residential_be`,
+  `residential_fr`, `residential_gb` (GBP), `residential_nl` and
   `residential_ch` (CHF). They use the prices known for 2027 and name the
   source and date of each price.
 - `[costs] installation_cost_per_kwp` and `installation_cost_pv` price a PV
