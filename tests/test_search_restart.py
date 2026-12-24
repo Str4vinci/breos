@@ -19,6 +19,7 @@ from breos import optimization  # noqa: E402
 from breos._restart_file import RestartFile  # noqa: E402
 from breos.load_profiles import load_profile  # noqa: E402
 from breos.optimization import extend_search_horizon, optimize_system_multi_objective  # noqa: E402
+from tests.backend_parity import needs_numba  # noqa: E402
 
 RUN = {"pop_size": 4, "n_gen": 3, "seed": 2}
 CONFIG = {
@@ -66,7 +67,12 @@ def _assert_same_search(continued, full, n_saved):
 
 @pytest.mark.parametrize(
     ("tables", "n_procs"),
-    [({"battery": NATIVE}, 2), ({"battery": BLAST, "optimization": {}}, 1), ({"battery": USED}, 1)],
+    [
+        ({"battery": NATIVE}, 2),
+        # Without Numba one case is enough here: a restart does not depend on the backend.
+        pytest.param({"battery": BLAST, "optimization": {}}, 1, marks=needs_numba),
+        pytest.param({"battery": USED}, 1, marks=needs_numba),
+    ],
     ids=["native-polished-workers", "blast-serial", "used"],
 )
 def test_an_interrupted_search_continues_as_the_uninterrupted_one(inputs, tmp_path, monkeypatch, tables, n_procs):
@@ -165,6 +171,7 @@ POLISHED = {"pareto_front": "all_evaluated", "polish": "battery"}
 STOPPED = {"early_stop": {"enabled": True, "metric": "front_hypervolume", "period": 1, "ftol": 0.5, "min_gen": 2}}
 
 
+@needs_numba
 @pytest.mark.parametrize("optimization_table", [POLISHED, STOPPED], ids=["polished", "stopped-early"])
 def test_a_search_continued_with_another_number_of_generations_is_a_new_search(inputs, tmp_path, optimization_table):
     path = tmp_path / "search.db"
@@ -194,6 +201,7 @@ def test_a_search_continued_with_another_number_of_generations_is_a_new_search(i
         search(5.5, path)
 
 
+@needs_numba
 def test_an_interrupted_search_continues_with_more_generations(inputs, tmp_path, monkeypatch):
     path = tmp_path / "search.db"
     write = RestartFile.write
@@ -232,6 +240,7 @@ def _assert_designs_scored_anew(extended, scored, years, inputs, all_feasible=Fa
     assert evaluated["Feasible"].any() and evaluated["Feasible"].all() == all_feasible
 
 
+@needs_numba
 @pytest.mark.parametrize(
     ("tables", "n_procs", "first_year"),
     [({"battery": NATIVE}, 2, 2), ({"battery": BLAST, "optimization": {}}, 1, 3)],
@@ -280,6 +289,7 @@ def test_an_extended_search_scores_its_designs_as_new_projections(
     assert again.details["provenance"]["run_settings"] == {**RUN, "n_offsprings": None}
 
 
+@needs_numba
 @pytest.mark.parametrize("battery", [NATIVE, BLAST], ids=["native", "blast"])
 def test_a_saved_search_takes_another_end_of_life_rule(inputs, tmp_path, monkeypatch, battery):
     old, new = tmp_path / "search.db", tmp_path / "rule.db"

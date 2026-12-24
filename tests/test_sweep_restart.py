@@ -12,6 +12,7 @@ from breos import cli, projection
 from breos._restart_file import RestartFile
 from breos.app import App
 from breos.pv_modules import MODULES
+from tests.backend_parity import needs_numba
 from tests.conftest import _patch_tmy_weather
 
 NATIVE = """battery_eol_percentage = 0.98
@@ -114,7 +115,13 @@ def _records(path):
 
 @pytest.mark.parametrize(
     ("base", "grid", "simulated", "restart_year"),
-    [(NATIVE, NATIVE_GRID, 4, 2), (BLAST, BLAST_GRID, 3, 3), (EXPORT, EXPORT_GRID, 4, 3), (USED, USED_GRID, 4, 3)],
+    [
+        (NATIVE, NATIVE_GRID, 4, 2),
+        # Without Numba one case is enough: a restart does not depend on the backend.
+        pytest.param(BLAST, BLAST_GRID, 3, 3, marks=needs_numba),
+        pytest.param(EXPORT, EXPORT_GRID, 4, 3, marks=needs_numba),
+        pytest.param(USED, USED_GRID, 4, 3, marks=needs_numba),
+    ],
     ids=["native", "blast", "export", "used"],
 )
 def test_a_sweep_continued_and_extended_from_its_file_is_a_new_one(
