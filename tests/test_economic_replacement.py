@@ -20,6 +20,7 @@ from breos import App, optimization
 from breos import projection as projection_module
 from breos.montecarlo import MonteCarloSettings, run_montecarlo
 from breos.optimization import evaluate_projected_design
+from tests.backend_parity import needs_numba
 from tests.offline_app import TOU, revalue_offline, serve_app_inputs
 from tests.test_app_replacement_control import (
     DESIGN_EOL,
@@ -337,7 +338,8 @@ BLAST = {"degradation_engine": "blast", "blast_model": "lfp_gr_250ah_prismatic"}
         CROSSES_TWICE,
         {**CROSSES_TWICE, "enable_resistance_fade": True, "terminal_value": {"basis": "battery_health_fraction"}},
         {**BLAST, "battery_eol_percentage": 0.985, "projection_years": 3},
-        {**DAILY_CONTROLLER, "battery_eol_percentage": 0.95, "projection_years": 3},
+        # Six minutes without Numba, whose job has the other three.
+        pytest.param({**DAILY_CONTROLLER, "battery_eol_percentage": 0.95, "projection_years": 3}, marks=needs_numba),
     ],
     ids=["native", "resistance-and-credit", "blast", "daily-controller"],
 )

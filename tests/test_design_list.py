@@ -9,6 +9,7 @@ pytest.importorskip("pymoo")
 from breos import optimization  # noqa: E402
 from breos._restart_file import RestartFile  # noqa: E402
 from breos.optimization import evaluate_design_list, evaluate_projected_design, extend_search_horizon  # noqa: E402
+from tests.backend_parity import needs_numba  # noqa: E402
 from tests.test_search_restart import BLAST, CONFIG, NATIVE, _load, _search, _years  # noqa: E402
 
 # Off the search's grid on purpose: product sizes and a surveyed roof.
@@ -83,7 +84,7 @@ def test_a_searched_table_gets_the_values_of_its_search(inputs):
     pd.testing.assert_frame_equal(result["pareto"], details["pareto"], check_exact=True, check_dtype=False)
 
 
-@pytest.mark.parametrize(("battery", "n_procs"), [(NATIVE, 1), (BLAST, 1), (NATIVE, 2)])
+@pytest.mark.parametrize(("battery", "n_procs"), [(NATIVE, 1), pytest.param(BLAST, 1, marks=needs_numba), (NATIVE, 2)])
 def test_a_list_continued_and_extended_from_its_file_is_a_new_one(inputs, tmp_path, monkeypatch, battery, n_procs):
     old, new = tmp_path / "3.db", tmp_path / "5.db"
     write = RestartFile.write
