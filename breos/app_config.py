@@ -7,6 +7,7 @@ import math
 import os
 import re
 import warnings
+from copy import deepcopy
 from dataclasses import dataclass, fields, replace
 from datetime import date, datetime
 from functools import partial
@@ -1761,6 +1762,26 @@ class ResolvedAppConfig:
     export: ExportSpec | None = None
 
 
+#: What a configuration holds beside tables and lists.
+_PLAIN_TYPES = frozenset({float, int, str, bool, type(None)})
+
+
+def is_plain_list(value: Any) -> bool:
+    """Whether ``value`` is a list or tuple of plain numbers and texts only: a shading table has thousands of them."""
+    return type(value) in (list, tuple) and _PLAIN_TYPES.issuperset(map(type, value))
+
+
+def copy_config(value: Any) -> Any:
+    """A deep copy of a configuration, much faster than :func:`copy.deepcopy` where it holds long lists of numbers."""
+    if is_plain_list(value):
+        return type(value)(value)
+    if type(value) is dict:
+        return {key: copy_config(child) for key, child in value.items()}
+    if type(value) is list:
+        return [copy_config(child) for child in value]
+    return deepcopy(value)
+
+
 def normalize_config_keys(config: dict[str, Any]) -> dict[str, Any]:
     """Return a copy with hyphens changed to underscores in every table key.
 
@@ -1785,6 +1806,8 @@ def normalize_config_keys(config: dict[str, Any]) -> dict[str, Any]:
                 child_path = f"{path}.{normalized_key}" if path else normalized_key
                 normalized[normalized_key] = normalize_value(child, child_path)
             return normalized
+        if is_plain_list(value):
+            return type(value)(value)
         if isinstance(value, list):
             return [normalize_value(child, f"{path}[{index}]") for index, child in enumerate(value)]
         if isinstance(value, tuple):

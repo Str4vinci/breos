@@ -21,7 +21,6 @@ from typing import Any, Callable, Mapping, Optional, cast
 
 import numpy as np
 import pandas as pd
-from scipy.interpolate import Akima1DInterpolator
 
 from breos._timestamps import TimestampFormatError, iso_timestamp_text
 from breos.holidays import _PORTUGAL_CALENDAR_FIRST_YEAR, _portugal_national_holidays
@@ -340,6 +339,48 @@ def load_profile(
         FileNotFoundError: If the profile's file is missing
     """
     freq = normalise_frequency(freq)
+    packaged = all(option is None for option in (rlp_directory, profile_file, profile_column, profile_unit))
+    if (
+        packaged
+        and type(annual_consumption_kwh) in (int, float)
+        and all(isinstance(text, str) for text in (profile_type, start_date, timezone or ""))
+    ):
+        # A copy, since callers relabel and cut the frame.
+        return _packaged_load(profile_type, annual_consumption_kwh, start_date, freq, timezone).copy()
+    return _build_load(
+        profile_type,
+        annual_consumption_kwh,
+        start_date,
+        freq,
+        rlp_directory,
+        timezone,
+        profile_file=profile_file,
+        profile_column=profile_column,
+        profile_unit=profile_unit,
+    )
+
+
+@functools.lru_cache(maxsize=4)
+def _packaged_load(
+    profile_type: str, annual_consumption_kwh: float, start_date: str, freq: str, timezone: Optional[str]
+) -> pd.DataFrame:
+    """A packaged profile's year, which these arguments alone decide; the last few are kept for the next run."""
+    return _build_load(profile_type, annual_consumption_kwh, start_date, freq, None, timezone)
+
+
+def _build_load(
+    profile_type: str,
+    annual_consumption_kwh: float,
+    start_date: str,
+    freq: str,
+    rlp_directory: Optional[str],
+    timezone: Optional[str],
+    *,
+    profile_file: str | os.PathLike[str] | None = None,
+    profile_column: Optional[str] = None,
+    profile_unit: Optional[str] = None,
+) -> pd.DataFrame:
+    """:func:`load_profile` for a normalised ``freq``."""
     start_ts = pd.Timestamp(start_date)
     if not _new_year_midnight(start_ts):
         raise ValueError(
@@ -1170,6 +1211,8 @@ def _resample_load_to_15min(df: pd.DataFrame) -> pd.DataFrame:
     hour so the four quarter-hours average exactly to the source value. The
     energy of every hour, and so of the year, is unchanged.
     """
+    from scipy.interpolate import Akima1DInterpolator
+
     if len(df.index) > 1 and not np.all(df.index[1:] - df.index[:-1] == pd.Timedelta(hours=1)):
         raise ValueError("Hourly load must have a regular hourly index to resample to 15 minutes")
     target_index = pd.date_range(start=df.index[0], periods=4 * len(df.index), freq="15min", name=df.index.name)

@@ -16,6 +16,7 @@ compiled and cached.
 
 from __future__ import annotations
 
+import sys
 from typing import Any, Sequence
 
 from breos._dispatch import _day_arguments
@@ -27,10 +28,15 @@ class NumbaUnavailableError(ImportError):
 
 def numba_available() -> bool:
     """Return whether the optional compiled backend can be imported."""
-    try:
-        import numba  # noqa: F401
-    except ImportError:
-        return False
+    if sys.modules.get("numba") is None:
+        # The package's import, which pauses the garbage collector: Numba
+        # creates some hundred thousand objects that stay.
+        from breos import _import
+
+        try:
+            _import("numba")
+        except ImportError:
+            return False
     return True
 
 
