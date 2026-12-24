@@ -728,6 +728,25 @@ def _replacement_outlay(base: np.ndarray, exponents: np.ndarray, inflation_rate:
     return outlay if learning == 0.0 else outlay * (1 - learning) ** exponents
 
 
+def _replacement_outlays(
+    replacement_base: np.ndarray,
+    replacements: np.ndarray,
+    costs: Mapping[str, float],
+    exponents: np.ndarray,
+    inflation_rate: float,
+    learning: float,
+) -> np.ndarray:
+    """Each year's battery replacements, ``replacement_base`` at t = 0 prices, as they are paid at ``exponents``."""
+    # Learning is the battery's: an inverter swapped with it keeps its price.
+    # A Replacement_Cost the caller supplied is one whole price, as a configured
+    # one is, so only the calculated price has an inverter part to set aside.
+    calculated = np.isclose(replacement_base, replacements * costs.get("replacement_cost_each", 0.0), rtol=1e-9)
+    inverter_base = np.where(calculated, replacements * costs.get("replacement_inverter_cost_each", 0.0), 0.0)
+    return _replacement_outlay(
+        replacement_base - inverter_base, exponents, inflation_rate, learning
+    ) + _replacement_outlay(inverter_base, exponents, inflation_rate, 0.0)
+
+
 @dataclass(frozen=True)
 class TerminalHealthCredit:
     """An accounting sensitivity beside the unadjusted NPV (ADR 0003 E10)."""
@@ -1017,14 +1036,9 @@ def value_year_rows(
     )
     flows["Replacement_Time_Years"] = replacement_time
     replacement_exponents = _booking_exponents(replacement_time, years.astype(float))
-    # Learning is the battery's: an inverter swapped with it keeps its price.
-    # A Replacement_Cost the caller supplied is one whole price, as a configured
-    # one is, so only the calculated price has an inverter part to set aside.
-    calculated = np.isclose(replacement_base, replacements * costs.get("replacement_cost_each", 0.0), rtol=1e-9)
-    inverter_base = np.where(calculated, replacements * costs.get("replacement_inverter_cost_each", 0.0), 0.0)
-    flows["Cost_Replacement"] = _replacement_outlay(
-        replacement_base - inverter_base, replacement_exponents, inflation_rate, replacement_cost_learning
-    ) + _replacement_outlay(inverter_base, replacement_exponents, inflation_rate, 0.0)
+    flows["Cost_Replacement"] = _replacement_outlays(
+        replacement_base, replacements, costs, replacement_exponents, inflation_rate, replacement_cost_learning
+    )
     # At a year end, so it is discounted with the year's other flows.
     inverter_outlays, swaps = _inverter_outlays_t0(
         year_rows, costs, inverter_lifetime_years, battery_inverter_lifetime_years

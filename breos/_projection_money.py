@@ -28,7 +28,7 @@ from breos.economics import (
     _from_year_zero,
     _inverter_swaps_t0,
     _replacement_cost_each,
-    _replacement_outlay,
+    _replacement_outlays,
     _replacement_outlays_t0,
     _sustained_payback_index,
     find_payback_year_interpolated,
@@ -245,11 +245,7 @@ def _projected_money(
         (money.replacement > 0.0) | (replacements > 0.0),
     )
     exponents = _booking_exponents(replacement_time, years.astype(float))
-    calculated = np.isclose(money.replacement, replacements * costs.get("replacement_cost_each", 0.0), rtol=1e-9)
-    inverter_part = np.where(calculated, replacements * costs.get("replacement_inverter_cost_each", 0.0), 0.0)
-    replacement = _replacement_outlay(
-        money.replacement - inverter_part, exponents, inflation_rate, learning
-    ) + _replacement_outlay(inverter_part, exponents, inflation_rate, 0.0)
+    replacement = _replacement_outlays(money.replacement, replacements, costs, exponents, inflation_rate, learning)
     in_service = None
     if battery_inverter_lifetime is not None and "Battery_In_Service_Hours" in rows:
         # A design without a battery has None here, which the frames read as no hours.
