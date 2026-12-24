@@ -91,9 +91,9 @@ enforce_zeb = false              # true makes the ZEB ratio a hard constraint
 
 [costs]
 # Prices from the residential_pt cost preset; replace them with your own quotes.
-electricity_cost = 0.2582        # EUR/kWh imported
-electricity_sold_cost = 0.04     # EUR/kWh exported
-daily_power_cost = 0.30          # EUR/day standing charge
+electricity_cost = 0.2153        # EUR/kWh imported
+electricity_sold_cost = 0.0345   # EUR/kWh exported
+daily_power_cost = 0.4576        # EUR/day standing charge
 module_cost_per_w = 0.125        # EUR/W of module rating
 storage_cost_per_kwh = 500.0     # EUR/kWh of nominal capacity
 inverter_cost_per_kw_hybrid = 102.48  # EUR/kW AC, with a battery
