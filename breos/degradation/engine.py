@@ -99,6 +99,16 @@ def build_endpoint_day(
     return t_secs, soc, temperature_c
 
 
+def check_snapshot(blast_model_key: str, snapshot: Mapping[str, Any]) -> None:
+    """Refuse a ``state_snapshot`` of another BLAST model or of another layout."""
+    snapshot_key = snapshot.get("blast_model_key")
+    if snapshot_key is not None and snapshot_key != blast_model_key:
+        raise ValueError(f"Snapshot blast_model_key {snapshot_key!r} does not match {blast_model_key!r}")
+    schema_version = snapshot.get("schema_version", BLAST_STATE_SCHEMA_VERSION)
+    if schema_version != BLAST_STATE_SCHEMA_VERSION:
+        raise ValueError(f"Unsupported BLAST state schema {schema_version!r}; expected {BLAST_STATE_SCHEMA_VERSION!r}")
+
+
 class BlastEngine:
     """Thin wrapper around one vendored BLAST model instance.
 
@@ -223,15 +233,7 @@ class BlastEngine:
     def from_snapshot(cls, blast_model_key: str, snapshot: dict[str, Any]) -> "BlastEngine":
         """Rebuild an engine from a previous ``state_snapshot`` result."""
 
-        snapshot_key = snapshot.get("blast_model_key")
-        if snapshot_key is not None and snapshot_key != blast_model_key:
-            raise ValueError(f"Snapshot blast_model_key {snapshot_key!r} does not match {blast_model_key!r}")
-        schema_version = snapshot.get("schema_version", BLAST_STATE_SCHEMA_VERSION)
-        if schema_version != BLAST_STATE_SCHEMA_VERSION:
-            raise ValueError(
-                f"Unsupported BLAST state schema {schema_version!r}; expected {BLAST_STATE_SCHEMA_VERSION!r}"
-            )
-
+        check_snapshot(blast_model_key, snapshot)
         engine = cls(blast_model_key, **snapshot.get("model_kwargs", {}))
         engine._warning_collector = BlastWarningCollector(blast_model_key, snapshot.get("warnings", []))
         engine._load_model_state(snapshot)

@@ -229,9 +229,6 @@ class BatteryConfig:
     # What a skipped swap does with the old pack: "keep" it in service or
     # "retire" it and finish the span PV-only.
     skipped_replacement_action: str = "keep"
-    # The degradation state a replacement starts from, as a run returns it for
-    # initial_degradation_state; None installs a new pack.
-    replacement_state: Optional[Mapping[str, Any]] = None
     calendar_model: str = "naumann_lam_field_calibrated_v2"
     # Resistance fade (opt-in): grows internal resistance daily and derates
     # the charge/discharge efficiencies in the energy loop so the effective
@@ -288,6 +285,9 @@ class BatteryConfig:
     # order of the inverter units (one entry for a single inverter); empty
     # when every inverter may (ADR 0004 C15).
     pv_inverters_charge: Tuple[bool, ...] = field(default=(), kw_only=True)
+    # The degradation state a replacement starts from, as a run returns it for
+    # initial_degradation_state; None installs a new pack.
+    replacement_state: Optional[Mapping[str, Any]] = field(default=None, kw_only=True)
 
     @property
     def has_site_limit(self) -> bool:
@@ -835,7 +835,23 @@ def _resolve_degradation_engine(
         raise ValueError("blast_model is required when degradation_engine='blast'")
     if engine_key == "blast" and battery_config.enable_resistance_fade:
         raise ValueError("degradation_engine='blast' cannot be combined with enable_resistance_fade")
+    if battery_config.replacement_state is not None:
+        _check_replacement_state(battery_config.replacement_state, engine_key, blast_model, battery_config)
     return engine_key
+
+
+def _check_replacement_state(
+    state: Mapping[str, Any], engine_key: str, blast_model: Optional[str], battery_config: BatteryConfig
+) -> None:
+    """Refuse a replacement whose ageing state another model wrote."""
+    if state.get("degradation_engine") != engine_key:
+        raise ValueError(f"replacement_state must hold a {engine_key!r} degradation state")
+    if engine_key == "native":
+        check_carried_calendar_model(state, battery_config.calendar_model, "replacement battery")
+    else:
+        from breos.degradation.engine import check_snapshot
+
+        check_snapshot(str(blast_model), state["blast_engine"])
 
 
 def _carried_origin(value: Optional[float], name: str, limit_wh: float, limit_name: str) -> float:
@@ -1451,7 +1467,7 @@ def _apply_battery_replacement(
     aging.resistance_growth = float(state.get("resistance_growth", 0.0))
     aging.eff_charge = battery_config.charge_efficiency
     aging.eff_discharge = battery_config.discharge_efficiency
-    if aging.resistance_growth:
+    if battery_config.enable_resistance_fade and aging.resistance_growth:
         aging.eff_charge, aging.eff_discharge = resistance_to_efficiency(
             aging.resistance_growth, aging.eff_charge, aging.eff_discharge
         )
