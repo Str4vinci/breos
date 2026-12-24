@@ -74,6 +74,8 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   or as for a longer horizon if that is earlier.
   Its values are bit for bit those of a new projection with the new rule. The
   designs of a search stay the ones that it chose under its own rule.
+- Each cost preset says where its prices come from, and which have no recorded
+  source: `breos list cost-presets --json` and the packaged options page.
 - A community household that already has PV of unknown size can take part with
   its meter readings: `[participants.metered]` names a CSV file with a year of
   net 15-minute import and export. Its export enters the pool, and its savings

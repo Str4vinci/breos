@@ -137,6 +137,14 @@ def test_list_json_is_strict(category, capsys):
     assert _strict_loads(capsys.readouterr().out)
 
 
+def test_every_cost_preset_names_its_sources(capsys):
+    assert cli.main(["list", "cost-presets", "--json"]) == 0
+
+    for row in _strict_loads(capsys.readouterr().out):
+        # One line without a bar, so that it fits a cell of the options page.
+        assert row["sources"].strip() and not set(row["sources"]) & set("|\n")
+
+
 def test_validate_config_json_is_strict(tmp_path, capsys):
     config = _write_config(tmp_path, _BASE_TOML)
 

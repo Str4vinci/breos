@@ -255,6 +255,7 @@ def _load_options(category: str) -> list[dict[str, Any]]:
                 "electricity_cost_per_kwh": value.get("electricity_cost"),
                 "export_price_per_kwh": value.get("electricity_sold_cost"),
                 "storage_cost_per_kwh": value.get("storage_cost_per_kwh"),
+                "sources": value["sources"],
             }
             for key, value in sorted(presets.items())
         ]
