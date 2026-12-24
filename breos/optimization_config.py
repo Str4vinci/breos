@@ -22,6 +22,7 @@ from typing import Any, Mapping
 
 from breos.app_config import (
     APP_CONFIG_FIELDS,
+    BATTERY_HISTORY_TABLE,
     COSTS_TABLE,
     DEFAULTS,
     EXPORT_TABLE,
@@ -48,12 +49,13 @@ from breos.config_schema import (
 )
 from breos.constants import (
     BATTERY_COUPLINGS,
+    DEFAULT_EOL_PERCENTAGE,
     DEGRADATION_ENGINES,
     REPLACEMENT_DECISIONS,
     RESOLUTIONS,
     SKIPPED_REPLACEMENT_ACTIONS,
 )
-from breos.economics import DEFAULT_DISCOUNT_RATE, DEFAULT_INFLATION_RATE, PANEL_WP_REMOVED
+from breos.economics import DEFAULT_DISCOUNT_RATE, DEFAULT_INFLATION_RATE, PANEL_WP_REMOVED, _is_calculated_price
 from breos.emissions import EmissionsParams
 from breos.pv.decomposition import DECOMPOSITION_MODELS
 from breos.pv.model_options import PV_MODEL_CONFIG_KEYS
@@ -244,6 +246,14 @@ PV_TABLE = TableSpec(
         "degradation_rate": number(minimum=0, maximum=1, max_exclusive=True),
     },
 )
+
+
+def _soh_fraction(value: Any, where: str) -> float:
+    if isinstance(value, (int, float)) and value > 1:
+        raise ValueError(f"'{where}' is a fraction, so 80 % is 0.8; got {value!r}")
+    return float(number(minimum=0, maximum=1, min_exclusive=True)(value, where))
+
+
 BATTERY_TABLE = TableSpec(
     "battery",
     keys={
@@ -259,10 +269,10 @@ BATTERY_TABLE = TableSpec(
                 "max_charge_power_w",
                 "max_discharge_power_w",
                 "power_limit_c_rate",
-                "enable_resistance_fade",
             ),
             anything,
         ),
+        "enable_resistance_fade": boolean,
         # Stored normalised, as App stores its top-level calendar_model.
         "calendar_model": check_calendar_model,
         # Read by the battery temperature builder, which checks it.
@@ -271,6 +281,7 @@ BATTERY_TABLE = TableSpec(
         "degradation_engine": choice(DEGRADATION_ENGINES),
         "blast_model": anything,
         "replacement_cost": anything,
+        "replacement_cost_per_kwh": _optional(number(minimum=0)),
         "enable_replacement": boolean,
         # The final period of the last project year only; earlier years
         # always replace, since the next year inherits the pack.
@@ -282,7 +293,9 @@ BATTERY_TABLE = TableSpec(
         # "economic" decides each swap on the candidate's projected NPV
         # (ADR 0003 E14); unset is "threshold".
         "replacement_decision": choice(REPLACEMENT_DECISIONS),
-        "initial_soh": number(minimum=0, maximum=100, min_exclusive=True),
+        "initial_soh": _soh_fraction,
+        "replacement_soh": _soh_fraction,
+        "history": _optional(table(BATTERY_HISTORY_TABLE)),
         # The battery's topology, fixed for a study (ADR 0004 C2, C13), and
         # an AC-coupled battery's own inverter.
         "coupling": choice(BATTERY_COUPLINGS),
@@ -451,8 +464,41 @@ def _check_blast_model(battery: Mapping[str, Any]) -> None:
         if blast_model not in ENABLED_BLAST_MODEL_KEYS:
             available = ", ".join(ENABLED_BLAST_MODEL_KEYS)
             raise ValueError(f"Unknown battery.blast_model {blast_model!r}. Available: {available}")
+        if battery.get("enable_resistance_fade"):
+            raise ValueError(
+                "battery.degradation_engine = 'blast' cannot be combined with battery.enable_resistance_fade"
+            )
     elif blast_model is not None:
         raise ValueError("battery.blast_model requires battery.degradation_engine = 'blast'")
+
+
+def _check_used_batteries(battery: Mapping[str, Any]) -> None:
+    """The App's rules for used batteries, and one price for each replacement."""
+    from breos.degradation.profiles import SECOND_LIFE_BLAST_MODEL
+
+    used = [key for key in ("initial_soh", "replacement_soh") if battery[key] < 1]
+    if battery["history"] is not None and not used:
+        raise ValueError(
+            "battery.history describes a used battery; it needs battery.initial_soh or battery.replacement_soh below 1"
+        )
+    for key in used:
+        # BatteryConfig takes the threshold as text too.
+        eol = float(_first_set(battery.get("eol_percentage"), default=DEFAULT_EOL_PERCENTAGE))
+        if battery[key] <= eol:
+            raise ValueError(f"battery.{key} ({battery[key]:g}) must be above battery.eol_percentage ({eol:g})")
+        if battery["blast_model"] == SECOND_LIFE_BLAST_MODEL:
+            raise ValueError(
+                f"battery.blast_model = '{SECOND_LIFE_BLAST_MODEL}' already starts as a used battery; leave out "
+                f"battery.{key}, and read battery_kwh as the capacity left today"
+            )
+    whole_price = not _is_calculated_price(battery["replacement_cost"])
+    if battery["replacement_cost_per_kwh"] is not None:
+        if whole_price:
+            raise ValueError("set battery.replacement_cost_per_kwh or battery.replacement_cost, not both")
+    elif "replacement_soh" in used and not whole_price:
+        raise ValueError(
+            "battery.replacement_soh below 1 needs battery.replacement_cost_per_kwh, the price of that used battery"
+        )
 
 
 def _check_replacement_decision(battery: Mapping[str, Any]) -> None:
@@ -663,11 +709,15 @@ def resolve_optimization_config(config: Mapping[str, Any], *, battery_kwh: float
     _check_blast_model(battery)
     _check_replacement_decision(battery)
     battery.setdefault("replacement_cost", None)
+    battery.setdefault("replacement_cost_per_kwh", None)
     battery.setdefault("enable_replacement", True)
     battery.setdefault("allow_terminal_replacement", True)
     battery.setdefault("replacement_min_remaining_years", 0.0)
     battery.setdefault("skipped_replacement_action", "keep")
-    battery.setdefault("initial_soh", 100.0)
+    battery.setdefault("initial_soh", 1.0)
+    battery.setdefault("replacement_soh", 1.0)
+    battery.setdefault("history", None)
+    _check_used_batteries(battery)
     battery.setdefault("coupling", "dc")
     for name in BATTERY_INVERTER_KEYS:
         battery.setdefault(name, None)

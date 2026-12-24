@@ -1860,8 +1860,14 @@ def project_years(
     )
 
 
-def _used_pack_carry(pack: UsedPack) -> CarryState:
-    """The state year one starts from: the pack's age and health, with no energy or project history."""
+def used_pack_carry(pack: UsedPack | None) -> CarryState | None:
+    """The state year one starts from: the pack's age and health, with no energy or project history.
+
+    None for a new pack. Warns once about what a BLAST pack's past did outside its model's range.
+    """
+    if pack is None:
+        return None
+    warn_about_past(pack)
     # Copied: every project with this pack shares the computed state.
     return CarryState(soh_pct=pack.soh * 100.0, degradation_state=deepcopy(pack.degradation_state))
 
@@ -1901,9 +1907,7 @@ def run_projection(
             return build_battery_config(cfg, resolved, initial_soh=soh_pct)
         return build_pv_only_battery_config(cfg, resolved)
 
-    pack = starting_pack(cfg) if has_battery else None
-    if pack is not None:
-        warn_about_past(pack)
+    initial_carry = used_pack_carry(starting_pack(cfg)) if has_battery else None
     economic = has_battery and cfg.get("battery_replacement_decision", "threshold") == "economic"
     # Every economic branch runs the years the threshold run drew: Monte
     # Carlo samples a year each time it is asked for one.
@@ -1935,7 +1939,7 @@ def run_projection(
             record_restart=record_restart,
             restart_from=restart_from,
             only_first_year=only_first_year,
-            initial_carry=None if pack is None else _used_pack_carry(pack),
+            initial_carry=initial_carry,
             storage_export=resolved.export,
             site_limited=resolved.export is not None and resolved.export.has_site_limit,
             battery_export=bool(

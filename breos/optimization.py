@@ -12,6 +12,7 @@ import signal
 import threading
 from collections import OrderedDict
 from contextlib import contextmanager, nullcontext
+from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, Mapping, Optional, Sequence, Tuple, Union, cast
@@ -20,6 +21,7 @@ import numpy as np
 import pandas as pd
 
 from breos._restart_file import RestartFile, pack_record, unpack_record
+from breos._used_battery import UsedPack, used_pack
 from breos.app_inputs import require_hourly_weather_on_local_hours, resample_hourly_weather
 from breos.battery import AlignedSimulationInputs, BatteryConfig, align_simulation_inputs
 from breos.constants import (
@@ -30,6 +32,8 @@ from breos.constants import (
     DEFAULT_MIN_SOC,
     default_power_limit_c_rate,
 )
+from breos.degradation.history import BatteryHistory
+from breos.degradation.results import used_battery_provenance
 from breos.dispatch_instructions import DispatchInstructions
 from breos.economics import (
     DEFAULT_INVERTER_LIFETIME_YEARS,
@@ -64,7 +68,6 @@ from breos.optimization_config import (
 )
 from breos.projection import (
     END_OF_LIFE_RULE,
-    CarryState,
     ProjectionRun,
     ProjectionYear,
     RestartRecord,
@@ -74,6 +77,7 @@ from breos.projection import (
     project_years,
     restart_year,
     site_demand_kwh,
+    used_pack_carry,
 )
 from breos.pv.decomposition import decompose_ghi, needs_decomposition, weather_step
 from breos.pv.model_options import (
@@ -245,6 +249,7 @@ def _build_battery_config_from_spec(
     ac_output_scale: float = 1.0,
     site_import_limit_w: float = math.inf,
     site_export_limit_w: float = math.inf,
+    replacement_state: Optional[Mapping[str, Any]] = None,
 ) -> BatteryConfig:
     """Build a BatteryConfig for optimization paths without dropping supported settings.
 
@@ -271,7 +276,23 @@ def _build_battery_config_from_spec(
         ac_output_scale=ac_output_scale,
         site_import_limit_w=site_import_limit_w,
         site_export_limit_w=site_export_limit_w,
+        replacement_state=replacement_state,
         **configured,
+    )
+
+
+def _pack(batt_spec: Mapping[str, Any], health_key: str) -> Optional[UsedPack]:
+    """The used pack every candidate starts with (``initial_soh``) or buys (``replacement_soh``); None for a new one."""
+    soh = batt_spec.get(health_key, 1.0)
+    if soh == 1:
+        return None
+    return used_pack(
+        soh,
+        BatteryHistory(**(batt_spec.get("history") or {})),
+        calendar_model=str(batt_spec.get("calendar_model", BatteryConfig.calendar_model)),
+        enable_resistance_fade=bool(batt_spec.get("enable_resistance_fade", False)),
+        degradation_engine=batt_spec.get("degradation_engine", "native"),
+        blast_model=batt_spec.get("blast_model"),
     )
 
 
@@ -468,6 +489,8 @@ def _evaluate_projected_design_metrics(
     storage_export: ExportSpec | None = None,
     record_restart: bool = False,
     restart_from: tuple[RestartRecord, bool] | None = None,
+    starting_pack: Optional[UsedPack] = None,
+    replacement_pack: Optional[UsedPack] = None,
 ) -> Dict[str, Any]:
     """Evaluate one design over the projected horizon using production engines.
 
@@ -516,6 +539,7 @@ def _evaluate_projected_design_metrics(
         cost_params=cost_params,
         # The App's price, unless battery.replacement_cost sets one (ADR 0003 E4).
         replacement_cost_each=batt_spec.get("replacement_cost"),
+        replacement_cost_per_kwh=batt_spec.get("replacement_cost_per_kwh"),
         battery_coupling=batt_spec.get("coupling", "dc"),
         battery_inverter_ac_capacity_w=battery_inverter_w,
         battery_inverter_own_life=batt_spec.get("inverter_lifetime_years") is not None,
@@ -543,6 +567,10 @@ def _evaluate_projected_design_metrics(
             ac_output_scale=ac_output_scale,
             site_import_limit_w=site_import_limit_w,
             site_export_limit_w=site_export_limit_w,
+            # A copy: the used pack is shared between candidates.
+            replacement_state=None
+            if replacement_pack is None or not has_battery
+            else deepcopy(replacement_pack.degradation_state),
         )
 
     if align_year is None:
@@ -564,6 +592,7 @@ def _evaluate_projected_design_metrics(
             pv_degradation_factor=degradation_factor, aligned=aligned.scaled(pv_factor=degradation_factor)
         )
 
+    initial_carry = used_pack_carry(starting_pack) if has_battery else None
     economic = has_battery and batt_spec.get("replacement_decision", "threshold") == "economic"
     boundaries: Optional[list[YearBoundary]] = [] if economic else None
     restart = None
@@ -589,7 +618,7 @@ def _evaluate_projected_design_metrics(
             execution_backend=execution_backend,
             degradation_engine=degradation_engine,
             blast_model=blast_model,
-            initial_carry=CarryState(soh_pct=float(batt_spec.get("initial_soh", 100.0)) if has_battery else 100.0),
+            initial_carry=initial_carry,
             tariff=tariff,
             instructions=instructions if has_battery else None,
             reference_tariff=reference_tariff,
@@ -1172,6 +1201,10 @@ class _DesignStudy:
     battery_replacement_treatment: Dict[str, Any]
     execution_backend: str
     solar_position: Dict[str, Any]
+    # The used battery every design starts with and the one it buys, computed
+    # once for the study and its workers; None for a new one.
+    starting_pack: Optional[UsedPack] = None
+    replacement_pack: Optional[UsedPack] = None
     dc_cache: _ArrayDcCache = field(default_factory=_ArrayDcCache, repr=False)
     # The study calendar with its aligned load and temperature, keyed by
     # whether the design has a battery (a PV-only run reads 25 C).
@@ -1190,13 +1223,16 @@ class _DesignStudy:
         execution_backend: str,
         weather_by_year: Optional[Sequence[pd.DataFrame]] = None,
         resolve_solar_position: bool = False,
+        installs_battery: bool = True,
     ) -> "_DesignStudy":
         """Prepare a study from a resolved config.
 
         ``battery_kwh`` is the largest battery the study installs, which
         decides whether smart charging may run; ``battery_key`` names it in
-        the error when it is zero.
+        the error when it is zero. ``installs_battery=False`` says that no
+        design has one, whatever the limit allows.
         """
+        installs_battery = installs_battery and battery_kwh > 0.0
         location = _site_location(config["location"])
         weather = _prepare_study_weather(tmy_data, config, location)
         frames = None
@@ -1273,6 +1309,8 @@ class _DesignStudy:
             ),
             battery_replacement_treatment=_battery_replacement_treatment(battery, config["costs"]),
             execution_backend=execution_backend,
+            starting_pack=_pack(battery, "initial_soh") if installs_battery else None,
+            replacement_pack=_pack(battery, "replacement_soh") if installs_battery else None,
         )
 
     def dc_power(self, arrays: Sequence[Tuple[int, Any, Any]]) -> Union[pd.Series, list[pd.Series]]:
@@ -1375,6 +1413,8 @@ class _DesignStudy:
             reference_import_price_escalation=self.pricing.reference_import_price_escalation,
             currency=self.pricing.currency,
             align_year=self.align_year,
+            starting_pack=self.starting_pack,
+            replacement_pack=self.replacement_pack,
             storage_export=self.pricing.export,
             record_restart=record_restart,
             restart_from=restart_from,
@@ -1384,6 +1424,7 @@ class _DesignStudy:
         """The study's provenance record; ``extra`` entries go before the battery replacement treatment."""
         config = self.config
         frames = self.weather_by_year
+        engine = str((config.get("battery") or {}).get("degradation_engine", "native"))
         return {
             **self.pricing.provenance(),
             "economics": projection_rates_record(_projection_rates(config["financials"])),
@@ -1393,6 +1434,7 @@ class _DesignStudy:
             **({"weather_by_year": [weather_metadata(frame) for frame in frames]} if frames is not None else {}),
             "battery_degradation_model": _battery_degradation_model(config.get("battery") or {}),
             "battery_power_limit": _battery_power_limit(config.get("battery") or {}),
+            **used_battery_provenance(engine, self.starting_pack, self.replacement_pack),
             **extra,
             "battery_replacement_treatment": dict(self.battery_replacement_treatment),
         }
@@ -1622,6 +1664,7 @@ try:
             *,
             elementwise_runner=None,
             execution_backend: str = DEFAULT_EXECUTION_BACKEND,
+            installs_battery: bool = True,
         ):
             # Passed explicitly by the caller, never read out of ``config``.
             # Candidate scoring is the hottest loop in the package, which makes
@@ -1643,6 +1686,7 @@ try:
                 battery_key="constraints.max_battery_kwh",
                 resolve_solar_position=True,
                 execution_backend=backend,
+                installs_battery=installs_battery,
             )
             # Candidates are scored over the project lifetime only; the
             # resolver refuses the removed annual basis.
@@ -2726,7 +2770,9 @@ def evaluate_design_list(
         _refuse_economic_restart(config)
     requested_backend = execution_backend
     execution_backend = require_backend(requested_backend)
-    problem = SolarDesignProblem(tmy_data, houseload, config, execution_backend=execution_backend)
+    problem = SolarDesignProblem(
+        tmy_data, houseload, config, execution_backend=execution_backend, installs_battery=largest_kwh > 0.0
+    )
     problem.east_west_tilt_deg = None
 
     header, inputs = _restart_header(problem, {}, tmy_data, houseload)

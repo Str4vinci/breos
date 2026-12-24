@@ -118,7 +118,9 @@ auditable later. Both names follow the `--output` path unless
 `--json` output carry `result_schema_version` and `currency`, the currency of
 every money column (see
 [Interpreting results](interpreting-results.md#currency-and-result-format)),
-and each CSV has a `currency` column. Each output must have its own path.
+and each CSV has a `currency` column. For [used batteries](configuration.md#a-used-battery),
+the provenance also records `battery_initial_soh_pct`, the health the first one
+starts with, and their past as `battery_history` and `battery_replacement`. Each output must have its own path.
 The CLI refuses to overwrite a study input, including through a file link.
 
 `--collect-yearly` adds `monte_carlo_results_yearly.csv`, with one row per run
