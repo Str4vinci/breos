@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -122,6 +123,19 @@ def test_a_run_can_change_between_the_two_at_any_day():
     compiled.reset()
     assert compiled.soh() == 1.0
     assert _run(compiled, profiles, 24)[0] == _run(reference, profiles, 24)[0]
+
+
+@pytest.mark.filterwarnings("ignore::breos.degradation.validation.BlastExperimentalRangeWarning")
+@pytest.mark.parametrize("model_key", BLAST_MODEL_CLASSES)
+def test_a_saved_state_with_its_fields_in_another_order_continues_the_same(model_key):
+    # A JSON file with sorted keys; the compiled day finds the fields by position.
+    profiles = _profiles(24, 30, seed=5)
+    reference = BlastEngine(model_key)
+    _run(reference, profiles[:20], 24)
+    saved = json.loads(json.dumps(reference.state_snapshot(), sort_keys=True))
+    compiled = BlastEngine.from_snapshot(model_key, saved)
+    compiled.compile_days()
+    assert _run(compiled, profiles[20:], 24)[0] == _run(reference, profiles[20:], 24)[0]
 
 
 @pytest.mark.filterwarnings("ignore")

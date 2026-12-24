@@ -129,6 +129,7 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   change.
 - Configurations with large shading tables are copied and recorded faster.
   Results do not change.
+- With Numba, BLAST battery ageing runs in compiled code. Results do not change.
 - The `breos` command starts through `breos.__main__`, and `python -m breos` now
   works too. An editable installation needs `uv sync` or `pip install -e .` once
   more.

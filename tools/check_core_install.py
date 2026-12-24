@@ -30,6 +30,7 @@ OPTIONAL = (
 # Modules that exist for one extra and say so when it is missing.
 EXTRA_ONLY = {
     "breos._numba_dispatch_kernels": "numba",
+    "breos.degradation._blast_kernel": "numba",
     "breos.pv._shaded_string_kernel": "numba",
     "breos.pv._shared_input_kernel": "numba",
     "breos.plotting": "matplotlib",

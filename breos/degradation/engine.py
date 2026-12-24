@@ -414,7 +414,9 @@ class BlastEngine:
 
     def _load_model_state(self, snapshot: Mapping[str, Any]) -> None:
         for group_name in self._ARRAY_GROUPS:
-            group = {key: np.asarray(value, dtype=float) for key, value in snapshot[group_name].items()}
+            # In the model's own order, by which the compiled day finds each field.
+            fields = getattr(self.model, group_name)
+            group = {key: np.asarray(snapshot[group_name][key], dtype=float) for key in fields}
             setattr(self.model, group_name, group)
 
     def state_snapshot(self, *, serializable: bool = True) -> dict[str, Any]:
