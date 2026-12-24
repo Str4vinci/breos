@@ -418,10 +418,10 @@
   "grid_export_kwh": 3039.55,
   "grid_independence_pct": 66.26,
   "self_consumption_pct": 46.54,
-  "total_investment": 9225.91,
+  "total_investment": 8986.91,
   "payback_year": 9,
-  "npv_savings": 9971.73,
-  "lcoe_per_kwh": 0.1401,
+  "npv_savings": 10210.73,
+  "lcoe_per_kwh": 0.1372,
   "battery_soh_end_pct": 71.01,
   "battery_replacements": 0,
   "battery_replacement_cost_npv": 0.0,
@@ -479,128 +479,128 @@
   "financial": [
    {
     "year": 0,
-    "balance": -9225.91,
+    "balance": -8986.91,
     "cost_with_system": null,
     "cost_without_system": null
    },
    {
     "year": 1,
-    "balance": -8049.85,
-    "cost_with_system": 9725.87,
+    "balance": -7810.85,
+    "cost_with_system": 9486.87,
     "cost_without_system": 1676.02
    },
    {
     "year": 2,
-    "balance": -6900.94,
-    "cost_with_system": 10236.71,
+    "balance": -6661.94,
+    "cost_with_system": 9997.71,
     "cost_without_system": 3335.77
    },
    {
     "year": 3,
-    "balance": -5775.96,
-    "cost_with_system": 10755.36,
+    "balance": -5536.96,
+    "cost_with_system": 10516.36,
     "cost_without_system": 4979.4
    },
    {
     "year": 4,
-    "balance": -4673.9,
-    "cost_with_system": 11280.98,
+    "balance": -4434.9,
+    "cost_with_system": 11041.98,
     "cost_without_system": 6607.08
    },
    {
     "year": 5,
-    "balance": -3593.86,
-    "cost_with_system": 11812.81,
+    "balance": -3354.86,
+    "cost_with_system": 11573.81,
     "cost_without_system": 8218.95
    },
    {
     "year": 6,
-    "balance": -2535.05,
-    "cost_with_system": 12350.22,
+    "balance": -2296.05,
+    "cost_with_system": 12111.22,
     "cost_without_system": 9815.17
    },
    {
     "year": 7,
-    "balance": -1496.83,
-    "cost_with_system": 12892.73,
+    "balance": -1257.83,
+    "cost_with_system": 12653.73,
     "cost_without_system": 11395.9
    },
    {
     "year": 8,
-    "balance": -478.57,
-    "cost_with_system": 13439.85,
+    "balance": -239.57,
+    "cost_with_system": 13200.85,
     "cost_without_system": 12961.28
    },
    {
     "year": 9,
-    "balance": 520.3,
-    "cost_with_system": 13991.16,
+    "balance": 759.3,
+    "cost_with_system": 13752.16,
     "cost_without_system": 14511.46
    },
    {
     "year": 10,
-    "balance": 1500.34,
-    "cost_with_system": 14546.25,
+    "balance": 1739.34,
+    "cost_with_system": 14307.25,
     "cost_without_system": 16046.59
    },
    {
     "year": 11,
-    "balance": 2461.99,
-    "cost_with_system": 15104.83,
+    "balance": 2700.99,
+    "cost_with_system": 14865.83,
     "cost_without_system": 17566.82
    },
    {
     "year": 12,
-    "balance": 3405.71,
-    "cost_with_system": 15666.58,
+    "balance": 3644.71,
+    "cost_with_system": 15427.58,
     "cost_without_system": 19072.29
    },
    {
     "year": 13,
-    "balance": 4331.95,
-    "cost_with_system": 16231.19,
+    "balance": 4570.95,
+    "cost_with_system": 15992.19,
     "cost_without_system": 20563.14
    },
    {
     "year": 14,
-    "balance": 5241.21,
-    "cost_with_system": 16798.3,
+    "balance": 5480.21,
+    "cost_with_system": 16559.3,
     "cost_without_system": 22039.52
    },
    {
     "year": 15,
-    "balance": 5744.41,
-    "cost_with_system": 17757.15,
+    "balance": 5983.41,
+    "cost_with_system": 17518.15,
     "cost_without_system": 23501.56
    },
    {
     "year": 16,
-    "balance": 6620.92,
-    "cost_with_system": 18328.49,
+    "balance": 6859.92,
+    "cost_with_system": 18089.49,
     "cost_without_system": 24949.41
    },
    {
     "year": 17,
-    "balance": 7481.57,
-    "cost_with_system": 18901.64,
+    "balance": 7720.57,
+    "cost_with_system": 18662.64,
     "cost_without_system": 26383.2
    },
    {
     "year": 18,
-    "balance": 8326.64,
-    "cost_with_system": 19476.43,
+    "balance": 8565.64,
+    "cost_with_system": 19237.43,
     "cost_without_system": 27803.07
    },
    {
     "year": 19,
-    "balance": 9156.6,
-    "cost_with_system": 20052.56,
+    "balance": 9395.6,
+    "cost_with_system": 19813.56,
     "cost_without_system": 29209.16
    },
    {
     "year": 20,
-    "balance": 9971.73,
-    "cost_with_system": 20629.86,
+    "balance": 10210.73,
+    "cost_with_system": 20390.86,
     "cost_without_system": 30601.59
    }
   ],
