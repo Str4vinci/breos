@@ -696,8 +696,8 @@ again every `inverter_lifetime_years`, 15 by default.
   In a community each site has its own lifetime, and an asset's swaps pass to
   its owners with its other yearly costs. The key only prices, so
   `App.revalue` changes it without a simulation.
-- **Several inverters.** Each of `[[inverters]]` pays its share of
-  `inverter_cost` by AC rating and can set its own `lifetime_years`.
+- **Several inverters.** Each of `[[inverters]]` pays its share of the
+  price per kW by AC rating, and can set its own `lifetime_years`.
 - **AC-coupled battery.** Its inverter is replaced with the battery (E4).
   With `battery_inverter_lifetime_years` it follows its own schedule instead,
   a battery replacement prices the pack alone, and the swaps stop when the

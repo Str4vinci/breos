@@ -377,6 +377,20 @@ def test_a_battery_inverter_pays_labour_only_on_its_own_schedule():
     assert (none.attrs["inverter_replacements"], none.attrs["total_inverter_replacement_cost"]) == (0, 0.0)
 
 
+def test_narrow_numpy_prices_are_added_as_plain_numbers():
+    # 2 x 100 does not fit in an int8, and a float16 rounds the whole investment.
+    costs = _pv_costs(2, inverter_cost_fixed=np.int8(100), inverter_replacement_labour=np.int8(100))
+    assert costs["inverter_cost"] == pytest.approx(3 * 48.37 + 200.0)
+    assert _project([(0.5, 2), (0.5, 2)], 3, costs).attrs["total_inverter_replacement_cost"] == pytest.approx(545.11)
+    assert _pv_costs(inverter_cost_fixed=np.float16(0)) == _pv_costs()
+
+
+def test_an_inverter_counted_as_absent_is_not_replaced():
+    costs = {**_pv_costs(), "inverter_count": 0, "battery_inverter_count": 0, "battery_inverter_cost": 90.0}
+    projection = _project(2, 5, costs, battery_inverter_lifetime_years=2)
+    assert projection.attrs["inverter_replacements"] == projection.attrs["total_inverter_replacement_cost"] == 0
+
+
 def test_app_prices_each_entry_of_inverters():
     scenario = SCENARIOS["string_shading_two_inverters_h"]
     plain, priced = (

@@ -320,14 +320,17 @@ def calculate_costs(
     else:
         # A PV-only system's inverter, and an AC-coupled system's PV inverter.
         inverter_cost = cost_params.inverter_cost_per_kw_nobatt * inverter_power_kw
+    per_inverter = {}
     for name in ("inverter_cost_fixed", "battery_inverter_cost_fixed", "inverter_replacement_labour"):
         value = getattr(cost_params, name)
         if isinstance(value, bool) or not np.isfinite(value) or value < 0.0:
             raise ValueError(f"{name} must be a finite non-negative number")
+        # A narrow NumPy number would round or overflow the sums below.
+        per_inverter[name] = float(value)
     if isinstance(n_inverters, bool) or n_inverters != int(n_inverters) or n_inverters < 1:
         raise ValueError(f"n_inverters must be a whole number, at least 1, got {n_inverters!r}")
     inverter_count = int(n_inverters) if inverter_power_kw > 0.0 else 0
-    inverter_cost += inverter_count * cost_params.inverter_cost_fixed
+    inverter_cost += inverter_count * per_inverter["inverter_cost_fixed"]
     battery_inverter_cost = 0.0
     battery_inverter_count = 0
     if ac_battery:
@@ -347,7 +350,7 @@ def calculate_costs(
                 raise ValueError(f"{name} must be a finite non-negative number")
         battery_inverter_count = int(battery_inverter_ac_capacity_w > 0.0)
         battery_inverter_cost = float(price) * float(battery_inverter_ac_capacity_w) / 1000
-        battery_inverter_cost += battery_inverter_count * cost_params.battery_inverter_cost_fixed
+        battery_inverter_cost += battery_inverter_count * per_inverter["battery_inverter_cost_fixed"]
     elif battery_coupling == "dc" and battery_inverter_ac_capacity_w is not None:
         raise ValueError(
             "battery_inverter_ac_capacity_w prices an AC-coupled battery's inverter; this one is DC-coupled"
@@ -400,8 +403,8 @@ def calculate_costs(
         "replacement_inverter_cost_each": replacement_inverter,
         "inverter_count": inverter_count,
         "battery_inverter_count": battery_inverter_count,
-        "inverter_cost_fixed": float(cost_params.inverter_cost_fixed),
-        "inverter_replacement_labour": float(cost_params.inverter_replacement_labour),
+        "inverter_cost_fixed": per_inverter["inverter_cost_fixed"],
+        "inverter_replacement_labour": per_inverter["inverter_replacement_labour"],
     }
 
 
@@ -695,7 +698,7 @@ def _inverter_outlays_t0(
         bought.append((battery_count, battery_inverter_cost + battery_count * labour, years))
     outlays, swaps = np.zeros(len(year_rows)), 0
     for number, cost, years in bought:
-        if cost > 0.0:
+        if number and cost > 0.0:
             swaps += number * len(years)
             for year in years:
                 outlays[year - 1] += cost
@@ -926,7 +929,7 @@ def value_year_rows(
     it, in ``Cost_Inverter_Replacement``; ``attrs["inverter_replacements"]``
     counts the swaps and ``attrs["total_inverter_replacement_cost"]`` is
     their cost at t = 0 prices. ``inverter_lifetime_years`` can give each of
-    several inverters its ``(share of the cost, lifetime)``.
+    several inverters its ``(share of the AC rating, lifetime)``.
     ``battery_inverter_lifetime_years`` adds ``costs["battery_inverter_cost"]``
     on its own schedule, while the battery is in service; None leaves that
     inverter to the battery replacements.
@@ -1250,7 +1253,7 @@ def cost_analysis_projection(
         inverter_lifetime_years: Whole years after which the PV or hybrid
             inverter, ``costs["inverter_cost"]``, is bought again, or
             ``"never"``; see :func:`inverter_replacement_years`. With several
-            inverters, a ``(share of the cost, lifetime)`` for each.
+            inverters, a ``(share of the AC rating, lifetime)`` for each.
         battery_inverter_lifetime_years: The same for an AC-coupled battery's
             inverter, ``costs["battery_inverter_cost"]``. Build ``costs`` with
             ``battery_inverter_own_life=True`` then. None replaces it with

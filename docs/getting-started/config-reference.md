@@ -211,7 +211,7 @@ One entry per specified inverter, as `[[inverters]]` in TOML. `None` or an omitt
 | `inverter_efficiency` |  | Efficiency fraction. When every inverter sets it, their nameplate-weighted mean replaces `inverter_efficiency` |
 | `is_hybrid` |  | Whether the inverter also connects a battery; metadata |
 | `isc_comparison_factor` |  | Multiplier the manufacturer applies to the array's STC Isc before comparing it with an input's short-circuit rating, at least 1; 1 where Isc is compared as it is. Unset is reported as missing |
-| `lifetime_years` |  | Whole years after which this inverter is replaced, or `"never"`, instead of `inverter_lifetime_years`. It pays its share of the inverter cost by AC nameplate |
+| `lifetime_years` |  | Whole years after which this inverter is replaced, or `"never"`, instead of `inverter_lifetime_years`. It pays its share of the price per kW by AC nameplate, and its own fixed price |
 | `max_dc_power_w` |  | Maximum PV generator power the manufacturer permits (W), or `inf` for none |
 | `max_dc_voltage_v` |  | Maximum DC input voltage (V), or `inf` for none |
 | `max_mppt_voltage_v` |  | Upper end of the MPPT voltage range (V), or `inf` for none |

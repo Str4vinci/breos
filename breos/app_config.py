@@ -1968,7 +1968,7 @@ INVERTER_TABLE = TableSpec(
         ),
         "lifetime_years": (
             'Whole years after which this inverter is replaced, or `"never"`, instead of '
-            "`inverter_lifetime_years`. It pays its share of the inverter cost by AC nameplate"
+            "`inverter_lifetime_years`. It pays its share of the price per kW by AC nameplate, and its own fixed price"
         ),
     },
 )
