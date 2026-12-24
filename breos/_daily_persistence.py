@@ -75,6 +75,7 @@ from breos._daily_targets import (
     charge_window_starts,
     daily_target_instructions,
     solve_daily_targets,
+    target_grid,
 )
 from breos._dispatch import lfp_capacity_factor
 from breos._planner_forecast import PlannerForecast
@@ -263,6 +264,16 @@ class DailyPersistenceController:
         # A window decision needs the rest of its own day, the planning days,
         # and the last planned window's run to the next window start.
         return horizon + 2 if self.windowed else horizon
+
+    def compiled_plan(self, tariff: ResolvedTariff) -> tuple[SmartChargingSpec, DispatchInstructions] | None:
+        """The spec and the year's instruction layout for :mod:`breos._planner_span`, or None where it plans otherwise.
+
+        It repeats :meth:`decide_day` for a target per civil day, on the persistence forecast.
+        """
+        if self.windowed or self.forecast is not None or len(target_grid(self._setting("target_levels"))) < 2:
+            return None
+        layout = period_layout(self.spec, tariff.period_labels, _CHARGE_STEP)
+        return None if layout.export_soc_floor is not None else (self.spec, layout)
 
     def decision_starts(self, tariff: ResolvedTariff) -> np.ndarray | None:
         """The charge-window starts of ``tariff``'s calendar, or None when deciding civil days.

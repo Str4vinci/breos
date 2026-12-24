@@ -19,7 +19,7 @@ from typing import Any
 from numba import njit
 from numba.extending import register_jitable
 
-from breos import _battery_span, _dispatch, _vehicle_span, constants
+from breos import _battery_span, _dispatch, _planner_span, _vehicle_span, constants
 
 # Registers the helpers of breos._dispatch and the rainflow scan as jitable.
 from breos import _numba_dispatch_kernels as _registered
@@ -42,6 +42,12 @@ for _helper in (
     _native_day_kernel.open_next_day,
     _battery_span.battery_span,
     _vehicle_span.vehicle_span,
+    _planner_span.interpolate,
+    _planner_span.mark_neighbours,
+    _planner_span.run_candidates,
+    _planner_span.same_first_day,
+    _planner_span.plan_target,
+    _planner_span.planner_span,
 ):
     register_jitable(**_registered._OPTIONS)(_helper)
 
@@ -79,4 +85,18 @@ def _compile_vehicle_span(sources: str) -> Any:
 
 vehicle_span_kernel = _compile_vehicle_span(
     _digest(_dispatch, constants, _rainflow_kernel, native, _native_day_kernel, _vehicle_span)
+)
+
+
+def _compile_planner_span(sources: str) -> Any:
+    @njit(cache=True, nogil=True, **_registered._OPTIONS)
+    def planner_span_kernel(*arguments):
+        sources  # noqa: B018 - as above
+        return _planner_span.planner_span(*arguments)
+
+    return planner_span_kernel
+
+
+planner_span_kernel = _compile_planner_span(
+    _digest(_dispatch, constants, _rainflow_kernel, native, _native_day_kernel, _planner_span)
 )
