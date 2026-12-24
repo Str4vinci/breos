@@ -2178,6 +2178,8 @@ def _dispatch_day(
         pv_charge_dc,
     ) = coupling
     (hours_per_step, site_import_cap_w, site_export_cap_w) = site
+    # From Wh in a step to W. Steps are an hour or a quarter, so this product is exactly the quotient, and faster.
+    steps_per_hour = 1.0 / hours_per_step
     (
         vehicle_enabled,
         vehicle_energy,
@@ -2436,8 +2438,8 @@ def _dispatch_day(
             # Compute cell temperature via lumped thermal model
             if thermal_resistance_k_per_w > 0:
                 # The ledger is in Wh; convert to W for the thermal calculation
-                charge_power_w = battery_charge_input / hours_per_step if hours_per_step > 0 else 0.0
-                discharge_power_w = battery_discharge_dc / hours_per_step if hours_per_step > 0 else 0.0
+                charge_power_w = battery_charge_input * steps_per_hour
+                discharge_power_w = battery_discharge_dc * steps_per_hour
                 t_cell = compute_cell_temperature(
                     t_ambient,
                     charge_power_w,
@@ -2452,61 +2454,61 @@ def _dispatch_day(
             soc_absolute = battery_energy / (nominal_energy_wh * soh_fraction) if soh_fraction > 0 else 0.0
             soc_absolute = max(0.0, min(1.0, soc_absolute))
 
-            matrix[R_PV_DC, i] = pv_dc_power / hours_per_step
-            matrix[R_PV_PRODUCTION, i] = pv_production / hours_per_step
-            matrix[R_LOAD, i] = load / hours_per_step
-            matrix[R_PV_DELTA, i] = (pv_production - load) / hours_per_step
-            matrix[R_GRID_IMPORT, i] = grid_import / hours_per_step
+            matrix[R_PV_DC, i] = pv_dc_power * steps_per_hour
+            matrix[R_PV_PRODUCTION, i] = pv_production * steps_per_hour
+            matrix[R_LOAD, i] = load * steps_per_hour
+            matrix[R_PV_DELTA, i] = (pv_production - load) * steps_per_hour
+            matrix[R_GRID_IMPORT, i] = grid_import * steps_per_hour
             matrix[R_BATTERY_ENERGY, i] = battery_energy
             matrix[R_SOC_NORMALIZED, i] = soc_normalized
             matrix[R_SOC_ABSOLUTE, i] = soc_absolute
             matrix[R_SOH, i] = soh_percent
             matrix[R_T_CELL, i] = t_cell
-            matrix[R_CHARGE_LOSS, i] = battery_charge_loss / hours_per_step
-            matrix[R_DISCHARGE_LOSS, i] = battery_discharge_loss / hours_per_step
+            matrix[R_CHARGE_LOSS, i] = battery_charge_loss * steps_per_hour
+            matrix[R_DISCHARGE_LOSS, i] = battery_discharge_loss * steps_per_hour
             matrix[R_BATTERY_ENERGY_BEGIN, i] = battery_energy_beginning
             matrix[R_PV_ORIGIN_BEGIN, i] = pv_origin_beginning
             matrix[R_PV_ORIGIN_END, i] = pv_origin
             matrix[R_GRID_ORIGIN_BEGIN, i] = grid_origin_beginning
             matrix[R_GRID_ORIGIN_END, i] = grid_origin
 
-            matrix[L_PV_DC_TO_BATTERY, i] = pv_dc_to_battery / hours_per_step
-            matrix[L_PV_DC_TO_INVERTER, i] = pv_dc_to_inverter / hours_per_step
-            matrix[L_PV_DC_CURTAILED, i] = pv_dc_curtailed / hours_per_step
-            matrix[L_PV_AC_TO_LOAD, i] = pv_ac_to_load / hours_per_step
-            matrix[L_PV_AC_EXPORT, i] = pv_ac_export / hours_per_step
-            matrix[L_BATTERY_CHARGE_INPUT, i] = battery_charge_input / hours_per_step
-            matrix[L_BATTERY_CHARGE_STORED, i] = charge_stored / hours_per_step
-            matrix[L_GRID_AC_TO_BATTERY, i] = grid_ac / hours_per_step
-            matrix[L_GRID_DC_TO_BATTERY, i] = grid_dc / hours_per_step
-            matrix[L_GRID_CHARGE_CONVERSION_LOSS, i] = (grid_ac - grid_dc) / hours_per_step
-            matrix[L_PV_AC_TO_BATTERY, i] = pv_ac_to_battery / hours_per_step
-            matrix[L_PV_CHARGE_CONVERSION_LOSS, i] = pv_charge_conversion_loss / hours_per_step
-            matrix[L_BATTERY_DISCHARGE_DC, i] = battery_discharge_dc / hours_per_step
-            matrix[L_BATTERY_AC_TO_LOAD, i] = battery_ac_to_load / hours_per_step
-            matrix[L_BATTERY_AC_EXPORT, i] = battery_ac_export / hours_per_step
-            matrix[L_PV_ORIGIN_BATTERY_AC_EXPORT, i] = battery_ac_export * origin_fraction / hours_per_step
-            matrix[L_GRID_ORIGIN_BATTERY_AC_EXPORT, i] = battery_ac_export * grid_fraction / hours_per_step
-            matrix[L_PV_DIRECT_INVERTER_LOSS, i] = pv_direct_inverter_loss / hours_per_step
-            matrix[L_BATTERY_INVERTER_LOSS, i] = battery_inverter_loss / hours_per_step
-            matrix[L_INVERTER_LOSS, i] = (pv_direct_inverter_loss + battery_inverter_loss) / hours_per_step
-            matrix[L_INVERTER_NIGHT_CONSUMPTION, i] = night_consumption / hours_per_step
-            matrix[L_STANDBY_LOSS, i] = battery_standby_loss / hours_per_step
-            matrix[L_CAPACITY_WINDOW_LOSS, i] = capacity_window_loss / hours_per_step
+            matrix[L_PV_DC_TO_BATTERY, i] = pv_dc_to_battery * steps_per_hour
+            matrix[L_PV_DC_TO_INVERTER, i] = pv_dc_to_inverter * steps_per_hour
+            matrix[L_PV_DC_CURTAILED, i] = pv_dc_curtailed * steps_per_hour
+            matrix[L_PV_AC_TO_LOAD, i] = pv_ac_to_load * steps_per_hour
+            matrix[L_PV_AC_EXPORT, i] = pv_ac_export * steps_per_hour
+            matrix[L_BATTERY_CHARGE_INPUT, i] = battery_charge_input * steps_per_hour
+            matrix[L_BATTERY_CHARGE_STORED, i] = charge_stored * steps_per_hour
+            matrix[L_GRID_AC_TO_BATTERY, i] = grid_ac * steps_per_hour
+            matrix[L_GRID_DC_TO_BATTERY, i] = grid_dc * steps_per_hour
+            matrix[L_GRID_CHARGE_CONVERSION_LOSS, i] = (grid_ac - grid_dc) * steps_per_hour
+            matrix[L_PV_AC_TO_BATTERY, i] = pv_ac_to_battery * steps_per_hour
+            matrix[L_PV_CHARGE_CONVERSION_LOSS, i] = pv_charge_conversion_loss * steps_per_hour
+            matrix[L_BATTERY_DISCHARGE_DC, i] = battery_discharge_dc * steps_per_hour
+            matrix[L_BATTERY_AC_TO_LOAD, i] = battery_ac_to_load * steps_per_hour
+            matrix[L_BATTERY_AC_EXPORT, i] = battery_ac_export * steps_per_hour
+            matrix[L_PV_ORIGIN_BATTERY_AC_EXPORT, i] = battery_ac_export * origin_fraction * steps_per_hour
+            matrix[L_GRID_ORIGIN_BATTERY_AC_EXPORT, i] = battery_ac_export * grid_fraction * steps_per_hour
+            matrix[L_PV_DIRECT_INVERTER_LOSS, i] = pv_direct_inverter_loss * steps_per_hour
+            matrix[L_BATTERY_INVERTER_LOSS, i] = battery_inverter_loss * steps_per_hour
+            matrix[L_INVERTER_LOSS, i] = (pv_direct_inverter_loss + battery_inverter_loss) * steps_per_hour
+            matrix[L_INVERTER_NIGHT_CONSUMPTION, i] = night_consumption * steps_per_hour
+            matrix[L_STANDBY_LOSS, i] = battery_standby_loss * steps_per_hour
+            matrix[L_CAPACITY_WINDOW_LOSS, i] = capacity_window_loss * steps_per_hour
             matrix[L_REPLACEMENT_ENERGY_REMOVED, i] = 0.0
             matrix[L_REPLACEMENT_ENERGY_ADDED, i] = 0.0
-            matrix[L_BATTERY_ENERGY_DELTA, i] = battery_energy_delta / hours_per_step
-            matrix[L_PV_ORIGIN_CHARGE_STORED, i] = pv_charge_stored / hours_per_step
-            matrix[L_PV_ORIGIN_DISCHARGE_DC, i] = pv_origin_discharge_dc / hours_per_step
-            matrix[L_PV_ORIGIN_BATTERY_AC_TO_LOAD, i] = pv_origin_battery_ac / hours_per_step
-            matrix[L_PV_ORIGIN_STANDBY_LOSS, i] = pv_standby_loss / hours_per_step
-            matrix[L_PV_ORIGIN_CAPACITY_WINDOW_LOSS, i] = pv_window_loss / hours_per_step
+            matrix[L_BATTERY_ENERGY_DELTA, i] = battery_energy_delta * steps_per_hour
+            matrix[L_PV_ORIGIN_CHARGE_STORED, i] = pv_charge_stored * steps_per_hour
+            matrix[L_PV_ORIGIN_DISCHARGE_DC, i] = pv_origin_discharge_dc * steps_per_hour
+            matrix[L_PV_ORIGIN_BATTERY_AC_TO_LOAD, i] = pv_origin_battery_ac * steps_per_hour
+            matrix[L_PV_ORIGIN_STANDBY_LOSS, i] = pv_standby_loss * steps_per_hour
+            matrix[L_PV_ORIGIN_CAPACITY_WINDOW_LOSS, i] = pv_window_loss * steps_per_hour
             matrix[L_PV_ORIGIN_REPLACEMENT_REMOVED, i] = 0.0
-            matrix[L_GRID_ORIGIN_CHARGE_STORED, i] = grid_charge_stored / hours_per_step
-            matrix[L_GRID_ORIGIN_DISCHARGE_DC, i] = grid_origin_discharge_dc / hours_per_step
-            matrix[L_GRID_ORIGIN_BATTERY_AC_TO_LOAD, i] = grid_origin_battery_ac / hours_per_step
-            matrix[L_GRID_ORIGIN_STANDBY_LOSS, i] = grid_standby_loss / hours_per_step
-            matrix[L_GRID_ORIGIN_CAPACITY_WINDOW_LOSS, i] = grid_window_loss / hours_per_step
+            matrix[L_GRID_ORIGIN_CHARGE_STORED, i] = grid_charge_stored * steps_per_hour
+            matrix[L_GRID_ORIGIN_DISCHARGE_DC, i] = grid_origin_discharge_dc * steps_per_hour
+            matrix[L_GRID_ORIGIN_BATTERY_AC_TO_LOAD, i] = grid_origin_battery_ac * steps_per_hour
+            matrix[L_GRID_ORIGIN_STANDBY_LOSS, i] = grid_standby_loss * steps_per_hour
+            matrix[L_GRID_ORIGIN_CAPACITY_WINDOW_LOSS, i] = grid_window_loss * steps_per_hour
             matrix[L_GRID_ORIGIN_REPLACEMENT_REMOVED, i] = 0.0
 
         if vehicle_enabled:
@@ -2514,19 +2516,19 @@ def _dispatch_day(
             # Boundaries are booked before any home or away operation. The
             # previous plug state is carried across windows and project years.
             if vehicle_was_plugged and not plugged:
-                matrix[L_VEHICLE_DEPARTURE_ENERGY, i] = vehicle_energy / hours_per_step
+                matrix[L_VEHICLE_DEPARTURE_ENERGY, i] = vehicle_energy * steps_per_hour
                 shortfall = max(0.0, vehicle_target - vehicle_energy)
                 if shortfall > 1e-9 * vehicle_capacity:
-                    matrix[L_VEHICLE_DEPARTURE_SHORTFALL, i] = shortfall / hours_per_step
+                    matrix[L_VEHICLE_DEPARTURE_SHORTFALL, i] = shortfall * steps_per_hour
             elif not vehicle_was_plugged and plugged:
-                matrix[L_VEHICLE_ARRIVAL_ENERGY, i] = vehicle_energy / hours_per_step
+                matrix[L_VEHICLE_ARRIVAL_ENERGY, i] = vehicle_energy * steps_per_hour
             if vehicle_retired:
                 # A retired pack serves no trips and accepts no energy at
                 # home or away. Availability still books site boundaries.
                 if not plugged:
                     matrix[L_VEHICLE_DRIVE_UNSERVED, i] = (
                         vehicle_drive_first[i] + vehicle_drive_second[i]
-                    ) / hours_per_step
+                    ) * steps_per_hour
             elif plugged:
                 before = vehicle_energy
                 pv_fraction = vehicle_pv_origin / before if before > 0.0 else 0.0
@@ -2596,30 +2598,30 @@ def _dispatch_day(
                 vehicle_away_origin = min(vehicle_grid_origin, max(0.0, vehicle_away_origin - away_draw))
                 # No arithmetic on an unchanged residual: Q3 also pins signed zeros.
                 if pv_ac > 0.0:
-                    matrix[L_PV_AC_EXPORT, i] = (surplus - pv_ac) / hours_per_step
+                    matrix[L_PV_AC_EXPORT, i] = (surplus - pv_ac) * steps_per_hour
                 if grid_ac_v > 0.0 or ac_out > 0.0:
-                    matrix[R_GRID_IMPORT, i] = (imported + grid_ac_v - ac_out) / hours_per_step
-                matrix[L_PV_AC_TO_VEHICLE, i] = pv_ac / hours_per_step
-                matrix[L_GRID_AC_TO_VEHICLE, i] = grid_ac_v / hours_per_step
-                matrix[L_VEHICLE_CHARGE_CONVERSION_LOSS, i] = (pv_ac + grid_ac_v - dc_in) / hours_per_step
-                matrix[L_VEHICLE_CHARGE_INPUT, i] = dc_in / hours_per_step
-                matrix[L_VEHICLE_CHARGE_LOSS, i] = charge_loss_v / hours_per_step
-                matrix[L_VEHICLE_DISCHARGE_DC, i] = draw / hours_per_step
-                matrix[L_VEHICLE_DISCHARGE_LOSS, i] = discharge_loss_v / hours_per_step
-                matrix[L_VEHICLE_CHARGER_LOSS, i] = charger_loss_v / hours_per_step
-                matrix[L_VEHICLE_AC_TO_LOAD, i] = ac_out / hours_per_step
-                matrix[L_PV_ORIGIN_VEHICLE_AC_TO_LOAD, i] = (ac_out * pv_fraction) / hours_per_step
-                matrix[L_GRID_ORIGIN_VEHICLE_AC_TO_LOAD, i] = (ac_out * grid_fraction) / hours_per_step
-                matrix[L_PV_ORIGIN_VEHICLE_CHARGE_STORED, i] = pv_stored / hours_per_step
-                matrix[L_GRID_ORIGIN_VEHICLE_CHARGE_STORED, i] = grid_stored / hours_per_step
-                matrix[L_PV_ORIGIN_VEHICLE_DISCHARGE_DC, i] = pv_draw / hours_per_step
-                matrix[L_GRID_ORIGIN_VEHICLE_DISCHARGE_DC, i] = grid_draw / hours_per_step
-                matrix[L_AWAY_ORIGIN_VEHICLE_DISCHARGE_DC, i] = away_draw / hours_per_step
-                matrix[L_AWAY_ORIGIN_VEHICLE_AC_TO_LOAD, i] = (ac_out * away_fraction) / hours_per_step
-                matrix[L_VEHICLE_AC_EXPORT, i] = ac_export / hours_per_step
-                matrix[L_PV_ORIGIN_VEHICLE_AC_EXPORT, i] = (ac_export * pv_fraction) / hours_per_step
-                matrix[L_GRID_ORIGIN_VEHICLE_AC_EXPORT, i] = (ac_export * grid_fraction) / hours_per_step
-                matrix[L_AWAY_ORIGIN_VEHICLE_AC_EXPORT, i] = (ac_export * away_fraction) / hours_per_step
+                    matrix[R_GRID_IMPORT, i] = (imported + grid_ac_v - ac_out) * steps_per_hour
+                matrix[L_PV_AC_TO_VEHICLE, i] = pv_ac * steps_per_hour
+                matrix[L_GRID_AC_TO_VEHICLE, i] = grid_ac_v * steps_per_hour
+                matrix[L_VEHICLE_CHARGE_CONVERSION_LOSS, i] = (pv_ac + grid_ac_v - dc_in) * steps_per_hour
+                matrix[L_VEHICLE_CHARGE_INPUT, i] = dc_in * steps_per_hour
+                matrix[L_VEHICLE_CHARGE_LOSS, i] = charge_loss_v * steps_per_hour
+                matrix[L_VEHICLE_DISCHARGE_DC, i] = draw * steps_per_hour
+                matrix[L_VEHICLE_DISCHARGE_LOSS, i] = discharge_loss_v * steps_per_hour
+                matrix[L_VEHICLE_CHARGER_LOSS, i] = charger_loss_v * steps_per_hour
+                matrix[L_VEHICLE_AC_TO_LOAD, i] = ac_out * steps_per_hour
+                matrix[L_PV_ORIGIN_VEHICLE_AC_TO_LOAD, i] = (ac_out * pv_fraction) * steps_per_hour
+                matrix[L_GRID_ORIGIN_VEHICLE_AC_TO_LOAD, i] = (ac_out * grid_fraction) * steps_per_hour
+                matrix[L_PV_ORIGIN_VEHICLE_CHARGE_STORED, i] = pv_stored * steps_per_hour
+                matrix[L_GRID_ORIGIN_VEHICLE_CHARGE_STORED, i] = grid_stored * steps_per_hour
+                matrix[L_PV_ORIGIN_VEHICLE_DISCHARGE_DC, i] = pv_draw * steps_per_hour
+                matrix[L_GRID_ORIGIN_VEHICLE_DISCHARGE_DC, i] = grid_draw * steps_per_hour
+                matrix[L_AWAY_ORIGIN_VEHICLE_DISCHARGE_DC, i] = away_draw * steps_per_hour
+                matrix[L_AWAY_ORIGIN_VEHICLE_AC_TO_LOAD, i] = (ac_out * away_fraction) * steps_per_hour
+                matrix[L_VEHICLE_AC_EXPORT, i] = ac_export * steps_per_hour
+                matrix[L_PV_ORIGIN_VEHICLE_AC_EXPORT, i] = (ac_export * pv_fraction) * steps_per_hour
+                matrix[L_GRID_ORIGIN_VEHICLE_AC_EXPORT, i] = (ac_export * grid_fraction) * steps_per_hour
+                matrix[L_AWAY_ORIGIN_VEHICLE_AC_EXPORT, i] = (ac_export * away_fraction) * steps_per_hour
             else:
                 (
                     vehicle_energy,
@@ -2646,13 +2648,13 @@ def _dispatch_day(
                     vehicle_away_power_w,
                     vehicle_away_efficiency,
                 )
-                matrix[L_VEHICLE_DRIVE_ENERGY, i] = drive_served / hours_per_step
-                matrix[L_VEHICLE_DRIVE_UNSERVED, i] = drive_unserved / hours_per_step
-                matrix[L_VEHICLE_AWAY_CHARGE_PURCHASED, i] = away_purchased / hours_per_step
-                matrix[L_VEHICLE_AWAY_CHARGE_LOSS, i] = away_loss / hours_per_step
-                matrix[L_PV_ORIGIN_VEHICLE_DRIVE_ENERGY, i] = pv_drive / hours_per_step
-                matrix[L_GRID_ORIGIN_VEHICLE_DRIVE_ENERGY, i] = grid_drive / hours_per_step
-                matrix[L_AWAY_ORIGIN_VEHICLE_DRIVE_ENERGY, i] = away_drive / hours_per_step
+                matrix[L_VEHICLE_DRIVE_ENERGY, i] = drive_served * steps_per_hour
+                matrix[L_VEHICLE_DRIVE_UNSERVED, i] = drive_unserved * steps_per_hour
+                matrix[L_VEHICLE_AWAY_CHARGE_PURCHASED, i] = away_purchased * steps_per_hour
+                matrix[L_VEHICLE_AWAY_CHARGE_LOSS, i] = away_loss * steps_per_hour
+                matrix[L_PV_ORIGIN_VEHICLE_DRIVE_ENERGY, i] = pv_drive * steps_per_hour
+                matrix[L_GRID_ORIGIN_VEHICLE_DRIVE_ENERGY, i] = grid_drive * steps_per_hour
+                matrix[L_AWAY_ORIGIN_VEHICLE_DRIVE_ENERGY, i] = away_drive * steps_per_hour
             vehicle_was_plugged = plugged
             matrix[R_VEHICLE_PLUGGED, i] = 1.0 if plugged else 0.0
             matrix[R_VEHICLE_ENERGY, i] = vehicle_energy if plugged else 0.0
@@ -2670,9 +2672,9 @@ def _dispatch_day(
                     i,
                     site_import_cap_w,
                     site_export_cap_w,
-                    pv_charge_ac[i] / hours_per_step,
-                    pv_charge_dc[i] / hours_per_step,
-                    pv_chain_ac[i] / hours_per_step,
+                    pv_charge_ac[i] * steps_per_hour,
+                    pv_charge_dc[i] * steps_per_hour,
+                    pv_chain_ac[i] * steps_per_hour,
                 )
             else:
                 _apply_site_limits(matrix, i, site_import_cap_w, site_export_cap_w)
