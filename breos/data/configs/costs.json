@@ -2,6 +2,7 @@
     "commercial_pt": {
         "currency": "EUR",
         "sources": "Prices without VAT, from a survey: Fraunhofer ISE 2024 for rooftops above 30 kWp, Greenvolt's range for Portuguese businesses, DGEG fees, and distributor list prices of three-phase inverters of 25 to 36 kW. The electricity prices of 0.16 and 0.03 are scenarios. The storage prices are provisional, copied from `residential_pt`. No source recorded for the daily charge. Hybrid inverter: sun.store PV Index, July 2025, below 15 kW.",
+        "provisional": ["electricity", "battery"],
         "electricity_cost": 0.16,
         "electricity_sold_cost": 0.03,
         "module_cost_per_w": 0.12,
@@ -19,6 +20,7 @@
     "residential_de": {
         "currency": "EUR",
         "sources": "Inverters: sun.store PV Index, July 2025, below 15 kW. Battery: a straight line fitted to the mean prices of 70 offers for batteries of 4 to 16 kWh bought with a PV system, January 2025 to August 2026, without VAT (Verbraucherzentrale, 3 November 2026). No source recorded for the other prices.",
+        "provisional": ["electricity", "pv"],
         "electricity_cost": 0.4042,
         "electricity_sold_cost": 0.079,
         "module_cost_per_w": 0.25,
@@ -36,6 +38,7 @@
     "residential_es": {
         "currency": "EUR",
         "sources": "Inverters: sun.store PV Index, July 2025, below 15 kW. No source recorded for the other prices.",
+        "provisional": ["electricity", "pv", "battery"],
         "electricity_cost": 0.2841,
         "electricity_sold_cost": 0.08,
         "module_cost_per_w": 0.2,
@@ -53,6 +56,7 @@
     "residential_pt": {
         "currency": "EUR",
         "sources": "Inverters: sun.store PV Index, July 2025, below 15 kW. No source recorded for the other prices.",
+        "provisional": ["electricity", "pv", "battery"],
         "electricity_cost": 0.2582,
         "electricity_sold_cost": 0.04,
         "module_cost_per_w": 0.125,

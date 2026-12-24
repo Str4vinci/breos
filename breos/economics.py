@@ -52,6 +52,8 @@ COST_CONFIG_KEY_TO_PARAM: dict[str, str] = {
     "inverter_replacement_labour": "inverter_replacement_labour",
     "battery_replacement_cost_fixed": "battery_replacement_cost_fixed",
     "installation_cost_per_module": "installation_cost_per_module",
+    "installation_cost_per_kwp": "installation_cost_per_kwp",
+    "installation_cost_pv": "installation_cost_pv",
     "installation_cost_battery": "battery_installation_cost",
     "other_cost_per_module": "other_cost_per_module",
     "other_costs": "other_cost_fixed",
@@ -152,6 +154,8 @@ class CostParams:
     battery_inverter_cost_fixed: float = 0.0  # currency, the same for an AC-coupled battery's own inverter
     inverter_replacement_labour: float = 0.0  # currency per inverter replaced on its own schedule
     battery_replacement_cost_fixed: float = 0.0  # currency per battery replacement, beside the pack
+    installation_cost_per_kwp: float = 0.0  # currency/kWp of modules, for a price quoted per installed kWp
+    installation_cost_pv: float = 0.0  # currency, fixed, for a system with PV modules
 
 
 # The error for the 0.6 cost key, in App and the optimizer.
@@ -310,6 +314,12 @@ def calculate_costs(
     pv_cost = cost_params.module_cost_per_w * module_power_w * n_modules
 
     installation_cost = cost_params.installation_cost_per_module * n_modules
+    for name, amount in (("installation_cost_per_kwp", total_power_kw), ("installation_cost_pv", int(n_modules > 0))):
+        value = getattr(cost_params, name)
+        if isinstance(value, bool) or not np.isfinite(value) or value < 0.0:
+            raise ValueError(f"{name} must be a finite non-negative number")
+        if value:
+            installation_cost += float(value) * amount
     if has_battery:
         installation_cost += cost_params.battery_installation_cost
 

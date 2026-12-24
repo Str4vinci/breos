@@ -18,6 +18,11 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   prices each replacement by the capacity of the design. `calculate_costs` takes
   the same price as `replacement_cost_per_kwh`. With used batteries, the
   provenance of the optimizer and of Monte Carlo records their health and past.
+- `[costs] installation_cost_per_kwp` and `installation_cost_pv` price a PV
+  system the way offers and surveys quote it: per installed kWp, plus a fixed
+  part that a system without modules does not pay. Both are 0 by default.
+- `breos list cost-presets` and the options page show which prices of a cost
+  preset are provisional, so without a survey or public source behind them.
 - `[costs] battery_replacement_cost_fixed` adds a price to each battery
   replacement that does not depend on its size, such as labour. It is 0 by
   default. Until now a replacement could only cost the price per kWh, or a whole
