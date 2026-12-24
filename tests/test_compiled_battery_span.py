@@ -157,3 +157,36 @@ def test_a_summary_run_matches_the_reference():
     # The lowest health is reached before a replacement, inside the compiled days.
     assert compiled.lowest_soh_percent < compiled.final_soh_percent
     assert repr(compiled) == repr(reference)
+
+
+def test_a_start_in_single_precision_is_summed_like_the_reference():
+    config = BatteryConfig(nominal_energy_wh=5000, enable_resistance_fade=True)
+    start = {
+        "initial_resistance_growth": np.float32(0.1),
+        "initial_fec": np.float32(30.1),
+        "initial_calendar_seconds": np.float32(1e7),
+    }
+    _assert_identical(_run(config, 20, "h", "numba", **start), _run(config, 20, "h", "python", **start))
+
+
+def test_a_calendar_age_below_zero_raises_like_the_reference():
+    config = BatteryConfig(nominal_energy_wh=5000, calendar_model="naumann")
+    messages = []
+    for backend in ("numba", "python"):
+        with pytest.raises(ValueError) as error:
+            _run(config, 3, "h", backend, initial_calendar_seconds=-100000.0)
+        messages.append(str(error.value))
+    assert messages[0] == messages[1]
+
+
+@pytest.mark.parametrize("n", [3, 24, 96])
+def test_the_mean_of_a_day_of_negative_zeros(n):
+    values = np.full(n, -0.0)
+    assert repr(float(pairwise_mean(values))) == repr(float(np.add.reduce(values)) / n)
+
+
+def test_fade_functions_keep_the_input_precision_and_skip_shallow_cycles():
+    cycle = {"doc": np.float32(0.09), "count": 0.5, "mean_c_rate": 0.25}
+    growth, _ = native.update_battery_resistance_cyclewise(0.0, [cycle], 0.0)
+    assert growth == np.float32(1.22450565e-08) and growth.dtype == np.float32
+    assert native.update_battery_resistance_cyclewise(0.0, [{"doc": 0.005, "count": 0.5}], 0.0) == (0.0, 0.0)

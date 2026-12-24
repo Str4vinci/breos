@@ -237,6 +237,11 @@ def _ready_rainflow(adapter: NativeDegradationAdapter, step_seconds: float, step
     )
 
 
+def _in_doubles(*values: Any) -> bool:
+    """Whether no value is a NumPy number of another type, which Python would add up in its own precision."""
+    return not any(isinstance(value, np.number) and not isinstance(value, np.float64) for value in values)
+
+
 def _saved_rainflow(like: RainflowArrays) -> RainflowArrays:
     """Arrays for a saved copy of ``like``."""
     return RainflowArrays(
@@ -273,21 +278,25 @@ class SpanBattery:
         self.pack = np.empty(PACK_STATE_SIZE)
 
     @staticmethod
-    def supports(lifecycle: object, *, steps_per_day: int, step_seconds: float) -> bool:
-        """Whether the pack ages on the compiled native model, on one step length."""
+    def supports(lifecycle: object, aging: "_AgingState", *, steps_per_day: int, step_seconds: float) -> bool:
+        """Whether the pack ages on the compiled native model, on one step length and in float64."""
         adapter = _compiled_native(lifecycle)
         # A carried count on another step length is refused by the Python path.
         return (
             adapter is not None
             and steps_per_day <= MAX_MEAN_STEPS
+            and _in_doubles(*SpanBattery._state(aging))
             and adapter._rainflow._step_seconds in (None, step_seconds)
         )
 
-    def load(self) -> tuple[Any, ...]:
-        """The pack's present state: the kernels' arguments from ``health`` to ``records``."""
-        aging, config = self._aging, self._config
-        self.health[:] = (aging.resistance_growth, aging.eff_charge, aging.eff_discharge, aging.lowest_soh_percent)
-        self.pack[:] = (
+    @staticmethod
+    def _state(aging: "_AgingState") -> tuple[float, ...]:
+        """The values of ``health``, then those of ``pack``."""
+        return (
+            aging.resistance_growth,
+            aging.eff_charge,
+            aging.eff_discharge,
+            aging.lowest_soh_percent,
             aging.soh_fraction,
             aging.fec_cum,
             aging.cumulative_cal_seconds,
@@ -297,6 +306,12 @@ class SpanBattery:
             aging.day_start_soc,
             aging.day_start_t_cell,
         )
+
+    def load(self) -> tuple[Any, ...]:
+        """The pack's present state: the kernels' arguments from ``health`` to ``records``."""
+        aging, config = self._aging, self._config
+        state = self._state(aging)
+        self.health[:], self.pack[:] = state[:HEALTH_SIZE], state[HEALTH_SIZE:]
         within_limit = config.replacement_limit is None or aging.n_replacements < config.replacement_limit
         rules = PackRules(
             eol_fraction=float(config.eol_percentage),

@@ -3136,7 +3136,7 @@ def _simulate_core(
         step_seconds = hours_per_step * 3600.0
         # A test's stand-in for the dispatch gets the per-day call it was written for.
         if dispatch_day is not _dispatch_day_numba or not SpanBattery.supports(
-            degradation_lifecycle, steps_per_day=steps_per_day, step_seconds=step_seconds
+            degradation_lifecycle, aging, steps_per_day=steps_per_day, step_seconds=step_seconds
         ):
             return None
         return BatterySpan(

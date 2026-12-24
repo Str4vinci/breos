@@ -128,9 +128,9 @@ def _one_cycle_fade(
 ) -> Tuple[float, float]:
     """One cycle's fade (fraction) from ``fec_cum`` FEC, and the FEC after it; see :func:`_cycle_fade`.
 
-    The last coefficient is the cube's exponent, 3.0. It is passed, and the
-    powers are ``math.pow``, so that compiled code calls the same C function
-    as Python instead of multiplying the cube out, which rounds differently.
+    The last coefficient is the cube's exponent, 3.0. It is passed, so that
+    compiled code calls the same C function as Python instead of multiplying
+    the cube out, which rounds differently.
     """
     a, b, c_doc, d_doc, z, cube = coefficients
     doc = max(0.0, min(1.0, doc))
@@ -139,8 +139,8 @@ def _one_cycle_fade(
     # Energy throughput in FEC; a rainflow count is 1.0 for a full cycle and 0.5 for a half.
     fec_new = fec_cum + doc * count
     k_c = max(0.0, a * mean_c_rate + b)
-    k_doc = max(0.0, c_doc * math.pow(doc - 0.6, cube) + d_doc)
-    return k_c * k_doc * (math.pow(fec_new, z) - math.pow(fec_cum, z)) / 100.0, fec_new
+    k_doc = max(0.0, c_doc * (doc - 0.6) ** cube + d_doc)
+    return k_c * k_doc * (fec_new**z - fec_cum**z) / 100.0, fec_new
 
 
 def _cycle_fade(
@@ -156,6 +156,9 @@ def _cycle_fade(
     """
     fade = 0.0
     for cyc in cycles:
+        # A cycle this shallow needs no other field.
+        if max(0.0, min(1.0, cyc["doc"])) < min_doc_fraction:
+            continue
         step, fec_cum = _one_cycle_fade(
             cyc["doc"], cyc["count"], cyc["mean_c_rate"], fec_cum, min_doc_fraction, coefficients
         )
@@ -180,7 +183,7 @@ def _calendar_fade(
     t_new = cumulative_seconds + dt_seconds
     term_old = math.pow(cumulative_seconds, time_exponent) if cumulative_seconds > 0 else 0.0
     delta_time = math.pow(t_new, time_exponent) - term_old
-    soc_stress = math.pow(max(0.0, mean_soc_absolute), soc_exponent)
+    soc_stress = max(0.0, mean_soc_absolute) ** soc_exponent
     return k0_frac * arr_factor * delta_time * soc_stress, t_new
 
 

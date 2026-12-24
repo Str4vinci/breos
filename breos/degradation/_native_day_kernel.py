@@ -116,7 +116,8 @@ def pairwise_mean(values: np.ndarray) -> float:
     total = ((r0 + r1) + (r2 + r3)) + ((r4 + r5) + (r6 + r7))
     for i in range(whole, n):
         total += values[i]
-    return total / n
+    # NumPy's sum starts from 0.0, so a day of -0.0 has the mean 0.0.
+    return (0.0 + total) / n
 
 
 def cycle_fade(
@@ -161,8 +162,9 @@ def age_pack_day(
 
     Updates ``pack`` and ``rainflow`` in place, fills ``record``, and returns
     the number of cycles left in ``rainflow.out_f``; -1, with nothing changed,
-    when the Python path must take the day: its arrays must grow, or the
-    starting SOC does not continue the count, which it refuses.
+    when the Python path must take the day: its arrays must grow, the starting
+    SOC does not continue the count, which it refuses, or the calendar fade is
+    not finite, where Python raises.
     """
     n = len(soc)
     if rainflow.istate[_I_N_POINTS] + n + 1 > len(rainflow.points_i):
@@ -171,6 +173,13 @@ def age_pack_day(
         return -1
     mean_soc = pairwise_mean(soc)
     mean_temperature = pairwise_mean(temperature_c)
+    # Through days and back, as the Python path passes the period's length.
+    dt_seconds = (n * step_seconds) / 86400.0 * 86400.0
+    calendar_loss, seconds = _calendar_fade(
+        model.calendar, mean_temperature, pack[P_CALENDAR_SECONDS], dt_seconds, mean_soc
+    )
+    if not math.isfinite(calendar_loss):
+        return -1
     n_cycles = rainflow_day(
         rainflow.points_f,
         rainflow.points_i,
@@ -184,13 +193,7 @@ def age_pack_day(
         min_doc_fraction,
     )
     cycle_loss, fec = cycle_fade(rainflow.out_f, n_cycles, pack[P_FEC], min_doc_fraction, model)
-    soh = max(0.0, pack[P_SOH] - cycle_loss)
-    # Through days and back, as the Python path passes the period's length.
-    dt_seconds = (n * step_seconds) / 86400.0 * 86400.0
-    calendar_loss, seconds = _calendar_fade(
-        model.calendar, mean_temperature, pack[P_CALENDAR_SECONDS], dt_seconds, mean_soc
-    )
-    soh = max(0.0, soh - calendar_loss)
+    soh = max(0.0, max(0.0, pack[P_SOH] - cycle_loss) - calendar_loss)
     pack[P_FEC_ALL_PACKS] += fec - pack[P_FEC]
     pack[P_SOH] = soh
     pack[P_FEC] = fec
@@ -325,7 +328,7 @@ def age_battery_day(
             pack_before[P_CALENDAR_SECONDS],
             (len(soc) * step_seconds) / 86400.0 * 86400.0,
         )
-    return growth, math.isnan(growth) or needs_end_of_life_check(pack[P_SOH], rules, hi, n_steps)
+    return growth, not math.isfinite(growth) or needs_end_of_life_check(pack[P_SOH], rules, hi, n_steps)
 
 
 def undo_battery_day(
