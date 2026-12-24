@@ -703,6 +703,14 @@ again every `inverter_lifetime_years`, 15 by default.
   a battery replacement prices the pack alone, and the swaps stop when the
   battery is retired (E12), since a new inverter would serve nothing.
 - **Not included.** Vehicle chargers are not replaced. A swap causes no downtime.
+- **Amended 2026-12-24: fixed price and labour.** Each inverter costs its
+  price per kW times its rating plus a fixed price (`inverter_cost_fixed`, and
+  `battery_inverter_cost_fixed` for an AC-coupled battery's own), at the start
+  and at every swap. A swap on the inverter's own schedule also pays
+  `inverter_replacement_labour`, once per inverter. A battery inverter replaced
+  with its battery pays no labour, because BREOS prices none for the battery.
+  All three are 0 by default. `calculate_costs` reports how many inverters are
+  installed, so that a site without one pays neither.
 
 With a 20-year horizon the Porto quickstart pays 451 EUR × (1.02 / 1.03)^15 =
 390 EUR, and its NPV falls from 5035 to 4646 EUR.

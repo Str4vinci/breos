@@ -259,7 +259,7 @@ def test_the_optimizer_takes_the_battery_inverter_life(monkeypatch):
                 "location": {"latitude": 41.15, "longitude": -8.61, "timezone": "Europe/Lisbon", "altitude": 100},
                 "simulation": {"resolution": "h", "years_projection": 3},
                 "battery": {**battery, "inverter_lifetime_years": lifetime},
-                "costs": {"battery_inverter_cost_per_kw": 120.0},
+                "costs": {"battery_inverter_cost_per_kw": 120.0, "inverter_replacement_labour": 50.0},
             },
             n_modules=4,
             battery_kwh=5.0,
@@ -269,6 +269,153 @@ def test_the_optimizer_takes_the_battery_inverter_life(monkeypatch):
 
     with_battery, own = evaluate(None), evaluate(1)
     assert with_battery.metrics["Projected_Inverter_Replacement_Cost_T0_Prices"] == 0.0
-    assert own.metrics["Projected_Inverter_Replacement_Cost_T0_Prices"] == 600.0
-    expected = 300.0 * (1.02 / 1.03 + (1.02 / 1.03) ** 2)
+    assert own.metrics["Projected_Inverter_Replacement_Cost_T0_Prices"] == 700.0
+    expected = 350.0 * (1.02 / 1.03 + (1.02 / 1.03) ** 2)
     assert with_battery.metrics["Projected_NPV"] - own.metrics["Projected_NPV"] == pytest.approx(expected)
+
+
+# --- a fixed price for each inverter, and labour for its replacement -----------
+
+FIXED = {"inverter_cost_fixed": 250.0, "inverter_replacement_labour": 180.0}
+
+
+def _pv_costs(n_inverters=1, rating_w=3000.0, **prices):
+    return calculate_costs(
+        8,
+        500.0,
+        cost_params=CostParams(inverter_cost_per_kw_nobatt=48.37, **prices),
+        inverter_ac_capacity_w=rating_w,
+        n_inverters=n_inverters,
+    )
+
+
+def test_two_inverters_pay_their_own_fixed_price_and_labour():
+    costs = _pv_costs(2, **FIXED)
+    # 1 kW for 6 years and 2 kW for 9 years, at 48.37 per kW and 250 each.
+    assert costs["inverter_cost"] == pytest.approx(3 * 48.37 + 2 * 250.0)
+    projection = _project([(1 / 3, 6), (2 / 3, 9)], 20, costs)
+    small, large = 48.37 + 250.0 + 180.0, 2 * 48.37 + 250.0 + 180.0
+    outlays = dict.fromkeys(range(1, 21), 0.0) | {6: small, 9: large, 12: small, 18: small + large}
+    assert projection["Cost_Inverter_Replacement"].tolist() == pytest.approx(
+        [cost * 1.02**year for year, cost in outlays.items()]
+    )
+    assert projection.attrs["inverter_replacements"] == 5
+    assert projection.attrs["total_inverter_replacement_cost"] == pytest.approx(2488.59)
+
+
+def test_one_lifetime_is_that_of_every_inverter():
+    projection = _project(2, 5, _pv_costs(3, **FIXED))
+    assert projection.attrs["inverter_replacements"] == 6
+    assert projection.attrs["total_inverter_replacement_cost"] == pytest.approx(2 * (3 * 48.37 + 3 * 430.0))
+    with pytest.raises(ValueError, match="2 inverter lifetimes are given for the 3 inverters"):
+        _project([(0.5, 2), (0.5, 3)], 5, _pv_costs(3, **FIXED))
+
+
+def test_the_default_prices_keep_every_digit():
+    """A 1 kW share of 3 kW is not exactly 48.37, and stays what it was."""
+    outlay = _project([(1 / 3, 1), (2 / 3, "never")], 2, _pv_costs(2)).attrs["total_inverter_replacement_cost"]
+    assert outlay == (1 / 3) * (48.37 * 3.0) != 48.37
+
+
+def test_labour_is_paid_where_an_inverter_is_installed():
+    free = {"inverter_replacement_labour": 180.0, "inverter_cost_per_kw_nobatt": 0.0}
+    installed = calculate_costs(8, 500.0, cost_params=CostParams(**free))
+    absent = calculate_costs(0, 500.0, cost_params=CostParams(inverter_cost_fixed=250.0, **free))
+    assert (installed["inverter_count"], absent["inverter_count"], absent["inverter_cost"]) == (1, 0, 0.0)
+    for costs, swaps in ((installed, 2), (absent, 0)):
+        projection = _project(2, 5, costs)
+        assert projection.attrs["inverter_replacements"] == swaps
+        assert projection.attrs["total_inverter_replacement_cost"] == swaps * 180.0
+
+
+@pytest.mark.parametrize("name", ["inverter_cost_fixed", "battery_inverter_cost_fixed", "inverter_replacement_labour"])
+@pytest.mark.parametrize("value", [-1.0, float("nan"), True])
+def test_the_economics_refuses_a_bad_inverter_price(name, value):
+    with pytest.raises(ValueError, match=f"{name} must be a finite non-negative number"):
+        calculate_costs(8, 500.0, cost_params=CostParams(**{name: value}))
+
+
+@pytest.mark.parametrize("value", [0, 1.5, True])
+def test_the_number_of_inverters_is_a_whole_number(value):
+    with pytest.raises(ValueError, match="n_inverters must be a whole number, at least 1"):
+        calculate_costs(8, 500.0, n_inverters=value)
+
+
+def _ac_costs(battery_wh=5000.0, own_life=False, replacement=None, per_kw=120.0):
+    return calculate_costs(
+        8,
+        500.0,
+        battery_wh,
+        CostParams(
+            battery_cost_per_kwh=400.0,
+            battery_inverter_cost_per_kw=per_kw,
+            battery_inverter_cost_fixed=90.0,
+            inverter_replacement_labour=180.0,
+        ),
+        replacement_cost_each=replacement,
+        battery_coupling="ac",
+        battery_inverter_ac_capacity_w=2500.0 if battery_wh else None,
+        battery_inverter_own_life=own_life,
+    )
+
+
+def test_a_battery_inverter_pays_labour_only_on_its_own_schedule():
+    with_battery = _ac_costs()
+    # The fixed price is the inverter's, which battery price learning does not lower.
+    assert (with_battery["battery_inverter_cost"], with_battery["replacement_inverter_cost_each"]) == (390.0, 390.0)
+    assert with_battery["replacement_cost_each"] == 5 * 400.0 + 390.0
+    assert _ac_costs(replacement=1500.0)["replacement_cost_each"] == 1500.0
+
+    own = _ac_costs(own_life=True)
+    assert own["replacement_cost_each"] == 5 * 400.0
+    served = {"Battery_In_Service_Hours": [8760.0] * 5}
+    projection = _project("never", costs=own, columns=served, battery_inverter_lifetime_years=2)
+    assert projection.attrs["inverter_replacements"] == 2
+    assert projection.attrs["total_inverter_replacement_cost"] == 2 * (390.0 + 180.0)
+    # Without a battery there is no such inverter.
+    none = _project("never", costs=_ac_costs(battery_wh=0.0, own_life=True), battery_inverter_lifetime_years=2)
+    assert (none.attrs["inverter_replacements"], none.attrs["total_inverter_replacement_cost"]) == (0, 0.0)
+
+
+def test_app_prices_each_entry_of_inverters():
+    scenario = SCENARIOS["string_shading_two_inverters_h"]
+    plain, priced = (
+        build_costs_dict(resolved.cfg, resolved)
+        for resolved in (resolve_app_config({**scenario, "costs": costs}) for costs in ({}, FIXED))
+    )
+    assert priced["inverter_count"] == 2
+    assert priced["total_initial_cost"] - plain["total_initial_cost"] == pytest.approx(500.0)
+
+
+def test_revalue_and_a_fresh_run_agree_on_the_inverter_prices():
+    config = {**BASE, "inverter_lifetime_years": 1}
+    app = simulate_offline(config)
+    revalued = revalue_offline(app, {"costs": FIXED})
+    fresh = simulate_offline({**config, "costs": FIXED}).result()
+    assert_fields_close(result_fields(revalued), result_fields(fresh), rel=1e-12)
+    swaps = BASE["projection_years"] - 1
+    extra = revalued["inverter_replacement_cost_t0_prices"] - app.result()["inverter_replacement_cost_t0_prices"]
+    assert extra == pytest.approx(swaps * 430.0, abs=0.011)
+
+
+@pytest.mark.parametrize("key", ["battery_inverter_cost_per_kw", "battery_inverter_cost_fixed"])
+def test_a_dc_coupled_battery_has_no_inverter_price_of_its_own(key):
+    with pytest.raises(ValueError, match=f"costs.{key}' describe an AC-coupled battery's own inverter"):
+        resolve_app_config({**BASE, "costs": {key: 0.0}})
+
+
+def test_a_community_home_without_equipment_pays_for_no_inverter():
+    def price(**prices):
+        run = tiny_run(years=17)
+        for site in run.sites.values():
+            for name, value in prices.items():
+                setattr(site.config.cost_params, name, value)
+        return price_community(run)
+
+    plain, priced = price(), price(**FIXED)
+    for key, participant in priced.participants.items():
+        assert participant.npv_savings == plain.participants[key].npv_savings
+    # The roof has an inverter, replaced once after 15 years.
+    outlay = priced.assets["roof"].cashflows["Cost_Inverter_Replacement"]
+    assert (outlay > 0).tolist() == [year == 15 for year in range(1, 18)]
+    assert_closure(priced)

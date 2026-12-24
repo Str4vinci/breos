@@ -511,6 +511,8 @@ def _evaluate_with_app(
         for key, field in COST_CONFIG_KEY_TO_PARAM.items()
         if (tariff is None or key not in ("electricity_cost", "electricity_sold_cost", "daily_power_cost"))
         and getattr(params, field) is not None
+        # Refused with a DC-coupled battery, also at its default.
+        and (key != "battery_inverter_cost_fixed" or cfg["battery_coupling"] == "ac")
     }
     costs["dc_ac_ratio"] = cfg["inverter_loading_ratio"]
     config = {
