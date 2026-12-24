@@ -120,7 +120,8 @@ def build_battery_config(cfg: dict[str, Any], resolved: ResolvedAppConfig, *, in
         inverter_efficiency=cfg["inverter_efficiency"],
         inverter_ac_capacity_w=resolved.inverter_ac_capacity_w,
         enable_replacement=cfg.get("battery_enable_replacement", True),
-        replacement_state=None if replacement is None else replacement.degradation_state,
+        # A copy: the used pack is shared between runs.
+        replacement_state=None if replacement is None else deepcopy(replacement.degradation_state),
         allow_terminal_replacement=cfg.get("battery_allow_terminal_replacement", True),
         replacement_min_remaining_years=cfg.get("battery_replacement_min_remaining_years", 0.0),
         skipped_replacement_action=cfg.get("battery_skipped_replacement_action", "keep"),

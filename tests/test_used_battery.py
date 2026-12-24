@@ -14,6 +14,7 @@ from breos.battery import (
     simulate_energy_balance,
 )
 from breos.degradation.history import BatteryHistory
+from breos.projection import build_battery_config
 from tests.offline_app import SCENARIOS, simulate_offline
 
 REFERENCE_DAY = BatteryHistory()
@@ -183,6 +184,54 @@ def test_a_used_replacement_runs_on_like_a_project_that_starts_with_it(engine):
     assert swap["Battery_PV_Origin_Energy_End"] == swap["Battery_Grid_Origin_Energy_End"] == 0.0
     for column in ("Battery_SOH", "Battery_Energy", "Import_From_Grid", "PV_DC_Curtailed"):
         np.testing.assert_allclose(swapped[column].to_numpy()[24:], started[column].to_numpy(), rtol=1e-12)
+
+
+BLAST = {"degradation_engine": "blast", "blast_model": "nmc811_grsi_lgm50_5ah"}
+
+
+@pytest.mark.filterwarnings("ignore::UserWarning")
+@pytest.mark.parametrize(
+    ("past", "change", "engine", "message"),
+    [
+        ({}, {}, BLAST, "must hold a 'blast' degradation state"),
+        (BLAST, {}, {}, "must hold a 'native' degradation state"),
+        ({}, {"calendar_model": "naumann"}, {}, "replacement battery calendar model"),
+        (BLAST, {}, {**BLAST, "blast_model": "nmc_lto_10ah"}, "does not match 'nmc_lto_10ah'"),
+    ],
+    ids=["native-in-blast", "blast-in-native", "calendar-model", "blast-model"],
+)
+def test_a_replacement_from_another_ageing_model_is_refused(past, change, engine, message):
+    """Refused before the run, although this battery never reaches its threshold."""
+    state = {**_pack(0.95, **past).degradation_state, **change}
+    index = pd.date_range("2025-01-01", periods=24, freq="h", tz="UTC")
+    with pytest.raises(ValueError, match=message):
+        simulate_energy_balance(
+            pd.Series(0.0, index=index),
+            pd.DataFrame({"Load": 700.0}, index=index),
+            BatteryConfig(nominal_energy_wh=5000.0, calendar_model=MODEL, replacement_state=state),
+            freq="h",
+            **engine,
+        )
+
+
+def test_a_replacement_keeps_its_efficiency_when_resistance_fade_is_off():
+    worn, used = (_pack(soh, enable_resistance_fade=True) for soh in (0.9, 0.95))
+    assert used.degradation_state["resistance_growth"] > 0.0
+    swapped = _run(5, worn, eol=worn.soh, replacement=used)
+    started = _run(4, used)
+    np.testing.assert_allclose(swapped["Import_From_Grid"].to_numpy()[24:], started["Import_From_Grid"], rtol=1e-12)
+
+
+def test_the_replacement_state_leaves_positional_calls_alone():
+    battery = BatteryConfig(5000.0, 100.0, 0.7, 0.9, 0.1, 0.95, 0.95, 0.0, True, True, 0.0, 0, "keep", "naumann")
+    assert (battery.calendar_model, battery.replacement_state) == ("naumann", None)
+
+
+def test_a_built_battery_does_not_share_its_replacement_with_other_runs():
+    resolved = resolve_app_config(USED_AGAIN)
+    first, second = (build_battery_config(resolved.cfg, resolved, initial_soh=100.0) for _ in range(2))
+    first.replacement_state["soh_fraction"] = 1.0
+    assert second.replacement_state["soh_fraction"] == pytest.approx(0.8, abs=1e-3)
 
 
 USED_AGAIN = {
