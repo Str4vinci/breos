@@ -193,3 +193,41 @@ def test_equal_runs_tie_on_the_lower_target_without_the_python_planner(decisions
     assert len(decisions) < 8
     targets = run.controller_instructions.grid_target_fraction[5 * 24 : 9 * 24]
     assert set(targets[~np.isnan(targets)]) == {_daily_targets.target_grid(5)[0]}
+
+
+@needs_numba
+@pytest.mark.parametrize("days", [1, 2, 3, 4])
+def test_a_run_shorter_than_the_horizon(days):
+    scenario = _busy("2024-06-01T00:00Z", days, "h", "UTC")
+    settings = dict(forecast_horizon_days=4)
+    _assert_same(_run(scenario, "python", settings=settings), _run(scenario, "numba", settings=settings))
+
+
+@needs_numba
+def test_a_controller_of_ones_own_decides_every_day():
+    from breos._daily_persistence import DailyPersistenceController
+
+    decided = []
+
+    class Own(DailyPersistenceController):
+        def decide_day(self, *args, **kwargs):
+            decided.append(1)
+            return super().decide_day(*args, **kwargs)
+
+    scenario = _busy("2024-06-01T00:00Z", 10, "h", "UTC")
+    _core(scenario, "numba", controller=Own(SPEC, 1.0, "numba"), battery=_battery(), initial_energy_wh=600.0)
+    assert len(decided) == 10
+
+
+@needs_numba
+def test_missing_prices_raise_like_the_day_by_day_planner():
+    scenario = _busy("2024-06-01T00:00Z", 10, "h", "UTC")
+    tariff = dataclasses.replace(scenario.tariff)
+    object.__setattr__(tariff, "import_price_per_kwh", tariff.import_price_per_kwh[:72])
+    scenario = dataclasses.replace(scenario, tariff=tariff)
+    messages = []
+    for backend in ("python", "numba"):
+        with pytest.raises((IndexError, ValueError)) as error:
+            _run(scenario, backend, settings=dict(forecast_horizon_days=1))
+        messages.append(repr(error.value))
+    assert messages[0] == messages[1]

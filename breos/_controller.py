@@ -647,7 +647,9 @@ class _ControllerSession:
         """
         if self._plan is None:
             compiled_plan = getattr(self._controller, "compiled_plan", None)
-            plan = None if compiled_plan is None or self._marks is not None else compiled_plan(self._tariff)
+            # Prices for part of the run only are left to the Python planner, which raises where they end.
+            priced = len(self._import) == len(self._export) == self._n_steps
+            plan = compiled_plan(self._tariff) if compiled_plan and priced and self._marks is None else None
             self._plan = (None if plan is None else (*plan, self._plain_days()),)
         return self._plan[0]
 
@@ -665,6 +667,8 @@ class _ControllerSession:
         alike[:2] = False
         alike[-1:] = False
         plain = np.zeros(self._n_days + 1, dtype=np.bool_)
+        if self._horizon_days > self._n_days:
+            return plain
         for ahead in range(self._horizon_days):
             shifted = np.zeros(self._n_days, dtype=np.bool_)
             shifted[: self._n_days - ahead] = alike[ahead:]

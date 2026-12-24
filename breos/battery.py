@@ -3273,7 +3273,7 @@ def _simulate_core(
         from breos._planner_span import PlannerSpan
 
         if dispatch_day is not _dispatch_day_numba or not PlannerSpan.supports(
-            session, battery_config, degradation_lifecycle, hours_per_step * 3600.0
+            session, battery_config, aging, degradation_lifecycle, hours_per_step * 3600.0
         ):
             return None
         return PlannerSpan(

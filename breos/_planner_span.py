@@ -31,7 +31,7 @@ from typing import TYPE_CHECKING, Any, Callable, NamedTuple, Optional, Sequence
 
 import numpy as np
 
-from breos._battery_span import SpanBattery, _compiled_native, _saved_rainflow
+from breos._battery_span import SpanBattery, _compiled_native, _in_doubles, _saved_rainflow
 from breos._daily_targets import _TIE_TOLERANCE, target_grid
 from breos._dispatch import (
     R_BATTERY_ENERGY,
@@ -795,12 +795,17 @@ class PlannerSpan:
 
     @staticmethod
     def supports(
-        session: "_ControllerSession", battery_config: "BatteryConfig", lifecycle: object, step_seconds: float
+        session: "_ControllerSession",
+        battery_config: "BatteryConfig",
+        aging: "_AgingState",
+        lifecycle: object,
+        step_seconds: float,
     ) -> bool:
         """Whether this run's planner and its battery are ones the compiled pass repeats."""
         adapter = _compiled_native(lifecycle)
         return (
             adapter is not None
+            and _in_doubles(*SpanBattery._state(aging))
             and adapter._rainflow._step_seconds in (None, step_seconds)
             and math.isinf(battery_config.site_import_limit_w)
             and math.isinf(battery_config.site_export_limit_w)

@@ -269,7 +269,10 @@ class DailyPersistenceController:
         """The spec and the year's instruction layout for :mod:`breos._planner_span`, or None where it plans otherwise.
 
         It repeats :meth:`decide_day` for a target per civil day, on the persistence forecast.
+        A subclass may decide otherwise, so it plans in Python.
         """
+        if type(self) is not DailyPersistenceController:
+            return None
         if self.windowed or self.forecast is not None or len(target_grid(self._setting("target_levels"))) < 2:
             return None
         layout = period_layout(self.spec, tariff.period_labels, _CHARGE_STEP)

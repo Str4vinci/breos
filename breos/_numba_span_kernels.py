@@ -19,7 +19,7 @@ from typing import Any
 from numba import njit
 from numba.extending import register_jitable
 
-from breos import _battery_span, _dispatch, _planner_span, _vehicle_span, constants
+from breos import _battery_span, _daily_targets, _dispatch, _planner_span, _vehicle_span, constants
 
 # Registers the helpers of breos._dispatch and the rainflow scan as jitable.
 from breos import _numba_dispatch_kernels as _registered
@@ -98,5 +98,5 @@ def _compile_planner_span(sources: str) -> Any:
 
 
 planner_span_kernel = _compile_planner_span(
-    _digest(_dispatch, constants, _rainflow_kernel, native, _native_day_kernel, _planner_span)
+    _digest(_dispatch, _daily_targets, constants, _rainflow_kernel, native, _native_day_kernel, _planner_span)
 )
