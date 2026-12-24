@@ -36,11 +36,11 @@ from breos.battery import (
     BatteryConfig,
     EndOfLifeEvent,
     SimulationSummary,
-    _aligned_values,
     _build_simulation_summary,
     _CoreRun,
     _simulate_core,
     _simulate_detailed_run,
+    _values_on_index,
     align_simulation_inputs,
     frame_replaced_capacity_wh,
     retiring_step,
@@ -1297,9 +1297,9 @@ class _SharedAlignment:
         )
         known = self._aligned
         if known is not None and all(new is old for new, old in zip(sources, self._sources, strict=True)):
-            pv_dc_w = _aligned_values(year.pv_dc, known.index)
+            pv_dc_w = _values_on_index(year.pv_dc, known.index)
             if pv_dc_w is not None:
-                return replace(known, pv_dc_w=pv_dc_w)
+                return replace(known, pv_dc_w=pv_dc_w.copy())
         aligned = align_simulation_inputs(
             year.pv_dc,
             year.houseload,

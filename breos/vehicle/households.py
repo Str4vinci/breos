@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, replace
-from typing import Any, Callable, cast
+from typing import Any, Callable, Sequence, cast
 
 import numpy as np
 import pandas as pd
@@ -162,41 +162,77 @@ def _price_run(
     return price_year_rows(rows, costs)
 
 
-def _absence_unserved(households: VehicleHouseholds) -> tuple[list[str], dict[str, np.ndarray]]:
+class _Absences(Sequence[str]):
+    """The project's absences, each named by its departure; the names are written only when read.
+
+    Every project year replays the schedule's away intervals. When one is
+    open at the year's end, the next year's head continues it.
+    """
+
+    def __init__(self, schedule: VehicleSchedule, years: int) -> None:
+        away = ~schedule.plugged
+        self._schedule = schedule
+        self.starts = np.flatnonzero(away & np.r_[True, ~away[:-1]])
+        self.ends = np.flatnonzero(away & np.r_[~away[1:], True]) + 1
+        self._continued = int(len(self.starts) > 0 and self.starts[0] == 0 and bool(away[-1]))
+        # Absences a later year adds to the first year's.
+        self._per_year = len(self.starts) - self._continued
+        self._length = len(self.starts) + max(years - 1, 0) * self._per_year
+
+    def __len__(self) -> int:
+        return self._length
+
+    def position(self, year: int, interval: int) -> int:
+        """The absence that away interval ``interval`` of ``year`` belongs to."""
+        if year == 0:
+            return interval
+        return len(self.starts) + (year - 1) * self._per_year + interval - self._continued
+
+    def __getitem__(self, absence: Any) -> Any:
+        if isinstance(absence, slice):
+            return [self[position] for position in range(*absence.indices(self._length))]
+        if not 0 <= absence < self._length:
+            raise IndexError("no such absence")
+        year, interval = 0, absence
+        if absence >= len(self.starts):
+            year, interval = divmod(absence - len(self.starts), self._per_year)
+            year, interval = year + 1, interval + self._continued
+        schedule, start = self._schedule, int(self.starts[interval])
+        departure = (
+            schedule.initial_absence_departure
+            if year == 0 and start == 0 and schedule.initial_absence_departure is not None
+            else schedule.index[start]
+        )
+        return f"{departure.isoformat()} (project year {year + 1})"
+
+
+def _absence_unserved(households: VehicleHouseholds) -> tuple[Sequence[str], dict[str, np.ndarray]]:
     """Reduce the existing ledger flow on common resolved away intervals.
 
     A tail and the next year's head are one absence. Initial/final partial
     absences compare only the driving inside the project, in every household.
     """
     schedule = households.schedule
-    away = ~schedule.plugged
-    starts = np.flatnonzero(away & np.r_[True, ~away[:-1]])
-    ends = np.flatnonzero(away & np.r_[~away[1:], True]) + 1
-    labels: list[str] = []
-    pieces: list[tuple[int, int, int, int]] = []
     years = len(households.runs["R2"].yearly_df)
-    for year in range(years):
-        for raw_start, raw_end in zip(starts, ends, strict=True):
-            start, end = int(raw_start), int(raw_end)
-            continued = year > 0 and start == 0 and away[-1]
-            if not continued:
-                departure = (
-                    schedule.initial_absence_departure
-                    if year == 0 and start == 0 and schedule.initial_absence_departure is not None
-                    else schedule.index[start]
-                )
-                labels.append(f"{departure.isoformat()} (project year {year + 1})")
-            pieces.append((year, start, end, len(labels) - 1))
+    absences = _Absences(schedule, years)
+    starts, ends = absences.starts, absences.ends
     totals = {}
     for key, run in households.runs.items():
         assert run.priced_flows is not None and len(run.priced_flows) == years
-        amounts = np.zeros(len(labels))
-        for year, start, end, absence in pieces:
+        amounts = np.zeros(len(absences))
+        for year in range(years):
             flow = run.priced_flows[year]["Vehicle_Drive_Unserved"]
             assert len(flow) == len(schedule.index)
-            amounts[absence] += float(np.sum(flow[start:end])) * schedule.hours_per_step / 1000
+            # Most absences serve every trip, and a sum of zeros adds nothing.
+            unserved = np.flatnonzero(flow)
+            for interval in np.unique(np.searchsorted(starts, unserved, side="right") - 1).tolist():
+                if interval < 0:
+                    continue
+                part = flow[starts[interval] : ends[interval]]
+                if part.any():
+                    amounts[absences.position(year, interval)] += float(np.sum(part)) * schedule.hours_per_step / 1000
         totals[key] = amounts
-    return labels, totals
+    return absences, totals
 
 
 def value_vehicle_households(
@@ -273,8 +309,10 @@ def value_vehicle_households(
         if resolved.emissions_params is not None:
             co2 = row[["PV_Production_kWh", "Export_kWh"]].copy()
             add_co2_projection(co2, row, resolved.emissions_params)
-        year_records = [vehicle_year_record(year) for year in row.to_dict("records")]
-        for record, (_, year) in zip(year_records, row.iterrows(), strict=True):
+        years_rows = row.to_dict("records")
+        year_records = [vehicle_year_record(year) for year in years_rows]
+        avoided_kg = [] if co2 is None else co2["CO2_Avoided_Total_kg"].tolist()
+        for record, year in zip(year_records, years_rows, strict=True):
             record.update(
                 grid_import_kwh=float(year["Import_kWh"]),
                 grid_export_kwh=float(year["Export_kWh"]),
@@ -287,7 +325,7 @@ def value_vehicle_households(
                 # ADR 0011: a bill under a site import limit shows the demand it left unserved.
                 record["site_load_unserved_kwh"] = float(year["Site_Load_Unserved_kWh"])
             if co2 is not None:
-                record["avoided_co2_kg"] = float(co2.iloc[record["year"] - 1]["CO2_Avoided_Total_kg"])
+                record["avoided_co2_kg"] = avoided_kg[record["year"] - 1]
             events = [event for event in pack["replacement_history"] if event["year"] == record["year"]]
             record["replacement_outlays_npv"] = sum(event["outlay_npv"] for event in events)
             record["replacement_outlays_t0_prices"] = sum(event["outlay_t0_prices"] for event in events)
