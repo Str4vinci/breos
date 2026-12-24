@@ -1058,6 +1058,7 @@
    "battery_max_soc": 0.9,
    "battery_eol_percentage": 0.7,
    "battery_initial_soh": 1.0,
+   "battery_replacement_soh": 1.0,
    "battery_history": null,
    "battery_enable_replacement": true,
    "battery_allow_terminal_replacement": true,

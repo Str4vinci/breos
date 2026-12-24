@@ -1232,17 +1232,28 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         doc=(
             "State of health at which the first battery starts, as a fraction: 0.8 is a used battery with 80 % of "
             "`battery_kwh` left. Must be above `battery_eol_percentage`. Its past is one repeated day, see "
-            "[`[battery_history]`](#battery_history). A replacement is a new battery. Has no effect with "
+            "[`[battery_history]`](#battery_history). `battery_replacement_soh` sets a used replacement. Has no effect with "
             "`battery_kwh = 0`"
         ),
         summary="battery.initial_soh",
+    ),
+    "battery_replacement_soh": AppConfigField(
+        affects_inputs=False,
+        check=number(minimum=0, maximum=1, min_exclusive=True),
+        default=1.0,
+        doc=(
+            "State of health of the battery that replaces a worn one, as a fraction: 1.0 is a new battery, 0.8 a used "
+            "one of the same `battery_kwh`. Below 1 it must be above `battery_eol_percentage` and needs "
+            "`battery_replacement_cost`. Its past is the same day as for `battery_initial_soh`"
+        ),
+        summary="battery.replacement_soh",
     ),
     "battery_history": AppConfigField(
         affects_inputs=False,
         default=None,
         doc=(
             "What a used battery did before the project. `None` uses the reference day. Only with "
-            "`battery_initial_soh` below 1. See [`[battery_history]`](#battery_history)"
+            "`battery_initial_soh` or `battery_replacement_soh` below 1. See [`[battery_history]`](#battery_history)"
         ),
         summary="battery.history",
     ),
@@ -3303,21 +3314,28 @@ def _validate_battery_and_degradation(cfg: dict[str, Any]) -> None:
         INDOOR_MODEL_TABLE.validate(cfg["battery_indoor_model"])
     if cfg["battery_history"] is not None:
         cfg["battery_history"] = BATTERY_HISTORY_TABLE.validate(cfg["battery_history"])
-    # A plain float, since NumPy numbers of another precision compare equal to it.
-    initial_soh = cfg["battery_initial_soh"] = float(cfg["battery_initial_soh"])
-    if initial_soh == 1:
-        if cfg["battery_history"] is not None:
-            raise ValueError("'battery_history' describes a used battery; it needs 'battery_initial_soh' below 1")
-    elif initial_soh <= cfg["battery_eol_percentage"]:
+    used = False
+    for key in ("battery_initial_soh", "battery_replacement_soh"):
+        # A plain float, since NumPy numbers of another precision compare equal to it.
+        soh = cfg[key] = float(cfg[key])
+        if soh == 1:
+            continue
+        used = True
+        if soh <= cfg["battery_eol_percentage"]:
+            raise ValueError(
+                f"'{key}' ({soh:g}) must be above 'battery_eol_percentage' ({cfg['battery_eol_percentage']:g})"
+            )
+        if cfg["blast_model"] == SECOND_LIFE_BLAST_MODEL:
+            raise ValueError(
+                f"blast_model = '{SECOND_LIFE_BLAST_MODEL}' already starts as a used battery; leave out "
+                f"'{key}' and give the capacity left today as 'battery_kwh'"
+            )
+    if cfg["battery_history"] is not None and not used:
         raise ValueError(
-            f"'battery_initial_soh' ({initial_soh:g}) must be above 'battery_eol_percentage' "
-            f"({cfg['battery_eol_percentage']:g})"
+            "'battery_history' describes a used battery; it needs 'battery_initial_soh' or "
+            "'battery_replacement_soh' below 1"
         )
-    elif cfg["blast_model"] == SECOND_LIFE_BLAST_MODEL:
-        raise ValueError(
-            f"blast_model = '{SECOND_LIFE_BLAST_MODEL}' already starts as a used battery; leave out "
-            "'battery_initial_soh' and give the capacity left today as 'battery_kwh'"
-        )
+    _check_used_replacement_price(cfg)
     check_calendar_model(cfg["calendar_model"], "calendar_model")
     start_date = cfg["start_date"]
     # datetime subclasses date, so it is excluded before the date case.
@@ -3370,6 +3388,25 @@ BATTERY_INVERTER_KEYS: tuple[str, ...] = (
     "battery_inverter_efficiency",
     "battery_inverter_lifetime_years",
 )
+
+
+def _check_used_replacement_price(cfg: Mapping[str, Any]) -> None:
+    """A used replacement needs a price of its own, and with a residual value one without an inverter in it."""
+    if cfg["battery_replacement_soh"] == 1:
+        return
+    if cfg["battery_replacement_cost"] is None:
+        raise ValueError(
+            "'battery_replacement_soh' below 1 needs 'battery_replacement_cost', the price of that used battery"
+        )
+    if (
+        (cfg["terminal_value"] or {}).get("basis", "none") != "none"
+        and cfg["battery_coupling"] == "ac"
+        and cfg["battery_inverter_lifetime_years"] is None
+    ):
+        raise ValueError(
+            "a residual value with 'battery_replacement_soh' below 1 needs 'battery_inverter_lifetime_years' "
+            "for an AC-coupled battery, so that 'battery_replacement_cost' prices the battery alone"
+        )
 
 
 def _refuse_dc_battery_inverter_keys(cfg: Mapping[str, Any]) -> None:
@@ -3967,6 +4004,7 @@ def resolve_app_revaluation(
         if check is not None and key in config:
             check(cfg[key], key)
     tariff, reference_tariff, currency = _validate_pricing(cfg, original.timezone)
+    _check_used_replacement_price(cfg)
     smart_charging, vehicle, export = resolve_tariff_controls(cfg, tariff)
     cost_params = replace(resolve_costs(cfg), dc_ac_ratio=original.cost_params.dc_ac_ratio)
     _check_battery_inverter_cost(cost_params, original.battery_inverter_ac_capacity_w)

@@ -369,7 +369,9 @@ class DegradationLifecycle(Protocol):
 
     def soh(self) -> float: ...
 
-    def reset(self) -> None: ...
+    def reset(self, state: Mapping[str, Any] | None = None) -> None:
+        """Install another pack: a new one, or the used one that ``state`` is a snapshot of."""
+        ...
 
     def snapshot(self, *, day_start_soc: float, day_start_temperature_c: float) -> dict[str, Any]: ...
 
@@ -463,10 +465,11 @@ class NativeDegradationAdapter:
     def soh(self) -> float:
         return self._soh
 
-    def reset(self) -> None:
-        self._soh = 1.0
-        self._fec = 0.0
-        self._calendar_seconds = 0.0
+    def reset(self, state: Mapping[str, Any] | None = None) -> None:
+        state = state or {}
+        self._soh = float(state.get("soh_fraction", 1.0))
+        self._fec = float(state.get("fec_cum", 0.0))
+        self._calendar_seconds = float(state.get("cumulative_calendar_seconds", 0.0))
         self._rainflow.reset()
 
     def snapshot(self, *, day_start_soc: float, day_start_temperature_c: float) -> dict[str, Any]:
@@ -559,11 +562,12 @@ class BlastDegradationAdapter:
     def soh(self) -> float:
         return self._soh
 
-    def reset(self) -> None:
-        self._engine.reset()
-        self._soh = 1.0
-        self._fec = 0.0
-        self._calendar_seconds = 0.0
+    def reset(self, state: Mapping[str, Any] | None = None) -> None:
+        state = state or {}
+        self._engine.reset(state.get("blast_engine"))
+        self._soh = _health_fraction(self._engine.soh()) if state else 1.0
+        self._fec = float(state.get("fec_cum", 0.0))
+        self._calendar_seconds = float(state.get("cumulative_calendar_seconds", 0.0))
 
     def snapshot(self, *, day_start_soc: float, day_start_temperature_c: float) -> dict[str, Any]:
         return {

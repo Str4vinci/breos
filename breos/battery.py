@@ -285,6 +285,9 @@ class BatteryConfig:
     # order of the inverter units (one entry for a single inverter); empty
     # when every inverter may (ADR 0004 C15).
     pv_inverters_charge: Tuple[bool, ...] = field(default=(), kw_only=True)
+    # The degradation state a replacement starts from, as a run returns it for
+    # initial_degradation_state; None installs a new pack.
+    replacement_state: Optional[Mapping[str, Any]] = field(default=None, kw_only=True)
 
     @property
     def has_site_limit(self) -> bool:
@@ -832,7 +835,23 @@ def _resolve_degradation_engine(
         raise ValueError("blast_model is required when degradation_engine='blast'")
     if engine_key == "blast" and battery_config.enable_resistance_fade:
         raise ValueError("degradation_engine='blast' cannot be combined with enable_resistance_fade")
+    if battery_config.replacement_state is not None:
+        _check_replacement_state(battery_config.replacement_state, engine_key, blast_model, battery_config)
     return engine_key
+
+
+def _check_replacement_state(
+    state: Mapping[str, Any], engine_key: str, blast_model: Optional[str], battery_config: BatteryConfig
+) -> None:
+    """Refuse a replacement whose ageing state another model wrote."""
+    if state.get("degradation_engine") != engine_key:
+        raise ValueError(f"replacement_state must hold a {engine_key!r} degradation state")
+    if engine_key == "native":
+        check_carried_calendar_model(state, battery_config.calendar_model, "replacement battery")
+    else:
+        from breos.degradation.engine import check_snapshot
+
+        check_snapshot(str(blast_model), state["blast_engine"])
 
 
 def _carried_origin(value: Optional[float], name: str, limit_wh: float, limit_name: str) -> float:
@@ -1429,7 +1448,7 @@ def _apply_battery_replacement(
     grid_origin_energy_wh: float,
     battery_energy_beginning: float,
 ) -> Tuple[float, float, float, float]:
-    """Swap in a new pack, returning ``(energy, pv_origin, grid_origin, day_end_soc)``.
+    """Swap in a new or used pack, returning ``(energy, pv_origin, grid_origin, day_end_soc)``.
 
     Replacement happens *inside* the closing timestep, after that step's
     results were already recorded. The recorded end-of-step state is
@@ -1439,28 +1458,33 @@ def _apply_battery_replacement(
     unattributed (ADR 0002 A8).
     """
     replacement_energy_removed = battery_energy_wh
-    aging.soh_fraction = 1.0
-    aging.soh_percent = 100.0
-    aging.fec_cum = 0.0
-    aging.cumulative_cal_seconds = 0.0
-    aging.resistance_growth = 0.0
+    state = battery_config.replacement_state or {}
+    lifecycle.reset(battery_config.replacement_state)
+    aging.soh_fraction = lifecycle.soh()
+    aging.soh_percent = aging.soh_fraction * 100.0
+    aging.fec_cum = float(state.get("fec_cum", 0.0))
+    aging.cumulative_cal_seconds = float(state.get("cumulative_calendar_seconds", 0.0))
+    aging.resistance_growth = float(state.get("resistance_growth", 0.0))
     aging.eff_charge = battery_config.charge_efficiency
     aging.eff_discharge = battery_config.discharge_efficiency
-    aging.cumulative_cycle_deg = 0.0
-    aging.cumulative_cal_deg = 0.0
+    if battery_config.enable_resistance_fade and aging.resistance_growth:
+        aging.eff_charge, aging.eff_discharge = resistance_to_efficiency(
+            aging.resistance_growth, aging.eff_charge, aging.eff_discharge
+        )
+    aging.cumulative_cycle_deg = float(state.get("cumulative_cycle_degradation", 0.0))
+    aging.cumulative_cal_deg = float(state.get("cumulative_calendar_degradation", 0.0))
     aging.n_replacements += 1
     aging.replaced_capacity_wh += battery_config.nominal_energy_wh
 
-    battery_energy_wh = battery_config.nominal_energy_wh * battery_config.max_soc
+    battery_energy_wh = battery_config.nominal_energy_wh * aging.soh_fraction * battery_config.max_soc
     replacement_energy_added = battery_energy_wh
-    lifecycle.reset()
 
     out.replaced[step_index] = True
     out.replaced_capacity[step_index] = battery_config.nominal_energy_wh
     out.columns["Battery_Energy"][step_index] = battery_energy_wh
     out.columns["Battery_SOC_Normalized"][step_index] = 1.0
     out.columns["Battery_SOC_Absolute"][step_index] = battery_config.max_soc
-    out.columns["Battery_SOH"][step_index] = 100.0
+    out.columns["Battery_SOH"][step_index] = aging.soh_percent
     out.columns["Battery_PV_Origin_Energy_End"][step_index] = 0.0
     out.columns["Battery_Grid_Origin_Energy_End"][step_index] = 0.0
     out.columns["Battery_Replacement_Energy_Removed"][step_index] = replacement_energy_removed / hours_per_step

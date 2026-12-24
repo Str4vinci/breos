@@ -317,6 +317,7 @@
   "provenance.resolved_config.battery_replacement_cost": null,
   "provenance.resolved_config.battery_replacement_decision": "threshold",
   "provenance.resolved_config.battery_replacement_min_remaining_years": 0.0,
+  "provenance.resolved_config.battery_replacement_soh": 1.0,
   "provenance.resolved_config.battery_rte": null,
   "provenance.resolved_config.battery_skipped_replacement_action": "keep",
   "provenance.resolved_config.battery_temperature": "weather",

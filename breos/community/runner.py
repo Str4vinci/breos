@@ -36,7 +36,7 @@ from breos.community.settlement import SETTLEMENT_SCHEMA_VERSION, MeterBalances,
 from breos.degradation.results import DegradationEngineName, build_degradation_summary_from_state
 from breos.execution import aggregate_jit_cache_states, backend_provenance, config_has_battery
 from breos.load_profiles import LOAD_PROFILE_METADATA_KEY, load_meter_readings, load_profile
-from breos.projection import ProjectionRun, ProjectionYear, run_projection, starting_pack
+from breos.projection import ProjectionRun, ProjectionYear, replacement_pack, run_projection, starting_pack
 from breos.pv.model_options import solar_position_record, solar_position_warning_scope, warn_solar_position_fallback
 from breos.runners.app import _bifacial_summary, _series_energy_kwh
 from breos.smart_charging import (
@@ -337,6 +337,7 @@ def _run_pv_site(site: ResolvedAppConfig, deps: AppRuntimeDependencies, *, retai
             ],
             state=projection.carry.degradation_state,
             used_pack=starting_pack(cfg) if has_battery else None,
+            replacement_pack=replacement_pack(cfg) if has_battery else None,
         ),
     }
     if spec is not None and tariff is not None and (controller is not None or instructions is not None):
