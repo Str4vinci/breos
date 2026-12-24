@@ -489,6 +489,9 @@ def _fresh_solar_positions():
 @pytest.fixture
 def vehicle_full_health(monkeypatch):
     """VH1–VH5 and dispatch-only invariants specify a fixed full-health pack."""
+    from breos._vehicle_span import VehicleSpan
     from breos.vehicle.lifecycle import VehicleLifecycle
 
     monkeypatch.setattr(VehicleLifecycle, "close", lambda self, *args, **kwargs: None)
+    # The compiled pass closes days without calling ``close``.
+    monkeypatch.setattr(VehicleSpan, "supports", staticmethod(lambda *args, **kwargs: False))
