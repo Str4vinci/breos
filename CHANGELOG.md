@@ -102,11 +102,12 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 
 ### Changed
 
-- The `residential_de` cost preset prices a battery at 1321 EUR plus 268 EUR/kWh,
-  from offers collected by the German consumer advice centre; it was 400 EUR
-  plus 500 EUR/kWh without a source. A 10 kWh battery costs 4001 EUR instead of
-  5400 EUR, and a replacement 2680 EUR instead of 5000 EUR. Set
-  `battery_replacement_cost_fixed` for the work of a replacement.
+- The `residential_de` and `residential_es` cost presets have new prices, each
+  with a source. In Germany, import costs 0.33 EUR/kWh (was 0.4042), export pays
+  0.07 (was 0.079), PV costs 6900 EUR plus 722 EUR/kWp and a battery 1321 EUR
+  plus 268 EUR/kWh (was 400 EUR plus 500 EUR/kWh). In Spain, import costs 0.1949
+  (was 0.2841), export pays 0.044 (was 0.08), PV costs 1487 EUR/kWp and a battery
+  780 EUR/kWh. A small plug-in system sets `installation_cost_pv` to 0.
 - The default and preset price of a hybrid inverter is now 102.48 EUR/kW, the
   value of its source; it was 102.58. A DC-coupled system with a battery costs
   0.10 EUR less for each kW of its inverter, at the start and at each inverter
