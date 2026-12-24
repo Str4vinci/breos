@@ -164,6 +164,10 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   headline figures of a design or run directly from its yearly totals, and build
   the yearly tables only when they are asked for. A Monte Carlo study with PV
   only converts each weather year once. Results do not change.
+- With Numba and the native ageing model, battery runs without a car or a daily
+  planner are faster: the ordinary days of a year are dispatched and aged in one
+  compiled call, and the years of a projection reuse one results matrix. Results
+  do not change.
 - The `breos` command starts through `breos.__main__`, and `python -m breos` now
   works too. An editable installation needs `uv sync` or `pip install -e .` once
   more.

@@ -1,5 +1,6 @@
 """Study runs that skip the frames give exactly the figures of the runs that build them."""
 
+import inspect
 from datetime import date
 
 import numpy as np
@@ -138,5 +139,5 @@ def test_years_later_is_the_pandas_offset():
 
 
 def test_the_loop_returns_the_frame_unless_asked_for_rows():
-    assert project_years.__kwdefaults__["rows_only"] is False
-    assert projection.run_projection.__kwdefaults__["rows_only"] is False
+    for function in (project_years, projection.run_projection):
+        assert inspect.signature(function).parameters["rows_only"].default is False

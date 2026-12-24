@@ -109,9 +109,13 @@ def _dispatch_day_numba(out: Any, *args: Any, **state: Any) -> None:
 
 def _run_packed_numba(arguments: Sequence[Any]) -> None:
     """Run the compiled ``_dispatch_day`` on a packing of ``_day_arguments``."""
+    _run_observed(_kernel(), arguments)
+
+
+def _run_observed(kernel: Any, arguments: Sequence[Any]) -> Any:
+    """Call a compiled kernel; the process's first call notes whether it came from Numba's cache."""
     global _JIT_CACHE_STATE
 
-    kernel = _kernel()
     # Under NUMBA_DISABLE_JIT the kernel is a plain function, with no cache to observe.
     observe_cache = _JIT_CACHE_STATE is None and hasattr(kernel, "signatures")
     if observe_cache:
@@ -119,7 +123,7 @@ def _run_packed_numba(arguments: Sequence[Any]) -> None:
         cache_hits_before = _cache_event_count(kernel.stats.cache_hits)
         cache_misses_before = _cache_event_count(kernel.stats.cache_misses)
 
-    kernel(*arguments)
+    result = kernel(*arguments)
     if observe_cache:
         cache_hits_after = _cache_event_count(kernel.stats.cache_hits)
         cache_misses_after = _cache_event_count(kernel.stats.cache_misses)
@@ -136,6 +140,14 @@ def _run_packed_numba(arguments: Sequence[Any]) -> None:
             # observation failed, and the simulation continues -- its numbers
             # do not depend on this.
             _JIT_CACHE_STATE = "unknown"
+    return result
+
+
+def _run_battery_span_numba(*arguments: Any) -> int:
+    """Run the compiled :func:`breos._battery_span.battery_span`."""
+    from breos._numba_span_kernels import battery_span_kernel
+
+    return int(_run_observed(battery_span_kernel, arguments))
 
 
 def require_numba_dispatch_day() -> Any:

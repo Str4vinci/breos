@@ -35,11 +35,21 @@ contract the arithmetic and would break bit identity with the Python backend.
 
 from __future__ import annotations
 
+from typing import Any
+
 from numba import njit
+from numba.core.options import DefaultOptions
 from numba.extending import register_jitable
 
 from breos import _dispatch
 from breos.degradation import _rainflow_kernel
+
+# These functions use the arrays they are given and allocate none, so they are built without Numba's
+# reference counting, which took a quarter of a compiled year. A function that allocates fails to build.
+# The option is an internal one: a Numba without it only loses the speed.
+_OPTIONS: dict[str, Any] = {"fastmath": False}
+if hasattr(DefaultOptions, "_nrt"):
+    _OPTIONS["_nrt"] = False
 
 for _helper in (
     _dispatch._curve_efficiency,
@@ -69,13 +79,14 @@ for _helper in (
     _dispatch._dispatch_vehicle_away_step,
     _dispatch._dispatch_day,
 ):
-    register_jitable(fastmath=False)(_helper)
+    register_jitable(**_OPTIONS)(_helper)
 
-_dispatch_day_kernel = njit(cache=True, fastmath=False, nogil=True)(_dispatch._dispatch_day)
+_dispatch_day_kernel = njit(cache=True, nogil=True, **_OPTIONS)(_dispatch._dispatch_day)
+# This one allocates its work arrays.
 _dispatch_day_candidates_kernel = njit(cache=True, fastmath=False, nogil=True)(_dispatch._dispatch_day_candidates)
-_dc_ac_steps_kernel = njit(cache=True, fastmath=False, nogil=True)(_dispatch._dc_ac_steps)
+_dc_ac_steps_kernel = njit(cache=True, nogil=True, **_OPTIONS)(_dispatch._dc_ac_steps)
 
 for _rainflow_helper in (_rainflow_kernel._emit_cycle, _rainflow_kernel._push_reversal):
-    register_jitable(fastmath=False)(_rainflow_helper)
+    register_jitable(**_OPTIONS)(_rainflow_helper)
 
-_rainflow_day_kernel = njit(cache=True, fastmath=False, nogil=True)(_rainflow_kernel.rainflow_day)
+_rainflow_day_kernel = njit(cache=True, nogil=True, **_OPTIONS)(_rainflow_kernel.rainflow_day)

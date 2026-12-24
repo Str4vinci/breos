@@ -44,6 +44,7 @@ from breos.battery import (
     align_simulation_inputs,
     frame_replaced_capacity_wh,
     retiring_step,
+    share_year_memory,
     simulate_energy_balance,
     simulate_energy_balance_summary,
     weighted_column_sums,
@@ -1506,6 +1507,7 @@ class YearBoundary:
     records: tuple[list[Any], ...]
 
 
+@share_year_memory()
 def project_years(
     years: int,
     year_inputs: Callable[[int], ProjectionYear],
@@ -1854,6 +1856,8 @@ def project_years(
                         site_limited=site_limited,
                     )
                 )
+        # The per-step columns are done with: the next year may write over their memory.
+        outcome = replace(outcome, step_columns=None)
         carry = outcome.carry
         dispatched.extend(outcome.planned)
         if outcome.executed is not None:

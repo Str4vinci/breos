@@ -10,10 +10,13 @@ This module handles battery energy storage simulation including:
 
 import dataclasses
 import math
+import sys
+import threading
 from collections.abc import Set as AbstractSet
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple, Union, cast
+from typing import TYPE_CHECKING, Any, Callable, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple, Union, cast
 
 import numpy as np
 import pandas as pd
@@ -76,6 +79,7 @@ from breos.utils import _datetime_index_ticks, dominant_year, get_hours_per_step
 from breos.vehicle import VehicleCarry, VehicleConfig, VehicleSchedule
 
 if TYPE_CHECKING:
+    from breos._battery_span import BatterySpan
     from breos.vehicle.lifecycle import VehicleLifecycle
 
 if TYPE_CHECKING:
@@ -1089,6 +1093,44 @@ def _frame_mapping(rows: Mapping[str, np.ndarray], replaced: np.ndarray, replace
     return MappingProxyType({name: specials[name] if name in specials else rows[name] for name in _FRAME_COLUMNS})
 
 
+class _YearMemory(threading.local):
+    """The results matrix of a summary year, for the next year to write over.
+
+    A 15-minute year's matrix is 30 MB. Clearing a new one for every year of a
+    projection took a quarter of the projection's time. Between
+    :func:`share_year_memory`'s start and end, a battery year without a vehicle
+    gets the last such year's matrix, if nothing else still refers to it or to a
+    view of it. Such a year writes every row but the vehicle's, which stay zero.
+    """
+
+    def __init__(self) -> None:
+        self.depth = 0
+        self.matrix: Optional[np.ndarray] = None
+
+    def take(self, n_steps: int) -> Optional[np.ndarray]:
+        if self.depth == 0:
+            return None
+        # Two references: this object's and getrefcount's own argument.
+        if self.matrix is None or self.matrix.shape[1] != n_steps or sys.getrefcount(self.matrix) > 2:
+            self.matrix = np.zeros((_N_ROWS, n_steps))
+        return self.matrix
+
+
+_year_memory = _YearMemory()
+
+
+@contextmanager
+def share_year_memory() -> Iterator[None]:
+    """Let the summary years simulated inside reuse one results matrix (:class:`_YearMemory`)."""
+    _year_memory.depth += 1
+    try:
+        yield
+    finally:
+        _year_memory.depth -= 1
+        if _year_memory.depth == 0:
+            _year_memory.matrix = None
+
+
 class _ResultBuffers:
     """Pre-allocated per-timestep output arrays and their frame layout.
 
@@ -1100,19 +1142,19 @@ class _ResultBuffers:
     ``columns`` holds every frame column by its frame name, which is also the
     name the day loop's row constants are built from. ``replaced`` and
     ``replaced_capacity`` are zero-filled because only replacement days write
-    them; every matrix row is fully overwritten each step and is left
-    uninitialised.
+    them. ``matrix`` is a given one of the right shape, or a zeroed one: see
+    :class:`_YearMemory`.
     """
 
     __slots__ = ("matrix", "replaced", "replaced_capacity", "columns", "vehicle_events")
 
-    def __init__(self, n_steps: int) -> None:
+    def __init__(self, n_steps: int, matrix: Optional[np.ndarray] = None) -> None:
         # One row per per-step column, so a whole day of every output can be
         # handed to a compiled kernel as a single contiguous array. Each
         # column below is a view on its row, not a copy.
         self.vehicle_events: List[Dict[str, Any]] = []
         # Zeroed, because a run without a vehicle never clears the vehicle rows.
-        self.matrix: np.ndarray = np.zeros((_N_ROWS, n_steps))
+        self.matrix: np.ndarray = np.zeros((_N_ROWS, n_steps)) if matrix is None else matrix
         self.replaced: np.ndarray = np.zeros(n_steps, dtype=bool)
         self.replaced_capacity: np.ndarray = np.zeros(n_steps)
         rows = {name: self.matrix[row] for row, name in enumerate(_ROW_COLUMNS)}
@@ -2760,7 +2802,9 @@ def _simulate_core(
     out = (
         _PvOnlySummaryBuffers(n_steps, site_limited=battery_config.has_site_limit)
         if pv_only_summary
-        else _ResultBuffers(n_steps)
+        else _ResultBuffers(
+            n_steps, _year_memory.take(n_steps) if summary_only and has_battery and vehicle_config is None else None
+        )
     )
     if has_battery and battery_soh_decimal > 0.0:
         degradation_day_start_soc = min(
@@ -3083,6 +3127,36 @@ def _simulate_core(
             **vehicle_state,
         )
 
+    def build_battery_span() -> Optional["BatterySpan"]:
+        """The compiled pass over ordinary days, or None where the loop below runs every day."""
+        if session is not None or vehicle_config is not None or execution_backend != "numba":
+            return None
+        from breos._battery_span import BatterySpan, SpanBattery
+        from breos._numba_dispatch import _dispatch_day_numba, _run_battery_span_numba
+
+        step_seconds = hours_per_step * 3600.0
+        # A test's stand-in for the dispatch gets the per-day call it was written for.
+        if dispatch_day is not _dispatch_day_numba or not SpanBattery.supports(
+            degradation_lifecycle, aging, steps_per_day=steps_per_day, step_seconds=step_seconds
+        ):
+            return None
+        return BatterySpan(
+            run_kernel=_run_battery_span_numba,
+            battery=SpanBattery(
+                battery_config,
+                aging,
+                degradation_lifecycle,  # type: ignore[arg-type]  # supports() checked it
+                n_steps=n_steps,
+                steps_per_day=steps_per_day,
+                step_seconds=step_seconds,
+            ),
+            index=rng,
+            steps_per_day=steps_per_day,
+            step_seconds=step_seconds,
+            finalize=finalize_degradation,
+            keep_records=not summary_only,
+        )
+
     session: Optional[_ControllerSession] = None
     if day_controller is not None:
         if dispatch_instructions is not None:
@@ -3211,14 +3285,47 @@ def _simulate_core(
     # instructions' scalars each day; both pack every day.
     run_packed = _resolve_packed_day(dispatch_day) if session is None and vehicle_config is None else None
     packed: Optional[Tuple[Any, ...]] = None
+    battery_span = build_battery_span()
     window_start = 0
     while window_start < n_steps:
+        # The compiled pass closes the ordinary days, and returns with the first other one dispatched.
+        dispatched = battery_span is not None and not aging.retired
+        if battery_span is not None and dispatched:
+            opened = battery_span.advance(
+                window_start,
+                _day_arguments(
+                    out,
+                    _pv_dc_vals,
+                    _load_vals,
+                    _temp_vals,
+                    window_start,
+                    n_steps,
+                    battery_soh_decimal=battery_soh_decimal,
+                    Battery_Energy_Wh=Battery_Energy_Wh,
+                    Battery_PV_Origin_Energy_Wh=Battery_PV_Origin_Energy_Wh,
+                    Battery_Grid_Origin_Energy_Wh=Battery_Grid_Origin_Energy_Wh,
+                    eff_charge=eff_charge,
+                    eff_discharge=eff_discharge,
+                    **span_dispatch,
+                    **vehicle_state,
+                ),
+                degradation_tracking,
+            )
+            degradation_periods += -(-(opened - window_start) // steps_per_day)
+            window_start = opened
+            if window_start == n_steps:
+                break
         window_end = min(window_start + steps_per_day, n_steps)
         # Without a controller a window is one dispatch call. With one, a
         # civil-day start inside the window splits it (ADR 0002 A11): each
         # segment continues from the previous segment's stored energy and
         # origins, and health stays fixed until the window closes below.
         segment_start = window_start
+        if dispatched:
+            segment_start = window_end
+            Battery_Energy_Wh = float(out.columns["Battery_Energy"][window_end - 1])
+            Battery_PV_Origin_Energy_Wh = float(out.columns["Battery_PV_Origin_Energy_End"][window_end - 1])
+            Battery_Grid_Origin_Energy_Wh = float(out.columns["Battery_Grid_Origin_Energy_End"][window_end - 1])
         while segment_start < window_end:
             if session is None:
                 segment_end = window_end
@@ -3231,6 +3338,8 @@ def _simulate_core(
             if aging.retired:
                 # A retired pack neither charges nor discharges, whatever the
                 # instructions say: the steps are the PV-only system's.
+                # They leave most rows alone, which must then be zero.
+                cast(_ResultBuffers, out).matrix[:, segment_start:segment_end] = 0.0
                 _dispatch_no_battery_vectorized(
                     out,
                     _pv_dc_vals,
