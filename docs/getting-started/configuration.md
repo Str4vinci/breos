@@ -1398,6 +1398,23 @@ For full control, build a {py:class}`~breos.economics.CostParams` and
 {py:class}`~breos.emissions.EmissionsParams` yourself and call the lower-level
 functions documented in the [Cost and emissions API](../api/cost-analysis.md).
 
+### A PV price per installed kWp
+
+Offers and surveys usually price a whole installed PV system. To enter such a
+price, set the costs per module to 0 and use two keys. BREOS prices the
+inverter apart, because it is replaced during the project, so leave it out of
+the price per kWp. A system quoted at 5706 plus 1760 per kWp, of which 40 per
+kWp is the inverter:
+
+```toml
+[costs]
+installation_cost_pv = 5706         # once, if there are modules
+installation_cost_per_kwp = 1720    # 1760 less the inverter
+module_cost_per_w = 0
+installation_cost_per_module = 0
+other_cost_per_module = 0
+```
+
 ## Currency
 
 A run has one currency, an ISO 4217 code such as `EUR`, `USD` or `GBP`. Every
