@@ -50,6 +50,7 @@ COST_CONFIG_KEY_TO_PARAM: dict[str, str] = {
     "inverter_cost_fixed": "inverter_cost_fixed",
     "battery_inverter_cost_fixed": "battery_inverter_cost_fixed",
     "inverter_replacement_labour": "inverter_replacement_labour",
+    "battery_replacement_cost_fixed": "battery_replacement_cost_fixed",
     "installation_cost_per_module": "installation_cost_per_module",
     "installation_cost_battery": "battery_installation_cost",
     "other_cost_per_module": "other_cost_per_module",
@@ -70,6 +71,7 @@ BATTERY_COST_KEYS: tuple[str, ...] = (
     "inverter_cost_per_kw_hybrid",
     "battery_inverter_cost_per_kw",
     "battery_inverter_cost_fixed",
+    "battery_replacement_cost_fixed",
 )
 PV_ONLY_COST_KEYS: tuple[str, ...] = ("inverter_cost_per_kw_simple",)
 
@@ -149,6 +151,7 @@ class CostParams:
     inverter_cost_fixed: float = 0.0  # currency per PV or hybrid inverter, whatever its size
     battery_inverter_cost_fixed: float = 0.0  # currency, the same for an AC-coupled battery's own inverter
     inverter_replacement_labour: float = 0.0  # currency per inverter replaced on its own schedule
+    battery_replacement_cost_fixed: float = 0.0  # currency per battery replacement, beside the pack
 
 
 # The error for the 0.6 cost key, in App and the optimizer.
@@ -248,8 +251,8 @@ def calculate_costs(
         replacement_cost_each: The whole t = 0 price of one battery
             replacement, as :func:`replacement_event_cost` takes it.
             ``None`` prices the pack at ``cost_params.battery_cost_per_kwh``
-            plus, for an AC-coupled battery, its inverter, which is replaced
-            with it.
+            plus ``cost_params.battery_replacement_cost_fixed`` and, for an
+            AC-coupled battery, its inverter, which is replaced with it.
         inverter_ac_capacity_w: The inverter AC rating to price, in W, the one
             the dispatch clips at. ``None`` sizes it as the DC peak over
             ``cost_params.dc_ac_ratio``.
@@ -275,8 +278,9 @@ def calculate_costs(
     Returns:
         Dictionary with cost breakdown and totals. ``replacement_cost_each``
         is what the projection prices each simulated replacement at, and
-        ``replacement_inverter_cost_each`` the battery inverter's part of it,
-        which ``replacement_cost_learning`` leaves alone.
+        ``replacement_inverter_cost_each`` and ``replacement_fixed_cost_each``
+        the battery inverter's and the fixed part of it, which
+        ``replacement_cost_learning`` leaves alone.
         ``battery_inverter_cost``, part of ``total_initial_cost``, is 0 unless
         an AC-coupled battery is priced. ``inverter_count`` and
         ``battery_inverter_count`` are the inverters installed, which
@@ -320,17 +324,22 @@ def calculate_costs(
     else:
         # A PV-only system's inverter, and an AC-coupled system's PV inverter.
         inverter_cost = cost_params.inverter_cost_per_kw_nobatt * inverter_power_kw
-    per_inverter = {}
-    for name in ("inverter_cost_fixed", "battery_inverter_cost_fixed", "inverter_replacement_labour"):
+    fixed = {}
+    for name in (
+        "inverter_cost_fixed",
+        "battery_inverter_cost_fixed",
+        "inverter_replacement_labour",
+        "battery_replacement_cost_fixed",
+    ):
         value = getattr(cost_params, name)
         if isinstance(value, bool) or not np.isfinite(value) or value < 0.0:
             raise ValueError(f"{name} must be a finite non-negative number")
         # A narrow NumPy number would round or overflow the sums below.
-        per_inverter[name] = float(value)
+        fixed[name] = float(value)
     if isinstance(n_inverters, bool) or n_inverters != int(n_inverters) or n_inverters < 1:
         raise ValueError(f"n_inverters must be a whole number, at least 1, got {n_inverters!r}")
     inverter_count = int(n_inverters) if inverter_power_kw > 0.0 else 0
-    inverter_cost += inverter_count * per_inverter["inverter_cost_fixed"]
+    inverter_cost += inverter_count * fixed["inverter_cost_fixed"]
     battery_inverter_cost = 0.0
     battery_inverter_count = 0
     if ac_battery:
@@ -350,7 +359,7 @@ def calculate_costs(
                 raise ValueError(f"{name} must be a finite non-negative number")
         battery_inverter_count = int(battery_inverter_ac_capacity_w > 0.0)
         battery_inverter_cost = float(price) * float(battery_inverter_ac_capacity_w) / 1000
-        battery_inverter_cost += battery_inverter_count * per_inverter["battery_inverter_cost_fixed"]
+        battery_inverter_cost += battery_inverter_count * fixed["battery_inverter_cost_fixed"]
     elif battery_coupling == "dc" and battery_inverter_ac_capacity_w is not None:
         raise ValueError(
             "battery_inverter_ac_capacity_w prices an AC-coupled battery's inverter; this one is DC-coupled"
@@ -382,9 +391,10 @@ def calculate_costs(
         replacement_cost_each,
     )
     # A configured price is the whole price, whatever it includes.
-    with_battery = _is_calculated_price(replacement_cost_each) and not battery_inverter_own_life
-    replacement_inverter = battery_inverter_cost if with_battery else 0.0
-    replacement_price += replacement_inverter
+    calculated = _is_calculated_price(replacement_cost_each)
+    replacement_inverter = battery_inverter_cost if calculated and not battery_inverter_own_life else 0.0
+    replacement_fixed = fixed["battery_replacement_cost_fixed"] if calculated and has_battery else 0.0
+    replacement_price += replacement_inverter + replacement_fixed
 
     return {
         "electricity_cost": cost_params.electricity_cost,
@@ -401,10 +411,11 @@ def calculate_costs(
         "land_cost": float(cost_params.land_cost),
         "replacement_cost_each": replacement_price,
         "replacement_inverter_cost_each": replacement_inverter,
+        "replacement_fixed_cost_each": replacement_fixed,
         "inverter_count": inverter_count,
         "battery_inverter_count": battery_inverter_count,
-        "inverter_cost_fixed": per_inverter["inverter_cost_fixed"],
-        "inverter_replacement_labour": per_inverter["inverter_replacement_labour"],
+        "inverter_cost_fixed": fixed["inverter_cost_fixed"],
+        "inverter_replacement_labour": fixed["inverter_replacement_labour"],
     }
 
 
@@ -916,7 +927,8 @@ def value_year_rows(
     money of :func:`price_year_rows`. Energy, fixed-charge and O&M flows are
     escalated from year-1 prices; each replacement is priced at t = 0 and
     inflated to its swap instant, ``Replacement_Time_Years``.
-    ``replacement_cost_learning`` lowers the pack's price but not that of an
+    ``replacement_cost_learning`` lowers the pack's price, not the fixed part
+    of a replacement, ``costs["replacement_fixed_cost_each"]``, nor that of an
     AC-coupled battery's inverter, ``costs["replacement_inverter_cost_each"]``.
     A ``Replacement_Cost`` other than the calculated one is a whole price.
     The no-system cost, ``Baseline_Import_Cost`` plus ``Baseline_Fixed_Charge``,
@@ -1001,14 +1013,15 @@ def value_year_rows(
     )
     flows["Replacement_Time_Years"] = replacement_time
     replacement_exponents = _booking_exponents(replacement_time, years.astype(float))
-    # Learning is the battery's: an inverter swapped with it keeps its price.
-    # A Replacement_Cost the caller supplied is one whole price, as a configured
-    # one is, so only the calculated price has an inverter part to set aside.
+    # Learning is the pack's: an inverter swapped with it and the fixed part keep
+    # their price. A Replacement_Cost the caller supplied is one whole price, as a
+    # configured one is, so only the calculated price has parts to set aside.
     calculated = np.isclose(replacement_base, replacements * costs.get("replacement_cost_each", 0.0), rtol=1e-9)
-    inverter_base = np.where(calculated, replacements * costs.get("replacement_inverter_cost_each", 0.0), 0.0)
+    beside_pack = costs.get("replacement_inverter_cost_each", 0.0) + costs.get("replacement_fixed_cost_each", 0.0)
+    kept_base = np.where(calculated, replacements * beside_pack, 0.0)
     flows["Cost_Replacement"] = _replacement_outlay(
-        replacement_base - inverter_base, replacement_exponents, inflation_rate, replacement_cost_learning
-    ) + _replacement_outlay(inverter_base, replacement_exponents, inflation_rate, 0.0)
+        replacement_base - kept_base, replacement_exponents, inflation_rate, replacement_cost_learning
+    ) + _replacement_outlay(kept_base, replacement_exponents, inflation_rate, 0.0)
     # At a year end, so it is discounted with the year's other flows.
     inverter_outlays, swaps = _inverter_outlays_t0(
         year_rows, costs, inverter_lifetime_years, battery_inverter_lifetime_years

@@ -18,6 +18,10 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   prices each replacement by the capacity of the design. `calculate_costs` takes
   the same price as `replacement_cost_per_kwh`. With used batteries, the
   provenance of the optimizer and of Monte Carlo records their health and past.
+- `[costs] battery_replacement_cost_fixed` adds a price to each battery
+  replacement that does not depend on its size, such as labour. It is 0 by
+  default. Until now a replacement could only cost the price per kWh, or a whole
+  price of your own.
 - `[costs] inverter_cost_fixed` adds a price for each PV or hybrid inverter that
   does not depend on its size, and `battery_inverter_cost_fixed` the same for an
   AC-coupled battery's own inverter. `inverter_replacement_labour` adds the
