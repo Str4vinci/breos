@@ -16,6 +16,7 @@ import pvlib
 from pvlib.albedo import SURFACE_ALBEDOS
 from pvlib.location import Location
 
+from breos._sun_cache import sun_frame
 from breos.cec_fit import fit_cec_params
 from breos.inverter import calculate_dc_ac_power
 from breos.pv.iam import calculate_front_effective_irradiance
@@ -252,10 +253,11 @@ def _prepare_solarpos_and_weather(
             if method == "mid-interval"
             else weather_representative_time_offset(weather_data, freq)
         )
-        solarpos = location.get_solarposition(times=times + offset)
+        shifted = times + offset
+        solarpos = sun_frame("solar_position", location, shifted, lambda: location.get_solarposition(times=shifted))
         solarpos.index = times
     else:
-        solarpos = location.get_solarposition(times=times)
+        solarpos = sun_frame("solar_position", location, times, lambda: location.get_solarposition(times=times))
     weather_aligned = weather_data.reindex(times, method="nearest")
     return times, solarpos, weather_aligned
 

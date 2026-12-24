@@ -23,6 +23,7 @@ import pvlib
 from pvlib.location import Location
 from scipy.interpolate import Akima1DInterpolator
 
+from breos._sun_cache import sun_frame
 from breos.utils import get_hours_per_step, safe_path_slug
 
 logger = logging.getLogger(__name__)
@@ -786,8 +787,10 @@ def resample_to_15min(
         target_offset = _representative_time_offset(
             weather_metadata or {}, pd.Timedelta(minutes=15), require_metadata=False
         )
-        cs_hourly = site.get_clearsky(df_hourly.index + source_offset)
-        cs_15min = site.get_clearsky(target_index + target_offset)
+        source_times = df_hourly.index + source_offset
+        target_times = target_index + target_offset
+        cs_hourly = sun_frame("clear_sky", site, source_times, lambda: site.get_clearsky(source_times))
+        cs_15min = sun_frame("clear_sky", site, target_times, lambda: site.get_clearsky(target_times))
 
     # Get numeric columns only
     numeric_df = df_hourly.select_dtypes(include=[np.number])
