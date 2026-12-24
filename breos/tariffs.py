@@ -17,6 +17,7 @@ import hashlib
 import json
 import math
 import re
+import threading
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from functools import lru_cache
@@ -1268,6 +1269,22 @@ def _validate_price_periods(schedule: TariffSchedule, prices: TariffPrices, seas
                 )
 
 
+def _period_labels(period_labels: Sequence[object]) -> tuple[str, ...]:
+    """Validated period labels; when every label is a plain ``str``, each distinct one is checked once."""
+    values = tuple(period_labels)
+    names: dict[str, str] | None = None
+    if set(map(type, values)) <= {str}:
+        texts = cast(tuple[str, ...], values)
+        try:
+            names = {value: _period_name(value, "period_labels") for value in set(texts)}
+        except ValueError:
+            names = None
+    if names is None:
+        # Check each step, so an error names the first bad position.
+        return tuple(_period_name(label, f"period_labels[{position}]") for position, label in enumerate(values))
+    return tuple(map(names.__getitem__, texts))
+
+
 def _prices_for_labels(
     labels: tuple[str, ...], values: PriceList, name: str, seasons: tuple[str, ...] | None = None
 ) -> tuple[float, ...]:
@@ -1284,17 +1301,79 @@ def _prices_for_labels(
         )
         if missing:
             raise ValueError(f"Missing {name} for used tariff period(s): {', '.join(missing)}")
-        return tuple(_period_price(tables[season], period) for period, season in zip(labels, seasons, strict=True))
+        pairs = tuple(zip(labels, seasons, strict=True))
+        seasonal = {(period, season): _period_price(tables[season], period) for period, season in set(pairs)}
+        return tuple(map(seasonal.__getitem__, pairs))
     flat = cast(Mapping[str, float], values)
-    missing = sorted({label for label in labels if label not in flat and "all" not in flat})
+    distinct = set(labels)
+    missing = sorted(label for label in distinct if label not in flat and "all" not in flat)
     if missing:
         raise ValueError(f"Missing {name} for used tariff period(s): {', '.join(missing)}")
-    return tuple(_period_price(flat, label) for label in labels)
+    if len(distinct) == 1:
+        return (_period_price(flat, labels[0]),) * len(labels)
+    by_label = {label: _period_price(flat, label) for label in distinct}
+    return tuple(map(by_label.__getitem__, labels))
 
 
 def _period_price(prices: Mapping[str, float], period: str) -> float:
     """A period's price, or the ``all`` price when the period has none of its own."""
     return prices[period] if period in prices else prices["all"]
+
+
+# Schedule hashes by everything they hash. A project year, a Monte Carlo
+# trajectory or a community year resolves the same calendar again, and the
+# canonical JSON of a 15-min year is about 1 MB.
+_SCHEDULE_HASHES: dict[tuple[Any, ...], str] = {}
+_SCHEDULE_HASHES_KEPT = 8
+_SCHEDULE_HASHES_LOCK = threading.Lock()
+
+
+def _schedule_hash(
+    schedule: TariffSchedule,
+    zone: str,
+    index: pd.DatetimeIndex,
+    labels: tuple[str, ...],
+    step_seasons: tuple[str, ...] | None,
+) -> str:
+    utc_nanoseconds = np.ascontiguousarray(_utc_nanoseconds(index), dtype=np.int64)
+    # Only plain strings are remembered: a str subclass or a string-like
+    # object can compare equal to a key and still hash or encode differently.
+    texts = (schedule.identifier, schedule.version, zone, *labels, *(step_seasons or ()))
+    key = (
+        (
+            schedule.identifier,
+            schedule.version,
+            zone,
+            hashlib.blake2b(utc_nanoseconds.tobytes(), digest_size=32).digest(),
+            labels,
+            step_seasons,
+        )
+        if set(map(type, texts)) <= {str}
+        else None
+    )
+    if key is not None:
+        with _SCHEDULE_HASHES_LOCK:
+            cached = _SCHEDULE_HASHES.get(key)
+        if cached is not None:
+            return cached
+    schedule_payload: dict[str, Any] = {
+        "identifier": schedule.identifier,
+        "version": schedule.version,
+        "timezone": zone,
+        "instants_utc_ns": utc_nanoseconds.tolist(),
+        "period_labels": labels,
+    }
+    if step_seasons is not None:
+        # Only a schedule with month seasons hashes them, so every other
+        # schedule keeps the hash it had before seasons existed.
+        schedule_payload["season_labels"] = step_seasons
+    result = _canonical_hash(schedule_payload)
+    if key is not None:
+        with _SCHEDULE_HASHES_LOCK:
+            while len(_SCHEDULE_HASHES) >= _SCHEDULE_HASHES_KEPT:
+                _SCHEDULE_HASHES.pop(next(iter(_SCHEDULE_HASHES)))
+            _SCHEDULE_HASHES[key] = result
+    return result
 
 
 def resolve_tariff(
@@ -1324,7 +1403,7 @@ def resolve_tariff(
         ZoneInfo(zone)
     except ZoneInfoNotFoundError as exc:
         raise ValueError(f"Unknown IANA timezone: {zone!r}") from exc
-    labels = tuple(_period_name(label, f"period_labels[{position}]") for position, label in enumerate(period_labels))
+    labels = _period_labels(period_labels)
     if len(labels) != len(resolved_index):
         raise ValueError("'period_labels' must have the same length as 'index'")
 
@@ -1359,21 +1438,8 @@ def resolve_tariff(
         else None
     )
     code_by_period = {period: code for code, period in enumerate(schedule.periods)}
-    codes = tuple(code_by_period[label] for label in labels)
-
-    utc_nanoseconds = tuple(int(value) for value in _utc_nanoseconds(resolved_index))
-    schedule_payload: dict[str, Any] = {
-        "identifier": schedule.identifier,
-        "version": schedule.version,
-        "timezone": zone,
-        "instants_utc_ns": utc_nanoseconds,
-        "period_labels": labels,
-    }
-    if step_seasons is not None:
-        # Only a schedule with month seasons hashes them, so every other
-        # schedule keeps the hash it had before seasons existed.
-        schedule_payload["season_labels"] = step_seasons
-    schedule_hash = _canonical_hash(schedule_payload)
+    codes = tuple(map(code_by_period.__getitem__, labels))
+    schedule_hash = _schedule_hash(schedule, zone, resolved_index, labels, step_seasons)
     price_payload: dict[str, Any] = {
         "currency": prices.currency,
         "identifier": prices.identifier,
