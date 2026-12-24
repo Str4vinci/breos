@@ -492,10 +492,10 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         check=number(minimum=0, allow_none=True),
         default=None,
         cli_type=float,
-        cli_help="Price of one battery replacement at t = 0 (default: the pack, plus an AC-coupled battery's inverter).",
+        cli_help="Whole price of one battery replacement at t = 0 (default: calculated from the costs).",
         doc=(
-            "The whole price of one battery replacement at t = 0. `None` prices the pack at `storage_cost_per_kwh` "
-            'and, with `battery_coupling = "ac"`, adds the battery inverter at `battery_inverter_cost_per_kw`. The '
+            "The whole price of one battery replacement at t = 0. `None` prices the pack at `storage_cost_per_kwh`, "
+            'adds `battery_replacement_cost_fixed` and, with `battery_coupling = "ac"`, the battery inverter. The '
             "terminal credit stays the pack's"
         ),
         # A price, so App.revalue may change it.
@@ -1458,7 +1458,15 @@ COSTS_TABLE = TableSpec(
             "installation, nor for a battery inverter replaced with its battery"
         ),
         "installation_cost_per_module": "Installation cost per PV module",
-        "installation_cost_battery": "Fixed battery installation cost, for a system with a battery",
+        "installation_cost_battery": (
+            "Fixed battery installation cost, for a system with a battery. A battery replacement does not repeat it; "
+            "see `battery_replacement_cost_fixed`"
+        ),
+        "battery_replacement_cost_fixed": (
+            "The part of the price of a battery replacement that does not depend on its size, such as labour, at t = 0 "
+            "prices; added to the pack, and not lowered by `replacement_cost_learning`. Not read with "
+            "`battery_replacement_cost`, which is the whole price"
+        ),
         "other_cost_per_module": "Other cost per PV module, such as cabling",
         "other_costs": "Fixed other initial cost",
         "land_cost": "Land cost, part of the initial investment",

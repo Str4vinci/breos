@@ -60,6 +60,7 @@ def _both(rows, **config):
         {"replacement_cost_learning": 0.05, "inverter_lifetime_years": 7, "discount_rate": 0.061},
         {"discount_rate": 0.0, "inflation_rate": 0.0},
         {"inverter_lifetime_years": 7, "costs": {"inverter_cost_fixed": 250.0, "inverter_replacement_labour": 180.0}},
+        {"replacement_cost_learning": 0.05, "costs": {"battery_replacement_cost_fixed": 130.0}},
     ],
 )
 def test_money_from_rows_equals_money_from_frames(year_rows, config):

@@ -138,6 +138,11 @@ The terminal credit (E10) still values the pack alone. The economic decision
 (E14) compares alternatives at the new price, so it can keep or retire a
 pack that it replaced before.)*
 
+*(Amended 2026-12-24: a calculated replacement price also has a fixed part,
+`battery_replacement_cost_fixed`, 0 by default, for labour and whatever else
+does not depend on the pack's size. Learning does not lower it, a configured
+whole price does not get it, and the terminal credit does not value it.)*
+
 ### E5. Fixed charge by simulated duration — Accepted 2026-09-27
 
 The daily charge is `fixed_charge_per_day × simulated hours / 24`. A whole

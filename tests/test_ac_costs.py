@@ -1,9 +1,11 @@
 """Pricing an AC-coupled battery's inverter (ADR 0004 C9)."""
 
+import numpy as np
 import pandas as pd
 import pytest
 
 from breos.economics import CostParams, calculate_costs, cost_analysis_projection
+from tests.offline_app import SCENARIOS, assert_fields_close, result_fields, revalue_offline, simulate_offline
 
 SYSTEM = dict(n_modules=10, module_power_w=400.0, inverter_ac_capacity_w=3200.0)
 PRICES = CostParams(battery_inverter_cost_per_kw=120.0)
@@ -31,7 +33,8 @@ def test_ac_coupling_prices_a_simple_pv_inverter_and_the_battery_inverter():
     assert dc["replacement_inverter_cost_each"] == 0.0
 
 
-def test_learning_lowers_the_pack_price_and_not_the_inverter():
+@pytest.mark.parametrize("fixed", [0.0, 400.0])
+def test_learning_lowers_the_pack_price_and_not_the_inverter_or_the_fixed_part(fixed):
     rows = pd.DataFrame(
         {
             "Year": [1, 2, 3],
@@ -46,7 +49,7 @@ def test_learning_lowers_the_pack_price_and_not_the_inverter():
     )
     costs = calculate_costs(
         battery_capacity_wh=10000.0,
-        cost_params=PRICES,
+        cost_params=CostParams(battery_inverter_cost_per_kw=120.0, battery_replacement_cost_fixed=fixed),
         battery_coupling="ac",
         battery_inverter_ac_capacity_w=5000.0,
         **SYSTEM,
@@ -55,9 +58,9 @@ def test_learning_lowers_the_pack_price_and_not_the_inverter():
     proj = cost_analysis_projection(
         rows, costs, num_years=3, inflation_rate=0.02, discount_rate=0.03, replacement_cost_learning=0.05
     )
-    outlay = (pack * 0.95**1.5 + 600.0) * 1.02**1.5
+    outlay = (pack * 0.95**1.5 + 600.0 + fixed) * 1.02**1.5
     assert proj["Cost_Replacement"].tolist() == pytest.approx([0.0, outlay, 0.0])
-    assert proj.attrs["total_replacement_cost"] == pack + 600.0
+    assert proj.attrs["total_replacement_cost"] == pack + 600.0 + fixed
     assert proj.attrs["replacement_cost_npv"] == pytest.approx(outlay / 1.03**1.5)
 
 
@@ -105,3 +108,33 @@ def test_an_explicit_zero_price_is_a_bundled_inverter():
         **SYSTEM,
     )
     assert costs["battery_inverter_cost"] == 0.0
+
+
+def test_a_battery_replacement_pays_its_own_fixed_price():
+    prices = CostParams(
+        battery_cost_per_kwh=268.0, battery_installation_cost=1321.0, battery_replacement_cost_fixed=np.int8(100)
+    )
+    plain = calculate_costs(battery_capacity_wh=10000.0, cost_params=CostParams(battery_cost_per_kwh=268.0), **SYSTEM)
+    costs = calculate_costs(battery_capacity_wh=10000.0, cost_params=prices, **SYSTEM)
+    # The fixed part of the first installation is not repeated, and the replacement's is not paid at the start.
+    assert (plain["replacement_cost_each"], costs["replacement_cost_each"]) == (2680.0, 2780.0)
+    assert costs["installation_cost"] == 10 * prices.installation_cost_per_module + 1321.0
+    used = calculate_costs(battery_capacity_wh=10000.0, cost_params=prices, replacement_cost_per_kwh=100.0, **SYSTEM)
+    assert used["replacement_cost_each"] == 1100.0
+    whole = calculate_costs(battery_capacity_wh=10000.0, cost_params=prices, replacement_cost_each=1500.0, **SYSTEM)
+    assert (whole["replacement_cost_each"], whole["replacement_fixed_cost_each"]) == (1500.0, 0.0)
+    none = calculate_costs(battery_capacity_wh=0.0, cost_params=prices, **SYSTEM)
+    assert none["replacement_cost_each"] == 0.0
+
+
+def test_revalue_and_a_fresh_run_agree_on_the_fixed_price_of_a_replacement():
+    scenario = SCENARIOS["native_h_replacement"]
+    app = simulate_offline(scenario)
+    change = {"costs": {**scenario.get("costs", {}), "battery_replacement_cost_fixed": 400.0}}
+    revalued = revalue_offline(app, change)
+    fresh = simulate_offline({**scenario, **change}).result()
+    assert_fields_close(result_fields(revalued), result_fields(fresh), rel=1e-12)
+    result = app.result()
+    extra = revalued["battery_replacement_cost_t0_prices"] - result["battery_replacement_cost_t0_prices"]
+    assert result["battery_replacements"] >= 1 and extra == pytest.approx(400.0 * result["battery_replacements"])
+    assert revalued["total_investment"] == result["total_investment"]
