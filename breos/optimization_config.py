@@ -472,13 +472,14 @@ def _check_used_batteries(battery: Mapping[str, Any]) -> None:
     """The App's rules for used batteries, and one price for each replacement."""
     from breos.degradation.profiles import SECOND_LIFE_BLAST_MODEL
 
-    eol = _first_set(battery.get("eol_percentage"), default=DEFAULT_EOL_PERCENTAGE)
     used = [key for key in ("initial_soh", "replacement_soh") if battery[key] < 1]
     if battery["history"] is not None and not used:
         raise ValueError(
             "battery.history describes a used battery; it needs battery.initial_soh or battery.replacement_soh below 1"
         )
     for key in used:
+        # BatteryConfig takes the threshold as text too.
+        eol = float(_first_set(battery.get("eol_percentage"), default=DEFAULT_EOL_PERCENTAGE))
         if battery[key] <= eol:
             raise ValueError(f"battery.{key} ({battery[key]:g}) must be above battery.eol_percentage ({eol:g})")
         if battery["blast_model"] == SECOND_LIFE_BLAST_MODEL:

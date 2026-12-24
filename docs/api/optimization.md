@@ -117,6 +117,10 @@ in the run's currency.
 capacity of the design. It takes the place of the storage cost per kWh, so an
 AC-coupled battery's inverter is added in the same way, unless
 `battery.inverter_lifetime_years` gives that inverter its own replacements.
+`financials.replacement_cost_learning` lowers the battery's part of the price
+only. App takes one whole price, `battery_replacement_cost`, and lowers all of it,
+so with an annual fall in price, set `battery.inverter_lifetime_years` to get
+the same result in App.
 `battery.replacement_cost` is one whole price for every design, so give only one
 of the two. A used replacement (`battery.replacement_soh` below 1) needs one of
 them, because the storage cost per kWh is that of a new battery:

@@ -294,6 +294,29 @@ def test_a_replacement_price_per_kwh_leaves_the_battery_inverter_as_it_was(own_l
     assert (costs["replacement_cost_each"], costs["battery_cost"]) == (price, 2000.0)
 
 
+@pytest.mark.parametrize("price", [-10.0, float("nan"), True])
+def test_a_replacement_price_per_kwh_is_checked(price):
+    with pytest.raises(ValueError, match="replacement_cost_per_kwh must be a finite non-negative number"):
+        calculate_costs(8, 500.0, 5000.0, replacement_cost_per_kwh=price)
+
+
+def test_a_study_without_a_battery_has_no_used_battery(open_meteo_weather):
+    """The past never reaches this health, which only matters where a battery is built."""
+    from breos.optimization import evaluate_projected_design
+
+    idx = pd.date_range("2023-01-01", periods=8760, freq="h", tz="UTC")
+    config = _problem_config()
+    config["battery"].update(
+        initial_soh=0.78, history={"temperature": 5.0, "max_soc": 0.5, "cycles_per_day": 0.0}, eol_percentage="0.7"
+    )
+    design = {"n_modules": 2, "tilt": 30.0, "azimuth": 180.0}
+    inputs = (open_meteo_weather(idx), pd.DataFrame({"Load": 500.0}, index=idx), config)
+    provenance = evaluate_projected_design(*inputs, battery_kwh=0.0, **design).provenance
+    assert not {"battery_initial_soh_pct", "battery_history", "battery_replacement"} & set(provenance)
+    with pytest.raises(ValueError, match="not reached within 40 years"):
+        evaluate_projected_design(*inputs, battery_kwh=1.0, **design)
+
+
 @pytest.mark.parametrize(
     "used",
     [
@@ -392,6 +415,10 @@ def test_projected_optimizer_candidate_matches_app(open_meteo_weather, monkeypat
     app_result = app.result()
     for name in ("battery_history", "battery_replacement"):
         assert optimized.details["provenance"].get(name) == app_result["degradation"].get(name)
+    if "initial_soh" in used:
+        assert (
+            optimized.details["provenance"]["battery_initial_soh_pct"] == app_result["degradation"]["initial_soh_pct"]
+        )
     assert candidate["Projected_Total_Replacements"] == ("replacement_soh" in used)
 
     app_rounding = {"abs": 0.0051, "rel": 0.0}

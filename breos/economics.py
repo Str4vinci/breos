@@ -342,6 +342,12 @@ def calculate_costs(
     if ac_battery:
         total_initial_cost += battery_inverter_cost
 
+    if replacement_cost_per_kwh is not None and (
+        isinstance(replacement_cost_per_kwh, bool)
+        or not np.isfinite(replacement_cost_per_kwh)
+        or replacement_cost_per_kwh < 0.0
+    ):
+        raise ValueError("replacement_cost_per_kwh must be a finite non-negative number")
     replacement_price = replacement_event_cost(
         battery_capacity_wh / 1000,
         cost_params.battery_cost_per_kwh if replacement_cost_per_kwh is None else replacement_cost_per_kwh,

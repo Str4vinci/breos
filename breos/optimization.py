@@ -489,6 +489,8 @@ def _evaluate_projected_design_metrics(
     storage_export: ExportSpec | None = None,
     record_restart: bool = False,
     restart_from: tuple[RestartRecord, bool] | None = None,
+    starting_pack: Optional[UsedPack] = None,
+    replacement_pack: Optional[UsedPack] = None,
 ) -> Dict[str, Any]:
     """Evaluate one design over the projected horizon using production engines.
 
@@ -554,8 +556,6 @@ def _evaluate_projected_design_metrics(
         # Without a battery there is nothing to age, and BLAST needs a pack.
         degradation_engine, blast_model = "native", None
 
-    replacement = _pack(batt_spec, "replacement_soh") if has_battery else None
-
     def battery_config(soh_pct: float) -> BatteryConfig:
         return _build_battery_config_from_spec(
             batt_spec,
@@ -568,7 +568,9 @@ def _evaluate_projected_design_metrics(
             site_import_limit_w=site_import_limit_w,
             site_export_limit_w=site_export_limit_w,
             # A copy: the used pack is shared between candidates.
-            replacement_state=None if replacement is None else deepcopy(replacement.degradation_state),
+            replacement_state=None
+            if replacement_pack is None or not has_battery
+            else deepcopy(replacement_pack.degradation_state),
         )
 
     if align_year is None:
@@ -590,7 +592,7 @@ def _evaluate_projected_design_metrics(
             pv_degradation_factor=degradation_factor, aligned=aligned.scaled(pv_factor=degradation_factor)
         )
 
-    initial_carry = used_pack_carry(_pack(batt_spec, "initial_soh")) if has_battery else None
+    initial_carry = used_pack_carry(starting_pack) if has_battery else None
     economic = has_battery and batt_spec.get("replacement_decision", "threshold") == "economic"
     boundaries: Optional[list[YearBoundary]] = [] if economic else None
     restart = None
@@ -1199,6 +1201,10 @@ class _DesignStudy:
     battery_replacement_treatment: Dict[str, Any]
     execution_backend: str
     solar_position: Dict[str, Any]
+    # The used battery every design starts with and the one it buys, computed
+    # once for the study and its workers; None for a new one.
+    starting_pack: Optional[UsedPack] = None
+    replacement_pack: Optional[UsedPack] = None
     dc_cache: _ArrayDcCache = field(default_factory=_ArrayDcCache, repr=False)
     # The study calendar with its aligned load and temperature, keyed by
     # whether the design has a battery (a PV-only run reads 25 C).
@@ -1300,6 +1306,8 @@ class _DesignStudy:
             ),
             battery_replacement_treatment=_battery_replacement_treatment(battery, config["costs"]),
             execution_backend=execution_backend,
+            starting_pack=_pack(battery, "initial_soh") if battery_kwh > 0.0 else None,
+            replacement_pack=_pack(battery, "replacement_soh") if battery_kwh > 0.0 else None,
         )
 
     def dc_power(self, arrays: Sequence[Tuple[int, Any, Any]]) -> Union[pd.Series, list[pd.Series]]:
@@ -1402,6 +1410,8 @@ class _DesignStudy:
             reference_import_price_escalation=self.pricing.reference_import_price_escalation,
             currency=self.pricing.currency,
             align_year=self.align_year,
+            starting_pack=self.starting_pack,
+            replacement_pack=self.replacement_pack,
             storage_export=self.pricing.export,
             record_restart=record_restart,
             restart_from=restart_from,
@@ -1411,12 +1421,12 @@ class _DesignStudy:
         """The study's provenance record; ``extra`` entries go before the battery replacement treatment."""
         config = self.config
         frames = self.weather_by_year
-        battery = config.get("battery") or {}
-        used = used_battery_records(
-            str(battery.get("degradation_engine", "native")),
-            _pack(battery, "initial_soh"),
-            _pack(battery, "replacement_soh"),
-        )
+        engine = str((config.get("battery") or {}).get("degradation_engine", "native"))
+        used: Dict[str, Any] = {}
+        if self.starting_pack is not None:
+            # The health reached, rounded as App's result rounds it.
+            used["battery_initial_soh_pct"] = round(self.starting_pack.soh * 100.0, 2 if engine == "native" else 1)
+        used.update(used_battery_records(engine, self.starting_pack, self.replacement_pack))
         return {
             **self.pricing.provenance(),
             "economics": projection_rates_record(_projection_rates(config["financials"])),
