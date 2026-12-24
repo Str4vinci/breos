@@ -131,7 +131,7 @@ Cost overrides, as `[costs]` in TOML. A key you omit comes from `cost_preset`, a
 | `installation_cost_battery` | `350.0` | Fixed battery installation cost, for a system with a battery |
 | `installation_cost_per_module` | `350.0` | Installation cost per PV module |
 | `inverter_cost_fixed` | `0.0` | The part of the price of each PV or hybrid inverter that does not depend on its size, added to the price per kW; paid for each of `[[inverters]]`, and again when that inverter is replaced |
-| `inverter_cost_per_kw_hybrid` | `102.58` | Hybrid inverter price per kW of AC rating, for a DC-coupled system with a battery (`battery_coupling = "dc"`) |
+| `inverter_cost_per_kw_hybrid` | `102.48` | Hybrid inverter price per kW of AC rating, for a DC-coupled system with a battery (`battery_coupling = "dc"`) |
 | `inverter_cost_per_kw_simple` | `48.37` | PV inverter price per kW of AC rating, for a PV-only system and, with `battery_coupling = "ac"`, for the PV inverter whether or not there is a battery |
 | `inverter_replacement_labour` | `0.0` | Labour for each inverter replaced at the end of its own life, at t = 0 prices. Not paid at the first installation, nor for a battery inverter replaced with its battery |
 | `land_cost` | `0.0` | Land cost, part of the initial investment |

@@ -125,7 +125,7 @@ class TestCostDefaultsSingleSource:
             module_cost_per_w=0.125,
             battery_cost_per_kwh=500,
             dc_ac_ratio=1.25,
-            inverter_cost_per_kw=102.58,
+            inverter_cost_per_kw=102.48,
             inverter_cost_per_kw_nobatt=48.37,
             installation_cost_per_module=350,
             battery_installation_cost=350,
@@ -175,7 +175,7 @@ class TestCalculateCosts:
         )
         assert costs["battery_cost"] == pytest.approx(5 * 500.0)
         # With battery → hybrid inverter (more expensive)
-        assert costs["inverter_cost"] == pytest.approx(102.58 * (10 * 550 / 1000) / 1.25, rel=0.01)
+        assert costs["inverter_cost"] == pytest.approx(102.48 * (10 * 550 / 1000) / 1.25, rel=0.01)
         assert costs["total_initial_cost"] > costs["pv_cost"] + costs["battery_cost"]
 
     def test_capex_uses_selected_module_mpp(self):
