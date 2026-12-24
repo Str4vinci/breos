@@ -174,7 +174,24 @@ power_w = roof.evaluate(shading=[panel_1, panel_2])  # one row per panel, one co
 [`pv_arrays[i].shading`](../how-to/sky-model-and-horizon.md#apply-near-shading-from-a-layout-tool).
 Each row is the DC power of one module in W, after losses, and equals
 `dc_after_losses` from {py:func}`breos.solar.calculate_array_breakdowns` for
-that panel alone, bit for bit. With 100 panels this is about 4.5 times faster.
+that panel alone. With Numba installed the panels are solved in compiled code
+and agree to rounding, within 1e-12 W; `execution_backend="python"` gives the
+same bits.
+
+Tables that share their axes can also come as one mapping, with arrays. The
+values are then checked together, which saves time with fine tables:
+
+```python
+power_w = roof.evaluate(
+    shading={
+        "azimuth_deg": azimuth,
+        "elevation_deg": elevation,
+        "beam_shaded_fraction": fractions,  # array: panel, elevation, azimuth
+        "sky_view_factor": sky_view,  # one value, or one for each panel
+    }
+)
+```
+
 
 - A panel is one new module at its own maximum power point. Power lost because
   the modules of a string share one current is not included.

@@ -206,6 +206,19 @@ def read_grid(tables: np.ndarray, weights: GridWeights) -> np.ndarray:
     return np.clip(low * (1.0 - w.row_weight) + high * w.row_weight, 0.0, 1.0)
 
 
+@dataclass(frozen=True, eq=False)
+class PanelShade:
+    """One panel's fractions on axes it shares with others, whose sun positions are looked up once in ``weights``."""
+
+    fractions: np.ndarray
+    sky_view_factor: float
+    weights: GridWeights
+
+    def beam_fraction(self, sun_azimuth: Any, sun_elevation: Any) -> np.ndarray:
+        """The beam shaded fraction at the sun positions the weights are for."""
+        return read_grid(self.fractions, self.weights)
+
+
 def _weights(axis: np.ndarray, x: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Lower and upper grid indices and the upper weight of each ``x``; edges hold outside."""
     if axis.size == 1:

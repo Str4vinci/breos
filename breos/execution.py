@@ -41,7 +41,8 @@ EXECUTION_BACKENDS: tuple[str, ...] = ("auto", "python", "numba")
 #: The backends that run. ``"auto"`` resolves to one of these before a run starts.
 RESOLVED_EXECUTION_BACKENDS: tuple[str, ...] = ("python", "numba")
 
-#: Numba when it can be imported, Python otherwise. Results do not depend on it, except with module shading.
+#: Numba when it can be imported, Python otherwise. Results do not depend on it, except with
+#: module shading and, to rounding, in the panels of a prepared site.
 DEFAULT_EXECUTION_BACKEND = "auto"
 
 #: Recorded when the cache outcome could not be classified. Never an error:
@@ -112,9 +113,10 @@ def resolve_execution_backend(execution_backend: Any) -> str:
 
     ``"auto"`` is ``"numba"`` when Numba can be imported and compiles
     (``NUMBA_DISABLE_JIT`` is not set) and ``"python"`` otherwise, without a
-    warning: the two give the same numbers, except with module shading. The other
-    names are returned as they are, so ``"numba"`` without Numba still fails
-    in :func:`require_backend` with the install hint. Called once per run or
+    warning: the two give the same numbers, except with module shading and, to
+    rounding, in the panels of a prepared site. The other names are
+    returned as they are, so ``"numba"`` without Numba still fails in
+    :func:`require_backend` with the install hint. Called once per run or
     study, where its config is resolved, never per step or per day.
     """
     requested = validate_requested_backend(execution_backend)

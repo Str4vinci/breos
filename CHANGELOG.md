@@ -159,6 +159,11 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   change.
 - Configurations with large shading tables are copied and recorded faster.
   Results do not change.
+- With Numba, `evaluate` of a prepared orientation takes about half the time:
+  2.5 instead of 5.5 ms for a panel and an hourly year. The compiled solve agrees
+  with the Python one within 1e-12 W; `execution_backend="python"` gives the same
+  bits as before. Panels whose shading tables share their axes can come as one
+  mapping with an array of all tables.
 - With Numba, BLAST battery ageing runs in compiled code. Results do not change.
 - The optimizer and Monte Carlo are faster. They compute the money and the
   headline figures of a design or run directly from its yearly totals, and build
