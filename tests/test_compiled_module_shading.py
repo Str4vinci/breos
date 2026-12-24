@@ -8,6 +8,7 @@ import pytest
 pytest.importorskip("numba")
 
 from breos.pv import _shaded_string_kernel as kernel  # noqa: E402
+from breos.pv import _shared_input_kernel as shared_kernel  # noqa: E402
 from breos.pv.mismatch import ShadedStringCurve  # noqa: E402
 from tests import solver_cases  # noqa: E402
 from tests.test_module_shading import CHIMNEY, _module_shaded_config  # noqa: E402
@@ -124,6 +125,10 @@ def test_only_units_alike_in_light_and_cells_are_merged():
     np.testing.assert_array_equal(kernel.merge_units(share, light), [[2.0, 1.0, 1.0, 0.0]])
     np.testing.assert_array_equal(light[0, :3, 0, 0], [900.0, 900.0, 300.0])
     np.testing.assert_array_equal(share[0, :3, 0, 0], [0.3, 0.2, 0.3])
+    # Alike in the first parallel cell string only.
+    light, share = np.full((1, 2, 2, 2), 900.0), np.full((1, 2, 2, 2), 0.3)
+    light[0, 1, 1, 1] = 300.0
+    np.testing.assert_array_equal(kernel.merge_units(share, light), [[1.0, 1.0]])
 
 
 def test_a_breakdown_voltage_and_other_layouts_keep_the_tabled_solver(monkeypatch):
@@ -150,14 +155,20 @@ def test_app_uses_it_with_numba_for_strings_alone_on_their_input(_patch_weather,
     numba, _ = _dc_kwh(config, "numba")
     assert calls
     assert numba == pytest.approx(python, rel=2e-5)
-    # Both strings on one input share its voltage: the tabled solver, on either backend.
+    # Both strings on one input share its voltage, which has a solver of its own.
     calls.clear()
+    shared_calls = []
+    solve_inputs = shared_kernel.solve_inputs
+    monkeypatch.setattr(shared_kernel, "solve_inputs", lambda *args: shared_calls.append(1) or solve_inputs(*args))
     shared = copy.deepcopy(config)
     shared["inverters"][0]["mppts"] = [{"max_input_current_a": 32, "max_short_circuit_current_a": 40, "max_strings": 2}]
     for string in shared["pv_strings"]:
         string["mppt"] = 0
-    assert _dc_kwh(shared, "numba")[0] == _dc_kwh(shared, "python")[0]
-    assert not calls
+    python, _ = _dc_kwh(shared, "python")
+    assert not shared_calls
+    numba, _ = _dc_kwh(shared, "numba")
+    assert shared_calls and not calls
+    assert numba == pytest.approx(python, rel=2e-5)
 
 
 def test_a_monte_carlo_study_prepares_pv_with_its_own_backend(tmp_path, write_multiyear_weather, monkeypatch):
@@ -192,6 +203,24 @@ def test_two_halves_shaded_evenly_but_differently():
     # The lone split substring, and the eleven clear ones as one.
     assert sorted(compiled._compiled.weight[0]) == [1.0, 11.0]
     np.testing.assert_allclose(compiled.mpp, tabled.mpp, rtol=2e-4)
+
+
+def test_a_substring_without_halves_keeps_its_fractions_beside_one_with_halves():
+    from breos.pv.shading import ModuleShading
+    from breos.pv_modules import get_module
+    from tests.cell_reference import half, parts
+
+    module = get_module("Generic_400W")
+    grid = {"azimuth_deg": [0], "elevation_deg": [0]}
+    limited = {"beam_shaded_fraction": [[0.2]], "limiting_shaded_fraction": [[0.9]]}
+    clear = {"beam_shaded_fraction": [[0.0]]}
+    halved = {"halves": [half(0.1), half(0.7)]}
+    shading = ModuleShading.from_mapping({**grid, "modules": [{"substrings": [limited, halved, clear]}] * 2})
+    light = parts(module)
+    curve = ShadedStringCurve(shading, light, np.ones(len(light.beam)), 2, compiled=True)
+    _, mean, limiting = curve._halves
+    np.testing.assert_allclose(mean[0, :, :, 0], [[0.2, 0.2], [0.1, 0.7], [0.0, 0.0]])
+    np.testing.assert_allclose(limiting[0, 0, :, 0], 0.9)
 
 
 def test_a_year_cache_built_for_the_other_backend_is_not_reused(tmp_path, write_multiyear_weather, monkeypatch):

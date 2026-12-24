@@ -54,7 +54,7 @@ Issues = "https://github.com/Str4vinci/breos/issues"
 Changelog = "https://github.com/Str4vinci/breos/blob/main/CHANGELOG.md"
 
 [project.scripts]
-breos = "breos.cli:main"
+breos = "breos.__main__:main"
 
 [project.optional-dependencies]
 fast = ["numba>=0.63.1"]
