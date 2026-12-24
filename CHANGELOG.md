@@ -122,6 +122,10 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   change.
 - Configurations with large shading tables are copied and recorded faster.
   Results do not change.
+- The optimizer and Monte Carlo are faster. They compute the money and the
+  headline figures of a design or run directly from its yearly totals, and build
+  the yearly tables only when they are asked for. A Monte Carlo study with PV
+  only converts each weather year once. Results do not change.
 - The `breos` command starts through `breos.__main__`, and `python -m breos` now
   works too. An editable installation needs `uv sync` or `pip install -e .` once
   more.
