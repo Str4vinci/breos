@@ -1,5 +1,5 @@
 {
- "system_npv": -6444.89,
+ "system_npv": -6444.45,
  "household_adjusted_npv": {
   "replacement_outlays_difference_npv": 0.0,
   "wear_npv": -38.39916982149816,
@@ -7,10 +7,10 @@
   "reference_mode": "uncontrolled",
   "comparable": true,
   "reason": null,
-  "system_npv": -6444.887004044016,
+  "system_npv": -6444.447004044017,
   "away_cost_difference_npv": 0.0,
   "unserved_cost_difference_npv": 0.0,
-  "npv": -6406.487834222518
+  "npv": -6406.04783422252
  },
  "vehicle_benefit": {
   "replacement_outlays_difference_npv": 0.0,

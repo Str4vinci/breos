@@ -899,11 +899,11 @@
   "yearly[2].year": 3
  },
  "generated_with": {
-  "breos_commit": "f84397894008266bc29678efa73de465d341c8a6",
+  "breos_commit": "356055fb7a54b57602638dd0603964e4989835de",
   "numpy": "2.4.6",
   "pandas": "3.0.5",
   "pvlib": "0.15.2",
-  "python": "3.13.14"
+  "python": "3.12.13"
  },
  "scenario": "string_shading_two_inverters_h",
  "schema": "breos-app-golden-v1"

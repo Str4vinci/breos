@@ -518,11 +518,11 @@
   "pv_loss_waterfall.energy_balance.battery_stored_energy.ending_kwh": 0.47,
   "pv_loss_waterfall.energy_balance.battery_stored_energy.replacement_energy_added_kwh": 0.0,
   "pv_loss_waterfall.energy_balance.battery_stored_energy.replacement_energy_removed_kwh": 0.0,
-  "pv_loss_waterfall.energy_balance.battery_stored_energy.residual_kwh": -0.0,
+  "pv_loss_waterfall.energy_balance.battery_stored_energy.residual_kwh": 0.0,
   "pv_loss_waterfall.energy_balance.battery_stored_energy.standby_loss_kwh": 23.68,
   "pv_loss_waterfall.energy_balance.pv_dc.curtailed_kwh": 238.38,
   "pv_loss_waterfall.energy_balance.pv_dc.generation_kwh": 4267.61,
-  "pv_loss_waterfall.energy_balance.pv_dc.residual_kwh": -0.0,
+  "pv_loss_waterfall.energy_balance.pv_dc.residual_kwh": 0.0,
   "pv_loss_waterfall.energy_balance.pv_dc.to_battery_kwh": 0.0,
   "pv_loss_waterfall.energy_balance.pv_dc.to_inverter_kwh": 4029.23,
   "pv_loss_waterfall.flow_unit": "kWh per year",
@@ -627,11 +627,11 @@
   "yearly[2].year": 3
  },
  "generated_with": {
-  "breos_commit": "f84397894008266bc29678efa73de465d341c8a6",
+  "breos_commit": "356055fb7a54b57602638dd0603964e4989835de",
   "numpy": "2.4.6",
   "pandas": "3.0.5",
   "pvlib": "0.15.2",
-  "python": "3.13.14"
+  "python": "3.12.13"
  },
  "scenario": "ac_coupled_tou_h",
  "schema": "breos-app-golden-v1"

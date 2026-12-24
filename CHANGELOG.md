@@ -88,6 +88,10 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 
 ### Changed
 
+- The default and preset price of a hybrid inverter is now 102.48 EUR/kW, the
+  value of its source; it was 102.58. A DC-coupled system with a battery costs
+  0.10 EUR less for each kW of its inverter, at the start and at each inverter
+  replacement.
 - The optimizer's `battery.initial_soh` is a fraction, as in App: 0.8 instead of
   80. A value above 1 is refused. Below 1 the battery now starts with the age and
   use of its past, not only with less capacity, so results change, and it must be
