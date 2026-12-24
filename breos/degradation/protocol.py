@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 DegradationEngineName = Literal["native", "blast"]
 _NATIVE_RAINFLOW_STATE_VERSION = 1
 # Cycles shallower than this SOC fraction do not age the native model.
-_MIN_CYCLE_DOC = 0.01
+MIN_CYCLE_DOC = 0.01
 
 
 class _NativeRainflowCounter:
@@ -124,7 +124,7 @@ class _NativeRainflowCounter:
             # directly on fractions can put a 1% cycle just below the minimum
             # through floating-point rounding.
             doc = abs(soc1 * 100.0 - soc2 * 100.0) / 100.0
-            if not doc >= _MIN_CYCLE_DOC:
+            if not doc >= MIN_CYCLE_DOC:
                 continue
             assert step_seconds is not None
             duration_hours = abs(index2 * step_seconds - index1 * step_seconds) / 3600.0
@@ -299,7 +299,7 @@ class _CompiledRainflowCounter(_NativeRainflowCounter):
             float(day.start_soc),
             self._out_f,
             self._out_i,
-            _MIN_CYCLE_DOC,
+            MIN_CYCLE_DOC,
         )
         cycles: list[dict[str, float | int]] = []
         if n_cycles:
@@ -512,16 +512,19 @@ class BlastDegradationAdapter:
         initial_state: Mapping[str, Any] | None = None,
         initial_fec: float = 0.0,
         initial_calendar_seconds: float = 0.0,
+        compiled: bool = False,
     ) -> None:
-        from breos.degradation.engine import BlastEngine, build_endpoint_day
+        """``compiled`` ages the pack in compiled code, for the numba backend; the results are the same bits."""
+        from breos.degradation.engine import BlastEngine
 
         self.model_key = model_key
-        self._build_endpoint_day = build_endpoint_day
         state = dict(initial_state or {})
         engine_snapshot = state.get("blast_engine", state)
         self._engine: BlastEngine = (
             BlastEngine.from_snapshot(model_key, engine_snapshot) if engine_snapshot else BlastEngine(model_key)
         )
+        if compiled:
+            self._engine.compile_days()
         # Bounded as each step bounds it, so a continued pack cannot start a
         # span below zero or above nameplate.
         self._soh = _health_fraction(self._engine.soh())
@@ -530,15 +533,10 @@ class BlastDegradationAdapter:
 
     def step(self, day: DegradationDay) -> DegradationStep:
         previous_soh = self._soh
-        t_secs, soc, temperature_c = self._build_endpoint_day(
-            day.step_seconds,
-            day.soc,
-            day.temperature_c,
-            start_soc=day.start_soc,
-            start_temperature_c=day.start_temperature_c,
+        self._soh = _health_fraction(
+            self._engine.step_day(day.step_seconds, day.soc, day.temperature_c, day.start_soc, day.start_temperature_c)
         )
-        self._soh = _health_fraction(self._engine.step_normalized(t_secs, soc, temperature_c))
-        self._fec = float(self._engine.model.stressors["efc"][-1])
+        self._fec = self._engine.efc()
         self._calendar_seconds += len(day.soc) * day.step_seconds
         return DegradationStep(
             soh_fraction=self._soh,

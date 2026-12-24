@@ -328,6 +328,16 @@ DAILY_CONTROLLER = {
         "soc_states": 7,
     },
 }
+# Without Numba the planner above takes minutes.
+SMALL_CONTROLLER = {
+    **DAILY_CONTROLLER,
+    "smart_charging": {
+        **DAILY_CONTROLLER["smart_charging"],
+        "target_levels": 3,
+        "soc_states": 3,
+        "forecast_horizon_days": 1,
+    },
+}
 BLAST = {"degradation_engine": "blast", "blast_model": "lfp_gr_250ah_prismatic"}
 
 
@@ -337,7 +347,7 @@ BLAST = {"degradation_engine": "blast", "blast_model": "lfp_gr_250ah_prismatic"}
         CROSSES_TWICE,
         {**CROSSES_TWICE, "enable_resistance_fade": True, "terminal_value": {"basis": "battery_health_fraction"}},
         {**BLAST, "battery_eol_percentage": 0.985, "projection_years": 3},
-        {**DAILY_CONTROLLER, "battery_eol_percentage": 0.95, "projection_years": 3},
+        {**SMALL_CONTROLLER, "battery_eol_percentage": 0.95, "projection_years": 3},
     ],
     ids=["native", "resistance-and-credit", "blast", "daily-controller"],
 )

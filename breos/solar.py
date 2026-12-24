@@ -61,7 +61,7 @@ from breos.pv.model_options import (
 from breos.pv.model_options import (
     TRANSPOSITION_MODELS as TRANSPOSITION_MODELS,
 )
-from breos.pv.shading import CIRCUMSOLAR_MODELS, ArrayShading, ModuleMeanShading, as_shading_table
+from breos.pv.shading import CIRCUMSOLAR_MODELS, ArrayShading, ModuleMeanShading, PanelShade, as_shading_table
 from breos.pv.temperature import calculate_cell_temperature
 from breos.pv_modules import PVModuleParams, get_module
 from breos.utils import (
@@ -413,6 +413,12 @@ class _OrientedIrradiance:
     rear_effective_irradiance: Optional[np.ndarray]
 
     @cached_property
+    def sun(self) -> tuple[np.ndarray, np.ndarray]:
+        """The sun's azimuth and elevation at each step, where a shading table is read."""
+        azimuth = np.asarray(self.solarpos.azimuth, dtype=float)
+        return azimuth, 90.0 - np.asarray(self.solarpos.apparent_zenith, dtype=float)
+
+    @cached_property
     def poa_global(self) -> np.ndarray:
         return self._part("poa_global")
 
@@ -605,7 +611,7 @@ def _oriented_irradiance(
 
 
 def _irradiance_at_panel(
-    oriented: _OrientedIrradiance, shading: Optional[ArrayShading] = None
+    oriented: _OrientedIrradiance, shading: Optional[ArrayShading | PanelShade] = None
 ) -> _IrradianceModelResult:
     """One panel's plane-of-array and effective irradiance and cell temperature, after its near shading.
 
@@ -621,15 +627,14 @@ def _irradiance_at_panel(
     beam's shaded fraction. The ground-reflected and rear irradiance are not
     shaded.
     """
-    pv_params, solarpos = oriented.pv_params, oriented.solarpos
+    pv_params = oriented.pv_params
     poa_global = oriented.poa_global
     front_effective_irradiance = oriented.front_effective_irradiance
     rear = oriented.rear_effective_irradiance
     rear_effective_irradiance = np.zeros_like(front_effective_irradiance, dtype=float) if rear is None else rear
     poa_global_unshaded = None
     effective_irradiance_unshaded = None
-    sun_azimuth = np.asarray(solarpos.azimuth, dtype=float)
-    sun_elevation = 90.0 - np.asarray(solarpos.apparent_zenith, dtype=float)
+    sun_azimuth, sun_elevation = oriented.sun
     if shading is not None:
         poa_global_unshaded = poa_global
         effective_irradiance_unshaded = front_effective_irradiance + rear_effective_irradiance

@@ -919,7 +919,7 @@ def blast_inputs(record: dict[str, dict[str, list[float]]]) -> Iterator[None]:
     from breos.degradation.engine import BlastEngine
     from breos.degradation.validation import BlastWarningCollector
 
-    # Every BLAST step, checked or already normalised, goes through step_normalized.
+    # Every vendored BLAST step, checked or already normalised, goes through step_normalized.
     step, check = BlastEngine.step_normalized, BlastWarningCollector.check_experimental_range
     start_soh: dict[str, float] = {}
 
@@ -941,6 +941,8 @@ def blast_inputs(record: dict[str, dict[str, list[float]]]) -> Iterator[None]:
         check(self, t_secs, soc, temperature_c)
 
     with (
+        # The compiled day would pass both functions by; the numbers are the same.
+        mock.patch.object(BlastEngine, "compile_days", lambda self: None),
         mock.patch.object(BlastEngine, "step_normalized", stepping),
         mock.patch.object(BlastWarningCollector, "check_experimental_range", recording),
     ):
