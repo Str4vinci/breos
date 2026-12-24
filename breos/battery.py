@@ -3214,7 +3214,7 @@ def _simulate_core(
 
         # A test's stand-in for the dispatch gets the per-day call it was written for.
         if dispatch_day is not _dispatch_day_numba or not VehicleSpan.supports(
-            vehicle_lifecycle, stationary, has_battery=has_battery, step_seconds=hours_per_step * 3600.0
+            vehicle_lifecycle, stationary, aging, has_battery=has_battery, step_seconds=hours_per_step * 3600.0
         ):
             return None
         return VehicleSpan(
@@ -3769,7 +3769,7 @@ def _simulate_detailed_run(
         controller_instructions=core.controller_instructions,
         vehicle_carry=core.vehicle_carry,
         vehicle_end_of_life_events=core.vehicle_end_of_life_events,
-        vehicle_degradation_tracking=core.vehicle_degradation_tracking,
+        vehicle_degradation_tracking=list(core.vehicle_degradation_tracking),
     )
 
 

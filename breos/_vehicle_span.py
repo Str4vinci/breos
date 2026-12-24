@@ -30,6 +30,7 @@ from breos._battery_span import (
     _adapter_model,
     _closed_days,
     _compiled_native,
+    _in_doubles,
     _ready_rainflow,
     _saved_rainflow,
 )
@@ -328,6 +329,13 @@ class DailyRecords(UserList):
         # Without reading ``data``: a day Python closes would build every day before it.
         self._waiting.append(lambda: [item])
 
+    # Lazy only within the run that made it: a copy, and a pickle to another process, is the plain list.
+    def __copy__(self) -> list[dict[str, Any]]:  # type: ignore[override]
+        return list(self.data)
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        return list, (list(self.data),)
+
     def later(self, build: Callable[[], list[dict[str, Any]]]) -> None:
         self._waiting.append(build)
 
@@ -427,14 +435,36 @@ class VehicleSpan:
 
     @staticmethod
     def supports(
-        vehicle_lifecycle: "VehicleLifecycle", lifecycle: object, *, has_battery: bool, step_seconds: float
+        vehicle_lifecycle: "VehicleLifecycle",
+        lifecycle: object,
+        aging: "_AgingState",
+        *,
+        has_battery: bool,
+        step_seconds: float,
     ) -> bool:
-        """Whether both packs age on the compiled native model, on one step length."""
+        """Whether both packs age on the compiled native model, on one step length and in float64."""
+        numbers = [*VehicleSpan._state(vehicle_lifecycle), *(SpanBattery._state(aging) if has_battery else ())]
+        if not _in_doubles(*numbers):
+            return False
         adapters = [vehicle_lifecycle.lifecycle, *([lifecycle] if has_battery else [])]
         native = [_compiled_native(adapter) for adapter in adapters]
         # A carried count on another step length is refused by the Python path.
         return all(
             adapter is not None and adapter._rainflow._step_seconds in (None, step_seconds) for adapter in native
+        )
+
+    @staticmethod
+    def _state(vehicle: "VehicleLifecycle") -> tuple[float, ...]:
+        """The values of the car's ``pack``."""
+        return (
+            vehicle.soh,
+            vehicle.fec,
+            vehicle.calendar_seconds,
+            vehicle.cycle_deg,
+            vehicle.calendar_deg,
+            vehicle.fec_all,
+            vehicle.start_soc,
+            vehicle.start_temperature,
         )
 
     def advance(self, lo: int, packed: Sequence[Any], battery_tracking: list[dict[str, Any]]) -> int:
@@ -448,18 +478,7 @@ class VehicleSpan:
         adapter = vehicle.lifecycle
         assert isinstance(adapter, NativeDegradationAdapter)
         vehicle_rainflow = _ready_rainflow(adapter, self._step_seconds, self._steps_per_day)
-        vehicle_pack = np.array(
-            [
-                vehicle.soh,
-                vehicle.fec,
-                vehicle.calendar_seconds,
-                vehicle.cycle_deg,
-                vehicle.calendar_deg,
-                vehicle.fec_all,
-                vehicle.start_soc,
-                vehicle.start_temperature,
-            ]
-        )
+        vehicle_pack = np.array(self._state(vehicle), dtype=np.float64)
         battery_arguments = (
             (
                 np.empty(HEALTH_SIZE),

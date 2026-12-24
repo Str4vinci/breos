@@ -1,6 +1,8 @@
 """The compiled pass over a vehicle run's days repeats the Python day loop bit for bit."""
 
+import copy
 import dataclasses
+import pickle
 
 import numpy as np
 import pandas as pd
@@ -45,7 +47,7 @@ CASES = {
 }
 
 
-def _run(battery, vehicle, *, freq, backend, days=50, finalize=True):
+def _run(battery, vehicle, *, freq, backend, days=50, finalize=True, **options):
     index = pd.date_range("2025-03-01", periods=days * (24 if freq == "h" else 96), freq=freq, tz="UTC")
     hour = index.hour + index.minute / 60.0
     cloud = np.random.default_rng(3).uniform(0.1, 1.0, days)[(index.dayofyear - index.dayofyear[0]).to_numpy()]
@@ -62,6 +64,7 @@ def _run(battery, vehicle, *, freq, backend, days=50, finalize=True):
         vehicle_schedule=resolve_vehicle_schedule(config, index, timezone="Europe/Lisbon", reference_year=2025),
         execution_backend=backend,
         finalize_degradation=finalize,
+        **options,
     )
     return core
 
@@ -133,3 +136,23 @@ def test_daily_records_build_only_when_read():
     assert not built
     assert records == [{"day": 0}, {"day": 1}]
     assert built == [1] and len(records) == 2
+
+
+@pytest.mark.parametrize("copied", [copy.copy, copy.deepcopy, lambda records: pickle.loads(pickle.dumps(records))])
+def test_a_copy_of_the_daily_records_is_the_plain_list(copied):
+    records = _vehicle_span.DailyRecords()
+    records.append({"day": 0})
+    records.later(lambda: [{"day": 1}])
+    result = copied(records)
+    assert type(result) is list and result == [{"day": 0}, {"day": 1}]
+
+
+@needs_numba
+def test_a_carry_in_single_precision_is_summed_like_the_reference():
+    runs = []
+    for backend in ("python", "numba"):
+        first = _run({}, {}, freq="h", backend=backend, days=10, finalize=False)
+        carry = dataclasses.replace(first.vehicle_carry, fec_all_packs=np.float32(1.1))
+        runs.append(_run({}, {}, freq="h", backend=backend, days=10, vehicle_carry=carry))
+    assert repr(runs[0].vehicle_carry) == repr(runs[1].vehicle_carry)
+    assert repr(list(runs[0].vehicle_degradation_tracking)) == repr(list(runs[1].vehicle_degradation_tracking))
