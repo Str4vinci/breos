@@ -133,6 +133,12 @@ def test_a_study_continued_and_extended_from_its_file_is_a_new_one(
     new_3, new_5 = study(config, 3, "new3.db", **settings), study(config, 5, "new5.db", **settings)
     _assert_same(study(config, 5, **settings), new_5)
     assert "restart" not in study(config, 1, **settings).provenance
+    if config is USED:
+        record = new_3.provenance
+        assert (record["battery_initial_soh_pct"], record["battery_replacement"]["soh_pct"]) == (71.0, 80.01)
+        assert record["battery_history"]["years"] > record["battery_replacement"]["years"] > 0.0
+    else:
+        assert not {"battery_initial_soh_pct", "battery_history", "battery_replacement"} & set(new_3.provenance)
 
     # One batch is saved: a run for each worker.
     (tmp_path / "3.db").touch()  # As a study that stopped while it made the file.

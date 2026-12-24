@@ -247,6 +247,16 @@ def test_whole_numbers_may_be_written_as_floats():
         ({"battery": {"replacement_soh": 0.7, "replacement_cost": 9.0}}, "battery.replacement_soh .0.7. must be above"),
         ({"battery": {"replacement_soh": 0.8}}, "needs battery.replacement_cost_per_kwh"),
         (
+            {
+                "battery": {
+                    "degradation_engine": "blast",
+                    "blast_model": "nmc111_gr_sanyo_2ah",
+                    "enable_resistance_fade": True,
+                }
+            },
+            "cannot be combined with battery.enable_resistance_fade",
+        ),
+        (
             {"battery": {"replacement_soh": 0.8, "replacement_cost": "calculate"}},
             "needs battery.replacement_cost_per_kwh",
         ),

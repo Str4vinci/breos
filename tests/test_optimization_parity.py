@@ -302,7 +302,8 @@ def test_a_replacement_price_per_kwh_is_checked(price):
 
 def test_a_study_without_a_battery_has_no_used_battery(open_meteo_weather):
     """The past never reaches this health, which only matters where a battery is built."""
-    from breos.optimization import evaluate_projected_design
+    pytest.importorskip("pymoo")
+    from breos.optimization import evaluate_design_list, evaluate_projected_design
 
     idx = pd.date_range("2023-01-01", periods=8760, freq="h", tz="UTC")
     config = _problem_config()
@@ -312,7 +313,10 @@ def test_a_study_without_a_battery_has_no_used_battery(open_meteo_weather):
     design = {"n_modules": 2, "tilt": 30.0, "azimuth": 180.0}
     inputs = (open_meteo_weather(idx), pd.DataFrame({"Load": 500.0}, index=idx), config)
     provenance = evaluate_projected_design(*inputs, battery_kwh=0.0, **design).provenance
-    assert not {"battery_initial_soh_pct", "battery_history", "battery_replacement"} & set(provenance)
+    designs = pd.DataFrame([{"Modules": 2, "Battery_kWh": 0.0, "Tilt": 30.0, "Azimuth": 180.0}])
+    listed = evaluate_design_list(*inputs[:2], config, designs).details["provenance"]
+    for record in (provenance, listed):
+        assert not {"battery_initial_soh_pct", "battery_history", "battery_replacement"} & set(record)
     with pytest.raises(ValueError, match="not reached within 40 years"):
         evaluate_projected_design(*inputs, battery_kwh=1.0, **design)
 

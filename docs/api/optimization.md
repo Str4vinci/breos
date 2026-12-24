@@ -119,11 +119,12 @@ AC-coupled battery's inverter is added in the same way, unless
 `battery.inverter_lifetime_years` gives that inverter its own replacements.
 `financials.replacement_cost_learning` lowers the battery's part of the price
 only. App takes one whole price, `battery_replacement_cost`, and lowers all of it,
-so with an annual fall in price, set `battery.inverter_lifetime_years` to get
-the same result in App.
+so the two then give a different NPV for an AC-coupled battery. They agree when
+the inverter has its own lifetime in both (`battery.inverter_lifetime_years`, in
+App `battery_inverter_lifetime_years`), which also replaces it on its own schedule.
 `battery.replacement_cost` is one whole price for every design, so give only one
 of the two. A used replacement (`battery.replacement_soh` below 1) needs one of
-them, because the storage cost per kWh is that of a new battery:
+them, because the storage cost per kWh is that of the first battery:
 
 ```toml
 [battery]
@@ -272,7 +273,10 @@ with a `minimum_service` description;
 `details["battery_replacement_treatment"]` holds the same record.
 `battery_degradation_model` records the ageing model the study scores
 batteries with: `degradation_engine`, and `calendar_model` (native) or
-`blast_model` (BLAST), the other one `null`.
+`blast_model` (BLAST), the other one `null`. With used batteries,
+`battery_initial_soh_pct` is the health the first one starts with, and
+`battery_history` and `battery_replacement` hold the past of the first battery
+and of every replacement, as in App's `degradation` block.
 
 Both also carry an `execution` record, built as App and Monte Carlo build
 theirs: the backend that ran (`execution_backend`), the one asked for

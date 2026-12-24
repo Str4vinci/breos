@@ -16,7 +16,8 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   is below 1, with its past in `[battery.history]`. `battery.replacement_soh`
   replaces a worn battery with a used one, and `battery.replacement_cost_per_kwh`
   prices each replacement by the capacity of the design. `calculate_costs` takes
-  the same price as `replacement_cost_per_kwh`.
+  the same price as `replacement_cost_per_kwh`. With used batteries, the
+  provenance of the optimizer and of Monte Carlo records their health and past.
 - `battery_replacement_soh` replaces a worn battery with a used one, which brings
   its own age, use and resistance. It needs `battery_replacement_cost`, the price
   of that battery. The estimated residual value then uses that price and the
@@ -84,6 +85,8 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   80. A value above 1 is refused. Below 1 the battery now starts with the age and
   use of its past, not only with less capacity, so results change, and it must be
   above `battery.eol_percentage`.
+- The optimizer refuses `battery.enable_resistance_fade` with the BLAST engine
+  when it reads the config, as App does, and takes only true or false for it.
 - The BLAST state that `return_degradation_state=True` returns holds only the
   newest value of each model array, as the native state does. It held one value
   per simulated day, 1.6 to 3.5 MB as JSON after 19 years, and is now about

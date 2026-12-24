@@ -269,10 +269,10 @@ BATTERY_TABLE = TableSpec(
                 "max_charge_power_w",
                 "max_discharge_power_w",
                 "power_limit_c_rate",
-                "enable_resistance_fade",
             ),
             anything,
         ),
+        "enable_resistance_fade": boolean,
         # Stored normalised, as App stores its top-level calendar_model.
         "calendar_model": check_calendar_model,
         # Read by the battery temperature builder, which checks it.
@@ -464,6 +464,10 @@ def _check_blast_model(battery: Mapping[str, Any]) -> None:
         if blast_model not in ENABLED_BLAST_MODEL_KEYS:
             available = ", ".join(ENABLED_BLAST_MODEL_KEYS)
             raise ValueError(f"Unknown battery.blast_model {blast_model!r}. Available: {available}")
+        if battery.get("enable_resistance_fade"):
+            raise ValueError(
+                "battery.degradation_engine = 'blast' cannot be combined with battery.enable_resistance_fade"
+            )
     elif blast_model is not None:
         raise ValueError("battery.blast_model requires battery.degradation_engine = 'blast'")
 

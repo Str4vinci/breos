@@ -33,7 +33,7 @@ from breos.constants import (
     default_power_limit_c_rate,
 )
 from breos.degradation.history import BatteryHistory
-from breos.degradation.results import used_battery_records
+from breos.degradation.results import used_battery_provenance
 from breos.dispatch_instructions import DispatchInstructions
 from breos.economics import (
     DEFAULT_INVERTER_LIFETIME_YEARS,
@@ -1223,13 +1223,16 @@ class _DesignStudy:
         execution_backend: str,
         weather_by_year: Optional[Sequence[pd.DataFrame]] = None,
         resolve_solar_position: bool = False,
+        installs_battery: bool = True,
     ) -> "_DesignStudy":
         """Prepare a study from a resolved config.
 
         ``battery_kwh`` is the largest battery the study installs, which
         decides whether smart charging may run; ``battery_key`` names it in
-        the error when it is zero.
+        the error when it is zero. ``installs_battery=False`` says that no
+        design has one, whatever the limit allows.
         """
+        installs_battery = installs_battery and battery_kwh > 0.0
         location = _site_location(config["location"])
         weather = _prepare_study_weather(tmy_data, config, location)
         frames = None
@@ -1306,8 +1309,8 @@ class _DesignStudy:
             ),
             battery_replacement_treatment=_battery_replacement_treatment(battery, config["costs"]),
             execution_backend=execution_backend,
-            starting_pack=_pack(battery, "initial_soh") if battery_kwh > 0.0 else None,
-            replacement_pack=_pack(battery, "replacement_soh") if battery_kwh > 0.0 else None,
+            starting_pack=_pack(battery, "initial_soh") if installs_battery else None,
+            replacement_pack=_pack(battery, "replacement_soh") if installs_battery else None,
         )
 
     def dc_power(self, arrays: Sequence[Tuple[int, Any, Any]]) -> Union[pd.Series, list[pd.Series]]:
@@ -1422,11 +1425,6 @@ class _DesignStudy:
         config = self.config
         frames = self.weather_by_year
         engine = str((config.get("battery") or {}).get("degradation_engine", "native"))
-        used: Dict[str, Any] = {}
-        if self.starting_pack is not None:
-            # The health reached, rounded as App's result rounds it.
-            used["battery_initial_soh_pct"] = round(self.starting_pack.soh * 100.0, 2 if engine == "native" else 1)
-        used.update(used_battery_records(engine, self.starting_pack, self.replacement_pack))
         return {
             **self.pricing.provenance(),
             "economics": projection_rates_record(_projection_rates(config["financials"])),
@@ -1436,7 +1434,7 @@ class _DesignStudy:
             **({"weather_by_year": [weather_metadata(frame) for frame in frames]} if frames is not None else {}),
             "battery_degradation_model": _battery_degradation_model(config.get("battery") or {}),
             "battery_power_limit": _battery_power_limit(config.get("battery") or {}),
-            **used,
+            **used_battery_provenance(engine, self.starting_pack, self.replacement_pack),
             **extra,
             "battery_replacement_treatment": dict(self.battery_replacement_treatment),
         }
@@ -1666,6 +1664,7 @@ try:
             *,
             elementwise_runner=None,
             execution_backend: str = DEFAULT_EXECUTION_BACKEND,
+            installs_battery: bool = True,
         ):
             # Passed explicitly by the caller, never read out of ``config``.
             # Candidate scoring is the hottest loop in the package, which makes
@@ -1687,6 +1686,7 @@ try:
                 battery_key="constraints.max_battery_kwh",
                 resolve_solar_position=True,
                 execution_backend=backend,
+                installs_battery=installs_battery,
             )
             # Candidates are scored over the project lifetime only; the
             # resolver refuses the removed annual basis.
@@ -2770,7 +2770,9 @@ def evaluate_design_list(
         _refuse_economic_restart(config)
     requested_backend = execution_backend
     execution_backend = require_backend(requested_backend)
-    problem = SolarDesignProblem(tmy_data, houseload, config, execution_backend=execution_backend)
+    problem = SolarDesignProblem(
+        tmy_data, houseload, config, execution_backend=execution_backend, installs_battery=largest_kwh > 0.0
+    )
     problem.east_west_tilt_deg = None
 
     header, inputs = _restart_header(problem, {}, tmy_data, houseload)
