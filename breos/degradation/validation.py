@@ -81,6 +81,24 @@ class BlastWarningCollector:
         }
         warnings.warn(message, warning_class, stacklevel=3)
 
+    def pending_limits(self) -> list[float]:
+        """The bounds :meth:`check_experimental_range` would still warn outside of.
+
+        Lowest and highest temperature, SOC and depth of discharge, then the
+        highest charge and discharge C-rate. A recorded field has no bound
+        any more.
+        """
+        limits = self._profile.experimental_range
+        bounds = []
+        for field, name in (("temperature_c", "cycling_temperature_c"), ("soc", "soc"), ("dod", "dod")):
+            pending = _RANGE_CODES[field] not in self._records
+            bounds.append(float(min(limits[name])) - 1e-12 if pending else -np.inf)
+            bounds.append(float(max(limits[name])) + 1e-12 if pending else np.inf)
+        for field in ("c_rate_charge", "c_rate_discharge"):
+            pending = _RANGE_CODES[field] not in self._records
+            bounds.append(float(limits[f"max_{field}"]) + 1e-12 if pending else np.inf)
+        return bounds
+
     def check_experimental_range(
         self,
         t_secs: np.ndarray,

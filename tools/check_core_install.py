@@ -31,6 +31,7 @@ OPTIONAL = (
 EXTRA_ONLY = {
     "breos._numba_dispatch_kernels": "numba",
     "breos._numba_span_kernels": "numba",
+    "breos.degradation._blast_kernel": "llvmlite",  # comes with the numba extra
     "breos.pv._shaded_string_kernel": "numba",
     "breos.pv._shared_input_kernel": "numba",
     "breos.plotting": "matplotlib",

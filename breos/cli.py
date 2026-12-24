@@ -256,6 +256,8 @@ def _load_options(category: str) -> list[dict[str, Any]]:
                 "export_price_per_kwh": value.get("electricity_sold_cost"),
                 "storage_cost_per_kwh": value.get("storage_cost_per_kwh"),
                 "sources": value["sources"],
+                # The price groups without a survey or official source behind them.
+                "provisional": value["provisional"],
             }
             for key, value in sorted(presets.items())
         ]
@@ -307,9 +309,10 @@ def _format_options(category: str, rows: list[dict[str, Any]]) -> str:
         return "\n".join(lines)
     if category == "cost-presets":
         return "\n".join(
-            f"{row['key']}: buy {row['electricity_cost_per_kwh']} {row['currency']}/kWh, "
+            f"{row['key']}{'*' if row['provisional'] else ''}: buy {row['electricity_cost_per_kwh']} {row['currency']}/kWh, "
             f"sell {row['export_price_per_kwh']} {row['currency']}/kWh, "
             f"battery {row['storage_cost_per_kwh']} {row['currency']}/kWh"
+            + (f" (* provisional: {', '.join(row['provisional'])})" if row["provisional"] else "")
             for row in rows
         )
     if category == "emissions":

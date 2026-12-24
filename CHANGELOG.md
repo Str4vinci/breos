@@ -18,6 +18,22 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   prices each replacement by the capacity of the design. `calculate_costs` takes
   the same price as `replacement_cost_per_kwh`. With used batteries, the
   provenance of the optimizer and of Monte Carlo records their health and past.
+- Cost presets for homes in Austria, Belgium (Flanders), France, Great Britain,
+  the Netherlands and Switzerland: `residential_at`, `residential_be`,
+  `residential_fr`, `residential_gb` (GBP), `residential_nl` and
+  `residential_ch` (CHF). They use the prices known for 2027 and name the
+  source and date of each price.
+- Provisional cost presets for homes in Denmark, Finland, Ireland, Italy,
+  Luxembourg, Norway and Sweden. The PV or battery prices, or both, come from
+  single sellers or comparison sites.
+- Provisional cost presets for homes in Bulgaria, Croatia, Cyprus, Czechia,
+  Estonia, Greece, Latvia, Poland and Slovakia. The PV and battery prices come
+  from single sellers or comparison sites.
+- `[costs] installation_cost_per_kwp` and `installation_cost_pv` price a PV
+  system the way offers and surveys quote it: per installed kWp, plus a fixed
+  part that a system without modules does not pay. Both are 0 by default.
+- `breos list cost-presets` and the options page show which prices of a cost
+  preset are provisional, so without a survey or public source behind them.
 - `[costs] battery_replacement_cost_fixed` adds a price to each battery
   replacement that does not depend on its size, such as labour. It is 0 by
   default. Until now a replacement could only cost the price per kWh, or a whole
@@ -92,11 +108,12 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 
 ### Changed
 
-- The `residential_de` cost preset prices a battery at 1321 EUR plus 268 EUR/kWh,
-  from offers collected by the German consumer advice centre; it was 400 EUR
-  plus 500 EUR/kWh without a source. A 10 kWh battery costs 4001 EUR instead of
-  5400 EUR, and a replacement 2680 EUR instead of 5000 EUR. Set
-  `battery_replacement_cost_fixed` for the work of a replacement.
+- The `residential_de` and `residential_es` cost presets have new prices, each
+  with a source. In Germany, import costs 0.33 EUR/kWh (was 0.4042), export pays
+  0.07 (was 0.079), PV costs 6900 EUR plus 722 EUR/kWp and a battery 1321 EUR
+  plus 268 EUR/kWh (was 400 EUR plus 500 EUR/kWh). In Spain, import costs 0.1949
+  (was 0.2841), export pays 0.044 (was 0.08), PV costs 1487 EUR/kWp and a battery
+  780 EUR/kWh. A small plug-in system sets `installation_cost_pv` to 0.
 - The default and preset price of a hybrid inverter is now 102.48 EUR/kW, the
   value of its source; it was 102.58. A DC-coupled system with a battery costs
   0.10 EUR less for each kW of its inverter, at the start and at each inverter
@@ -142,6 +159,7 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   change.
 - Configurations with large shading tables are copied and recorded faster.
   Results do not change.
+- With Numba, BLAST battery ageing runs in compiled code. Results do not change.
 - The optimizer and Monte Carlo are faster. They compute the money and the
   headline figures of a design or run directly from its yearly totals, and build
   the yearly tables only when they are asked for. A Monte Carlo study with PV
