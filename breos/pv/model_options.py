@@ -17,6 +17,7 @@ import numpy as np
 import pandas as pd
 from pvlib.albedo import SURFACE_ALBEDOS
 
+from breos._sun_cache import sun_frame
 from breos.utils import get_hours_per_step
 from breos.weather import weather_representative_time_offset
 
@@ -276,7 +277,8 @@ def solar_position_at_labels(
     """
     method = resolve_solar_position_method(solar_position)
     offset = solar_position_time_offset(method, weather, freq)
-    solarpos = location.get_solarposition(times=times + offset)
+    shifted = times + offset
+    solarpos = sun_frame("solar_position", location, shifted, lambda: location.get_solarposition(times=shifted))
     solarpos.index = times
     return solarpos, method
 
