@@ -591,6 +591,8 @@ def test_lcoe_discounts_a_float32_swap_instant_in_its_own_dtype():
         ("residential_at", 10, 10, 13320 + 7800),
         ("residential_be", 5, 15, 5000 + 9000),
         ("residential_ch", 5, 10, 14506 + 6964),
+        ("residential_de", 10, 10, 14120 + 4001),
+        ("residential_es", 5, 5, 7435 + 3900),
         ("residential_fr", 6, 9, 11700 + 8100),
         ("residential_gb", 5, 10, 8223.5 + 8442),
         ("residential_nl", 4, 10, 3557 + 7500),
