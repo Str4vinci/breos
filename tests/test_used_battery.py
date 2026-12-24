@@ -145,6 +145,8 @@ def _run(days, pack, *, eol=0.5, replacement=None, engine=None, resistance=False
     """The results of ``days`` equal sunny days for a home that starts with ``pack``."""
     index = pd.date_range("2025-01-01", periods=24 * days, freq="h", tz="UTC")
     sun = np.tile(np.r_[np.zeros(8), np.full(8, 3000.0), np.zeros(8)], days)
+    # The battery is warm from its discharge in the last hour of each day.
+    load = np.tile(np.r_[np.full(16, 700.0), np.zeros(7), 2000.0], days)
     battery = BatteryConfig(
         nominal_energy_wh=5000.0,
         initial_soh=pack.soh * 100.0,
@@ -155,7 +157,7 @@ def _run(days, pack, *, eol=0.5, replacement=None, engine=None, resistance=False
     )
     return simulate_energy_balance(
         pd.Series(sun, index=index),
-        pd.DataFrame({"Load": 700.0}, index=index),
+        pd.DataFrame({"Load": load}, index=index),
         battery,
         freq="h",
         temperature_series=pd.Series(20.0, index=index),
@@ -180,6 +182,8 @@ def test_a_used_replacement_runs_on_like_a_project_that_starts_with_it(engine):
 
     swap = swapped.iloc[23]
     assert swap["Battery_SOH"] == used.soh * 100.0
+    # The old battery ran warm in that hour; the new one starts at the temperature around it.
+    assert swap["T_cell"] > 20.5
     assert swap["Battery_Replacement_Energy_Added"] == pytest.approx(5000.0 * used.soh * 0.9)
     assert swap["Battery_PV_Origin_Energy_End"] == swap["Battery_Grid_Origin_Energy_End"] == 0.0
     for column in ("Battery_SOH", "Battery_Energy", "Import_From_Grid", "PV_DC_Curtailed"):
