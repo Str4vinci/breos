@@ -32,6 +32,7 @@ from numba import njit
 from numba.extending import register_jitable
 
 from breos import _dispatch
+from breos.degradation import _rainflow_kernel
 
 for _helper in (
     _dispatch._dc_ac,
@@ -47,3 +48,8 @@ for _helper in (
     register_jitable(fastmath=False)(_helper)
 
 _dispatch_day_kernel = njit(cache=True, fastmath=False, nogil=True)(_dispatch._dispatch_day)
+
+for _rainflow_helper in (_rainflow_kernel._emit_cycle, _rainflow_kernel._push_reversal):
+    register_jitable(fastmath=False)(_rainflow_helper)
+
+_rainflow_day_kernel = njit(cache=True, fastmath=False, nogil=True)(_rainflow_kernel.rainflow_day)
