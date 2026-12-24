@@ -337,7 +337,7 @@ def cost_params():
         module_cost_per_w=0.125,
         battery_cost_per_kwh=500.0,
         dc_ac_ratio=1.25,
-        inverter_cost_per_kw=102.58,
+        inverter_cost_per_kw=102.48,
         inverter_cost_per_kw_nobatt=48.37,
         installation_cost_per_module=350.0,
         battery_installation_cost=350.0,

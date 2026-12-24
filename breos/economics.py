@@ -121,7 +121,7 @@ class CostParams:
     module_cost_per_w: float = 0.125  # currency/W
     battery_cost_per_kwh: float = BATTERY_REPLACEMENT_COST_PER_KWH  # currency/kWh
     dc_ac_ratio: float = 1.25  # DC/AC sizing ratio for inverter CAPEX
-    inverter_cost_per_kw: float = 102.58  # currency/kW (with battery)
+    inverter_cost_per_kw: float = 102.48  # currency/kW (with battery)
     inverter_cost_per_kw_nobatt: float = 48.37  # currency/kW (without battery)
     installation_cost_per_module: float = 350.0  # currency/module
     battery_installation_cost: float = 350.0  # currency, fixed
