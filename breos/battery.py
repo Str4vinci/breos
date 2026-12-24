@@ -10,6 +10,7 @@ This module handles battery energy storage simulation including:
 
 import dataclasses
 import math
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple, Union, cast
@@ -71,7 +72,7 @@ from breos.inverter import (
     as_inverter_conversion,
     convert_units,
 )
-from breos.utils import _datetime_index_ticks, get_hours_per_step, remap_datetime_index_years
+from breos.utils import _datetime_index_ticks, dominant_year, get_hours_per_step, remap_datetime_index_years
 from breos.vehicle import VehicleCarry, VehicleConfig, VehicleSchedule
 
 if TYPE_CHECKING:
@@ -285,6 +286,9 @@ class BatteryConfig:
     # order of the inverter units (one entry for a single inverter); empty
     # when every inverter may (ADR 0004 C15).
     pv_inverters_charge: Tuple[bool, ...] = field(default=(), kw_only=True)
+    # The degradation state a replacement starts from, as a run returns it for
+    # initial_degradation_state; None installs a new pack.
+    replacement_state: Optional[Mapping[str, Any]] = field(default=None, kw_only=True)
 
     @property
     def has_site_limit(self) -> bool:
@@ -518,8 +522,19 @@ def _align_curve_rows(inverter_curve_row: Optional[pd.Series], rng: pd.DatetimeI
     return array
 
 
+def _aligned_values(values: pd.Series, rng: pd.DatetimeIndex) -> Optional[np.ndarray]:
+    """A copy of ``values`` that are already finite float64 on ``rng``, or None when they need the full alignment."""
+    if values.dtype != np.float64 or not values.index.equals(rng):
+        return None
+    array = values.to_numpy(copy=True)
+    return array if np.isfinite(array).all() else None
+
+
 def _align_pv_dc(pv_dc: pd.Series, rng: pd.DatetimeIndex) -> np.ndarray:
     """Reindex PV DC power onto ``rng`` as float64, refusing a step without a finite value."""
+    ready = _aligned_values(pv_dc, rng)
+    if ready is not None:
+        return ready
     pv_values = pv_dc.reindex(rng)
     _require_complete_series(pv_values, "pv_dc")
     return cast(np.ndarray, pv_values.values.astype(np.float64))
@@ -564,8 +579,7 @@ def _align_input_arrays(
             rng_utc[0].tz_convert(load_idx.tz) < first or rng_utc[-1].tz_convert(load_idx.tz) > last
         )
         if extends_past_record and last.tz_localize(None) < first.tz_localize(None) + pd.DateOffset(years=1):
-            load_dominant_year = cast(int, load_utc.year.value_counts().idxmax())
-            sim_dominant_year = cast(int, rng_utc.year.value_counts().idxmax())
+            load_dominant_year, sim_dominant_year = dominant_year(load_utc), dominant_year(rng_utc)
             if load_dominant_year != sim_dominant_year:
                 year_offset = sim_dominant_year - load_dominant_year
                 houseload_series = remap_datetime_index_years(houseload_series, year_offset)
@@ -633,6 +647,8 @@ class AlignedSimulationInputs:
             of its nameplate, from temperature derating; None for none.
         inverter_curve_row: The efficiency curve's row position per step,
             from the operating DC voltage; None reads the conversion's own row.
+        inverter_units: Several inverters on this calendar, as a projection
+            aligns them once for its years; None for none.
     """
 
     index: pd.DatetimeIndex
@@ -644,6 +660,7 @@ class AlignedSimulationInputs:
     pv_chain_key: Optional[Tuple[Any, ...]] = None
     inverter_ac_derate: Optional[np.ndarray] = None
     inverter_curve_row: Optional[np.ndarray] = None
+    inverter_units: Optional[InverterUnits] = None
 
     def resolve_freq(self, freq: Optional[str]) -> str:
         """Return the inputs' own step, refusing a ``freq`` that disagrees with it."""
@@ -669,6 +686,7 @@ class AlignedSimulationInputs:
             pv_chain_key=self.pv_chain_key if pv_factor == 1.0 else None,
             inverter_ac_derate=self.inverter_ac_derate,
             inverter_curve_row=self.inverter_curve_row,
+            inverter_units=self.inverter_units,
         )
 
     def with_pv_dc(self, pv_dc: pd.Series) -> "AlignedSimulationInputs":
@@ -690,6 +708,7 @@ class AlignedSimulationInputs:
             freq=self.freq,
             inverter_ac_derate=self.inverter_ac_derate,
             inverter_curve_row=self.inverter_curve_row,
+            inverter_units=self.inverter_units,
         )
 
     def _pv_chain_cache_key(
@@ -832,7 +851,23 @@ def _resolve_degradation_engine(
         raise ValueError("blast_model is required when degradation_engine='blast'")
     if engine_key == "blast" and battery_config.enable_resistance_fade:
         raise ValueError("degradation_engine='blast' cannot be combined with enable_resistance_fade")
+    if battery_config.replacement_state is not None:
+        _check_replacement_state(battery_config.replacement_state, engine_key, blast_model, battery_config)
     return engine_key
+
+
+def _check_replacement_state(
+    state: Mapping[str, Any], engine_key: str, blast_model: Optional[str], battery_config: BatteryConfig
+) -> None:
+    """Refuse a replacement whose ageing state another model wrote."""
+    if state.get("degradation_engine") != engine_key:
+        raise ValueError(f"replacement_state must hold a {engine_key!r} degradation state")
+    if engine_key == "native":
+        check_carried_calendar_model(state, battery_config.calendar_model, "replacement battery")
+    else:
+        from breos.degradation.engine import check_snapshot
+
+        check_snapshot(str(blast_model), state["blast_engine"])
 
 
 def _carried_origin(value: Optional[float], name: str, limit_wh: float, limit_name: str) -> float:
@@ -1091,14 +1126,28 @@ class _ResultBuffers:
         return dict(self.columns)
 
     def to_frame(self, rng: pd.DatetimeIndex) -> pd.DataFrame:
-        """Assemble the public per-timestep results frame."""
-        frame = pd.DataFrame({"Datetime": rng, **self.columns})
+        """Assemble the public per-timestep results frame, which takes over ``matrix``.
+
+        The matrix already is the frame's float block, row for column, so it
+        is handed over as it is: collecting the columns one by one would copy
+        and sort them into the same block again. The columns that are not
+        matrix rows are inserted at their places in :data:`_FRAME_COLUMNS`.
+        """
+        frame = pd.DataFrame(self.matrix.T, columns=list(_ROW_COLUMNS), copy=False)
+        for position, name in enumerate(_FRAME_COLUMNS):
+            if name not in _ROW:
+                frame.insert(position, name, self.columns[name].copy())
+        frame.insert(0, "Datetime", rng)
         if self.vehicle_events:
             frame.attrs["vehicle_end_of_life_events"] = list(self.vehicle_events)
         return frame
 
 
-def _column_sums(columns: Dict[str, np.ndarray]) -> Dict[str, float]:
+# The rows only a vehicle writes. The day loop leaves them as allocated, zero, in a run without one.
+_VEHICLE_COLUMNS = frozenset(name for name in _ROW_COLUMNS if "Vehicle" in name)
+
+
+def _column_sums(columns: Dict[str, np.ndarray], zero_columns: AbstractSet[str] = frozenset()) -> Dict[str, float]:
     """Total every column, summing each distinct array only once.
 
     Several names are served by one array: ``Battery_Energy_End`` is the same
@@ -1106,18 +1155,22 @@ def _column_sums(columns: Dict[str, np.ndarray]) -> Dict[str, float]:
     shares one zero array between every column it never writes. Keying the
     work by array identity rather than by column name means those columns
     cost one reduction between them instead of one apiece, and reports the
-    same float for each, because it is literally the same reduction.
+    same float for each, because it is literally the same reduction. The
+    caller knows ``zero_columns`` to hold zeros only, so they are not read.
     """
     totals: Dict[int, float] = {}
     sums: Dict[str, float] = {}
     for name, values in columns.items():
+        if name in zero_columns:
+            sums[name] = 0.0
+            continue
         key = id(values)
         total = totals.get(key)
         if total is None:
             # Reduced over the same contiguous values, in the same order
             # pandas would use, so a summary total is bit-identical to the
             # detailed frame's total rather than merely close to it.
-            total = totals[key] = float(np.sum(values))
+            total = totals[key] = float(np.add.reduce(values))
         sums[name] = total
     return sums
 
@@ -1429,7 +1482,7 @@ def _apply_battery_replacement(
     grid_origin_energy_wh: float,
     battery_energy_beginning: float,
 ) -> Tuple[float, float, float, float]:
-    """Swap in a new pack, returning ``(energy, pv_origin, grid_origin, day_end_soc)``.
+    """Swap in a new or used pack, returning ``(energy, pv_origin, grid_origin, day_end_soc)``.
 
     Replacement happens *inside* the closing timestep, after that step's
     results were already recorded. The recorded end-of-step state is
@@ -1439,28 +1492,33 @@ def _apply_battery_replacement(
     unattributed (ADR 0002 A8).
     """
     replacement_energy_removed = battery_energy_wh
-    aging.soh_fraction = 1.0
-    aging.soh_percent = 100.0
-    aging.fec_cum = 0.0
-    aging.cumulative_cal_seconds = 0.0
-    aging.resistance_growth = 0.0
+    state = battery_config.replacement_state or {}
+    lifecycle.reset(battery_config.replacement_state)
+    aging.soh_fraction = lifecycle.soh()
+    aging.soh_percent = aging.soh_fraction * 100.0
+    aging.fec_cum = float(state.get("fec_cum", 0.0))
+    aging.cumulative_cal_seconds = float(state.get("cumulative_calendar_seconds", 0.0))
+    aging.resistance_growth = float(state.get("resistance_growth", 0.0))
     aging.eff_charge = battery_config.charge_efficiency
     aging.eff_discharge = battery_config.discharge_efficiency
-    aging.cumulative_cycle_deg = 0.0
-    aging.cumulative_cal_deg = 0.0
+    if battery_config.enable_resistance_fade and aging.resistance_growth:
+        aging.eff_charge, aging.eff_discharge = resistance_to_efficiency(
+            aging.resistance_growth, aging.eff_charge, aging.eff_discharge
+        )
+    aging.cumulative_cycle_deg = float(state.get("cumulative_cycle_degradation", 0.0))
+    aging.cumulative_cal_deg = float(state.get("cumulative_calendar_degradation", 0.0))
     aging.n_replacements += 1
     aging.replaced_capacity_wh += battery_config.nominal_energy_wh
 
-    battery_energy_wh = battery_config.nominal_energy_wh * battery_config.max_soc
+    battery_energy_wh = battery_config.nominal_energy_wh * aging.soh_fraction * battery_config.max_soc
     replacement_energy_added = battery_energy_wh
-    lifecycle.reset()
 
     out.replaced[step_index] = True
     out.replaced_capacity[step_index] = battery_config.nominal_energy_wh
     out.columns["Battery_Energy"][step_index] = battery_energy_wh
     out.columns["Battery_SOC_Normalized"][step_index] = 1.0
     out.columns["Battery_SOC_Absolute"][step_index] = battery_config.max_soc
-    out.columns["Battery_SOH"][step_index] = 100.0
+    out.columns["Battery_SOH"][step_index] = aging.soh_percent
     out.columns["Battery_PV_Origin_Energy_End"][step_index] = 0.0
     out.columns["Battery_Grid_Origin_Energy_End"][step_index] = 0.0
     out.columns["Battery_Replacement_Energy_Removed"][step_index] = replacement_energy_removed / hours_per_step
@@ -1682,31 +1740,31 @@ def _dispatch_no_battery_vectorized(
     # here is algebraically equivalent but differs by one ULP at low load.
     pv_production_wh = pv_dc_wh - clipping_loss_dc_wh - conversion_loss_wh
 
-    # Inverter_Loss is PV_Direct_Inverter_Loss when there is no battery: it is
-    # divided once and assigned twice. On the reduced summary buffer the
-    # second assignment writes the array the first one already filled, which
-    # is what makes sharing it safe: both names carry the same values.
-    curtailment_w = clipping_loss_dc_wh / hours_per_step
-    grid_export_w = grid_export_wh / hours_per_step
-    conversion_w = conversion_loss_wh / hours_per_step
+    # Inverter_Loss is PV_Direct_Inverter_Loss when there is no battery. The
+    # reduced summary buffer holds both names in one array.
+    def store(name: str, energy_wh: np.ndarray) -> None:
+        # Divided into the row itself, without an array in between.
+        np.divide(energy_wh, hours_per_step, out=out.columns[name][steps])
 
-    out.columns["PV_DC"][steps] = pv_dc_wh / hours_per_step
-    out.columns["PV_Production"][steps] = pv_production_wh / hours_per_step
-    out.columns["Houseload"][steps] = load_wh / hours_per_step
-    out.columns["PV_Delta"][steps] = (pv_production_wh - load_wh) / hours_per_step
-    out.columns["Import_From_Grid"][steps] = grid_import_wh / hours_per_step
+    store("PV_DC", pv_dc_wh)
+    store("PV_Production", pv_production_wh)
+    store("Houseload", load_wh)
+    store("PV_Delta", pv_production_wh - load_wh)
+    store("Import_From_Grid", grid_import_wh)
     out.columns["Battery_SOH"][steps] = 100.0
     out.columns["T_cell"][steps] = temperature_values[steps]
 
-    out.columns["PV_DC_To_Inverter"][steps] = (pv_dc_wh - clipping_loss_dc_wh) / hours_per_step
-    out.columns["PV_DC_Curtailed"][steps] = curtailment_w
-    out.columns["PV_AC_To_Load"][steps] = pv_ac_to_load_wh / hours_per_step
-    out.columns["PV_AC_Export"][steps] = grid_export_w
-    out.columns["PV_Direct_Inverter_Loss"][steps] = conversion_w
-    out.columns["Inverter_Night_Consumption"][steps] = (
-        0.0 if night_consumption_wh is None else night_consumption_wh / hours_per_step
-    )
-    out.columns["Inverter_Loss"][steps] = conversion_w
+    store("PV_DC_To_Inverter", pv_dc_wh - clipping_loss_dc_wh)
+    store("PV_DC_Curtailed", clipping_loss_dc_wh)
+    store("PV_AC_To_Load", pv_ac_to_load_wh)
+    store("PV_AC_Export", grid_export_wh)
+    store("PV_Direct_Inverter_Loss", conversion_loss_wh)
+    if night_consumption_wh is None:
+        out.columns["Inverter_Night_Consumption"][steps] = 0.0
+    else:
+        store("Inverter_Night_Consumption", night_consumption_wh)
+    if out.columns["Inverter_Loss"] is not out.columns["PV_Direct_Inverter_Loss"]:
+        store("Inverter_Loss", conversion_loss_wh)
     if battery_config.has_site_limit and not defer_site_limit:
         if _float_site_limits(battery_config):
             _apply_site_limits_to_steps(
@@ -2026,30 +2084,35 @@ def _build_summary_row(
     final_soh_percent: float,
     n_replacements: int,
     replaced_capacity_wh: float,
+    column_sums: Optional[Mapping[str, float]] = None,
 ) -> Tuple[Dict[str, float], float]:
     """Summarise a completed run, returning ``(summary_row, total_pv_wh)``.
 
     ``total_pv`` is both a summary row and a separate public return value, so
     it is computed once here and handed back rather than recomputed.
+    ``column_sums`` are the :func:`_column_sums` of ``buffers``, when the
+    caller has them.
     """
-    total_pv = np.sum(buffers.columns["PV_Production"]) * hours_per_step
-    total_load = np.sum(buffers.columns["Houseload"]) * hours_per_step
-    total_sell = np.sum(buffers.columns["PV_AC_Export"]) * hours_per_step
+
+    def total(name: str) -> np.float64:
+        return np.float64(np.sum(buffers.columns[name]) if column_sums is None else column_sums[name])
+
+    total_pv = total("PV_Production") * hours_per_step
+    total_load = total("Houseload") * hours_per_step
+    total_sell = total("PV_AC_Export") * hours_per_step
     for source in ("Battery_AC_Export", "Vehicle_AC_Export"):
-        total_sell += np.sum(buffers.columns[source]) * hours_per_step
-    total_import = np.sum(buffers.columns["Import_From_Grid"]) * hours_per_step
+        total_sell += total(source) * hours_per_step
+    total_import = total("Import_From_Grid") * hours_per_step
     # The home meter also serves a vehicle charger; what the vehicle returns
     # to the house is already in the house load (#503).
     demand = total_load
     if "PV_AC_To_Vehicle" in buffers.columns:
         demand = demand + hours_per_step * (
-            np.sum(buffers.columns["PV_AC_To_Vehicle"])
-            + np.sum(buffers.columns["Grid_AC_To_Vehicle"])
-            - np.sum(buffers.columns["Vehicle_AC_To_Load"])
+            total("PV_AC_To_Vehicle") + total("Grid_AC_To_Vehicle") - total("Vehicle_AC_To_Load")
         )
 
     percentage_imported = (total_import / demand * 100) if demand > 0 else 0
-    unserved = np.sum(buffers.columns["Site_Load_Unserved"]) * hours_per_step
+    unserved = total("Site_Load_Unserved") * hours_per_step
     percentage_unserved = (unserved / demand * 100) if demand > 0 else 0
 
     summary = {
@@ -2302,7 +2365,8 @@ def _build_simulation_summary(
     buffers = core.buffers
     aging = core.aging
     columns = buffers.column_arrays()
-    column_sums = _column_sums(columns)
+    # About half of the rows are a vehicle's, and reading them costs most of all: their memory is not touched before.
+    column_sums = _column_sums(columns, _VEHICLE_COLUMNS if core.vehicle_carry is None else frozenset())
 
     summary_row, total_pv = _build_summary_row(
         buffers,
@@ -2310,6 +2374,7 @@ def _build_simulation_summary(
         final_soh_percent=aging.soh_percent,
         n_replacements=aging.n_replacements,
         replaced_capacity_wh=aging.replaced_capacity_wh,
+        column_sums=column_sums,
     )
 
     final_state = None
@@ -2601,7 +2666,7 @@ def _simulate_core(
             )
         if inverter_units is not None:
             raise ValueError("inverter_units need the per-step series, not aligned inputs")
-        _units = None
+        _units = aligned.inverter_units
         rng = aligned.index
         _pv_dc_vals = aligned.pv_dc_w
         _load_vals = aligned.load_w

@@ -22,10 +22,9 @@ from breos.battery import (
 )
 from breos.degradation.history import BatteryHistory
 from breos.degradation.protocol import DegradationLifecycle
-from breos.degradation.validation import BlastAgingHorizonWarning, BlastExperimentalRangeWarning
+from breos.degradation.validation import WARNING_CLASSES
 
 MAX_YEARS = 40
-_WARNING_CLASSES = {"experimental_range": BlastExperimentalRangeWarning, "aging_horizon": BlastAgingHorizonWarning}
 # The project starts its own cycle count, at its own state of charge and temperature.
 _PROJECT_KEYS = ("native_rainflow_state", "day_start_soc_absolute", "day_start_temperature_c")
 
@@ -53,7 +52,7 @@ class UsedPack:
 def warn_about_past(pack: UsedPack) -> None:
     """Emit the BLAST warnings of the pack's past, once per project."""
     for record in _blast_warnings(pack.degradation_state):
-        warnings.warn(record["message"], _WARNING_CLASSES[record["category"]], stacklevel=2)
+        warnings.warn(record["message"], WARNING_CLASSES[record["category"]], stacklevel=2)
 
 
 def _blast_warnings(state: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -106,7 +105,7 @@ def used_pack(
 
     with warnings.catch_warnings():
         # Reported once for the whole past, by warn_about_past.
-        for warning_class in _WARNING_CLASSES.values():
+        for warning_class in WARNING_CLASSES.values():
             warnings.simplefilter("ignore", warning_class)
         days, aging, lifecycle = live(MAX_YEARS * 365, stop_at=soh)
         if aging.soh_fraction > soh:

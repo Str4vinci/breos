@@ -1,12 +1,20 @@
 """A battery that starts below full health: its past, its first step and what the project counts."""
 
 import numpy as np
+import pandas as pd
 import pytest
 
 from breos._used_battery import used_pack
 from breos.app_config import resolve_app_config
-from breos.battery import BatteryConfig, _age_one_period, _AgingState, _build_degradation_lifecycle
+from breos.battery import (
+    BatteryConfig,
+    _age_one_period,
+    _AgingState,
+    _build_degradation_lifecycle,
+    simulate_energy_balance,
+)
 from breos.degradation.history import BatteryHistory
+from breos.projection import build_battery_config
 from tests.offline_app import SCENARIOS, simulate_offline
 
 REFERENCE_DAY = BatteryHistory()
@@ -133,6 +141,149 @@ def test_a_used_pack_is_replaced_by_a_new_one():
     assert result["battery_degradation_history"][1]["cumulative_fec"] < 600.0
 
 
+def _run(days, pack, *, eol=0.5, replacement=None, engine=None, resistance=False):
+    """The results of ``days`` equal sunny days for a home that starts with ``pack``."""
+    index = pd.date_range("2025-01-01", periods=24 * days, freq="h", tz="UTC")
+    sun = np.tile(np.r_[np.zeros(8), np.full(8, 3000.0), np.zeros(8)], days)
+    battery = BatteryConfig(
+        nominal_energy_wh=5000.0,
+        initial_soh=pack.soh * 100.0,
+        eol_percentage=eol,
+        calendar_model=MODEL,
+        enable_resistance_fade=resistance,
+        replacement_state=None if replacement is None else replacement.degradation_state,
+    )
+    return simulate_energy_balance(
+        pd.Series(sun, index=index),
+        pd.DataFrame({"Load": 700.0}, index=index),
+        battery,
+        freq="h",
+        temperature_series=pd.Series(20.0, index=index),
+        initial_degradation_state=dict(pack.degradation_state),
+        **(engine or {}),
+    )[0]
+
+
+@pytest.mark.filterwarnings("ignore::UserWarning")
+@pytest.mark.parametrize(
+    "engine",
+    [{}, {"degradation_engine": "blast", "blast_model": "nmc811_grsi_lgm50_5ah"}],
+    ids=["native", "blast"],
+)
+def test_a_used_replacement_runs_on_like_a_project_that_starts_with_it(engine):
+    resistance = not engine
+    worn, used = (_pack(soh, enable_resistance_fade=resistance, **engine) for soh in (0.9, 0.95))
+    # The worn pack is at its threshold after the first day, and is replaced in that day's last hour.
+    swapped = _run(20, worn, eol=worn.soh, replacement=used, engine=engine, resistance=resistance)
+    started = _run(19, used, engine=engine, resistance=resistance)
+    assert swapped["Battery_Replaced"].tolist() == [False] * 23 + [True] + [False] * (19 * 24)
+
+    swap = swapped.iloc[23]
+    assert swap["Battery_SOH"] == used.soh * 100.0
+    assert swap["Battery_Replacement_Energy_Added"] == pytest.approx(5000.0 * used.soh * 0.9)
+    assert swap["Battery_PV_Origin_Energy_End"] == swap["Battery_Grid_Origin_Energy_End"] == 0.0
+    for column in ("Battery_SOH", "Battery_Energy", "Import_From_Grid", "PV_DC_Curtailed"):
+        np.testing.assert_allclose(swapped[column].to_numpy()[24:], started[column].to_numpy(), rtol=1e-12)
+
+
+BLAST = {"degradation_engine": "blast", "blast_model": "nmc811_grsi_lgm50_5ah"}
+
+
+@pytest.mark.filterwarnings("ignore::UserWarning")
+@pytest.mark.parametrize(
+    ("past", "change", "engine", "message"),
+    [
+        ({}, {}, BLAST, "must hold a 'blast' degradation state"),
+        (BLAST, {}, {}, "must hold a 'native' degradation state"),
+        ({}, {"calendar_model": "naumann"}, {}, "replacement battery calendar model"),
+        (BLAST, {}, {**BLAST, "blast_model": "nmc_lto_10ah"}, "does not match 'nmc_lto_10ah'"),
+    ],
+    ids=["native-in-blast", "blast-in-native", "calendar-model", "blast-model"],
+)
+def test_a_replacement_from_another_ageing_model_is_refused(past, change, engine, message):
+    """Refused before the run, although this battery never reaches its threshold."""
+    state = {**_pack(0.95, **past).degradation_state, **change}
+    index = pd.date_range("2025-01-01", periods=24, freq="h", tz="UTC")
+    with pytest.raises(ValueError, match=message):
+        simulate_energy_balance(
+            pd.Series(0.0, index=index),
+            pd.DataFrame({"Load": 700.0}, index=index),
+            BatteryConfig(nominal_energy_wh=5000.0, calendar_model=MODEL, replacement_state=state),
+            freq="h",
+            **engine,
+        )
+
+
+def test_a_replacement_keeps_its_efficiency_when_resistance_fade_is_off():
+    worn, used = (_pack(soh, enable_resistance_fade=True) for soh in (0.9, 0.95))
+    assert used.degradation_state["resistance_growth"] > 0.0
+    swapped = _run(5, worn, eol=worn.soh, replacement=used)
+    started = _run(4, used)
+    np.testing.assert_allclose(swapped["Import_From_Grid"].to_numpy()[24:], started["Import_From_Grid"], rtol=1e-12)
+
+
+def test_the_replacement_state_leaves_positional_calls_alone():
+    battery = BatteryConfig(5000.0, 100.0, 0.7, 0.9, 0.1, 0.95, 0.95, 0.0, True, True, 0.0, 0, "keep", "naumann")
+    assert (battery.calendar_model, battery.replacement_state) == ("naumann", None)
+
+
+def test_a_built_battery_does_not_share_its_replacement_with_other_runs():
+    resolved = resolve_app_config(USED_AGAIN)
+    first, second = (build_battery_config(resolved.cfg, resolved, initial_soh=100.0) for _ in range(2))
+    first.replacement_state["soh_fraction"] = 1.0
+    assert second.replacement_state["soh_fraction"] == pytest.approx(0.8, abs=1e-3)
+
+
+USED_AGAIN = {
+    **HOME,
+    "battery_initial_soh": 0.71,
+    "battery_replacement_soh": 0.8,
+    "battery_replacement_cost": 1800.0,
+}
+
+
+def test_a_used_replacement_is_priced_and_valued_as_a_used_one():
+    app = simulate_offline({**USED_AGAIN, "terminal_value": {"basis": "battery_health_fraction"}})
+    result = app.result()
+    with pytest.raises(ValueError, match="needs 'battery_replacement_cost'"):
+        app.revalue({"battery_replacement_cost": None})
+    with pytest.raises(TypeError, match="'terminal_value' must be a table"):
+        app.revalue({"terminal_value": "battery_health_fraction"})
+    replacement = result["degradation"]["battery_replacement"]
+    assert (replacement["soh_pct"], replacement["years"], replacement["full_cycles"]) == (80.01, 5.8, 1269.6)
+    assert result["battery_replacement_cost_t0_prices"] == 1800.0
+
+    # The project's own use leaves the past of both packs out.
+    first, last = result["battery_degradation_history"]
+    assert max(first["fec"], last["fec"]) < 400.0
+    assert last["cumulative_fec"] > 1269.6 + last["fec"]
+
+    value = result["provenance"]["terminal_value"]
+    assert value["replacement_cost_each_t0_prices"] == 1800.0
+    fraction = (value["final_soh_fraction"] - 0.7) / (0.8 - 0.7)
+    assert 0.0 < fraction < 1.0
+    assert value["health_fraction"] == pytest.approx(fraction)
+    assert result["terminal_health_credit"] == pytest.approx(
+        fraction * value["replacement_pack_price_year_t"], abs=0.01
+    )
+
+
+@pytest.mark.filterwarnings("ignore::UserWarning")
+def test_a_used_blast_replacement_adds_the_warnings_of_its_past():
+    config = {
+        **SCENARIOS["blast_h_battery"],
+        "projection_years": 2,
+        "battery_eol_percentage": 0.955,
+        "battery_replacement_soh": 0.96,
+        "battery_replacement_cost": 900.0,
+    }
+    result = simulate_offline(config).result()["degradation"]
+    assert result["replacement_events"]
+    assert (result["initial_soh_pct"], result["battery_replacement"]["soh_pct"]) == (100.0, 96.0)
+    codes = [warning["code"] for warning in result["experimental_range_warnings"]]
+    assert codes.count("battery_history.experimental_range.dod") == 1
+
+
 @pytest.mark.filterwarnings("ignore::breos.degradation.validation.BlastAgingHorizonWarning")
 def test_a_blast_pack_reports_what_its_past_did_outside_the_tested_range():
     config = {**SCENARIOS["blast_h_battery"], "projection_years": 1, "battery_initial_soh": 0.9}
@@ -149,7 +300,22 @@ def test_a_blast_pack_reports_what_its_past_did_outside_the_tested_range():
     [
         ({"battery_initial_soh": 0.7}, r"'battery_initial_soh' \(0.7\) must be above 'battery_eol_percentage' \(0.7\)"),
         ({"battery_initial_soh": 80}, "battery_initial_soh"),
-        ({"battery_history": {"temperature": 30}}, "needs 'battery_initial_soh' below 1"),
+        (
+            {"battery_replacement_soh": 0.7, "battery_replacement_cost": 1.0},
+            "'battery_replacement_soh' .* must be above",
+        ),
+        ({"battery_replacement_soh": 0.8}, "needs 'battery_replacement_cost'"),
+        (
+            {
+                "battery_replacement_soh": 0.8,
+                "battery_replacement_cost": 1800.0,
+                "battery_coupling": "ac",
+                "battery_inverter_efficiency": 0.96,
+                "terminal_value": {"basis": "battery_health_fraction"},
+            },
+            "needs 'battery_inverter_lifetime_years'",
+        ),
+        ({"battery_history": {"temperature": 30}}, "needs 'battery_initial_soh' or 'battery_replacement_soh' below 1"),
         ({"battery_initial_soh": 0.8, "battery_history": {"max_soc": 0.1}}, "must be below 'battery_history.max_soc'"),
         ({"battery_initial_soh": 0.8, "battery_history": {"cycles_per_day": 5}}, "cycles_per_day"),
         (

@@ -284,14 +284,37 @@ stored hot and full had lost 2 to 5 points more. A hot past between 90 and
   refers to the capacity when new.
 - `full_cycles` of the past stay out of the yearly use. `cumulative_fec` in
   `battery_degradation_history` belongs to the battery and includes them.
-- A replacement is a new battery, priced at `storage_cost_per_kwh`. If that is
-  the price of the used one, set `battery_replacement_cost` too.
+- A worn battery is replaced by a new one, priced at `storage_cost_per_kwh`. If
+  that is the price of the used one, set `battery_replacement_cost` too. To
+  replace it with another used battery, see below.
 - The native model has no sudden late loss of capacity, so it can be too
   optimistic for a battery below about 80 %.
 - Most BLAST models were not tested over the reference day. Their warnings say
   "In the battery's past" when they come from it.
 - The BLAST model `lmo_gr_nissanleaf_66ah_2nd` was fitted to used cells. Leave
   `battery_initial_soh` out, and give the capacity left today as `battery_kwh`.
+
+### A used battery as the replacement
+
+`battery_replacement_soh` sets the health of the battery that replaces a worn
+one. The first battery can be new or used:
+
+```toml
+battery_kwh = 10.0
+battery_replacement_soh = 0.80
+battery_replacement_cost = 1800.0  # the price of the used battery
+```
+
+The replacement has the same `battery_kwh` when new and the same past as
+`[battery_history]` describes, so it brings its own age, cycles and resistance.
+It arrives charged to `battery_max_soc` of the capacity left, and that energy
+counts as neither solar nor grid energy. `degradation.battery_replacement` in
+the result reports its health and past.
+
+- The health must be above `battery_eol_percentage`.
+- `battery_replacement_cost` is required, because `storage_cost_per_kwh` is the
+  price of the first battery.
+- Every replacement in the project has this health and price.
 
 ## Battery replacement at the end of the horizon
 
@@ -1485,7 +1508,7 @@ basis = "battery_health_fraction"
 
 The default `basis = "none"`, also used when the table or key is omitted,
 leaves the residual value out. No other keys are accepted. It inherits
-`battery_eol_percentage` and the resolved full replacement-pack price,
+`battery_eol_percentage` and the resolved full price of a new pack,
 including cost overrides; there is no separate threshold or price.
 
 With final SOH fraction `h` and replacement threshold `h*`, the fraction is
@@ -1497,6 +1520,13 @@ with an 80 % threshold is valued at half the replacement price. That is half
 of the capacity-health margin, not necessarily half of the pack's remaining
 service life or market value: degradation can be nonlinear, and capacity
 health omits resistance-related limits.
+
+With a [used replacement](#a-used-battery-as-the-replacement) of health `h_r`,
+the price is `battery_replacement_cost` and the fraction is
+`clip((h - h*) / (h_r - h*), 0, 1)`: a battery as healthy as the used one is
+worth its price, and a healthier one no more than that. An AC-coupled battery
+then needs `battery_inverter_lifetime_years`, so that the price is the battery
+alone.
 
 The nominal residual value at exactly project time `T` is the fraction times the
 replacement price `C0 × (1 + inflation_rate)^T ×

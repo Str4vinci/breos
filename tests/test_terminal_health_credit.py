@@ -53,6 +53,19 @@ def test_health_is_clipped_and_fresh_pack_earns_the_full_year_t_price(health, fr
     assert credit.provenance["booking_time_years"] == 3
 
 
+@pytest.mark.parametrize("health,fraction", [(0.7, 0), (0.75, 0.5), (0.8, 1), (0.95, 1)])
+def test_a_used_replacement_scales_the_health_left_by_its_own(health, fraction):
+    credit = _credit(health, replacement_health=0.8)
+    assert credit.nominal == pytest.approx(2000 * 1.02**3 * 0.97**3 * fraction)
+    assert credit.provenance["replacement_health"] == 0.8
+
+
+@pytest.mark.parametrize("health", [0.7, 1.1])
+def test_a_replacement_health_outside_threshold_and_one_is_rejected(health):
+    with pytest.raises(ValueError, match="replacement_health"):
+        _credit(replacement_health=health)
+
+
 @pytest.mark.parametrize("threshold", [1.0, 1.1])
 def test_threshold_at_or_above_one_is_rejected(threshold):
     with pytest.raises(ValueError, match="threshold"):

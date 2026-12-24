@@ -35,6 +35,7 @@ BASE = {
     "annual_consumption_kwh": 4000,
     "start_date": "2025-01-01",
     "battery_kwh": 5.0,
+    "battery_replacement_cost": 1800.0,
     "cost_preset": "residential_pt",
     "emissions_country": "PT",
     "resolution": "h",
