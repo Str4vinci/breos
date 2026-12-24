@@ -141,8 +141,8 @@ def test_a_used_pack_is_replaced_by_a_new_one():
     assert result["battery_degradation_history"][1]["cumulative_fec"] < 600.0
 
 
-def _run(days, pack, *, eol=0.5, replacement=None, engine=None, resistance=False):
-    """The results of ``days`` equal sunny days for a home that starts with ``pack``."""
+def _run(days, pack, *, eol=0.5, replacement=None, engine=None, resistance=False, temperature=20.0):
+    """The results and the ageing state of ``days`` equal sunny days for a home that starts with ``pack``."""
     index = pd.date_range("2025-01-01", periods=24 * days, freq="h", tz="UTC")
     sun = np.tile(np.r_[np.zeros(8), np.full(8, 3000.0), np.zeros(8)], days)
     # The battery is warm from its discharge in the last hour of each day.
@@ -160,10 +160,11 @@ def _run(days, pack, *, eol=0.5, replacement=None, engine=None, resistance=False
         pd.DataFrame({"Load": load}, index=index),
         battery,
         freq="h",
-        temperature_series=pd.Series(20.0, index=index),
+        temperature_series=pd.Series(temperature, index=index),
         initial_degradation_state=dict(pack.degradation_state),
+        return_degradation_state=True,
         **(engine or {}),
-    )[0]
+    )
 
 
 @pytest.mark.filterwarnings("ignore::UserWarning")
@@ -176,8 +177,8 @@ def test_a_used_replacement_runs_on_like_a_project_that_starts_with_it(engine):
     resistance = not engine
     worn, used = (_pack(soh, enable_resistance_fade=resistance, **engine) for soh in (0.9, 0.95))
     # The worn pack is at its threshold after the first day, and is replaced in that day's last hour.
-    swapped = _run(20, worn, eol=worn.soh, replacement=used, engine=engine, resistance=resistance)
-    started = _run(19, used, engine=engine, resistance=resistance)
+    swapped = _run(20, worn, eol=worn.soh, replacement=used, engine=engine, resistance=resistance)[0]
+    started = _run(19, used, engine=engine, resistance=resistance)[0]
     assert swapped["Battery_Replaced"].tolist() == [False] * 23 + [True] + [False] * (19 * 24)
 
     swap = swapped.iloc[23]
@@ -191,6 +192,14 @@ def test_a_used_replacement_runs_on_like_a_project_that_starts_with_it(engine):
 
 
 BLAST = {"degradation_engine": "blast", "blast_model": "nmc811_grsi_lgm50_5ah"}
+
+
+@pytest.mark.filterwarnings("ignore::UserWarning")
+def test_a_new_battery_starts_at_the_temperature_of_the_hour_of_the_swap():
+    worn, used = _pack(0.9, **BLAST), _pack(0.95, **BLAST)
+    hourly = np.arange(10.0, 34.0)
+    *_, state = _run(1, worn, eol=worn.soh, replacement=used, engine=BLAST, temperature=hourly)
+    assert state["day_start_temperature_c"] == hourly[-1]
 
 
 @pytest.mark.filterwarnings("ignore::UserWarning")
@@ -221,8 +230,8 @@ def test_a_replacement_from_another_ageing_model_is_refused(past, change, engine
 def test_a_replacement_keeps_its_efficiency_when_resistance_fade_is_off():
     worn, used = (_pack(soh, enable_resistance_fade=True) for soh in (0.9, 0.95))
     assert used.degradation_state["resistance_growth"] > 0.0
-    swapped = _run(5, worn, eol=worn.soh, replacement=used)
-    started = _run(4, used)
+    swapped = _run(5, worn, eol=worn.soh, replacement=used)[0]
+    started = _run(4, used)[0]
     np.testing.assert_allclose(swapped["Import_From_Grid"].to_numpy()[24:], started["Import_From_Grid"], rtol=1e-12)
 
 
