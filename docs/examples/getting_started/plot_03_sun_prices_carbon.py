@@ -112,7 +112,11 @@ say(
     f"{money(berlin['total_investment'], currency)} against {money(porto['total_investment'], currency)}. "
     f"Together, NPV savings in Berlin are {money(berlin['npv_savings'], currency)} with German prices and "
     f"{money(berlin_sun['npv_savings'], currency)} with Portuguese ones, and payback comes in year "
-    f"{berlin['payback_year']} and year {berlin_sun['payback_year']}."
+    + (
+        f"{berlin['payback_year']} with both."
+        if berlin["payback_year"] == berlin_sun["payback_year"]
+        else f"{berlin['payback_year']} and year {berlin_sun['payback_year']}."
+    )
 )
 # sphinx_gallery_end_ignore
 
