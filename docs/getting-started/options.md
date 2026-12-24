@@ -43,7 +43,7 @@ Preset keys for the `cost_preset` config key, from `breos/data/configs/costs.jso
 | Key | Currency | Buy (per kWh) | Export (per kWh) | Battery (per kWh) | Sources |
 |---|---|---|---|---|---|
 | `commercial_pt` | EUR | 0.16 | 0.03 | 500 | Prices without VAT, from a survey: Fraunhofer ISE 2024 for rooftops above 30 kWp, Greenvolt's range for Portuguese businesses, DGEG fees, and distributor list prices of three-phase inverters of 25 to 36 kW. The electricity prices of 0.16 and 0.03 are scenarios. The storage prices are provisional, copied from `residential_pt`. No source recorded for the daily charge. Hybrid inverter: sun.store PV Index, July 2025, below 15 kW. |
-| `residential_de` | EUR | 0.4042 | 0.079 | 500 | Inverters: sun.store PV Index, July 2025, below 15 kW. No source recorded for the other prices. |
+| `residential_de` | EUR | 0.4042 | 0.079 | 268 | Inverters: sun.store PV Index, July 2025, below 15 kW. Battery: a straight line fitted to the mean prices of 70 offers for batteries of 4 to 16 kWh bought with a PV system, January 2025 to August 2026, without VAT (Verbraucherzentrale, 3 November 2026). No source recorded for the other prices. |
 | `residential_es` | EUR | 0.2841 | 0.08 | 500 | Inverters: sun.store PV Index, July 2025, below 15 kW. No source recorded for the other prices. |
 | `residential_pt` | EUR | 0.2582 | 0.04 | 500 | Inverters: sun.store PV Index, July 2025, below 15 kW. No source recorded for the other prices. |
 
