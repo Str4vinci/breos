@@ -78,6 +78,11 @@ records the selected backend and the Numba and llvmlite versions.
 The exception is the compiled solver of module-shaded strings, which is another
 algorithm, not a compiled copy: see the addition to design record 0009.
 
+The panels of a prepared orientation agree to rounding, within 1e-12 W. The
+Python path solves a panel with SciPy's array Newton method, and the compiled
+one step by step with its own Newton loop. It checks every step, and solves a
+panel with a step that fails the check on the Python path.
+
 The kernel is compiled with `fastmath=False` and without automatic
 parallelization, so LLVM keeps the Python operation order. One non-obvious
 safeguard is the PVWatts part-load polynomial: CPython evaluates `zeta ** 2`
