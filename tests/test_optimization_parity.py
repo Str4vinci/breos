@@ -351,7 +351,7 @@ def test_projected_optimizer_candidate_matches_app(open_meteo_weather, monkeypat
     weather = open_meteo_weather(idx)
     houseload = pd.DataFrame({"Load": [500.0] * len(idx)}, index=idx)
     financials = dict(FINANCIALS_CONFIG, project_lifespan=1)
-    costs = {**COSTS_CONFIG, "inverter_cost_fixed": 250.0}
+    costs = {**COSTS_CONFIG, "inverter_cost_fixed": 250.0, "battery_replacement_cost_fixed": 400.0}
     optimizer_config = {
         "location": {"latitude": 41.15, "longitude": -8.61, "timezone": "UTC"},
         "simulation": {"resolution": "h", "years_projection": 1},
@@ -414,7 +414,8 @@ def test_projected_optimizer_candidate_matches_app(open_meteo_weather, monkeypat
         **{f"battery_{key}": value for key, value in used.items() if key != "replacement_cost_per_kwh"},
     }
     if "replacement_soh" in used:
-        app_config["battery_replacement_cost"] = 150.0 * float(candidate["Battery_kWh"])
+        # A whole price in App, where the optimizer adds the fixed part itself.
+        app_config["battery_replacement_cost"] = 150.0 * float(candidate["Battery_kWh"]) + 400.0
     app = App(app_config)
     app.simulate()
     app_result = app.result()

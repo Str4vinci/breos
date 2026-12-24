@@ -1329,6 +1329,18 @@ yourself, for example the pack alone when you expect to keep the inverter.
 `replacement_cost_learning` lowers the pack's price, not the inverter's. The
 terminal health credit always values the pack alone.
 
+A battery's price has a fixed part too. `installation_cost_battery` is paid
+once, at the start. A replacement does not repeat it; its own fixed part, such
+as labour, is `battery_replacement_cost_fixed`, 0 by default:
+
+| Price | Paid at the start | Paid at each replacement |
+| --- | --- | --- |
+| `storage_cost_per_kwh` × capacity | yes | yes, lowered by `replacement_cost_learning` |
+| `installation_cost_battery` | yes | no |
+| `battery_replacement_cost_fixed` | no | yes |
+
+`battery_replacement_cost` replaces the whole last column.
+
 Part of an inverter's price does not depend on its size. `inverter_cost_fixed`
 adds an amount for each PV or hybrid inverter, and `battery_inverter_cost_fixed`
 for an AC-coupled battery's own inverter. Both are 0 by default:
