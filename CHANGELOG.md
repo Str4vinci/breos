@@ -13,7 +13,10 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   The result reports the years and full cycles the past implies. This works with
   the native and the BLAST models.
 - The optimizer starts every design with a used battery when `battery.initial_soh`
-  is below 1, with its past in `[battery.history]`.
+  is below 1, with its past in `[battery.history]`. `battery.replacement_soh`
+  replaces a worn battery with a used one, and `battery.replacement_cost_per_kwh`
+  prices each replacement by the capacity of the design. `calculate_costs` takes
+  the same price as `replacement_cost_per_kwh`.
 - `battery_replacement_soh` replaces a worn battery with a used one, which brings
   its own age, use and resistance. It needs `battery_replacement_cost`, the price
   of that battery. The estimated residual value then uses that price and the

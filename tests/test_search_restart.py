@@ -29,7 +29,12 @@ CONFIG = {
 }
 # Years 2 and 3 run again for the first: a swap in year 2 would leave less than 1.5 years.
 NATIVE = {"eol_percentage": 0.96, "replacement_min_remaining_years": 1.5}
-USED = {"initial_soh": 0.71, "history": {"temperature": 30.0}}
+USED = {
+    "initial_soh": 0.71,
+    "replacement_soh": 0.8,
+    "replacement_cost_per_kwh": 150.0,
+    "history": {"temperature": 30.0},
+}
 BLAST = {"degradation_engine": "blast", "blast_model": "nmc111_gr_sanyo_2ah", "eol_percentage": 0.88}
 
 pytestmark = pytest.mark.filterwarnings("ignore::breos.degradation.validation.BlastExperimentalRangeWarning")

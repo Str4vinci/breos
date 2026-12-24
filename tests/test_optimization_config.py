@@ -240,7 +240,17 @@ def test_whole_numbers_may_be_written_as_floats():
         ({"constraints": {"min_tilt_deg": 80.0, "max_tilt_deg": "adjust"}}, "above the maximum tilt \\(60\\)"),
         ({"battery": {"initial_soh": 80}}, "'battery.initial_soh' is a fraction, so 80 % is 0.8"),
         ({"battery": {"initial_soh": 0.7}}, "battery.initial_soh .0.7. must be above battery.eol_percentage .0.7."),
-        ({"battery": {"history": {"temperature": 30.0}}}, "needs battery.initial_soh below 1"),
+        (
+            {"battery": {"history": {"temperature": 30.0}}},
+            "needs battery.initial_soh or battery.replacement_soh below 1",
+        ),
+        ({"battery": {"replacement_soh": 0.7, "replacement_cost": 9.0}}, "battery.replacement_soh .0.7. must be above"),
+        ({"battery": {"replacement_soh": 0.8}}, "needs battery.replacement_cost_per_kwh"),
+        (
+            {"battery": {"replacement_soh": 0.8, "replacement_cost": "calculate"}},
+            "needs battery.replacement_cost_per_kwh",
+        ),
+        ({"battery": {"replacement_cost": 900.0, "replacement_cost_per_kwh": 150.0}}, "not both"),
         (
             {
                 "battery": {

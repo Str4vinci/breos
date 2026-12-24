@@ -227,6 +227,7 @@ def calculate_costs(
     battery_coupling: str = "dc",
     battery_inverter_ac_capacity_w: Optional[float] = None,
     battery_inverter_own_life: bool = False,
+    replacement_cost_per_kwh: Optional[float] = None,
 ) -> Dict[str, float]:
     """
     Calculate system costs (CAPEX) and return cost dictionary.
@@ -255,6 +256,10 @@ def calculate_costs(
             refused with ``"dc"``.
         battery_inverter_own_life: Whether that inverter is replaced on its
             own schedule, so that a battery replacement prices the pack alone.
+        replacement_cost_per_kwh: The t = 0 price per kWh of a replacement
+            that costs something else than ``cost_params.battery_cost_per_kwh``,
+            as a used battery does. Not read when ``replacement_cost_each``
+            is the whole price.
 
     Returns:
         Dictionary with cost breakdown and totals. ``replacement_cost_each``
@@ -338,7 +343,9 @@ def calculate_costs(
         total_initial_cost += battery_inverter_cost
 
     replacement_price = replacement_event_cost(
-        battery_capacity_wh / 1000, cost_params.battery_cost_per_kwh, replacement_cost_each
+        battery_capacity_wh / 1000,
+        cost_params.battery_cost_per_kwh if replacement_cost_per_kwh is None else replacement_cost_per_kwh,
+        replacement_cost_each,
     )
     # A configured price is the whole price, whatever it includes.
     with_battery = _is_calculated_price(replacement_cost_each) and not battery_inverter_own_life

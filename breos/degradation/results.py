@@ -18,6 +18,19 @@ if TYPE_CHECKING:
     from breos._used_battery import UsedPack
 
 
+def used_battery_records(
+    engine: str, used_pack: UsedPack | None, replacement_pack: UsedPack | None
+) -> dict[str, dict[str, Any]]:
+    """The past of the used battery a project starts with and of the one it buys; empty for new ones."""
+    records = {} if used_pack is None else {"battery_history": used_pack.summary()}
+    if replacement_pack is not None:
+        records["battery_replacement"] = {
+            "soh_pct": round(replacement_pack.soh * 100.0, 2 if engine == "native" else 1),
+            **replacement_pack.summary(),
+        }
+    return records
+
+
 def build_degradation_summary_from_state(
     *,
     engine: DegradationEngineName,
@@ -37,13 +50,7 @@ def build_degradation_summary_from_state(
     that starts with a ``used_pack`` also reports the past it implies, and one
     whose replacements are used reports theirs.
     """
-    past = {} if used_pack is None else {"battery_history": used_pack.summary()}
-    if replacement_pack is not None:
-        digits = 2 if engine == "native" else 1
-        past["battery_replacement"] = {
-            "soh_pct": round(replacement_pack.soh * 100.0, digits),
-            **replacement_pack.summary(),
-        }
+    past = used_battery_records(engine, used_pack, replacement_pack)
     if engine == "native":
         return {
             "engine": "native",

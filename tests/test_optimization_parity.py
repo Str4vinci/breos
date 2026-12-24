@@ -16,6 +16,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from breos.economics import CostParams, calculate_costs
 from tests.conftest import _stub_projection_balance, declare_instant_at_labels
 from tests.offline_app import serve_app_inputs
 
@@ -269,15 +270,38 @@ def test_optimizer_honours_an_explicit_replacement_cost(monkeypatch):
     config["battery"]["replacement_cost"] = 1234.0
     _run_evaluate(monkeypatch, config, houseload, idx)
 
+    config = _problem_config()
+    config["battery"]["replacement_cost_per_kwh"] = 150.0
+    _run_evaluate(monkeypatch, config, houseload, idx)
+
     # 1 kWh at the configured 400/kWh, unless the config names a cost. The
     # economics prices it; the battery carries no money (ADR 0003 E4).
-    assert priced_at == pytest.approx([400.0, 1234.0])
+    assert priced_at == pytest.approx([400.0, 1234.0, 150.0])
+
+
+@pytest.mark.parametrize(("own_life", "price"), [(False, 5 * 150.0 + 2 * 100.0), (True, 5 * 150.0)])
+def test_a_replacement_price_per_kwh_leaves_the_battery_inverter_as_it_was(own_life, price):
+    costs = calculate_costs(
+        8,
+        500.0,
+        5000.0,
+        CostParams(battery_cost_per_kwh=400.0, battery_inverter_cost_per_kw=100.0),
+        battery_coupling="ac",
+        battery_inverter_ac_capacity_w=2000.0,
+        battery_inverter_own_life=own_life,
+        replacement_cost_per_kwh=150.0,
+    )
+    assert (costs["replacement_cost_each"], costs["battery_cost"]) == (price, 2000.0)
 
 
 @pytest.mark.parametrize(
     "used",
-    [{}, {"initial_soh": 0.8, "history": {"temperature": 35.0}}],
-    ids=["new", "used"],
+    [
+        {},
+        {"initial_soh": 0.8, "history": {"temperature": 35.0}},
+        {"initial_soh": 0.705, "replacement_soh": 0.8, "replacement_cost_per_kwh": 150.0},
+    ],
+    ids=["new", "used", "used-replacement"],
 )
 def test_projected_optimizer_candidate_matches_app(open_meteo_weather, monkeypatch, used):
     """A returned projected design reproduces through the public App facade.
@@ -359,12 +383,16 @@ def test_projected_optimizer_candidate_matches_app(open_meteo_weather, monkeypat
         "battery_temperature": optimizer_config["battery"]["temperature"],
         "battery_indoor_model": optimizer_config["battery"]["indoor_model"],
         "execution_backend": "python",
-        **{f"battery_{key}": value for key, value in used.items()},
+        **{f"battery_{key}": value for key, value in used.items() if key != "replacement_cost_per_kwh"},
     }
+    if "replacement_soh" in used:
+        app_config["battery_replacement_cost"] = 150.0 * float(candidate["Battery_kWh"])
     app = App(app_config)
     app.simulate()
     app_result = app.result()
-    assert optimized.details["provenance"].get("battery_history") == app_result["degradation"].get("battery_history")
+    for name in ("battery_history", "battery_replacement"):
+        assert optimized.details["provenance"].get(name) == app_result["degradation"].get(name)
+    assert candidate["Projected_Total_Replacements"] == ("replacement_soh" in used)
 
     app_rounding = {"abs": 0.0051, "rel": 0.0}
     assert app_result["grid_independence_pct"] == pytest.approx(
