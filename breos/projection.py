@@ -13,6 +13,7 @@ import calendar
 import math
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
+from datetime import date
 from typing import Any, Callable, Mapping, Sequence, TypeAlias, cast
 
 import numpy as np
@@ -24,6 +25,7 @@ from breos._controller import (
     DailyDispatchController,
     concatenate_instructions,
 )
+from breos._projection_money import ProjectedMoney, YearColumns, projected_money
 from breos._used_battery import UsedPack, used_pack, warn_about_past
 from breos.app_config import ResolvedAppConfig, build_costs_dict, inverter_lifetime_arguments
 from breos.battery import (
@@ -472,14 +474,14 @@ def _billed_column(column: str) -> str:
     return column if column == "Houseload" else _BILLED_PREFIX + column
 
 
-def site_demand_kwh(yearly: pd.DataFrame) -> pd.Series:
+def site_demand_kwh(yearly: pd.DataFrame | YearColumns) -> Any:
     """Each year's demand on the home meter, the base of ``Grid_Independence_%``.
 
     The house load, plus a vehicle's charging at home, less what the vehicle
     returned to the house: that energy is already in the house load.
     """
     demand = yearly["Load_kWh"].astype(float)
-    if "PV_AC_To_Vehicle_kWh" in yearly.columns:
+    if "PV_AC_To_Vehicle_kWh" in yearly:
         demand = (
             demand
             + yearly["PV_AC_To_Vehicle_kWh"]
@@ -510,8 +512,8 @@ def _tariff_weights(
     # prices, and Grid_Charge_Cost is the part of Import_Cost bought to
     # charge the battery.
     prices = {
-        "import": np.asarray(tariff.import_price_per_kwh, dtype=float),
-        "export": np.asarray(tariff.export_price_per_kwh, dtype=float),
+        "import": tariff.import_prices,
+        "export": tariff.export_prices,
     }
     weights = {name: (_billed_column(column), prices[kind]) for name, (column, kind) in _PRICED_FLOWS.items()}
     weights["Baseline_Import_Cost"] = (baseline_flow, prices["import"])
@@ -520,8 +522,8 @@ def _tariff_weights(
         weights.update(
             {_STORAGE_EXPORT_FLOWS[column]: (_billed_column(column), storage_prices) for column in storage_columns}
         )
-    if tariff.network_price_per_kwh is not None:
-        network_prices = np.asarray(tariff.network_price_per_kwh, dtype=float)
+    network_prices = tariff.network_prices
+    if network_prices is not None:
         # The network part of each household's import, which caps its annual
         # network credit (ADR 0002 A15).
         weights[_NETWORK_IMPORT] = (_billed_column("Import_From_Grid"), network_prices)
@@ -653,9 +655,9 @@ def _reference_weights(
     reference: ResolvedTariff, baseline_flow: str = "Houseload"
 ) -> dict[str, tuple[str, np.ndarray]]:
     # The no-system household buys its whole load at the reference prices.
-    weights = {"Baseline_Import_Cost": (baseline_flow, np.asarray(reference.import_price_per_kwh, dtype=float))}
-    if reference.network_price_per_kwh is not None:
-        weights[_BASELINE_NETWORK_IMPORT] = (baseline_flow, np.asarray(reference.network_price_per_kwh, dtype=float))
+    weights = {"Baseline_Import_Cost": (baseline_flow, reference.import_prices)}
+    if reference.network_prices is not None:
+        weights[_BASELINE_NETWORK_IMPORT] = (baseline_flow, reference.network_prices)
     return weights
 
 
@@ -1058,6 +1060,20 @@ class ProjectionRun:
     replacement_decision: dict[str, Any] | None = None
     # With record_restart, what another projection needs to start at any year.
     restart_record: RestartRecord | None = None
+    # With rows_only, the year rows yearly_df was not built from.
+    year_rows: tuple[dict[str, Any], ...] = ()
+
+    def with_frame(self) -> ProjectionRun:
+        """This run with its ``yearly_df``, for a ``rows_only`` run that needs the frame after all."""
+        return replace(self, yearly_df=pd.DataFrame(list(self.year_rows)), year_rows=()) if self.year_rows else self
+
+
+def _years_later(day: date, years: int) -> date:
+    """``day`` moved forward by whole years, 29 February to 28 February in a common year, as ``pd.DateOffset`` does."""
+    year = day.year + years
+    if day.month == 2 and day.day == 29 and not calendar.isleap(year):
+        return date(year, 2, 28)
+    return day.replace(year=year)
 
 
 def end_of_life_record(event: EndOfLifeEvent, year_idx: int, n_steps: int) -> dict[str, Any]:
@@ -1076,7 +1092,7 @@ def end_of_life_record(event: EndOfLifeEvent, year_idx: int, n_steps: int) -> di
     return {
         "year": year_idx + 1,
         "time_years": year_idx + (event.step + 1.0) / n_steps,
-        "date": (event.timestamp + pd.DateOffset(years=year_idx)).date().isoformat(),
+        "date": _years_later(event.timestamp.date(), year_idx).isoformat(),
         "action": event.action,
         "reason": event.reason,
         "soh_pct": float(event.soh_pct),
@@ -1127,6 +1143,82 @@ class _YearOutcome:
     vehicle_short_departures: int = 0
     planned: tuple[DispatchInstructions, ...] = ()
     executed: DispatchInstructions | None = None
+
+
+@dataclass(frozen=True)
+class _PvOnlyYear:
+    """One PV-only year whose conversion is memoized, run again for another load.
+
+    The conversion stops at the inverter terminals, so of a year's sums only
+    the load, the PV that serves it, the export and the import change with
+    the load. They are computed as ``_dispatch_no_battery_vectorized`` does.
+    """
+
+    # The memoized conversion, which also keeps its id from being used again.
+    chain: tuple[np.ndarray, np.ndarray, np.ndarray]
+    # The inverter's draw per step while it converts nothing (Wh); None for none.
+    night_wh: np.ndarray | None
+    hours_per_step: float
+    outcome: _YearOutcome
+
+    def run(
+        self, load_w: np.ndarray, carry: CarryState, weights: Mapping[str, tuple[str, np.ndarray]] | None
+    ) -> _YearOutcome:
+        hours = self.hours_per_step
+        ac_wh = self.chain[0]
+        load_wh = load_w * hours
+        to_load_wh = np.minimum(ac_wh, load_wh)
+        export_wh = ac_wh - to_load_wh
+        import_wh = np.maximum(0.0, load_wh - to_load_wh)
+        if self.night_wh is not None:
+            pv_to_night_wh = np.minimum(export_wh, self.night_wh)
+            export_wh = export_wh - pv_to_night_wh
+            import_wh = import_wh + (self.night_wh - pv_to_night_wh)
+        flows = {
+            "Houseload": load_wh / hours,
+            "PV_AC_To_Load": to_load_wh / hours,
+            "PV_AC_Export": export_wh / hours,
+            "Import_From_Grid": import_wh / hours,
+        }
+        weighted = {}
+        if weights:
+            weighted = weighted_column_sums({**flows, "Grid_AC_To_Battery": np.zeros(len(load_w))}, weights)
+        sums = {**self.outcome.sums_w, **{name: float(np.add.reduce(values)) for name, values in flows.items()}}
+        # Follows the load too, and no year row reads it.
+        del sums["PV_Delta"]
+        state = self.outcome.carry.degradation_state
+        return replace(self.outcome, carry=replace(carry, degradation_state=state), sums_w=sums, weighted_w=weighted)
+
+
+# A study's PV-only years, by the id of their memoized conversion.
+PvOnlyYears: TypeAlias = "dict[int, _PvOnlyYear]"
+
+
+def _run_pv_only_year(
+    aligned: AlignedSimulationInputs,
+    common: Mapping[str, Any],
+    carry: CarryState,
+    known_years: PvOnlyYears,
+    *,
+    weights: Mapping[str, tuple[str, np.ndarray]] | None,
+) -> _YearOutcome:
+    """Run a PV-only year whose conversion is memoized; only its first run in a study goes through the simulator."""
+    chain = aligned.pv_chain
+    assert chain is not None
+    known = known_years.get(id(chain))
+    if known is not None:
+        return known.run(aligned.load_w, carry, weights)
+    outcome = _run_summary_year(aligned, common, carry, has_battery=False, weights=weights)
+    hours_per_step = get_hours_per_step(aligned.freq)
+    night_wh = common["battery_config"].conversion.night_consumption_w * hours_per_step
+    pv_dc_wh = np.maximum(0.0, aligned.pv_dc_w * hours_per_step)
+    known_years[id(chain)] = _PvOnlyYear(
+        chain=chain,
+        night_wh=np.where(pv_dc_wh <= 0.0, night_wh, 0.0) if night_wh > 0.0 else None,
+        hours_per_step=hours_per_step,
+        outcome=outcome,
+    )
+    return outcome
 
 
 def _run_summary_year(
@@ -1444,6 +1536,8 @@ def project_years(
     record_restart: bool = False,
     restart_from: tuple[RestartRecord, int] | None = None,
     only_first_year: bool = False,
+    rows_only: bool = False,
+    pv_only_years: PvOnlyYears | None = None,
 ) -> ProjectionRun:
     """Simulate ``years`` project years, carrying both stores from one to the next.
 
@@ -1484,6 +1578,12 @@ def project_years(
 
     ``only_first_year`` stops after year 1, which stays the first of
     ``years``: it gives the first year's frame that a restarted run lacks.
+
+    ``rows_only`` leaves ``yearly_df`` empty and returns the rows as
+    ``year_rows``, for a study that reads a few columns of many runs.
+    ``pv_only_years``, one dict for all runs of one study, keeps what its
+    PV-only years with a memoized conversion share; every run of the study
+    needs the same battery configuration, tariffs and other arguments.
 
     The battery's ``allow_terminal_replacement`` is the project's policy for
     the final degradation period of its last year. Every earlier year runs a
@@ -1610,6 +1710,8 @@ def project_years(
     states: list[CarryState] = []
     lowest_soh_pct: list[float | None] = []
     shared_alignment = _SharedAlignment()
+    # Years that share one calendar object check it once.
+    checked_calendar: pd.DatetimeIndex | None = None
     if restart_from is not None:
         saved_run, restart_year = restart_from
         if not 1 <= restart_year <= min(years, len(saved_run.states)):
@@ -1696,12 +1798,23 @@ def project_years(
                 raise ValueError("a year planner runs on per-step projection years, not aligned summaries")
             if record_priced_flows:
                 raise ValueError("step flows are recorded on per-step projection years, not aligned summaries")
-            for priced in (tariff, reference_tariff):
-                if priced is not None:
-                    _check_tariff_calendar(priced, year.aligned.index)
+            if year.aligned.index is not checked_calendar:
+                for priced in (tariff, reference_tariff):
+                    if priced is not None:
+                        _check_tariff_calendar(priced, year.aligned.index)
+                checked_calendar = year.aligned.index
             if vehicle_config is not None:
                 common["vehicle_temperature_series"] = year.vehicle_temperature_series
-            outcome = _run_summary_year(year.aligned, common, carry, has_battery=has_battery, weights=weights)
+            if (
+                pv_only_years is not None
+                and year.aligned.pv_chain is not None
+                and not has_battery
+                and vehicle_config is None
+                and not batt_cfg.has_site_limit
+            ):
+                outcome = _run_pv_only_year(year.aligned, common, carry, pv_only_years, weights=weights)
+            else:
+                outcome = _run_summary_year(year.aligned, common, carry, has_battery=has_battery, weights=weights)
         else:
             if year.pv_dc is None or year.houseload is None:
                 raise ValueError("a projection year needs aligned inputs, or pv_dc and houseload")
@@ -1837,7 +1950,8 @@ def project_years(
     if not rows:
         raise RuntimeError("projection_years must be at least 1")
     return ProjectionRun(
-        yearly_df=pd.DataFrame(rows),
+        yearly_df=pd.DataFrame() if rows_only else pd.DataFrame(rows),
+        year_rows=tuple(rows) if rows_only else (),
         carry=carry,
         total_replacements=total_replacements,
         first_year_results_df=first_year_results_df,
@@ -1893,6 +2007,8 @@ def run_projection(
     record_restart: bool = False,
     restart_from: tuple[RestartRecord, int] | None = None,
     only_first_year: bool = False,
+    rows_only: bool = False,
+    pv_only_years: PvOnlyYears | None = None,
 ) -> ProjectionRun:
     """Run :func:`project_years` for an App configuration.
 
@@ -1939,6 +2055,8 @@ def run_projection(
             record_restart=record_restart,
             restart_from=restart_from,
             only_first_year=only_first_year,
+            rows_only=rows_only,
+            pv_only_years=pv_only_years,
             initial_carry=initial_carry,
             storage_export=resolved.export,
             site_limited=resolved.export is not None and resolved.export.has_site_limit,
@@ -2093,6 +2211,12 @@ def _terminal_credit_on(cfg: dict[str, Any], resolved: ResolvedAppConfig) -> boo
 
 def projection_npv(cfg: dict[str, Any], resolved: ResolvedAppConfig, run: ProjectionRun) -> float:
     """The NPV a projection is reported with: with a terminal health credit, the adjusted NPV."""
+    if run.year_rows:
+        rows_value = value_year_rows_only(cfg, resolved, run)
+        if rows_value is not None:
+            credit = rows_value.terminal_health
+            return float(rows_value.money.savings_npv[-1]) if credit is None else float(credit.adjusted_npv)
+        run = run.with_frame()
     value = value_projection(cfg, resolved, run)
     if value.terminal_health is not None:
         return float(value.terminal_health.adjusted_npv)
@@ -2147,6 +2271,73 @@ def tariff_records(
     return records
 
 
+def _valuation_arguments(cfg: dict[str, Any], resolved: ResolvedAppConfig) -> dict[str, Any]:
+    """The rates, inverter lifetimes and emissions a run's year rows are valued with."""
+    return {
+        "inflation_rate": cfg["inflation_rate"],
+        "sell_price_inflation": cfg["sell_price_inflation"],
+        # Absent from a hand-built cfg: then the escalators inherit inflation.
+        "import_price_escalation": cfg.get("import_price_escalation"),
+        "om_escalation": cfg.get("om_escalation"),
+        "replacement_cost_learning": cfg.get("replacement_cost_learning", 0.0),
+        **inverter_lifetime_arguments(cfg, resolved.electrical),
+        "discount_rate": cfg["discount_rate"],
+        "emissions_params": resolved.emissions_params,
+        "baseline_import_price_escalation": (
+            resolved.reference_tariff.import_price_escalation if resolved.reference_tariff is not None else None
+        ),
+    }
+
+
+def _terminal_health(
+    cfg: dict[str, Any], resolved: ResolvedAppConfig, run: ProjectionRun, years: int, npv_savings: float
+) -> TerminalHealthCredit | None:
+    """The terminal health credit of a run, None when the configuration asks for none."""
+    if not _terminal_credit_on(cfg, resolved):
+        return None
+    replacement_soh = cfg.get("battery_replacement_soh", 1.0)
+    return terminal_health_credit(
+        final_soh_fraction=run.carry.soh_pct / 100 if config_has_battery(cfg) else None,
+        threshold=cfg["battery_eol_percentage"],
+        replacement_health=replacement_soh,
+        # The terminal credit values the pack alone at battery_cost_per_kwh,
+        # whatever battery_replacement_cost prices a replacement at; no
+        # inverter is credited (ADR 0004 C9 amends ADR 0003 E10). A used
+        # pack has no price per kWh, so its replacement cost stands.
+        replacement_cost_each=replacement_event_cost(
+            cfg["battery_kwh"],
+            resolved.cost_params.battery_cost_per_kwh,
+            None if replacement_soh == 1 else cfg["battery_replacement_cost"],
+        ),
+        inflation_rate=cfg["inflation_rate"],
+        replacement_cost_learning=cfg.get("replacement_cost_learning", 0.0),
+        discount_rate=cfg["discount_rate"],
+        horizon_years=years,
+        npv_savings=npv_savings,
+        enable_replacement=cfg.get("battery_enable_replacement", True),
+        allow_terminal_replacement=cfg.get("battery_allow_terminal_replacement", True),
+        replacement_min_remaining_years=cfg.get("battery_replacement_min_remaining_years", 0.0),
+        skipped_replacement_action=cfg.get("battery_skipped_replacement_action", "keep"),
+    )
+
+
+@dataclass(frozen=True)
+class RowValue:
+    """A ``rows_only`` run's money, and its terminal health credit if the configuration asks for one."""
+
+    money: ProjectedMoney
+    terminal_health: TerminalHealthCredit | None
+
+
+def value_year_rows_only(cfg: dict[str, Any], resolved: ResolvedAppConfig, run: ProjectionRun) -> RowValue | None:
+    """The figures :func:`value_projection` gives for a ``rows_only`` run, or None when only the frames can."""
+    money = projected_money(run.year_rows, build_costs_dict(cfg, resolved), **_valuation_arguments(cfg, resolved))
+    if money is None:
+        return None
+    npv_savings = float(money.savings_npv[-1])
+    return RowValue(money, _terminal_health(cfg, resolved, run, len(run.year_rows), npv_savings))
+
+
 def value_projection(cfg: dict[str, Any], resolved: ResolvedAppConfig, run: ProjectionRun) -> ProjectionValue:
     """Price a projection from its year rows; App and Monte Carlo value their runs the same way.
 
@@ -2159,46 +2350,10 @@ def value_projection(cfg: dict[str, Any], resolved: ResolvedAppConfig, run: Proj
         yearly_summary_df=yearly_df,
         costs=costs,
         num_years=len(yearly_df),
-        inflation_rate=cfg["inflation_rate"],
-        sell_price_inflation=cfg["sell_price_inflation"],
-        # Absent from a hand-built cfg: then the escalators inherit inflation.
-        import_price_escalation=cfg.get("import_price_escalation"),
-        om_escalation=cfg.get("om_escalation"),
-        replacement_cost_learning=cfg.get("replacement_cost_learning", 0.0),
-        **inverter_lifetime_arguments(cfg, resolved.electrical),
-        discount_rate=cfg["discount_rate"],
-        emissions_params=resolved.emissions_params,
         currency=resolved.currency,
-        baseline_import_price_escalation=(
-            resolved.reference_tariff.import_price_escalation if resolved.reference_tariff is not None else None
-        ),
+        **_valuation_arguments(cfg, resolved),
     )
-    terminal = None
-    if _terminal_credit_on(cfg, resolved):
-        replacement_soh = cfg.get("battery_replacement_soh", 1.0)
-        terminal = terminal_health_credit(
-            final_soh_fraction=run.carry.soh_pct / 100 if config_has_battery(cfg) else None,
-            threshold=cfg["battery_eol_percentage"],
-            replacement_health=replacement_soh,
-            # The terminal credit values the pack alone at battery_cost_per_kwh,
-            # whatever battery_replacement_cost prices a replacement at; no
-            # inverter is credited (ADR 0004 C9 amends ADR 0003 E10). A used
-            # pack has no price per kWh, so its replacement cost stands.
-            replacement_cost_each=replacement_event_cost(
-                cfg["battery_kwh"],
-                resolved.cost_params.battery_cost_per_kwh,
-                None if replacement_soh == 1 else cfg["battery_replacement_cost"],
-            ),
-            inflation_rate=cfg["inflation_rate"],
-            replacement_cost_learning=cfg.get("replacement_cost_learning", 0.0),
-            discount_rate=cfg["discount_rate"],
-            horizon_years=len(yearly_df),
-            npv_savings=float(cost_projection.attrs["final_npv_savings"]),
-            enable_replacement=cfg.get("battery_enable_replacement", True),
-            allow_terminal_replacement=cfg.get("battery_allow_terminal_replacement", True),
-            replacement_min_remaining_years=cfg.get("battery_replacement_min_remaining_years", 0.0),
-            skipped_replacement_action=cfg.get("battery_skipped_replacement_action", "keep"),
-        )
+    terminal = _terminal_health(cfg, resolved, run, len(yearly_df), float(cost_projection.attrs["final_npv_savings"]))
     return ProjectionValue(
         costs=costs,
         yearly_df=yearly_df,

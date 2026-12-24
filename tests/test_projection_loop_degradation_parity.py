@@ -75,7 +75,9 @@ def test_app_montecarlo_and_projected_optimization_age_the_battery_identically(m
     app = app_runner.run_app_simulation(resolved, deps=SimpleNamespace()).yearly_df
 
     # One trajectory with a single weather year and no load uncertainty draws the App's inputs exactly.
-    settings = MonteCarloSettings(weather_file="unused.csv", load_uncertainty=0.0, execution_backend="python")
+    settings = MonteCarloSettings(
+        weather_file="unused.csv", load_uncertainty=0.0, execution_backend="python", collect_yearly=True
+    )
     aligned = align_simulation_inputs(pv, load, temperature, freq="h")
     study = _Study(cfg, resolved, np.array([2025]), PROJECTION_YEARS, settings, {2025: aligned})
     montecarlo, trajectory = _simulate_trajectory(study, np.random.default_rng(0))
