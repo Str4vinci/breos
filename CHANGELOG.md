@@ -128,6 +128,9 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 
 ### Fixed
 
+- With a BLAST ageing model, a replacement battery took the cell temperature of
+  the battery it replaced as its own first temperature. It now starts at the
+  temperature around it.
 - A module-shaded string alone on its MPPT input lost power, or delivered
   nothing, in hours when the maximum MPPT voltage fell inside the voltage drop
   at a bypass diode's switch. It now runs at that voltage, with and without

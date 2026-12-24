@@ -1905,6 +1905,7 @@ def _apply_daily_degradation(
     pv_origin_energy_wh: float,
     grid_origin_energy_wh: float,
     battery_energy_beginning: float,
+    surroundings_c: float,
     replacement_skipped_by: Optional[str] = None,
     keep_record: bool = True,
 ) -> Tuple[float, float, float]:
@@ -1919,7 +1920,9 @@ def _apply_daily_degradation(
 
     The period's SOC and cell-temperature endpoints become the next starting
     boundary; a replacement moves that endpoint to the fresh pack's
-    max SOC, since the recorded state was rewritten to match.
+    max SOC, since the recorded state was rewritten to match, and to
+    ``surroundings_c``, the temperature around the pack in the closing step:
+    the new pack has carried no current yet.
 
     ``replacement_skipped_by`` names the rule that skips this period's
     end-of-life swap, one of the skip reasons of :data:`END_OF_LIFE_REASONS`
@@ -1992,6 +1995,7 @@ def _apply_daily_degradation(
                 battery_energy_beginning=battery_energy_beginning,
             )
         )
+        day_end_t_cell = surroundings_c
         aging.past_end_of_life = False
     else:
         cycle_degradation_for_row = degradation_step.cycle_degradation
@@ -3321,6 +3325,7 @@ def _simulate_core(
             pv_origin_energy_wh=Battery_PV_Origin_Energy_Wh,
             grid_origin_energy_wh=Battery_Grid_Origin_Energy_Wh,
             battery_energy_beginning=battery_energy_beginning,
+            surroundings_c=float(_temp_vals[last_step]),
             replacement_skipped_by=_replacement_skipped_by(
                 battery_config,
                 final_period=window_end == n_steps,
