@@ -596,6 +596,13 @@ def test_lcoe_discounts_a_float32_swap_instant_in_its_own_dtype():
         ("residential_fr", 6, 9, 11700 + 8100),
         ("residential_gb", 5, 10, 8223.5 + 8442),
         ("residential_nl", 4, 10, 3557 + 7500),
+        ("residential_dk", 10, 10, 109860 + 50000),
+        ("residential_fi", 7, 10, 7000 + 8000),
+        ("residential_ie", 5, 5, 8445 + 2350),
+        ("residential_it", 6, 10, 9960 + 6000),
+        ("residential_lu", 6, 5, 11760 + 4500),
+        ("residential_no", 10, 10, 205000 + 95800),
+        ("residential_se", 10, 10, 170000 + 120000),
     ],
 )
 def test_a_country_preset_adds_up_to_its_quoted_prices(preset, kwp, kwh, quoted):
