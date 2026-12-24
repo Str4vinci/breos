@@ -773,10 +773,10 @@ the quickstart run:
 
 ```python
 {"year": 0, "balance": -7788.41, "reference": 0.0}
-{"year": 1, "balance": -6899.36, "reference": 0.0, "cost_with_system": 8008.39,
+{"year": 1, "balance": -6888.78, "reference": 0.0, "cost_with_system": 7997.81,
  "cost_without_system": 1109.03, "no_system_cost_import": 1032.8,
- "no_system_cost_fixed_charge": 109.5, "cost_import": 216.91,
- "revenue_export": 199.84, "cost_operation": 100.0, "cost_fixed_charge": 109.5,
+ "no_system_cost_fixed_charge": 109.5, "cost_import": 216.15,
+ "revenue_export": 209.97, "cost_operation": 100.0, "cost_fixed_charge": 109.5,
  "cost_replacement": 0.0, "replacement_time_years": None,
  "cost_inverter_replacement": 0.0}
 # ...
