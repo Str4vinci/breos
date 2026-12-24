@@ -18,6 +18,11 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   prices each replacement by the capacity of the design. `calculate_costs` takes
   the same price as `replacement_cost_per_kwh`. With used batteries, the
   provenance of the optimizer and of Monte Carlo records their health and past.
+- `[costs] inverter_cost_fixed` adds a price for each PV or hybrid inverter that
+  does not depend on its size, and `battery_inverter_cost_fixed` the same for an
+  AC-coupled battery's own inverter. `inverter_replacement_labour` adds the
+  labour of each inverter replacement. All three are 0 by default, in App, Monte
+  Carlo, sweeps, communities and the optimizer.
 - `battery_replacement_soh` replaces a worn battery with a used one, which brings
   its own age, use and resistance. It needs `battery_replacement_cost`, the price
   of that battery. The estimated residual value then uses that price and the

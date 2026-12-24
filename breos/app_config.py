@@ -1445,6 +1445,18 @@ COSTS_TABLE = TableSpec(
             "and a battery; paid again at each battery replacement. It has no default; 0 states that another price, "
             "such as `storage_cost_per_kwh`, already includes it"
         ),
+        "inverter_cost_fixed": (
+            "The part of the price of each PV or hybrid inverter that does not depend on its size, added to the price "
+            "per kW; paid for each of `[[inverters]]`, and again when that inverter is replaced"
+        ),
+        "battery_inverter_cost_fixed": (
+            "The part of the price of an AC-coupled battery's own inverter that does not depend on its size, added to "
+            "`battery_inverter_cost_per_kw`; refused with a DC-coupled battery"
+        ),
+        "inverter_replacement_labour": (
+            "Labour for each inverter replaced at the end of its own life, at t = 0 prices. Not paid at the first "
+            "installation, nor for a battery inverter replaced with its battery"
+        ),
         "installation_cost_per_module": "Installation cost per PV module",
         "installation_cost_battery": "Fixed battery installation cost, for a system with a battery",
         "other_cost_per_module": "Other cost per PV module, such as cabling",
@@ -1956,7 +1968,7 @@ INVERTER_TABLE = TableSpec(
         ),
         "lifetime_years": (
             'Whole years after which this inverter is replaced, or `"never"`, instead of '
-            "`inverter_lifetime_years`. It pays its share of the inverter cost by AC nameplate"
+            "`inverter_lifetime_years`. It pays its share of the price per kW by AC nameplate, and its own fixed price"
         ),
     },
 )
@@ -3411,6 +3423,7 @@ BATTERY_INVERTER_KEYS: tuple[str, ...] = (
     "battery_inverter_efficiency",
     "battery_inverter_lifetime_years",
 )
+BATTERY_INVERTER_COST_KEYS: tuple[str, ...] = ("battery_inverter_cost_per_kw", "battery_inverter_cost_fixed")
 
 
 def _check_used_replacement_price(cfg: Mapping[str, Any]) -> None:
@@ -3438,8 +3451,8 @@ def _refuse_dc_battery_inverter_keys(cfg: Mapping[str, Any]) -> None:
         return
     given = [key for key in BATTERY_INVERTER_KEYS if cfg[key] is not None]
     costs = cfg.get("costs")
-    if isinstance(costs, Mapping) and "battery_inverter_cost_per_kw" in costs:
-        given.append("costs.battery_inverter_cost_per_kw")
+    if isinstance(costs, Mapping):
+        given += [f"costs.{key}" for key in BATTERY_INVERTER_COST_KEYS if key in costs]
     if given:
         raise ValueError(
             f"{', '.join(repr(key) for key in given)} describe an AC-coupled battery's own inverter; "
@@ -3799,6 +3812,7 @@ def build_costs_dict(cfg: dict[str, Any], resolved: ResolvedAppConfig) -> dict[s
         battery_coupling=cfg.get("battery_coupling", "dc"),
         battery_inverter_ac_capacity_w=resolved.battery_inverter_ac_capacity_w,
         battery_inverter_own_life=cfg.get("battery_inverter_lifetime_years") is not None,
+        n_inverters=1 if resolved.electrical is None else len(resolved.electrical.inverters),
     )
 
     if resolved.vehicle is not None:

@@ -45,6 +45,7 @@ def test_dc_is_the_default_and_resolving_twice_changes_nothing():
         {**LOCATION, "battery": {"inverter_kw_per_kwh": 0.5}},
         {**LOCATION, "battery": {"inverter_efficiency": 0.95}},
         {**LOCATION, "costs": {"battery_inverter_cost_per_kw": 120.0}},
+        {**LOCATION, "costs": {"battery_inverter_cost_fixed": 0.0}},
     ],
 )
 def test_dc_refuses_every_battery_inverter_setting(config):

@@ -1329,6 +1329,20 @@ yourself, for example the pack alone when you expect to keep the inverter.
 `replacement_cost_learning` lowers the pack's price, not the inverter's. The
 terminal health credit always values the pack alone.
 
+Part of an inverter's price does not depend on its size. `inverter_cost_fixed`
+adds an amount for each PV or hybrid inverter, and `battery_inverter_cost_fixed`
+for an AC-coupled battery's own inverter. Both are 0 by default:
+
+```toml
+[costs]
+inverter_cost_per_kw_simple = 48.37
+inverter_cost_fixed = 250.0
+inverter_replacement_labour = 180.0  # see Inverter replacement
+```
+
+A system has one inverter, or one for each entry of `[[inverters]]`. Each
+microinverter is an entry, so give the price of one unit.
+
 ### Inverter replacement
 
 The PV or hybrid inverter is bought again every `inverter_lifetime_years`,
@@ -1345,20 +1359,24 @@ inverter_lifetime_years = 12        # whole years
   for one.
 - BREOS gives no credit for the life an inverter has left at the end. A
   20-year study pays in full for an inverter that serves 5 of its 15 years.
-- The price is the inverter price above times the AC rating. Each of
-  several `[[inverters]]` pays its share by AC rating, and can set its own
-  `lifetime_years`.
+- The price is the inverter price per kW times the AC rating, plus
+  `inverter_cost_fixed`. Each of several `[[inverters]]` pays for its own
+  rating and its own fixed price, and can set its own `lifetime_years`.
+- `inverter_replacement_labour` adds the work of each replacement, 0 by
+  default. Every inverter pays it, also when two are replaced in one year, and
+  it rises with `inflation_rate`. The first installation does not pay it.
 - An AC-coupled battery's inverter is replaced with the battery. Set
   `battery_inverter_lifetime_years`, whole years or `"never"`, to replace it
   on its own instead: a battery replacement then pays for the pack alone, and
-  a battery that has been retired gets no new inverter.
+  a battery that has been retired gets no new inverter. Only an inverter
+  replaced on its own pays the labour.
 - Vehicle chargers are not replaced.
 - `replacement_cost_learning` is for batteries and does not lower it.
 
 The result reports `inverter_replacements`, counting each inverter, and
 `inverter_replacement_cost_t0_prices`, and each `financial` row has its
-`cost_inverter_replacement`. An inverter with a price of 0 costs nothing to
-replace and is not counted. `App.revalue` can change the two top-level lifetimes
+`cost_inverter_replacement`; both include the labour. An inverter with a price
+and labour of 0 costs nothing to replace and is not counted. `App.revalue` can change the two top-level lifetimes
 without a new simulation, except in a run with
 `battery_replacement_decision = "economic"`, where new prices can change the
 decisions. The optimizer takes `[financials] inverter_lifetime_years` and
