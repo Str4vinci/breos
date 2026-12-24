@@ -381,6 +381,7 @@ def _battery_replacement_treatment(
         )
     if treatment["coupling"] == "ac":
         per_kwh = battery.get("inverter_kw_per_kwh")
+        fixed = (costs or {}).get("battery_inverter_cost_fixed", 0.0)
         treatment["battery_inverter"] = {
             "inverter_ac_rating_kw": battery.get("inverter_ac_rating_kw"),
             "inverter_kw_per_kwh": per_kwh,
@@ -388,6 +389,7 @@ def _battery_replacement_treatment(
             "inverter_efficiency": battery.get("inverter_efficiency"),
             "inverter_lifetime_years": battery.get("inverter_lifetime_years"),
             "cost_per_kw": (costs or {}).get("battery_inverter_cost_per_kw"),
+            **({"cost_fixed": fixed} if fixed else {}),
             "rating_column": "Battery_Inverter_AC_Rating_kW",
         }
     return treatment

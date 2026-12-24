@@ -23,6 +23,7 @@ from typing import Any, Mapping
 from breos.app_config import (
     APP_CONFIG_FIELDS,
     BATTERY_HISTORY_TABLE,
+    BATTERY_INVERTER_COST_KEYS,
     COSTS_TABLE,
     DEFAULTS,
     EXPORT_TABLE,
@@ -548,8 +549,7 @@ def _check_battery_coupling(battery: Mapping[str, Any], costs: Mapping[str, Any]
     """
     if battery["coupling"] == "dc":
         given = [f"battery.{name}" for name in BATTERY_INVERTER_KEYS if battery[name] is not None]
-        if "battery_inverter_cost_per_kw" in costs:
-            given.append("costs.battery_inverter_cost_per_kw")
+        given += [f"costs.{key}" for key in BATTERY_INVERTER_COST_KEYS if key in costs]
         if given:
             raise ValueError(
                 f"{', '.join(given)} describe an AC-coupled battery's own inverter; "

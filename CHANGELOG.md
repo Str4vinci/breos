@@ -18,6 +18,11 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   prices each replacement by the capacity of the design. `calculate_costs` takes
   the same price as `replacement_cost_per_kwh`. With used batteries, the
   provenance of the optimizer and of Monte Carlo records their health and past.
+- `[costs] inverter_cost_fixed` adds a price for each PV or hybrid inverter that
+  does not depend on its size, and `battery_inverter_cost_fixed` the same for an
+  AC-coupled battery's own inverter. `inverter_replacement_labour` adds the
+  labour of each inverter replacement. All three are 0 by default, in App, Monte
+  Carlo, sweeps, communities and the optimizer.
 - `battery_replacement_soh` replaces a worn battery with a used one, which brings
   its own age, use and resistance. It needs `battery_replacement_cost`, the price
   of that battery. The estimated residual value then uses that price and the
@@ -69,6 +74,8 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   or as for a longer horizon if that is earlier.
   Its values are bit for bit those of a new projection with the new rule. The
   designs of a search stay the ones that it chose under its own rule.
+- Each cost preset says where its prices come from, and which have no recorded
+  source: `breos list cost-presets --json` and the packaged options page.
 - A community household that already has PV of unknown size can take part with
   its meter readings: `[participants.metered]` names a CSV file with a year of
   net 15-minute import and export. Its export enters the pool, and its savings
@@ -132,6 +139,9 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 
 ### Fixed
 
+- With a BLAST ageing model, a replacement battery took the cell temperature of
+  the battery it replaced as its own first temperature. It now starts at the
+  temperature around it.
 - A module-shaded string alone on its MPPT input lost power, or delivered
   nothing, in hours when the maximum MPPT voltage fell inside the voltage drop
   at a bypass diode's switch. It now runs at that voltage, with and without

@@ -351,6 +351,7 @@ def test_projected_optimizer_candidate_matches_app(open_meteo_weather, monkeypat
     weather = open_meteo_weather(idx)
     houseload = pd.DataFrame({"Load": [500.0] * len(idx)}, index=idx)
     financials = dict(FINANCIALS_CONFIG, project_lifespan=1)
+    costs = {**COSTS_CONFIG, "inverter_cost_fixed": 250.0}
     optimizer_config = {
         "location": {"latitude": 41.15, "longitude": -8.61, "timezone": "UTC"},
         "simulation": {"resolution": "h", "years_projection": 1},
@@ -367,7 +368,7 @@ def test_projected_optimizer_candidate_matches_app(open_meteo_weather, monkeypat
         # Leave battery window, efficiency, and degradation settings unset in
         # both paths so the public defaults resolve the candidate identically.
         "battery": {"temperature": 20.0, "indoor_model": {"enabled": False}, **used},
-        "costs": COSTS_CONFIG,
+        "costs": costs,
         "financials": financials,
     }
     optimized = optimize_system_multi_objective(
@@ -389,7 +390,7 @@ def test_projected_optimizer_candidate_matches_app(open_meteo_weather, monkeypat
     # offline and makes both workflows simulate exactly the same interval.
     serve_app_inputs(monkeypatch, weather, houseload)
 
-    app_costs = {key: value for key, value in COSTS_CONFIG.items() if key != "dc_ac_ratio"}
+    app_costs = {key: value for key, value in costs.items() if key != "dc_ac_ratio"}
     app_config = {
         "location": optimizer_config["location"],
         "n_modules": int(candidate["Modules"]),

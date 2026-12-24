@@ -59,6 +59,7 @@ def _both(rows, **config):
         {"sell_price_inflation": 0.013, "import_price_escalation": 0.031, "om_escalation": 0.007},
         {"replacement_cost_learning": 0.05, "inverter_lifetime_years": 7, "discount_rate": 0.061},
         {"discount_rate": 0.0, "inflation_rate": 0.0},
+        {"inverter_lifetime_years": 7, "costs": {"inverter_cost_fixed": 250.0, "inverter_replacement_labour": 180.0}},
     ],
 )
 def test_money_from_rows_equals_money_from_frames(year_rows, config):
