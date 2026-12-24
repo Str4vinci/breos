@@ -769,14 +769,23 @@ def _run_app(inputs: dict[str, Any], backend: str) -> dict[str, Any]:
         ledgers.append({"results": output.results_df, "degradation": output.degradation_df})
         return output
 
-    # App fixed targets run through the civil-day controller. Record that
-    # path's assembled year, including the ledger and closed aging windows.
+    simulate_static = projection.simulate_energy_balance
+
+    def recording_static(**kwargs: Any) -> Any:
+        output = simulate_static(**kwargs)
+        ledgers.append({"results": output[0], "degradation": output[4]})
+        return output
+
+    # App fixed targets run on the static path, a daily planner through the
+    # civil-day controller. Record either path's year, ledger and aging windows.
+    projection.simulate_energy_balance = recording_static  # type: ignore[assignment]
     projection._simulate_detailed_run = recording_simulate  # type: ignore[assignment]
     try:
         app = App({**inputs["app_config"], "execution_backend": backend})
         app._runtime_dependencies = lambda: dependencies  # type: ignore[method-assign]
         app.simulate()
     finally:
+        projection.simulate_energy_balance = simulate_static  # type: ignore[assignment]
         projection._simulate_detailed_run = simulate  # type: ignore[assignment]
     artifacts = app._artifacts
     assert artifacts is not None

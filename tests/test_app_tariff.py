@@ -17,6 +17,7 @@ from breos.projection import ProjectionYear, run_projection
 from breos.runners.app import run_app_simulation
 from breos.smart_charging import FixedTargetDayController, SmartChargingSpec, resolve_instructions
 from breos.tariffs import ScheduleDefinition
+from tests.controller_cases import drive_the_daily_controller
 
 BASE = {"location": "porto", "n_modules": 8, "annual_consumption_kwh": 4000, "battery_kwh": 5.0, "projection_years": 3}
 TOU = {
@@ -302,21 +303,21 @@ def _spy_on_projection(monkeypatch):
 @pytest.mark.usefixtures("_patch_weather")
 @pytest.mark.parametrize("resolution", ["h", "15min"])
 @pytest.mark.parametrize("backend", ["python", "numba"])
-def test_app_fixed_target_runs_through_the_daily_controller_unchanged(monkeypatch, resolution, backend):
-    # ADR 0002 A11: App's configured fixed target runs through the civil-day
-    # controller seam; a replayed schedule stays on the static path. The two
-    # must give the same ledger, year rows and carried state bit for bit.
+def test_app_fixed_target_equals_the_daily_controller(monkeypatch, resolution, backend):
+    # App's configured fixed target runs on the static path. The civil-day
+    # controller seam (ADR 0002 A11) must give the same ledger, year rows and
+    # carried state bit for bit.
     if backend == "numba":
         pytest.importorskip("numba", reason="the compiled backend needs the breos[fast] extra")
     calls = _spy_on_projection(monkeypatch)
     app = App({**BASE, "resolution": resolution, "execution_backend": backend, "tariff": TOU, "smart_charging": SMART})
     deps = app._runtime_dependencies()
+    static = run_app_simulation(app._resolved, deps)
+    assert calls[0]["day_controller"] is None and calls[0]["instructions"] is static.instructions
+    drive_the_daily_controller(monkeypatch)
     controlled = run_app_simulation(app._resolved, deps)
-    static = run_app_simulation(app._resolved, deps, instructions=controlled.instructions)
-
-    assert isinstance(calls[0]["day_controller"], FixedTargetDayController) and calls[0]["instructions"] is None
-    assert calls[0]["replay_seam"] is True
-    assert calls[1]["day_controller"] is None and calls[1]["instructions"] is controlled.instructions
+    assert isinstance(calls[1]["day_controller"], FixedTargetDayController) and calls[1]["instructions"] is None
+    assert calls[1]["replay_seam"] is True
     pd.testing.assert_frame_equal(controlled.first_year_results_df, static.first_year_results_df, check_exact=True)
     pd.testing.assert_frame_equal(controlled.yearly_df, static.yearly_df, check_exact=True)
     assert dataclasses.replace(controlled.projection.carry, controller_carry=None) == static.projection.carry

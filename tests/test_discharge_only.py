@@ -23,11 +23,11 @@ from breos.dispatch_instructions import DispatchInstructions
 from breos.montecarlo import MonteCarloSettings, run_montecarlo
 from breos.runners.app import run_app_simulation
 from breos.smart_charging import (
-    FixedTargetDayController,
     SmartChargingSpec,
     resolve_instructions,
     smart_charging_provenance,
 )
+from tests.controller_cases import drive_the_daily_controller
 
 LISBON = "Europe/Lisbon"
 BASE = {"location": "porto", "n_modules": 8, "annual_consumption_kwh": 4000, "battery_kwh": 5.0, "projection_years": 2}
@@ -233,19 +233,14 @@ def test_app_discharges_only_in_the_listed_periods(resolution, tariff, backend):
 
 
 @pytest.mark.usefixtures("_patch_weather")
-def test_app_runs_discharge_only_through_the_daily_controller(monkeypatch):
-    import breos.runners.app as runner
-
-    controllers = []
-    run_projection = runner.run_projection
-
-    def spy(*args, **kwargs):
-        controllers.append(kwargs.get("day_controller"))
-        return run_projection(*args, **kwargs)
-
-    monkeypatch.setattr(runner, "run_projection", spy)
-    _artifacts(_config())
-    assert len(controllers) == 1 and isinstance(controllers[0], FixedTargetDayController)
+def test_app_discharge_only_equals_the_daily_controller(monkeypatch):
+    static = _artifacts(_config())[1]
+    drive_the_daily_controller(monkeypatch)
+    controlled = _artifacts(_config())[1]
+    assert static.projection.carry.controller_carry is None
+    assert controlled.projection.carry.controller_carry is not None
+    pd.testing.assert_frame_equal(controlled.first_year_results_df, static.first_year_results_df, check_exact=True)
+    pd.testing.assert_frame_equal(controlled.yearly_df, static.yearly_df, check_exact=True)
 
 
 @pytest.mark.usefixtures("_patch_weather")

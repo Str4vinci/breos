@@ -22,6 +22,7 @@ from breos.app_inputs import input_configuration_key
 from breos.load_profiles import load_profile
 from breos.montecarlo import MonteCarloSettings, build_year_cache, run_montecarlo
 from breos.optimization_config import resolve_optimization_config
+from tests.controller_cases import drive_the_daily_controller
 from tools.generate_app_golden import synthetic_weather
 
 BASE = {
@@ -354,8 +355,8 @@ def test_revalue_reprices_the_window_and_keeps_lifetime_economics_none(battery_r
 
 
 def test_a_smart_charging_window_is_one_standalone_controller_span(monkeypatch):
-    # ADR 0002 A11: a [period] runs its fixed target through the daily
-    # controller as one standalone span, never stitched to its own start.
+    # ADR 0002 A11: through the daily controller, a [period] is one standalone
+    # span, never stitched to its own start, and equals App's static path.
     import breos.runners.app as runner
     from breos.runners.app import run_app_simulation
 
@@ -374,10 +375,12 @@ def test_a_smart_charging_window_is_one_standalone_controller_span(monkeypatch):
     with _weather(None):
         app = App(config)
         deps = app._runtime_dependencies()
+        static = run_app_simulation(app._resolved, deps)
+        drive_the_daily_controller(monkeypatch)
         controlled = run_app_simulation(app._resolved, deps)
-        static = run_app_simulation(app._resolved, deps, instructions=controlled.instructions)
 
-    assert calls[0]["replay_seam"] is False and calls[0]["day_controller"] is not None
+    assert calls[0]["day_controller"] is None
+    assert calls[1]["replay_seam"] is False and calls[1]["day_controller"] is not None
     pd.testing.assert_frame_equal(controlled.first_year_results_df, static.first_year_results_df, check_exact=True)
     pd.testing.assert_frame_equal(controlled.yearly_df, static.yearly_df, check_exact=True)
     carry = controlled.projection.carry.controller_carry
