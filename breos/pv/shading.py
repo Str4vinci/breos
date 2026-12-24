@@ -30,19 +30,32 @@ CIRCUMSOLAR_MODELS = ("haydavies", "perez", "perez-driesse")
 SHADING_TABLE_KEYS = ("azimuth_deg", "elevation_deg", "beam_shaded_fraction", "sky_view_factor")
 
 
+def _plain_numbers(values: Sequence[Any], low: float, high: float) -> tuple[float, ...] | None:
+    """``values`` as floats when all are plain numbers from ``low`` to ``high``, else None: a table can hold thousands."""
+    if not set(map(type, values)) <= {float, int}:
+        return None
+    numbers = tuple(map(float, values))
+    # A minimum can miss a value that is not a number; a sum cannot.
+    if math.isnan(sum(numbers)) or not (low <= min(numbers) and max(numbers) <= high):
+        return None
+    return numbers
+
+
 def _axis(values: Any, name: str, low: float, high: float) -> tuple[float, ...]:
     if not isinstance(values, Sequence) or isinstance(values, (str, bytes)) or not values:
         raise ValueError(f"'{name}' must be a non-empty list of numbers")
     axis: list[float] = []
-    for value in values:
+    plain = _plain_numbers(values, low, high)
+    for value in values if plain is None else ():
         if isinstance(value, bool) or not isinstance(value, Real) or not math.isfinite(float(value)):
             raise ValueError(f"'{name}' must hold finite numbers")
         if not low <= float(value) <= high:
             raise ValueError(f"'{name}' values must be between {low:g} and {high:g}")
         axis.append(float(value))
-    if any(b <= a for a, b in zip(axis, axis[1:], strict=False)):
+    checked = tuple(axis) if plain is None else plain
+    if any(b <= a for a, b in zip(checked, checked[1:], strict=False)):
         raise ValueError(f"'{name}' must increase")
-    return tuple(axis)
+    return checked
 
 
 @dataclass(frozen=True)
@@ -82,6 +95,10 @@ class ShadingTable:
         for i, row in enumerate(rows):
             if not isinstance(row, Sequence) or isinstance(row, (str, bytes)) or len(row) != len(azimuth):
                 raise ValueError(f"'beam_shaded_fraction[{i}]' must have one value per azimuth_deg value")
+            plain = _plain_numbers(row, 0.0, 1.0)
+            if plain is not None:
+                table.append(plain)
+                continue
             values: list[float] = []
             for value in row:
                 if isinstance(value, bool) or not isinstance(value, Real) or not 0.0 <= float(value) <= 1.0:
@@ -450,16 +467,19 @@ class ModuleShading:
                     limiting[m, k] = np.maximum(read_grid(np.asarray(table.beam_shaded_fraction), weights), mean[m, k])
         return mean, limiting
 
-    def half_fractions(self, weights: GridWeights) -> tuple[np.ndarray, np.ndarray] | None:
+    def half_fractions(
+        self, weights: GridWeights, own: tuple[np.ndarray, np.ndarray] | None = None
+    ) -> tuple[np.ndarray, np.ndarray] | None:
         """Each substring's parallel strings' mean and limiting beam shaded fractions at each sun position.
 
         Both have shape ``(modules, bypass_diodes, cell_strings_in_parallel,
         steps)``; a substring without ``halves`` gives each string its own
-        fractions. None when no substring gives ``halves``.
+        fractions, which are ``own`` where :meth:`substring_fractions` has been read before. None when no
+        substring gives ``halves``.
         """
         if not any(module.halves for module in self.modules):
             return None
-        mean, limiting = self.substring_fractions(weights)
+        mean, limiting = self.substring_fractions(weights) if own is None else own
         strings = self.cell_strings_in_parallel
         half_mean = np.repeat(mean[:, :, None, :], strings, axis=2)
         half_limiting = np.repeat(limiting[:, :, None, :], strings, axis=2)

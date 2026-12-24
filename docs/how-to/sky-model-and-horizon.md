@@ -220,18 +220,29 @@ table of its own.
 ### Numba and module shading
 
 With Numba (`execution_backend = "numba"`, or `"auto"` with the `breos[fast]`
-extra), a faster solver finds the best operating point of a string that is alone
-on its MPPT input. One-year runs of two test roofs were 2 and 3 times faster.
+extra), faster solvers find the best operating point of each MPPT input that has
+a string with module shading. They use up to 8 of the CPUs that the process may
+use. The number of CPUs does not change the results. One-year hourly runs of a
+test roof with 28 modules in four strings, with 8 CPUs, after a first run that
+compiles the solvers:
+
+| Wiring | Python | Numba |
+| --- | --- | --- |
+| Each string on its own input | 13 s | 1.4 s |
+| Two strings on each input | 23 s | 1.1 s |
 
 This is the one case where the two backends give different results. The faster
-solver solves the string's curve directly, and the Python one interpolates a
-table of it, so the faster one can find a slightly better point. For two test
-roofs of 14 and 28 modules, a string's power was up to 0.31 W higher in an hour
-and never lower beyond rounding, and the annual DC energy was less than 0.001 %
-higher.
+solvers solve the strings' curves directly, and the Python one interpolates
+tables of them, so the faster ones can find a slightly better point. On the test
+roofs, their power was never lower beyond rounding:
+
+| Input | Higher in an hour, at most | Higher over a year |
+| --- | --- | --- |
+| One string | 0.31 W | less than 0.001 % |
+| Several strings | 1.2 W | less than 0.001 % |
+| Several strings, tight current limits | 0.9 W | 0.0024 % |
 
 Both backends use the same solver, and give the same results, for:
 
-- strings that share an MPPT input;
 - modules that state their cells' breakdown voltage;
 - modules with more than two cell strings in parallel.
