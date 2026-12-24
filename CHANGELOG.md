@@ -159,6 +159,7 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   change.
 - Configurations with large shading tables are copied and recorded faster.
   Results do not change.
+- With Numba, BLAST battery ageing runs in compiled code. Results do not change.
 - The optimizer and Monte Carlo are faster. They compute the money and the
   headline figures of a design or run directly from its yearly totals, and build
   the yearly tables only when they are asked for. A Monte Carlo study with PV
