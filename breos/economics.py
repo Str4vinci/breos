@@ -10,7 +10,7 @@ This module handles:
 
 from copy import deepcopy
 from dataclasses import dataclass
-from typing import Any, Dict, Optional, Sequence, Tuple, Union, cast
+from typing import Any, Dict, Mapping, Optional, Sequence, Tuple, Union, cast
 
 import numpy as np
 import pandas as pd
@@ -52,6 +52,8 @@ COST_CONFIG_KEY_TO_PARAM: dict[str, str] = {
     "inverter_replacement_labour": "inverter_replacement_labour",
     "battery_replacement_cost_fixed": "battery_replacement_cost_fixed",
     "installation_cost_per_module": "installation_cost_per_module",
+    "installation_cost_per_kwp": "installation_cost_per_kwp",
+    "installation_cost_pv": "installation_cost_pv",
     "installation_cost_battery": "battery_installation_cost",
     "other_cost_per_module": "other_cost_per_module",
     "other_costs": "other_cost_fixed",
@@ -152,6 +154,8 @@ class CostParams:
     battery_inverter_cost_fixed: float = 0.0  # currency, the same for an AC-coupled battery's own inverter
     inverter_replacement_labour: float = 0.0  # currency per inverter replaced on its own schedule
     battery_replacement_cost_fixed: float = 0.0  # currency per battery replacement, beside the pack
+    installation_cost_per_kwp: float = 0.0  # currency/kWp of modules, for a price quoted per installed kWp
+    installation_cost_pv: float = 0.0  # currency, fixed, for a system with PV modules
 
 
 # The error for the 0.6 cost key, in App and the optimizer.
@@ -310,6 +314,12 @@ def calculate_costs(
     pv_cost = cost_params.module_cost_per_w * module_power_w * n_modules
 
     installation_cost = cost_params.installation_cost_per_module * n_modules
+    for name, amount in (("installation_cost_per_kwp", total_power_kw), ("installation_cost_pv", int(n_modules > 0))):
+        value = getattr(cost_params, name)
+        if isinstance(value, bool) or not np.isfinite(value) or value < 0.0:
+            raise ValueError(f"{name} must be a finite non-negative number")
+        if value:
+            installation_cost += float(value) * amount
     if has_battery:
         installation_cost += cost_params.battery_installation_cost
 
@@ -487,9 +497,9 @@ def replacement_fraction_from_steps(replacement_steps, n_steps: int) -> float:
     Returns:
         Fraction in ``(0, 1]``, or NaN when the year holds no replacement.
     """
-    steps = np.asarray(replacement_steps, dtype=float)
-    if steps.size == 0 or n_steps <= 0:
+    if len(replacement_steps) == 0 or n_steps <= 0:
         return float("nan")
+    steps = np.asarray(replacement_steps, dtype=float)
     return float(np.mean((steps + 1.0) / float(n_steps)))
 
 
@@ -675,9 +685,26 @@ def inverter_replacement_years(lifetime_years: Union[int, str], horizon_years: i
 
 def _inverter_outlays_t0(
     year_rows: pd.DataFrame,
-    costs: Dict[str, float],
+    costs: Mapping[str, float],
     lifetimes: InverterLifetimes,
     battery_inverter_lifetime: Union[int, str, None],
+) -> Tuple[np.ndarray, int]:
+    """:func:`_inverter_swaps_t0` of a frame of year rows."""
+    hours = None
+    if battery_inverter_lifetime is not None and "Battery_In_Service_Hours" in year_rows.columns:
+        hours = pd.to_numeric(year_rows["Battery_In_Service_Hours"], errors="coerce").fillna(0.0).to_numpy()
+    return _inverter_swaps_t0(
+        len(year_rows), costs, lifetimes, battery_inverter_lifetime, battery_in_service_hours=hours
+    )
+
+
+def _inverter_swaps_t0(
+    n_years: int,
+    costs: Mapping[str, float],
+    lifetimes: InverterLifetimes,
+    battery_inverter_lifetime: Union[int, str, None],
+    *,
+    battery_in_service_hours: Optional[np.ndarray],
 ) -> Tuple[np.ndarray, int]:
     """Each year's inverter replacements at t = 0 prices, and how many there are (ADR 0003 E15)."""
     several = isinstance(lifetimes, Sequence) and not isinstance(lifetimes, str)
@@ -696,18 +723,17 @@ def _inverter_outlays_t0(
     each = min(count, 1) if several else count
     by_size = inverter_cost - count * fixed
     bought = [
-        (each, share * by_size + each * (fixed + labour), inverter_replacement_years(life, len(year_rows)))
+        (each, share * by_size + each * (fixed + labour), inverter_replacement_years(life, n_years))
         for share, life in shares
     ]
     if battery_inverter_lifetime is not None:
-        years = inverter_replacement_years(battery_inverter_lifetime, len(year_rows))
-        if "Battery_In_Service_Hours" in year_rows.columns:
+        years = inverter_replacement_years(battery_inverter_lifetime, n_years)
+        if battery_in_service_hours is not None:
             # No new inverter for a battery that a retirement has switched off.
-            hours = pd.to_numeric(year_rows["Battery_In_Service_Hours"], errors="coerce").fillna(0.0).to_numpy()
-            years = [year for year in years if hours[year] > 0.0]
+            years = [year for year in years if battery_in_service_hours[year] > 0.0]
         battery_count = int(costs.get("battery_inverter_count", battery_inverter_cost > 0.0))
         bought.append((battery_count, battery_inverter_cost + battery_count * labour, years))
-    outlays, swaps = np.zeros(len(year_rows)), 0
+    outlays, swaps = np.zeros(n_years), 0
     for number, cost, years in bought:
         if number and cost > 0.0:
             swaps += number * len(years)
@@ -721,6 +747,26 @@ def _replacement_outlay(base: np.ndarray, exponents: np.ndarray, inflation_rate:
     outlay = base * (1 + inflation_rate) ** exponents
     # Without learning, skipping the factor keeps the floats of plain inflation.
     return outlay if learning == 0.0 else outlay * (1 - learning) ** exponents
+
+
+def _replacement_outlays(
+    replacement_base: np.ndarray,
+    replacements: np.ndarray,
+    costs: Mapping[str, float],
+    exponents: np.ndarray,
+    inflation_rate: float,
+    learning: float,
+) -> np.ndarray:
+    """Each year's battery replacements, ``replacement_base`` at t = 0 prices, as they are paid at ``exponents``."""
+    # Learning is the pack's: an inverter swapped with it and the fixed part keep
+    # their price. A Replacement_Cost the caller supplied is one whole price, as a
+    # configured one is, so only the calculated price has parts to set aside.
+    calculated = np.isclose(replacement_base, replacements * costs.get("replacement_cost_each", 0.0), rtol=1e-9)
+    beside_pack = costs.get("replacement_inverter_cost_each", 0.0) + costs.get("replacement_fixed_cost_each", 0.0)
+    kept_base = np.where(calculated, replacements * beside_pack, 0.0)
+    return _replacement_outlay(replacement_base - kept_base, exponents, inflation_rate, learning) + _replacement_outlay(
+        kept_base, exponents, inflation_rate, 0.0
+    )
 
 
 @dataclass(frozen=True)
@@ -1013,15 +1059,9 @@ def value_year_rows(
     )
     flows["Replacement_Time_Years"] = replacement_time
     replacement_exponents = _booking_exponents(replacement_time, years.astype(float))
-    # Learning is the pack's: an inverter swapped with it and the fixed part keep
-    # their price. A Replacement_Cost the caller supplied is one whole price, as a
-    # configured one is, so only the calculated price has parts to set aside.
-    calculated = np.isclose(replacement_base, replacements * costs.get("replacement_cost_each", 0.0), rtol=1e-9)
-    beside_pack = costs.get("replacement_inverter_cost_each", 0.0) + costs.get("replacement_fixed_cost_each", 0.0)
-    kept_base = np.where(calculated, replacements * beside_pack, 0.0)
-    flows["Cost_Replacement"] = _replacement_outlay(
-        replacement_base - kept_base, replacement_exponents, inflation_rate, replacement_cost_learning
-    ) + _replacement_outlay(kept_base, replacement_exponents, inflation_rate, 0.0)
+    flows["Cost_Replacement"] = _replacement_outlays(
+        replacement_base, replacements, costs, replacement_exponents, inflation_rate, replacement_cost_learning
+    )
     # At a year end, so it is discounted with the year's other flows.
     inverter_outlays, swaps = _inverter_outlays_t0(
         year_rows, costs, inverter_lifetime_years, battery_inverter_lifetime_years
