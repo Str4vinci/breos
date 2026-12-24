@@ -22,7 +22,8 @@ the rules enforced for administrators too:
 
 `main` also requires branches to be up to date before merging. `develop` does
 not (since 2026-10-01), so two PRs that pass alone can still break together;
-the `Tests` run on every push to `develop` checks each merged tree.
+the `Tests` run on a push to `develop` checks each merged tree that did not
+already pass every job, with the same files, in its pull request.
 
 Under Settings → Actions → General, workflows from fork PRs need approval
 for all outside collaborators, not only first-time contributors. Read the
@@ -35,8 +36,8 @@ the release commit has passed the same checks.
 
 1. Merge every release-scope PR into `develop` and wait for the `Tests` run
    on the resulting `develop` push. Trigger the workflow manually
-   (`workflow_dispatch`) on `develop` once, so the macOS/Windows, slow and
-   coverage jobs run on the release candidate too.
+   (`workflow_dispatch`) on `develop` once, with the coverage box ticked, so
+   the macOS/Windows, slow and coverage jobs run on the release candidate too.
 2. Create `release/X.Y.Z` from `develop`. On it:
    - Set `version` in `pyproject.toml` and run `uv lock`, which records the
      new version in `uv.lock`.
@@ -107,7 +108,8 @@ entry.
 ## Release Validation Matrix
 
 The `Tests` workflow runs the complete matrix on Python 3.11, 3.12, 3.13, and
-3.14 on every PR and push, together with a `floors` job on the lowest declared
+3.14 on every PR and push (a merge into `develop` whose files already passed
+every job in its PR is not tested again), together with a `floors` job on the lowest declared
 dependency versions and a `no-numba` job without the optional Numba backend,
 the only job on an ordinary PR that runs the Python-backend cases
 (`-m python_backend`). The coverage job of a release PR also runs them.
