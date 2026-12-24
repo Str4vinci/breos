@@ -26,6 +26,9 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 - Provisional cost presets for homes in Denmark, Finland, Ireland, Italy,
   Luxembourg, Norway and Sweden. The PV or battery prices, or both, come from
   single sellers or comparison sites.
+- Provisional cost presets for homes in Bulgaria, Croatia, Cyprus, Czechia,
+  Estonia, Greece, Latvia, Poland and Slovakia. The PV and battery prices come
+  from single sellers or comparison sites.
 - `[costs] installation_cost_per_kwp` and `installation_cost_pv` price a PV
   system the way offers and surveys quote it: per installed kWp, plus a fixed
   part that a system without modules does not pay. Both are 0 by default.
