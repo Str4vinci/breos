@@ -81,6 +81,7 @@ SECTIONS: list[dict[str, Any]] = [
             ("electricity_cost_per_kwh", "Buy (per kWh)", "text"),
             ("export_price_per_kwh", "Export (per kWh)", "text"),
             ("storage_cost_per_kwh", "Battery (per kWh)", "text"),
+            ("sources", "Sources", "text"),
         ],
     },
     {

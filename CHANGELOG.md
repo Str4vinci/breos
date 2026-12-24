@@ -18,6 +18,8 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   prices each replacement by the capacity of the design. `calculate_costs` takes
   the same price as `replacement_cost_per_kwh`. With used batteries, the
   provenance of the optimizer and of Monte Carlo records their health and past.
+- Each cost preset says where its prices come from, and which have no recorded
+  source: `breos list cost-presets --json` and the packaged options page.
 - `battery_replacement_soh` replaces a worn battery with a used one, which brings
   its own age, use and resistance. It needs `battery_replacement_cost`, the price
   of that battery. The estimated residual value then uses that price and the

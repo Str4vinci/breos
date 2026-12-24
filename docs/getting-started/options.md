@@ -40,12 +40,12 @@ Catalogue keys for the `pv_module` config key, from `breos.pv_modules.MODULES`.
 
 Preset keys for the `cost_preset` config key, from `breos/data/configs/costs.json`.
 
-| Key | Currency | Buy (per kWh) | Export (per kWh) | Battery (per kWh) |
-|---|---|---|---|---|
-| `commercial_pt` | EUR | 0.16 | 0.03 | 500 |
-| `residential_de` | EUR | 0.4042 | 0.079 | 500 |
-| `residential_es` | EUR | 0.2841 | 0.08 | 500 |
-| `residential_pt` | EUR | 0.2582 | 0.04 | 500 |
+| Key | Currency | Buy (per kWh) | Export (per kWh) | Battery (per kWh) | Sources |
+|---|---|---|---|---|---|
+| `commercial_pt` | EUR | 0.16 | 0.03 | 500 | Prices without VAT, from a survey in October 2026: Fraunhofer ISE 2024 for rooftops above 30 kWp, Greenvolt's range for Portuguese businesses, DGEG fees, and distributor list prices of three-phase inverters of 25 to 36 kW. The electricity prices are scenarios. The storage prices are provisional, copied from `residential_pt`. Hybrid inverter: sun.store PV Index, July 2025, below 15 kW: 102.48 EUR/kW; the preset has 102.58. |
+| `residential_de` | EUR | 0.4042 | 0.079 | 500 | Inverters: sun.store PV Index, July 2025, below 15 kW: string 48.37 EUR/kW, hybrid 102.48 EUR/kW; the preset has 102.58 for hybrid. No source recorded for the other prices. |
+| `residential_es` | EUR | 0.2841 | 0.08 | 500 | Inverters: sun.store PV Index, July 2025, below 15 kW: string 48.37 EUR/kW, hybrid 102.48 EUR/kW; the preset has 102.58 for hybrid. No source recorded for the other prices. |
+| `residential_pt` | EUR | 0.2582 | 0.04 | 500 | Inverters: sun.store PV Index, July 2025, below 15 kW: string 48.37 EUR/kW, hybrid 102.48 EUR/kW; the preset has 102.58 for hybrid. No source recorded for the other prices. |
 
 ## Emissions factors
 
