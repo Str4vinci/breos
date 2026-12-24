@@ -92,6 +92,11 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 
 ### Changed
 
+- The `residential_de` cost preset prices a battery at 1321 EUR plus 268 EUR/kWh,
+  from offers collected by the German consumer advice centre; it was 400 EUR
+  plus 500 EUR/kWh without a source. A 10 kWh battery costs 4001 EUR instead of
+  5400 EUR, and a replacement 2680 EUR instead of 5000 EUR. Set
+  `battery_replacement_cost_fixed` for the work of a replacement.
 - The default and preset price of a hybrid inverter is now 102.48 EUR/kW, the
   value of its source; it was 102.58. A DC-coupled system with a battery costs
   0.10 EUR less for each kW of its inverter, at the start and at each inverter
