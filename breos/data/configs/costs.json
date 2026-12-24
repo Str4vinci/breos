@@ -1,7 +1,7 @@
 {
     "commercial_pt": {
         "currency": "EUR",
-        "sources": "Prices without VAT, from a survey in October 2026: Fraunhofer ISE 2024 for rooftops above 30 kWp, Greenvolt's range for Portuguese businesses, DGEG fees, and distributor list prices of three-phase inverters of 25 to 36 kW. The electricity prices are scenarios. The storage prices are provisional, copied from `residential_pt`. Hybrid inverter: sun.store PV Index, July 2025, below 15 kW: 102.48 EUR/kW; the preset has 102.58.",
+        "sources": "Prices without VAT, from a survey: Fraunhofer ISE 2024 for rooftops above 30 kWp, Greenvolt's range for Portuguese businesses, DGEG fees, and distributor list prices of three-phase inverters of 25 to 36 kW. The electricity prices of 0.16 and 0.03 are scenarios. The storage prices are provisional, copied from `residential_pt`. No source recorded for the daily charge. Hybrid inverter: sun.store PV Index, July 2025, below 15 kW: 102.48 EUR/kW; the preset has 102.58.",
         "electricity_cost": 0.16,
         "electricity_sold_cost": 0.03,
         "module_cost_per_w": 0.12,

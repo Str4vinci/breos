@@ -142,7 +142,7 @@ def test_every_cost_preset_names_its_sources(capsys):
 
     for row in _strict_loads(capsys.readouterr().out):
         # One line without a bar, so that it fits a cell of the options page.
-        assert row["sources"] and not set(row["sources"]) & set("|\n")
+        assert row["sources"].strip() and not set(row["sources"]) & set("|\n")
 
 
 def test_validate_config_json_is_strict(tmp_path, capsys):
