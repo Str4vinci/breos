@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 DegradationEngineName = Literal["native", "blast"]
 _NATIVE_RAINFLOW_STATE_VERSION = 1
 # Cycles shallower than this SOC fraction do not age the native model.
-_MIN_CYCLE_DOC = 0.01
+MIN_CYCLE_DOC = 0.01
 
 
 class _NativeRainflowCounter:
@@ -124,7 +124,7 @@ class _NativeRainflowCounter:
             # directly on fractions can put a 1% cycle just below the minimum
             # through floating-point rounding.
             doc = abs(soc1 * 100.0 - soc2 * 100.0) / 100.0
-            if not doc >= _MIN_CYCLE_DOC:
+            if not doc >= MIN_CYCLE_DOC:
                 continue
             assert step_seconds is not None
             duration_hours = abs(index2 * step_seconds - index1 * step_seconds) / 3600.0
@@ -299,7 +299,7 @@ class _CompiledRainflowCounter(_NativeRainflowCounter):
             float(day.start_soc),
             self._out_f,
             self._out_i,
-            _MIN_CYCLE_DOC,
+            MIN_CYCLE_DOC,
         )
         cycles: list[dict[str, float | int]] = []
         if n_cycles:
