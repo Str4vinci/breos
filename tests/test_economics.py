@@ -5,6 +5,7 @@ import pandas as pd
 import pytest
 
 from breos.economics import (
+    COST_CONFIG_KEY_TO_PARAM,
     DEFAULT_REPLACEMENT_YEAR_FRACTION,
     CostParams,
     calculate_costs,
@@ -14,6 +15,7 @@ from breos.economics import (
     replacement_booking_time,
     replacement_fraction_from_steps,
 )
+from breos.resources import load_config_json
 
 
 class TestCostDefaultsSingleSource:
@@ -580,3 +582,21 @@ def test_lcoe_discounts_a_float32_swap_instant_in_its_own_dtype():
         (pd.Series([100.0] * 3) * discount).sum()
     )
     assert lcoe == expected
+
+
+@pytest.mark.parametrize(
+    ("preset", "kwp", "kwh", "quoted"),
+    [
+        # The installed price each source gives, inverter included, with the hybrid surcharge beside it.
+        ("residential_at", 10, 10, 13320 + 7800),
+        ("residential_ch", 5, 10, 14506 + 6964),
+        ("residential_fr", 6, 9, 11700 + 8100),
+        ("residential_gb", 5, 10, 8223.5 + 8442),
+    ],
+)
+def test_a_country_preset_adds_up_to_its_quoted_prices(preset, kwp, kwh, quoted):
+    prices = load_config_json("costs.json")[preset]
+    params = cost_params_from_config({key: prices[key] for key in COST_CONFIG_KEY_TO_PARAM if key in prices})
+    costs = calculate_costs(n_modules=2 * kwp, module_power_w=500, battery_capacity_wh=1000 * kwh, cost_params=params)
+    hybrid = (params.inverter_cost_per_kw - params.inverter_cost_per_kw_nobatt) * kwp / params.dc_ac_ratio
+    assert costs["total_initial_cost"] == pytest.approx(quoted + hybrid, abs=0.1)
