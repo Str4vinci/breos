@@ -4103,6 +4103,14 @@ def resolve_app_config(config: dict[str, Any]) -> ResolvedAppConfig:
                 "An inverter's own 'ac_cable' with several inverters needs electrical_fidelity = 'string', which "
                 "converts each inverter on its own"
             )
+        else:
+            for i, inverter in enumerate(electrical.inverters):
+                if inverter.ac_cable is not None:
+                    _check_ac_cable_loss(
+                        AcCable(**dict(inverter.ac_cable)), float(inverter.nominal_power_w), f"inverters[{i}].ac_cable"
+                    )
+    if ac_cable is not None:
+        _check_ac_cable_loss(ac_cable, ac_capacity_w, "ac_cable")
     return ResolvedAppConfig(
         cfg=cfg,
         lat=lat,
@@ -4183,6 +4191,20 @@ def resolve_app_revaluation(
         export=export,
         cost_params=cost_params,
     )
+
+
+def _check_ac_cable_loss(cable: AcCable, rated_w: float | None, where: str) -> None:
+    """Refuse a cable that loses more than half of the inverters' rated AC power.
+
+    Past that point more power into the cable delivers less, so one delivered
+    power has two possible losses.
+    """
+    loss_pct = cable.loss_pct_at(rated_w or 0.0)
+    if loss_pct > 50.0:
+        raise ValueError(
+            f"'{where}' would lose {loss_pct:.0f} % of the {(rated_w or 0.0) / 1000:g} kW rated AC power; the limit is "
+            "50 %. Check its length_m, cross_section_mm2, phases and voltage_v"
+        )
 
 
 def _inverter_conversion(

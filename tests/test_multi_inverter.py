@@ -2,6 +2,7 @@
 
 import copy
 import pickle
+import re
 
 import numpy as np
 import pandas as pd
@@ -10,7 +11,7 @@ import pytest
 from breos import App
 from breos.app_config import resolve_app_config
 from breos.app_inputs import reuse_prepared_inputs
-from breos.inverter import InverterConversion, InverterUnits, _calculate_dc_ac_power_arrays, convert_units
+from breos.inverter import AcCable, InverterConversion, InverterUnits, _calculate_dc_ac_power_arrays, convert_units
 from breos.montecarlo import MonteCarloSettings, run_montecarlo
 from tests.test_string_energy import FRONIUS_GEN24_6, PORTO
 
@@ -127,8 +128,6 @@ def test_own_cables_and_curves_belong_to_each_inverter(trina, _patch_weather):
 
 
 def test_shared_cable_report_includes_ac_serving_an_idle_inverter(trina, _patch_weather):
-    from breos.inverter import AcCable
-
     cable = {"length_m": 50, "cross_section_mm2": 4, "phases": 1, "voltage_v": 230}
     # Keep the first inverter idle, while the second produces on the same bus.
     cfg = {
@@ -274,3 +273,29 @@ def test_the_check_warns_on_a_dc_ac_ratio_outside_0_8_to_1_6(trina, nameplate_w,
     resolved = resolve_app_config(config([EAST], [inverter], [{"inverter": 0, "mppt": 0, "array": 0, "modules": 7}]))
     codes = {f.code for f in resolved.electrical.check.findings}
     assert ("dc_ac_ratio_outside_range" in codes) is warns
+
+
+@pytest.mark.parametrize("place", ["one inverter", "inverters[0].ac_cable", "shared"])
+def test_a_cable_that_loses_over_half_of_the_rated_power_is_refused(trina, place):
+    """Past 50 %, more AC into the cable delivers less, and the reported loss would be wrong (#633)."""
+    rated_w = {
+        "one inverter": 5000.0,
+        "inverters[0].ac_cable": SMALL["nominal_power_w"],
+        "shared": SMALL["nominal_power_w"] + FRONIUS_GEN24_6["nominal_power_w"],
+    }[place]
+    cable = {"length_m": 1.0, "cross_section_mm2": 2.5, "phases": 1, "voltage_v": 230}
+    half_m = 50.0 / AcCable(**cable).loss_pct_at(rated_w)
+
+    def resolve(length_m):
+        run = {**cable, "length_m": length_m}
+        if place == "one inverter":
+            single = {"location": "porto", "n_modules": 12, "annual_consumption_kwh": 4000}
+            return resolve_app_config({**single, "inverter_ac_rating_kw": 5.0, "ac_cable": run})
+        if place == "shared":
+            return resolve_app_config({**TWO_INVERTERS, "ac_cable": run})
+        return resolve_app_config({**TWO_INVERTERS, "inverters": [{**SMALL, "ac_cable": run}, FRONIUS_GEN24_6]})
+
+    resolve(0.99 * half_m)
+    where = place if place.startswith("inverters") else "ac_cable"
+    with pytest.raises(ValueError, match=re.escape(f"'{where}' would lose 51 %")):
+        resolve(1.02 * half_m)

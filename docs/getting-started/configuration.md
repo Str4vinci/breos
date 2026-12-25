@@ -1263,7 +1263,8 @@ voltage_v = 400
 `phases = 1`, `voltage_v` is line to neutral and two conductors carry the
 current; with 3, it is line to line and three do. `conductor` is copper by
 default, `power_factor` 1, and `conductor_temp_c` 50 °C when unstated, which
-the result reports as assumed. Grid charging through the same cable is not
+the result reports as assumed. A cable that would lose more than 50 % at the
+rated AC power is refused. Grid charging through the same cable is not
 charged. Without `[ac_cable]` the AC side has no cable loss beyond any
 `wiring` loss you keep (see [DC cables](#dc-cables)). With several inverters
 it is the run they share; see [Several inverters](#several-inverters).
