@@ -280,3 +280,14 @@ def test_the_model_options_have_the_shared_names_and_defaults():
         **inspect.signature(breos.prepared_site.PreparedSite.orientation).parameters,
     }
     assert {key: parameters[key].default for key in PV_MODEL_DEFAULTS} == dict(PV_MODEL_DEFAULTS)
+
+
+@pytest.mark.parametrize(
+    "setting",
+    [{"backtrack": "false"}, {"backtrack": None}, {"gcr": 0.0}, {"gcr": float("nan")}, {"max_angle": -10.0}]
+    + [{"tracking": "dual_axis", "dual_axis_max_tilt": 120.0}],
+)
+def test_the_settings_of_a_tracker_have_the_limits_of_the_app(synthetic_weather, setting):
+    site = breos.prepare_site(synthetic_weather, PORTO)
+    with pytest.raises(ValueError, match=list(setting)[-1]):
+        site.orientation(**{"tracking": "single_axis", "backtrack": False, **setting})
