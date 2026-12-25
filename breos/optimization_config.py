@@ -454,6 +454,8 @@ OPTIMIZATION_SCALARS: Mapping[str, Any] = {
     "dc_output_scale": _dc_output_scale,
     "ac_output_scale": _ac_output_scale,
     **dict.fromkeys(PV_MODEL_CONFIG_KEYS, anything),
+    # A tracker's row spacing, which nothing later checks for panels with one active side.
+    "gcr": _PV_CHECKS["gcr"],
 }
 
 

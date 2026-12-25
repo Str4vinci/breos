@@ -439,3 +439,9 @@ def test_a_typo_is_not_steered_to_the_removed_objective_basis():
             {"location": {"latitude": 41.15, "longitude": -8.61}, "optimization": {"objective_basi": "projected"}}
         )
     assert "objective_basis" not in str(error.value).replace("objective_basi'", "")
+
+
+@pytest.mark.parametrize("gcr", [0.0, float("nan"), 1.5, True])
+def test_the_row_spacing_of_a_study_has_the_limits_of_the_app(gcr):
+    with pytest.raises((TypeError, ValueError), match="gcr"):
+        resolve_optimization_config({**MINIMAL, "pv": {"tracking": "single_axis"}, "gcr": gcr})

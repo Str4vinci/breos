@@ -207,7 +207,8 @@ as in the App.
   in `installation_cost_per_kwp`. To compare trackers with fixed panels, run one
   study for each, with its own prices.
 - `constraints.max_area_m2` limits the area of the modules, not of the land.
-- `mode.layouts` and `mode.fixed_azimuth` cannot be set. In the tables, `Layout`
+- The `[mode]` settings do not apply. `mode.fixed_azimuth`, and `mode.layouts`
+  other than the default, raise an error. In the tables, `Layout`
   is `tracker`, and `Tilt` and `Azimuth` are NaN.
 - `evaluate_projected_design` takes no `tilt`, `azimuth` or `layout`, and the
   table of `evaluate_design_list` needs only `Modules` and `Battery_kWh`.
@@ -460,9 +461,9 @@ battery ignores `smart_charging`; `evaluate_projected_design` refuses it.
 |---|---|
 | `Modules` | A whole number, 0 or more |
 | `Battery_kWh` | 0 or more, 0 for no battery |
-| `Tilt` | Degrees, of every array |
-| `Azimuth` | Degrees; NaN or `None` for an East–West design |
-| `Layout` | `"single"` or `"east_west"` in every row; without the column, every design is `"single"` |
+| `Tilt` | Degrees, of every array; NaN, `None` or no column on a tracker |
+| `Azimuth` | Degrees; NaN or `None` for an East–West design; NaN, `None` or no column on a tracker |
+| `Layout` | `"single"` or `"east_west"` in every row; without the column, every design is `"single"`. On a tracker, `"tracker"` or no column |
 
 Other columns are ignored, so `details["evaluated"]` or `details["pareto"]` of
 another result can be the list, for example to score the front of one tariff
