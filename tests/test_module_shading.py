@@ -340,6 +340,26 @@ def test_app_reports_the_mismatch_stage_and_each_string(trina, _patch_weather):
     json.dumps(result)
 
 
+def test_tracker_rows_shade_modules_that_have_their_own_shading(trina, _patch_weather):
+    from breos import App
+
+    def dc(gcr: float, module_shading: bool) -> float:
+        config = _module_shaded_config(trina, CLEAR)
+        config["pv_arrays"][0].update(tracking="single_axis", backtrack=False, gcr=gcr)
+        config["pv_loss_overrides"] = {"shading": 0}
+        if not module_shading:
+            for string in config["pv_strings"]:
+                del string["module_shading"]
+        app = App(config)
+        app.simulate()
+        return app.result()["pv_dc_generation_kwh"]
+
+    # Modules without shade of their own lose what an array without module shading loses to the rows.
+    dense = dc(0.6, True)
+    assert dense < 0.99 * dc(0.2, True)
+    assert dense == pytest.approx(dc(0.6, False), rel=1e-4)
+
+
 def test_all_clear_modules_match_the_unshaded_string_run(trina, _patch_weather):
     from breos import App
 

@@ -828,10 +828,14 @@ uses it depends on `backtrack`:
 | `true` (default) | The rows turn back towards flat, so that they do not shade each other. | The panels face the sun less directly. |
 | `false` | The rows keep facing the sun. | Each row loses the share of the direct and circumsolar light that the next row blocks. |
 
-The shade between rows is a near-shading loss in the results. It multiplies
-with the array's own `shading` table, if it has one. The flat `shading` loss of
-`loss_overrides` stands for the surroundings, so it stays at its default of 3 %
-beside the row shading. Set it to 0 for an open site.
+The loss appears in the `near_shading` stage of `pv_loss_waterfall`. If the
+array also has its own shading, that shading reduces the light that the rows
+let through.
+
+The flat 3 % shading loss stands for the surroundings, so it stays beside the
+row shading. For an open site, set `pv_loss_overrides = { shading = 0 }`. An
+array with a `shading` table has no flat shading loss, unless
+`pv_loss_overrides` states one.
 
 The model has these limits:
 

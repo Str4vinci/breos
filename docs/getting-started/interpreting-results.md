@@ -697,10 +697,8 @@ power over the step, as `PV_DC` is. `PV_DC_Stage_Module` minus the PVWatts
 losses is `PV_DC_Stage_Static_Losses`, and that minus the initial age loss
 and the four electrical losses is `PV_DC`. Summed over the year, each stage is its waterfall stage's
 energy. Without near shading, `PV_DC_Stage_Shaded` equals
-`PV_DC_Stage_POA`. Near shading is a shading table, or tracker rows that do
-not backtrack. When only some of several arrays have near shading, the
-waterfall has no near-shading stage, and their shading is part of
-`PV_DC_Stage_Effective`. Year 1 has no ageing from the projection, so the
+`PV_DC_Stage_POA`. Near shading comes from a shading table or from tracker rows
+that do not backtrack. Year 1 has no ageing from the projection, so the
 only ageing column is `PV_DC_Loss_Initial_Age`.
 
 ## Economic conventions

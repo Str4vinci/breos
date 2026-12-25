@@ -61,7 +61,7 @@ from breos.pv.model_options import (
 from breos.pv.model_options import (
     TRANSPOSITION_MODELS as TRANSPOSITION_MODELS,
 )
-from breos.pv.shading import CIRCUMSOLAR_MODELS, ArrayShading, ModuleMeanShading, PanelShade, RowShade, as_shading_table
+from breos.pv.shading import CIRCUMSOLAR_MODELS, ArrayShading, ModuleMeanShading, PanelShade, as_shading_table
 from breos.pv.temperature import calculate_cell_temperature
 from breos.pv_modules import PVModuleParams, get_module
 from breos.utils import (
@@ -175,8 +175,9 @@ class IrradianceParts:
     module's beam shaded fraction reduces; ``sky`` the rest of the sky
     diffuse, which its sky view factor scales and which can be negative where
     a Perez model's horizon term is; ``other`` the ground-reflected and rear
-    irradiance, which shading does not reach. All are unshaded, in W/m², with
-    the cell temperature and the sun's position at each step.
+    irradiance, which shading does not reach. All are in W/m², after the shade
+    of the next tracker row but before the modules' own shading, with the cell
+    temperature and the sun's position at each step.
     """
 
     beam: np.ndarray
@@ -611,7 +612,9 @@ def _oriented_irradiance(
 
 
 def _irradiance_at_panel(
-    oriented: _OrientedIrradiance, shading: Optional[ArrayShading | PanelShade | RowShade] = None
+    oriented: _OrientedIrradiance,
+    shading: Optional[ArrayShading | PanelShade] = None,
+    rows_shaded: Optional[np.ndarray] = None,
 ) -> _IrradianceModelResult:
     """One panel's plane-of-array and effective irradiance and cell temperature, after its near shading.
 
@@ -625,7 +628,8 @@ def _irradiance_at_panel(
     sun's position, the sky diffuse by the sky view factor, and, with a
     transposition model that separates it, the circumsolar diffuse by the
     beam's shaded fraction. The ground-reflected and rear irradiance are not
-    shaded.
+    shaded. ``rows_shaded`` is the beam share that the next tracker row takes
+    at each step.
     """
     pv_params = oriented.pv_params
     poa_global = oriented.poa_global
@@ -635,13 +639,18 @@ def _irradiance_at_panel(
     poa_global_unshaded = None
     effective_irradiance_unshaded = None
     sun_azimuth, sun_elevation = oriented.sun
-    if shading is not None:
+    if shading is not None or rows_shaded is not None:
         poa_global_unshaded = poa_global
         effective_irradiance_unshaded = front_effective_irradiance + rear_effective_irradiance
         direct, circumsolar, sky_rest, ground = oriented.shading_parts
-        beam_kept = 1.0 - shading.beam_fraction(sun_azimuth, sun_elevation)
+        if rows_shaded is not None:
+            # The rows take this light before the array's own shading does, so
+            # the kept shares multiply, for one table and for one per module.
+            direct, circumsolar = direct * (1.0 - rows_shaded), circumsolar * (1.0 - rows_shaded)
+        beam_kept = 1.0 if shading is None else 1.0 - shading.beam_fraction(sun_azimuth, sun_elevation)
+        sky_view = 1.0 if shading is None else shading.sky_view_factor
         shaded_direct = direct * beam_kept
-        shaded_sky = np.clip(sky_rest * shading.sky_view_factor + circumsolar * beam_kept, 0.0, None)
+        shaded_sky = np.clip(sky_rest * sky_view + circumsolar * beam_kept, 0.0, None)
         poa_global = np.nan_to_num(shaded_direct + shaded_sky + ground, nan=0.0)
         front_effective_irradiance = oriented.iam.effective_irradiance(shaded_direct, shaded_sky, ground)
     effective_irradiance = front_effective_irradiance
@@ -1001,8 +1010,7 @@ def _array_breakdown(
     oriented = _oriented_irradiance(
         weather_aligned, solarpos, surface_tilt, surface_azimuth, pv_params=pv_params, model_options=model_options
     )
-    rows = array.row_shaded_fraction(solarpos)
-    detail = _irradiance_at_panel(oriented, shading if rows is None else RowShade(rows, shading))
+    detail = _irradiance_at_panel(oriented, shading, array.row_shaded_fraction(solarpos))
     n_modules = array.n_modules
     module_dc, module_operating = _module_dc_before_losses(
         detail.effective_irradiance,
@@ -1607,7 +1615,14 @@ def _sum_pv_breakdowns(breakdowns: list[PVProductionBreakdown]) -> PVProductionB
         pvwatts_combined_pct=breakdowns[0].pvwatts_combined_pct,
         age_degradation_pct=_combined_age_pct(breakdowns),
         age_degradation_loss=_sum_attr("age_degradation_loss"),
-        poa_shaded_dc=(_sum_attr("poa_shaded_dc") if all(b.poa_shaded_dc is not None for b in breakdowns) else None),
+        # An array without near shading keeps all its irradiance at that stage.
+        poa_shaded_dc=(
+            _sum([b.poa_global_dc if b.poa_shaded_dc is None else b.poa_shaded_dc for b in breakdowns]).rename(
+                "poa_shaded_dc_W"
+            )
+            if any(b.poa_shaded_dc is not None for b in breakdowns)
+            else None
+        ),
         ghi=breakdowns[0].ghi,
         poa_global_stc_dc=(
             _sum_attr("poa_global_stc_dc") if all(b.poa_global_stc_dc is not None for b in breakdowns) else None

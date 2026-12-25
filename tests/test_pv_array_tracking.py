@@ -125,3 +125,20 @@ def test_row_shade_is_a_near_shading_loss_and_multiplies_with_a_table(synthetic_
     assert open_rows.poa_shaded_dc.sum() == pytest.approx(open_rows.poa_global_dc.sum(), rel=2e-3)
     assert dense.poa_shaded_dc.sum() < 0.98 * dense.poa_global_dc.sum()
     assert both.poa_shaded_dc.sum() < min(dense.poa_shaded_dc.sum(), table.poa_shaded_dc.sum())
+
+
+def test_the_waterfall_reports_the_row_shade_of_the_arrays_that_have_it(_patch_weather):
+    def waterfall(**config):
+        app = App({**BASE, **config})
+        app.simulate()
+        return app.result()["pv_loss_waterfall"]
+
+    rows = {"tracking": "single_axis", "backtrack": False}
+    alone = waterfall(n_modules=6, **rows)["near_shading"]
+    assert alone["loss_kwh"] > 0 and alone["flat_shading_pct"] == 3
+    assert [(a["array"], a["form"], a["tracker_row_gcr"]) for a in alone["arrays"]] == [(0, "tracker_rows", 0.35)]
+    # A fixed array beside the tracker adds no near-shading loss.
+    mixed = waterfall(pv_arrays=[{"modules": 4}, {"modules": 6, **rows}])
+    assert mixed["near_shading"]["loss_kwh"] == pytest.approx(alone["loss_kwh"], abs=0.02)
+    assert [a["array"] for a in mixed["near_shading"]["arrays"]] == [1]
+    assert waterfall(n_modules=6, tracking="single_axis")["near_shading"] is None
