@@ -175,8 +175,9 @@ class IrradianceParts:
     module's beam shaded fraction reduces; ``sky`` the rest of the sky
     diffuse, which its sky view factor scales and which can be negative where
     a Perez model's horizon term is; ``other`` the ground-reflected and rear
-    irradiance, which shading does not reach. All are unshaded, in W/m², with
-    the cell temperature and the sun's position at each step.
+    irradiance, which shading does not reach. All are in W/m², after the shade
+    of the next tracker row but before the modules' own shading, with the cell
+    temperature and the sun's position at each step.
     """
 
     beam: np.ndarray
@@ -247,8 +248,8 @@ class PVProductionBreakdown:
     # DC lost in the strings' cables when the topology gives them, already
     # taken out of ``dc_after_losses``; None otherwise.
     dc_wiring_loss: Optional[pd.Series] = None
-    # The plane-of-array stage after near shading when the array has a
-    # shading table; None otherwise. ``poa_global_dc`` stays unshaded.
+    # The plane-of-array stage after near shading, from a shading table or
+    # tracker rows that do not backtrack; None without either. ``poa_global_dc`` stays unshaded.
     poa_shaded_dc: Optional[pd.Series] = None
     # One array's irradiance by how near shading reaches it, when its strings
     # carry module shading; None otherwise.
@@ -611,7 +612,9 @@ def _oriented_irradiance(
 
 
 def _irradiance_at_panel(
-    oriented: _OrientedIrradiance, shading: Optional[ArrayShading | PanelShade] = None
+    oriented: _OrientedIrradiance,
+    shading: Optional[ArrayShading | PanelShade] = None,
+    rows_shaded: Optional[np.ndarray] = None,
 ) -> _IrradianceModelResult:
     """One panel's plane-of-array and effective irradiance and cell temperature, after its near shading.
 
@@ -625,7 +628,8 @@ def _irradiance_at_panel(
     sun's position, the sky diffuse by the sky view factor, and, with a
     transposition model that separates it, the circumsolar diffuse by the
     beam's shaded fraction. The ground-reflected and rear irradiance are not
-    shaded.
+    shaded. ``rows_shaded`` is the beam share that the next tracker row takes
+    at each step.
     """
     pv_params = oriented.pv_params
     poa_global = oriented.poa_global
@@ -635,13 +639,18 @@ def _irradiance_at_panel(
     poa_global_unshaded = None
     effective_irradiance_unshaded = None
     sun_azimuth, sun_elevation = oriented.sun
-    if shading is not None:
+    if shading is not None or rows_shaded is not None:
         poa_global_unshaded = poa_global
         effective_irradiance_unshaded = front_effective_irradiance + rear_effective_irradiance
         direct, circumsolar, sky_rest, ground = oriented.shading_parts
-        beam_kept = 1.0 - shading.beam_fraction(sun_azimuth, sun_elevation)
+        if rows_shaded is not None:
+            # The rows take this light before the array's own shading does, so
+            # the kept shares multiply, for one table and for one per module.
+            direct, circumsolar = direct * (1.0 - rows_shaded), circumsolar * (1.0 - rows_shaded)
+        beam_kept = 1.0 if shading is None else 1.0 - shading.beam_fraction(sun_azimuth, sun_elevation)
+        sky_view = 1.0 if shading is None else shading.sky_view_factor
         shaded_direct = direct * beam_kept
-        shaded_sky = np.clip(sky_rest * shading.sky_view_factor + circumsolar * beam_kept, 0.0, None)
+        shaded_sky = np.clip(sky_rest * sky_view + circumsolar * beam_kept, 0.0, None)
         poa_global = np.nan_to_num(shaded_direct + shaded_sky + ground, nan=0.0)
         front_effective_irradiance = oriented.iam.effective_irradiance(shaded_direct, shaded_sky, ground)
     effective_irradiance = front_effective_irradiance
@@ -890,10 +899,15 @@ class _PVArray:
         if self.tracking not in ("fixed", *_TRACKERS):
             raise ValueError(f"unknown tracking mode {self.tracking!r}. Use 'fixed', 'single_axis', or 'dual_axis'.")
 
-    def orientation(self, solarpos: pd.DataFrame) -> tuple[Any, Any]:
-        """Surface tilt and azimuth: scalars for a fixed array, one per step for a tracker."""
+    def orientation(self, solarpos: pd.DataFrame) -> tuple[Any, Any, Optional[np.ndarray]]:
+        """Surface tilt and azimuth, and the beam share the other tracker rows take, None where they take none.
+
+        The angles are scalars for a fixed array and one per step for a
+        tracker. Only single-axis rows that do not backtrack shade each
+        other; backtracking turns them so that they do not.
+        """
         if self.tracking == "fixed":
-            return self.tilt, self.azimuth
+            return self.tilt, self.azimuth, None
         if self.tracking == "single_axis":
             tracker = pvlib.tracking.singleaxis(
                 apparent_zenith=solarpos.apparent_zenith,
@@ -909,6 +923,7 @@ class _PVArray:
             return (
                 tracker["surface_tilt"].fillna(self.axis_tilt).values,
                 tracker["surface_azimuth"].fillna(self.axis_azimuth).values,
+                None if self.backtrack else self._row_shade(solarpos, tracker["tracker_theta"].to_numpy(dtype=float)),
             )
 
         # Dual-axis: panel normal points at sun. Clip below horizon.
@@ -919,7 +934,28 @@ class _PVArray:
         below_horizon = zenith >= 90.0
         surface_tilt = np.where(below_horizon, 0.0, surface_tilt)
         surface_azimuth = np.where(below_horizon, self.axis_azimuth, sun_azimuth)
-        return surface_tilt, surface_azimuth
+        return surface_tilt, surface_azimuth, None
+
+    def _row_shade(self, solarpos: pd.DataFrame, rotation: np.ndarray) -> np.ndarray:
+        """The share of a row's width that the next row shades at each step, for a row inside a field of long rows.
+
+        ``gcr`` is the row width over the horizontal row spacing. Across the
+        rows, the light hits the panels at the sun's projected zenith angle
+        minus the rotation. pvlib's ``shaded_fraction1d`` gives the same
+        shares, but shades a row in full where the sun is below the plane of
+        a sloping field, however far apart the rows are.
+        """
+        sun = pvlib.shading.projected_solar_zenith_angle(
+            solarpos.apparent_zenith.to_numpy(dtype=float),
+            solarpos.azimuth.to_numpy(dtype=float),
+            self.axis_tilt,
+            self.axis_azimuth,
+        )
+        slope = np.radians(self.cross_axis_tilt)
+        spacing = np.abs(np.cos(np.radians(sun) - slope)) / np.cos(slope)
+        width = self.model_kwargs["gcr"] * np.cos(np.radians(sun - rotation))
+        lit = (solarpos.apparent_zenith.to_numpy(dtype=float) < 90.0) & (width > 1e-9)
+        return np.where(lit, np.clip(1.0 - spacing / np.where(lit, width, 1.0), 0.0, 1.0), 0.0)
 
 
 def _recorded_inputs(detail: _IrradianceModelResult, times: pd.DatetimeIndex, stc_power_kw: float) -> Dict[str, Any]:
@@ -967,13 +1003,13 @@ def _array_breakdown(
     """
     times, solarpos, weather_aligned = grid
     pv_params = array.pv_params
-    surface_tilt, surface_azimuth = array.orientation(solarpos)
+    surface_tilt, surface_azimuth, rows_shaded = array.orientation(solarpos)
     model_options = resolve_pv_model_options(bifaciality=pv_params.bifaciality, **array.model_kwargs)
     shading = as_shading_table(array.shading)  # a malformed table is reported before any problem with the weather
     oriented = _oriented_irradiance(
         weather_aligned, solarpos, surface_tilt, surface_azimuth, pv_params=pv_params, model_options=model_options
     )
-    detail = _irradiance_at_panel(oriented, shading)
+    detail = _irradiance_at_panel(oriented, shading, rows_shaded)
     n_modules = array.n_modules
     module_dc, module_operating = _module_dc_before_losses(
         detail.effective_irradiance,
@@ -1578,7 +1614,14 @@ def _sum_pv_breakdowns(breakdowns: list[PVProductionBreakdown]) -> PVProductionB
         pvwatts_combined_pct=breakdowns[0].pvwatts_combined_pct,
         age_degradation_pct=_combined_age_pct(breakdowns),
         age_degradation_loss=_sum_attr("age_degradation_loss"),
-        poa_shaded_dc=(_sum_attr("poa_shaded_dc") if all(b.poa_shaded_dc is not None for b in breakdowns) else None),
+        # An array without near shading keeps all its irradiance at that stage.
+        poa_shaded_dc=(
+            _sum([b.poa_global_dc if b.poa_shaded_dc is None else b.poa_shaded_dc for b in breakdowns]).rename(
+                "poa_shaded_dc_W"
+            )
+            if any(b.poa_shaded_dc is not None for b in breakdowns)
+            else None
+        ),
         ghi=breakdowns[0].ghi,
         poa_global_stc_dc=(
             _sum_attr("poa_global_stc_dc") if all(b.poa_global_stc_dc is not None for b in breakdowns) else None

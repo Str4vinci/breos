@@ -759,7 +759,8 @@ this permits mixed front-only and bifacial systems.
 BREOS keeps its existing unshaded front-side transposition chain and uses
 pvlib's infinite-sheds row geometry for the rear side only. This hybrid is a
 good approximation in the low-GCR limit, but it is front-optimistic for dense
-ground-mount rows because front-side row shading is not modeled. The rear
+ground-mount rows because front-side row shading is modeled only for
+[tracker rows that do not backtrack](#shading-between-tracker-rows). The rear
 estimate uses Hay-Davies when the front selects it and isotropic transposition
 for every other front-side model. Rear irradiance is included in the thermal
 balance as well as in DC power, so the cell-temperature model sees the
@@ -817,6 +818,39 @@ them. So a top-level `tracking = "single_axis"` makes every array a tracker
 unless the array sets `tracking = "fixed"`. An array entry accepts only the
 keys named in this section and the sky, ground, and bifacial keys; any other
 key, such as a misspelled `tlt`, is rejected.
+
+### Shading between tracker rows
+
+`gcr` is the row width divided by the row spacing. How a single-axis tracker
+uses it depends on `backtrack`:
+
+| `backtrack` | With the sun low | Result |
+| --- | --- | --- |
+| `true` (default) | The rows turn back towards flat, so that they do not shade each other. | The panels face the sun less directly. |
+| `false` | The rows keep facing the sun. | Each row loses the share of the direct and circumsolar light that the next row blocks. |
+
+The loss appears in the `near_shading` stage of `pv_loss_waterfall`. If the
+array also has its own shading, that shading reduces the light that the rows
+let through.
+
+The flat 3 % shading loss stands for the surroundings, so it stays beside the
+row shading. For an open site, set `pv_loss_overrides = { shading = 0 }`. An
+array with a `shading` table has no flat shading loss, unless
+`pv_loss_overrides` states one.
+
+The model has these limits:
+
+- Every row counts as one inside a field of long rows. The outer rows, which
+  get less shade, are not treated apart.
+- The shade is even over a module. The extra loss from bypass diodes is not
+  modeled.
+- The sky light that rows hide from each other is not modeled.
+- On a cross slope (`cross_axis_tilt`), some shade can remain with
+  backtracking. It is not modeled.
+- The ground of a sloping field does not hide the sun. Use a
+  [terrain horizon](../how-to/sky-model-and-horizon.md#apply-a-custom-terrain-horizon)
+  for that.
+- Dual-axis trackers do not shade each other.
 
 ## String topology checks
 

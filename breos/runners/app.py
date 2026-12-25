@@ -517,20 +517,26 @@ def _site_cut_by_group(
     return cut_charge, cut_other
 
 
-def _near_shading_summary(resolved: ResolvedAppConfig, poa_dc: float, poa_shaded_dc: float) -> dict[str, Any] | None:
-    """The arrays' near-shading inputs and their loss, or None when no array has a table."""
-    tables = [as_shading_table(arr.get("shading")) for arr in arrays_with_module_shading(resolved)]
-    if not any(table is not None for table in tables):
+def _near_shading_summary(
+    resolved: ResolvedAppConfig, pv_breakdown: PVProductionBreakdown, poa_dc: float, poa_shaded_dc: float
+) -> dict[str, Any] | None:
+    """The near-shading inputs of each array that has any, and their loss, or None when no array has."""
+    if pv_breakdown.poa_shaded_dc is None:
         return None
     cfg = resolved.cfg
     arrays = []
-    for index, (arr, table) in enumerate(zip(resolved.pv_arrays or [], tables, strict=True)):
-        assert table is not None
+    # A system without pv_arrays is one array with the top-level settings.
+    for index, arr in enumerate(arrays_with_module_shading(resolved) or [cfg]):
+        table = as_shading_table(arr.get("shading"))
+        row_shade = arr["tracking"] == "single_axis" and not arr["backtrack"]
+        if table is None and not row_shade:
+            continue
         transposition = normalise_model_name(arr.get("transposition_model", cfg["transposition_model"]))
         arrays.append(
             {
                 "array": index,
-                **table.as_dict(),
+                **({"form": "tracker_rows"} if table is None else table.as_dict()),
+                **({"tracker_row_gcr": float(arr.get("gcr", cfg["gcr"]))} if row_shade else {}),
                 "circumsolar_shaded_with_beam": transposition in CIRCUMSOLAR_MODELS,
             }
         )
@@ -538,7 +544,7 @@ def _near_shading_summary(resolved: ResolvedAppConfig, poa_dc: float, poa_shaded
     return {
         "loss_kwh": _rounded(loss),
         "loss_pct_of_poa": _rounded(loss / poa_dc * 100.0 if poa_dc else 0.0),
-        "flat_shading_pct": float((cfg["pv_loss_overrides"] or {}).get("shading", 0.0)),
+        "flat_shading_pct": float(pv_breakdown.pvwatts_components_pct["shading"]),
         "arrays": arrays,
     }
 
@@ -678,7 +684,7 @@ def _build_pv_loss_waterfall(
     ]
     poa_shaded_dc = poa_dc
     if pv_breakdown.poa_shaded_dc is not None:
-        # The arrays' near-shading tables.
+        # The arrays' near-shading tables and the shade between tracker rows.
         poa_shaded_dc = _series_energy_kwh(pv_breakdown.poa_shaded_dc, freq)
         stages.append(_waterfall_stage("near_shading", "Near shading", poa_shaded_dc, poa_dc))
     stages += [
@@ -747,7 +753,7 @@ def _build_pv_loss_waterfall(
         "ledger_schema_version": LEDGER_SCHEMA_VERSION,
         "stages": stages,
         "bifacial": _bifacial_summary(resolved, front_effective_dc, rear_gain_dc),
-        "near_shading": _near_shading_summary(resolved, poa_dc, poa_shaded_dc),
+        "near_shading": _near_shading_summary(resolved, pv_breakdown, poa_dc, poa_shaded_dc),
         "shading_mismatch": _shading_mismatch_summary(resolved, pv_breakdown, freq),
         "parallel_mismatch": _parallel_mismatch_summary(resolved, pv_breakdown, freq),
         "pvwatts": {
