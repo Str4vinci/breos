@@ -72,6 +72,8 @@ def test_money_from_rows_equals_money_from_frames(year_rows, config):
             {k: v * rng.uniform(0.3, 1.7) if k.endswith("_kWh") and v else v for k, v in row.items()}
             for row in year_rows
         ]
+        for row in rows:
+            row["Netted_At_Meter_kWh"] = 0.1 * min(row["Import_kWh"], row["Export_kWh"])
         for year in rng.choice(25, 2, replace=False):
             rows[year] = {**rows[year], "Replacements": 1, "Replacement_Year_Fraction": float(rng.uniform(0, 1))}
         fast, frames = _both(rows, **config)

@@ -102,3 +102,24 @@ def test_valuation_does_not_discount():
     assert not any(column.endswith("_NPV") for column in flows.columns)
     assert flows["Cost_Replacement"].iloc[1] == pytest.approx(2100.0 * (1.021 * 0.98) ** 1.4)
     assert flows.attrs["total_replacement_cost"] == 2100.0
+
+
+@pytest.mark.parametrize("ledger", ["full", "vehicle without its reference household", "generation only"])
+def test_avoided_emissions_leave_out_what_is_netted_at_the_meter(ledger):
+    """100 kWh that import and export share in a step count as if neither had happened."""
+    rows = _rows().assign(PV_Export_kWh=lambda frame: frame["Export_kWh"])
+    if ledger != "generation only":
+        rows = rows.assign(
+            Battery_AC_To_Load_kWh=0.0, PV_Origin_Battery_AC_Load_kWh=0.0, Grid_Origin_Battery_AC_Load_kWh=0.0
+        )
+    if ledger.startswith("vehicle"):
+        rows["Grid_AC_To_Vehicle_kWh"] = 100.0
+    gross = rows.assign(Netted_At_Meter_kWh=100.0)
+    for column in ("Import_kWh", "Export_kWh", "PV_Export_kWh"):
+        gross[column] = rows[column] + 100.0
+    results = []
+    for year_rows in (rows, gross):
+        projection = price_year_rows(year_rows, COSTS)
+        add_co2_projection(projection, year_rows, EMISSIONS)
+        results.append(projection.filter(like="CO2_"))
+    pd.testing.assert_frame_equal(*results)
