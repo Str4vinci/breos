@@ -899,16 +899,31 @@ class _PVArray:
         if self.tracking not in ("fixed", *_TRACKERS):
             raise ValueError(f"unknown tracking mode {self.tracking!r}. Use 'fixed', 'single_axis', or 'dual_axis'.")
 
-    def orientation(self, solarpos: pd.DataFrame) -> tuple[Any, Any]:
-        """Surface tilt and azimuth: scalars for a fixed array, one per step for a tracker."""
+    def orientation(self, solarpos: pd.DataFrame) -> tuple[Any, Any, Optional[np.ndarray]]:
+        """Surface tilt and azimuth, and the beam share the other tracker rows take, None where they take none.
+
+        The angles are scalars for a fixed array and one per step for a
+        tracker. Only single-axis rows that do not backtrack shade each
+        other; backtracking turns them so that they do not.
+        """
         if self.tracking == "fixed":
-            return self.tilt, self.azimuth
+            return self.tilt, self.azimuth, None
         if self.tracking == "single_axis":
-            tracker = self._single_axis(solarpos)
+            tracker = pvlib.tracking.singleaxis(
+                apparent_zenith=solarpos.apparent_zenith,
+                solar_azimuth=solarpos.azimuth,
+                axis_tilt=self.axis_tilt,
+                axis_azimuth=self.axis_azimuth,
+                max_angle=self.max_angle,
+                backtrack=self.backtrack,
+                gcr=self.model_kwargs["gcr"],
+                cross_axis_tilt=self.cross_axis_tilt,
+            )
             # singleaxis returns NaN when sun is below horizon — stow to axis orientation
             return (
                 tracker["surface_tilt"].fillna(self.axis_tilt).values,
                 tracker["surface_azimuth"].fillna(self.axis_azimuth).values,
+                None if self.backtrack else self._row_shade(solarpos, tracker["tracker_theta"].to_numpy(dtype=float)),
             )
 
         # Dual-axis: panel normal points at sun. Clip below horizon.
@@ -919,44 +934,28 @@ class _PVArray:
         below_horizon = zenith >= 90.0
         surface_tilt = np.where(below_horizon, 0.0, surface_tilt)
         surface_azimuth = np.where(below_horizon, self.axis_azimuth, sun_azimuth)
-        return surface_tilt, surface_azimuth
+        return surface_tilt, surface_azimuth, None
 
-    def _single_axis(self, solarpos: pd.DataFrame) -> pd.DataFrame:
-        """pvlib's rotation and surface angles of each step, NaN with the sun down."""
-        return pvlib.tracking.singleaxis(
-            apparent_zenith=solarpos.apparent_zenith,
-            solar_azimuth=solarpos.azimuth,
-            axis_tilt=self.axis_tilt,
-            axis_azimuth=self.axis_azimuth,
-            max_angle=self.max_angle,
-            backtrack=self.backtrack,
-            gcr=self.model_kwargs["gcr"],
-            cross_axis_tilt=self.cross_axis_tilt,
-        )
+    def _row_shade(self, solarpos: pd.DataFrame, rotation: np.ndarray) -> np.ndarray:
+        """The share of a row's width that the next row shades at each step, for a row inside a field of long rows.
 
-    def row_shaded_fraction(self, solarpos: pd.DataFrame) -> Optional[np.ndarray]:
-        """The share of each step's beam that the next tracker row takes, or None where rows are not modelled.
-
-        Only single-axis rows that do not backtrack shade each other here;
-        backtracking turns them so that they do not. ``gcr`` is the row width
-        over the row spacing. Every row counts as one inside a field of long
-        rows.
+        ``gcr`` is the row width over the horizontal row spacing. Across the
+        rows, the light hits the panels at the sun's projected zenith angle
+        minus the rotation. pvlib's ``shaded_fraction1d`` gives the same
+        shares, but shades a row in full where the sun is below the plane of
+        a sloping field, however far apart the rows are.
         """
-        if self.tracking != "single_axis" or self.backtrack:
-            return None
-        with np.errstate(divide="ignore", invalid="ignore"):
-            shaded = pvlib.shading.shaded_fraction1d(
-                solarpos.apparent_zenith.to_numpy(dtype=float),
-                solarpos.azimuth.to_numpy(dtype=float),
-                self.axis_azimuth,
-                self._single_axis(solarpos)["tracker_theta"].to_numpy(dtype=float),
-                collector_width=self.model_kwargs["gcr"],
-                pitch=1.0,
-                axis_tilt=self.axis_tilt,
-                cross_axis_slope=self.cross_axis_tilt,
-            )
-        # Not a number with the sun down, or in the plane of the panels: no beam to lose.
-        return np.clip(np.nan_to_num(np.asarray(shaded, dtype=float), nan=0.0, posinf=0.0, neginf=0.0), 0.0, 1.0)
+        sun = pvlib.shading.projected_solar_zenith_angle(
+            solarpos.apparent_zenith.to_numpy(dtype=float),
+            solarpos.azimuth.to_numpy(dtype=float),
+            self.axis_tilt,
+            self.axis_azimuth,
+        )
+        slope = np.radians(self.cross_axis_tilt)
+        spacing = np.abs(np.cos(np.radians(sun) - slope)) / np.cos(slope)
+        width = self.model_kwargs["gcr"] * np.cos(np.radians(sun - rotation))
+        lit = (solarpos.apparent_zenith.to_numpy(dtype=float) < 90.0) & (width > 1e-9)
+        return np.where(lit, np.clip(1.0 - spacing / np.where(lit, width, 1.0), 0.0, 1.0), 0.0)
 
 
 def _recorded_inputs(detail: _IrradianceModelResult, times: pd.DatetimeIndex, stc_power_kw: float) -> Dict[str, Any]:
@@ -1004,13 +1003,13 @@ def _array_breakdown(
     """
     times, solarpos, weather_aligned = grid
     pv_params = array.pv_params
-    surface_tilt, surface_azimuth = array.orientation(solarpos)
+    surface_tilt, surface_azimuth, rows_shaded = array.orientation(solarpos)
     model_options = resolve_pv_model_options(bifaciality=pv_params.bifaciality, **array.model_kwargs)
     shading = as_shading_table(array.shading)  # a malformed table is reported before any problem with the weather
     oriented = _oriented_irradiance(
         weather_aligned, solarpos, surface_tilt, surface_azimuth, pv_params=pv_params, model_options=model_options
     )
-    detail = _irradiance_at_panel(oriented, shading, array.row_shaded_fraction(solarpos))
+    detail = _irradiance_at_panel(oriented, shading, rows_shaded)
     n_modules = array.n_modules
     module_dc, module_operating = _module_dc_before_losses(
         detail.effective_irradiance,

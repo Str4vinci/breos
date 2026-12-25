@@ -97,19 +97,25 @@ def test_rows_that_do_not_backtrack_shade_each_other():
     # Flat ground, axis north-south, rows at their 60 degree limit: the next row
     # covers 1 - cos(80) / (gcr * cos(80 - 60)) of a row.
     low = 1 - np.cos(np.radians(80)) / (0.5 * np.cos(np.radians(20)))
-    np.testing.assert_allclose(_rows().row_shaded_fraction(sun), [low, low, 0, 0, 0], atol=1e-12)
-    assert _rows(gcr=0.1).row_shaded_fraction(sun).max() == 0
+    np.testing.assert_allclose(_rows().orientation(sun)[2], [low, low, 0, 0, 0], atol=1e-12)
+    assert _rows(gcr=0.1).orientation(sun)[2].max() == 0
     # Ground that falls to the west (the right of an axis to the south) puts the
     # western row lower: less shade in the evening, more in the morning.
-    west, east = _rows(cross_axis_tilt=5.0).row_shaded_fraction(sun)[:2]
+    west, east = _rows(cross_axis_tilt=5.0).orientation(sun)[2][:2]
     assert west < low < east
+    # The sun 2 degrees up in the east is below the plane of that field: the next row covers
+    # what its height leaves, not all of the row behind it, and rows far apart cover nothing.
+    behind = _sun((88, 90))
+    share = 1 - np.sin(np.radians(3)) / np.cos(np.radians(5)) / (0.5 * np.cos(np.radians(28)))
+    np.testing.assert_allclose(_rows(cross_axis_tilt=5.0).orientation(behind)[2], [share], atol=1e-12)
+    assert _rows(gcr=0.05, cross_axis_tilt=5.0).orientation(behind)[2] == 0
 
 
 def test_only_single_axis_rows_without_backtracking_shade():
     sun = _sun((80, 270))
-    assert _PVArray(1, None, {"gcr": 0.5}, tracking="single_axis").row_shaded_fraction(sun) is None
-    assert _PVArray(1, None, {"gcr": 0.5}, tracking="dual_axis").row_shaded_fraction(sun) is None
-    assert _PVArray(1, None, {"gcr": 0.5}).row_shaded_fraction(sun) is None
+    assert _PVArray(1, None, {"gcr": 0.5}, tracking="single_axis").orientation(sun)[2] is None
+    assert _PVArray(1, None, {"gcr": 0.5}, tracking="dual_axis").orientation(sun)[2] is None
+    assert _PVArray(1, None, {"gcr": 0.5}).orientation(sun)[2] is None
 
 
 def test_row_shade_is_a_near_shading_loss_and_multiplies_with_a_table(synthetic_weather, porto_location):
