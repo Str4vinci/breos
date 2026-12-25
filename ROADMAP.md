@@ -105,13 +105,13 @@ each earlier default.
 ## Next releases
 
 - **0.10** — trackers, used batteries, and country prices.
-  - Already on `develop`: used batteries, sourced household prices for European
-    countries, long studies that continue after an interruption, and faster
-    runs. See the [CHANGELOG](CHANGELOG.md).
+  - Already on `develop`: used batteries, household prices for 25 European
+    countries with their sources (most still have provisional prices), long
+    studies that continue after an interruption, and faster runs. See the
+    [CHANGELOG](CHANGELOG.md).
   - Still to do: single- and dual-axis trackers brought level with fixed
     arrays. Checks against measured data come first, then shading between rows,
-    trackers in the optimizer, and trackers in the functions that evaluate many
-    panels at one site.
+    trackers in the optimizer, and trackers in `breos.prepare_site`.
 - **0.11** — prices per time step, and support schemes.
   - Dynamic tariffs, demand response signals, and export decided from prices
     by the planner, for the home battery and the vehicle.
@@ -194,9 +194,10 @@ on it.
 - BLAST selection changes aging while dispatch still applies the LFP
   temperature-capacity function. Exposing an NMC or NCA aging model must not
   imply that the whole pack model became chemistry-specific.
-- Bifacial and tracking limits stand: the bifacial path keeps an unshaded
-  front and adds rear irradiance, and dual-axis tracking has no row
-  self-shading. Validate the existing behaviour before adding geometry.
+- Bifacial and tracking limits stand until the tracker work in 0.10: the
+  bifacial path keeps an unshaded front and adds rear irradiance, and dual-axis
+  tracking has no row self-shading. Validate the existing behaviour before
+  adding geometry.
 - Monte Carlo represents only the uncertainty actually sampled. Historical
   weather resampling and annual demand multipliers say nothing about
   uncertainty in tariffs, degradation models, load timing, or future climate.
