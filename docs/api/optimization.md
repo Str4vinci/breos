@@ -80,7 +80,7 @@ call takes them as DataFrames.
 | Table | Keys (default) |
 | --- | --- |
 | `location` | `latitude`, `longitude` (required); `timezone` (`"UTC"`); `altitude` (looked up from the coordinates); `name` (`""`) |
-| `pv` | `module` (the App's default module); `params` (an inline module: `Mpp`, `Vmp`, `Imp`, `Voc`, `Isc` required; temperature coefficients `T_Pmax_pct`, `T_Voc_pct` and `T_Isc_pct`, `N_Cells` and `celltype` optional); `dimensions` or `module_width_m` and `module_length_m` (1.134 × 2.278 m); `degradation_rate` (0.005, or `financials.pv_degradation_rate`) |
+| `pv` | `module` (the App's default module); `params` (an inline module: `Mpp`, `Vmp`, `Imp`, `Voc`, `Isc` required; temperature coefficients `T_Pmax_pct`, `T_Voc_pct` and `T_Isc_pct`, `N_Cells` and `celltype` optional); `dimensions` or `module_width_m` and `module_length_m` (1.134 × 2.278 m); `degradation_rate` (0.005, or `financials.pv_degradation_rate`); `tracking` (`"fixed"`) and the App's tracker keys, see [Panels on trackers](#panels-on-trackers) |
 | `battery` | the `BatteryConfig` keys `min_soc`, `max_soc`, `charge_efficiency`, `discharge_efficiency`, `standby_loss_wh`, `eol_percentage`, `max_charge_power_w`, `max_discharge_power_w`, `power_limit_c_rate`, `calendar_model`, `enable_resistance_fade` (the App's defaults); `temperature` (`"weather"`); `indoor_model` (the App's `battery_indoor_model` table); `degradation_engine` (`"native"`); `blast_model`; `replacement_cost` (storage cost per kWh times capacity, plus the battery inverter of an AC-coupled battery); `replacement_cost_per_kwh` (the storage cost per kWh; see below); `enable_replacement` (`true`); `allow_terminal_replacement` (`true`); `replacement_min_remaining_years` (0); `skipped_replacement_action` (`"keep"`); `replacement_decision` (`"threshold"`; `"economic"` decides each replacement on the candidate's projected NPV); `initial_soh` (1.0, a fraction; 0.8 starts every candidate with a [used battery](../getting-started/configuration.md#a-used-battery)); `replacement_soh` (1.0; 0.8 replaces a worn battery with a used one); `history` (the App's `battery_history` table); `coupling` (`"dc"`), and for `"ac"` the battery inverter's `inverter_ac_rating_kw` or `inverter_kw_per_kwh` and `inverter_efficiency` (no defaults), with `[costs] battery_inverter_cost_per_kw`; see [AC-coupled batteries](../getting-started/configuration.md#ac-coupled-batteries) |
 | `costs` | the App's `costs` keys, plus `dc_ac_ratio` (1.25), the DC peak over the inverter AC rating |
 | `financials` | `inflation_rate` (0.02), `sell_price_inflation` (0), `import_price_escalation`, `om_escalation`, `replacement_cost_learning`, `discount_rate` (0.03), `inverter_lifetime_years` (15, or `"never"`), `project_lifespan`, `pv_degradation_rate`, and the flat-price fallbacks `electricity_cost` and `electricity_sold_cost` |
@@ -181,6 +181,37 @@ the scores of its first simulation instead. A projection depends on the
 design alone, so the search, its front and every value are the same as
 without the cache. The record of scored designs stays in the parent process,
 and worker processes simulate only designs not yet scored.
+
+### Panels on trackers
+
+With `pv.tracking = "single_axis"` or `"dual_axis"`, every design of the study is
+on that tracker. The search then chooses only the module count and the battery,
+because the tracker sets the tilt and the azimuth:
+
+```toml
+gcr = 0.4                    # row width over row spacing, a top-level key
+
+[pv]
+tracking = "single_axis"
+backtrack = true
+```
+
+`[pv]` takes the App's tracker keys: `axis_tilt`, `axis_azimuth`, `max_angle`,
+`backtrack`, `cross_axis_tilt`, `dual_axis_max_tilt` and `dual_axis_layout`. The
+trackers [shade each other](../getting-started/configuration.md#shading-between-trackers)
+as in the App.
+
+- The trackers and their spacing stay the same for every module count. Choose a
+  `dual_axis_layout` that fits the counts you search.
+- BREOS has no separate price for trackers. Include it in `[costs]`, for example
+  in `installation_cost_per_kwp`. To compare trackers with fixed panels, run one
+  study for each, with its own prices.
+- `constraints.max_area_m2` limits the area of the modules, not of the land.
+- The `[mode]` settings do not apply. `mode.fixed_azimuth`, and `mode.layouts`
+  other than the default, raise an error. In the tables, `Layout`
+  is `tracker`, and `Tilt` and `Azimuth` are NaN.
+- `evaluate_projected_design` takes no `tilt`, `azimuth` or `layout`, and the
+  table of `evaluate_design_list` needs only `Modules` and `Battery_kWh`.
 
 ### Which designs the front holds
 
@@ -430,9 +461,9 @@ battery ignores `smart_charging`; `evaluate_projected_design` refuses it.
 |---|---|
 | `Modules` | A whole number, 0 or more |
 | `Battery_kWh` | 0 or more, 0 for no battery |
-| `Tilt` | Degrees, of every array |
-| `Azimuth` | Degrees; NaN or `None` for an East–West design |
-| `Layout` | `"single"` or `"east_west"` in every row; without the column, every design is `"single"` |
+| `Tilt` | Degrees, of every array; NaN, `None` or no column on a tracker |
+| `Azimuth` | Degrees; NaN or `None` for an East–West design; NaN, `None` or no column on a tracker |
+| `Layout` | `"single"` or `"east_west"` in every row; without the column, every design is `"single"`. On a tracker, `"tracker"` or no column |
 
 Other columns are ignored, so `details["evaluated"]` or `details["pareto"]` of
 another result can be the list, for example to score the front of one tariff

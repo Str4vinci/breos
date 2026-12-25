@@ -11,6 +11,9 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   when the sun is low. Without it, a dual-axis tracker stands alone, as before.
 - `breos.prepare_site` takes panels on single-axis and dual-axis trackers, with the
   tracker settings of an array.
+- `[pv] tracking` puts every design of an optimizer study on single-axis or
+  dual-axis trackers. The search then chooses the module count and the battery.
+  `evaluate_projected_design` and `evaluate_design_list` take trackers too.
 - `battery_initial_soh` starts a project with a used battery, for example 0.8
   for one with 80 % of its capacity left. The battery continues its ageing curve:
   BREOS repeats a reference day (25 °C, one cycle between 80 % and 20 %) until a

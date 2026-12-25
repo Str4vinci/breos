@@ -34,6 +34,7 @@ module = "Suntech_STP550S_STC"   # `breos list modules` shows the catalogue
 module_width_m = 1.134
 module_length_m = 2.278
 degradation_rate = 0.005         # fraction per year
+# tracking = "single_axis"       # or "dual_axis": every design is on that tracker; remove [mode]
 
 [battery]
 eol_percentage = 0.70            # replace once usable capacity drops below this

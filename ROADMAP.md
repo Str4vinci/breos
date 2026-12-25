@@ -109,9 +109,9 @@ each earlier default.
     countries with their sources (most still have provisional prices), long
     studies that continue after an interruption, and faster runs. See the
     [CHANGELOG](CHANGELOG.md).
-  - Still to do: single- and dual-axis trackers brought level with fixed
-    arrays. Checks against measured data come first, then shading between rows,
-    trackers in the optimizer, and trackers in `breos.prepare_site`.
+  - Trackers brought level with fixed arrays: comparisons with measured data,
+    shading between trackers, and trackers in the optimizer and in
+    `breos.prepare_site`.
 - **0.11** — prices per time step, and support schemes.
   - Dynamic tariffs, demand response signals, and export decided from prices
     by the planner, for the home battery and the vehicle.

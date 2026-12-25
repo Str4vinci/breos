@@ -1203,3 +1203,70 @@ def test_the_limits_polish_screens_with_are_the_ones_the_search_scores(monkeypat
     broken = (evaluated["Constraint_Budget"] > 0) | (evaluated["Constraint_Area"] > 0)
     screened = [result.details["problem"].exceeds_limits(x) for x in result.details["problem"].scored]
     assert screened == broken.tolist()
+
+
+TRACKER = {
+    "tracking": "dual_axis",
+    "dual_axis_layout": {"width_m": 6, "height_m": 4, "trackers_east_west": 2, "spacing_east_west_m": 7},
+}
+
+
+@pytest.mark.parametrize("tracker", [TRACKER, {"tracking": "single_axis", "backtrack": False, "max_angle": 45.0}])
+def test_a_tracker_design_has_the_pv_output_of_the_array(sunny_inputs, tracker):
+    from breos.optimization import _layout_arrays
+    from breos.solar import calculate_array_breakdowns
+
+    tmy_data, houseload = sunny_inputs
+    study = SolarDesignProblem(tmy_data, houseload, {"location": LOCATION, "pv": tracker, "gcr": 0.6}).study
+    array = {"modules": 7, "module": study.config["pv"]["module"], **tracker}
+    options = {key: value for key, value in study.model_options.items()}
+    (alone,) = calculate_array_breakdowns(study.weather, study.location, [array], freq="h", **options)
+    assert alone.poa_shaded_dc.sum() < alone.poa_global_dc.sum()
+    output = study.dc_power(_layout_arrays("tracker", 7, None, None))
+    np.testing.assert_array_equal(output.to_numpy(), alone.dc_after_losses.to_numpy())
+
+
+def test_a_tracker_search_and_a_list_score_the_fixed_design(sunny_inputs):
+    from breos.optimization import evaluate_design_list, evaluate_projected_design, optimize_system_multi_objective
+
+    tmy_data, houseload = sunny_inputs
+    config = {
+        "location": LOCATION,
+        "pv": TRACKER,
+        "simulation": {"years_projection": 1},
+        "costs": {"electricity_cost": 0.2, "electricity_sold_cost": 0.05},
+        "constraints": {"max_modules": 4, "max_battery_kwh": 2.0},
+    }
+    search = optimize_system_multi_objective(tmy_data, houseload, config, pop_size=4, n_gen=2, seed=1)
+    evaluated = search.details["evaluated"]
+    assert set(evaluated["Layout"]) == {"tracker"} and evaluated[["Tilt", "Azimuth"]].isna().all(axis=None)
+    assert search.details["provenance"]["mode"] == {"layouts": ["tracker"], **TRACKER}
+    design = evaluated.iloc[0]
+    fixed = evaluate_projected_design(
+        tmy_data, houseload, config, n_modules=int(design["Modules"]), battery_kwh=float(design["Battery_kWh"])
+    )
+    assert fixed.metrics["Layout"] == "tracker" and np.isnan(fixed.metrics["Tilt"])
+    assert fixed.metrics["Projected_NPV"] == design["NPV"]
+    # The table of a search can be scored as a list, and so can two columns.
+    for designs in (evaluated, evaluated[["Modules", "Battery_kWh"]]):
+        listed = evaluate_design_list(tmy_data, houseload, config, designs).details["evaluated"]
+        np.testing.assert_array_equal(listed["NPV"], evaluated["NPV"])
+
+
+def test_a_tracker_takes_no_tilt_azimuth_or_layout(tiny_inputs):
+    from breos.optimization import evaluate_design_list, evaluate_projected_design
+
+    _idx, tmy_data, houseload = tiny_inputs
+    tracker = {"location": LOCATION, "pv": {"tracking": "single_axis"}}
+    for mode in ({"fixed_azimuth": 180}, {"layouts": ["single", "east_west"]}):
+        with pytest.raises(ValueError, match="remove mode.fixed_azimuth and mode.layouts"):
+            SolarDesignProblem(tmy_data, houseload, {**tracker, "mode": mode})
+    design = {"n_modules": 4, "battery_kwh": 0.0}
+    with pytest.raises(ValueError, match="do not pass a tilt, azimuth or layout"):
+        evaluate_projected_design(tmy_data, houseload, tracker, **design, tilt=30.0)
+    with pytest.raises(ValueError, match="fixed panels need a tilt"):
+        evaluate_projected_design(tmy_data, houseload, {"location": LOCATION}, **design)
+    with pytest.raises(ValueError, match="Tilt and Azimuth must be NaN"):
+        evaluate_design_list(
+            tmy_data, houseload, tracker, pd.DataFrame({"Modules": [4], "Battery_kWh": [0.0], "Tilt": [30.0]})
+        )
