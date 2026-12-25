@@ -868,6 +868,9 @@ The model has these limits:
 - The sky light that trackers hide from each other is not modeled.
 - On a cross slope (`cross_axis_tilt`), some shade can remain with
   backtracking. It is not modeled.
+- The ground of a sloping field does not hide the sun. Use a
+  [terrain horizon](../how-to/sky-model-and-horizon.md#apply-a-custom-terrain-horizon)
+  for that.
 
 ## String topology checks
 

@@ -171,15 +171,17 @@ class PreparedSite:
             **angles,
         )
         times, solarpos, weather = self._grid
+        surface_tilt, surface_azimuth, trackers_shaded = array.orientation(solarpos)
         return PreparedOrientation(
             times,
             _oriented_irradiance(
                 weather,
                 solarpos,
-                *array.orientation(solarpos),
+                surface_tilt,
+                surface_azimuth,
                 pv_params,
                 options,
-                trackers_shaded=array.tracker_shaded_fraction(solarpos),
+                trackers_shaded=trackers_shaded,
             ),
             tuple(float(pct) / 100.0 for pct in losses.values()),
         )
