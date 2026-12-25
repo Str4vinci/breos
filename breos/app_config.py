@@ -800,7 +800,10 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         default=0.35,
         cli_type=float,
         cli_help="PV row ground coverage ratio (default: 0.35).",
-        doc="Ground coverage ratio for single-axis tracking and infinite-sheds bifacial geometry",
+        doc=(
+            "Ground coverage ratio, the row width over the row spacing, for single-axis tracking and "
+            "infinite-sheds bifacial geometry"
+        ),
         summary="pv.gcr",
     ),
     "resolution": AppConfigField(
@@ -1203,7 +1206,7 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     "backtrack": AppConfigField(
         check=_PV_CHECKS["backtrack"],
         default=True,
-        doc="Whether single-axis trackers backtrack to avoid row shading",
+        doc="Whether single-axis trackers backtrack to avoid row shading. When false, the rows shade each other",
         summary="pv.backtrack",
     ),
     "cross_axis_tilt": AppConfigField(

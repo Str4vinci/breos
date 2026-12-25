@@ -818,6 +818,32 @@ unless the array sets `tracking = "fixed"`. An array entry accepts only the
 keys named in this section and the sky, ground, and bifacial keys; any other
 key, such as a misspelled `tlt`, is rejected.
 
+### Shading between tracker rows
+
+`gcr` is the row width divided by the row spacing. How a single-axis tracker
+uses it depends on `backtrack`:
+
+| `backtrack` | With the sun low | Result |
+| --- | --- | --- |
+| `true` (default) | The rows turn back towards flat, so that they do not shade each other. | The panels face the sun less directly. |
+| `false` | The rows keep facing the sun. | Each row loses the share of the direct and circumsolar light that the next row blocks. |
+
+The shade between rows is a near-shading loss in the results. It multiplies
+with the array's own `shading` table, if it has one. The flat `shading` loss of
+`loss_overrides` stands for the surroundings, so it stays at its default of 3 %
+beside the row shading. Set it to 0 for an open site.
+
+The model has these limits:
+
+- Every row counts as one inside a field of long rows. The outer rows, which
+  get less shade, are not treated apart.
+- The shade is even over a module. The extra loss from bypass diodes is not
+  modeled.
+- The sky light that rows hide from each other is not modeled.
+- On a cross slope (`cross_axis_tilt`), some shade can remain with
+  backtracking. It is not modeled.
+- Dual-axis trackers do not shade each other.
+
 ## String topology checks
 
 With specified inverters and a string topology, BREOS checks whether the

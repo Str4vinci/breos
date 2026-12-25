@@ -108,6 +108,11 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 
 ### Changed
 
+- Single-axis trackers with `backtrack = false` now shade each other when the
+  sun is low, for the row spacing that `gcr` gives. Until now `gcr` had no
+  effect on them. For 20 modules in Porto the yearly DC energy falls by 1.4 %
+  at a `gcr` of 0.2, 4.7 % at the default 0.35 and 9.0 % at 0.5. Trackers that
+  backtrack, which is the default, give the same results as before.
 - Two kinds of config that ran before are now refused. A rate of 1 or more is a
   percentage given as a fraction: write 0.05 for 5 %. This applies to
   `discount_rate`, `inflation_rate`, `import_price_escalation` (also in

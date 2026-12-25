@@ -219,6 +219,29 @@ class PanelShade:
         return read_grid(self.fractions, self.weights)
 
 
+@dataclass(frozen=True, eq=False)
+class RowShade:
+    """The shade that tracker rows cast on each other, with the array's own shading, if any.
+
+    ``rows`` holds the beam shaded fraction of each step the array is
+    evaluated at. Light must pass both, so the kept shares multiply.
+    """
+
+    rows: np.ndarray
+    near: ArrayShading | None = None
+
+    @property
+    def sky_view_factor(self) -> float:
+        """The share of the sky the array sees past its near shading; rows hide none here."""
+        return 1.0 if self.near is None else self.near.sky_view_factor
+
+    def beam_fraction(self, sun_azimuth: Any, sun_elevation: Any) -> np.ndarray:
+        """The beam shaded fraction at the steps the rows were computed for."""
+        if self.near is None:
+            return self.rows
+        return 1.0 - (1.0 - self.rows) * (1.0 - self.near.beam_fraction(sun_azimuth, sun_elevation))
+
+
 def _weights(axis: np.ndarray, x: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Lower and upper grid indices and the upper weight of each ``x``; edges hold outside."""
     if axis.size == 1:

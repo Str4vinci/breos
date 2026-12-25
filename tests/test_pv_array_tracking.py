@@ -1,8 +1,11 @@
 """pv_arrays inherit and validate tracker settings like the top level (#167)."""
 
+import numpy as np
+import pandas as pd
 import pytest
 
 from breos.app import App
+from breos.solar import _PVArray, calculate_array_breakdowns
 
 BASE = {"location": "porto", "annual_consumption_kwh": 3000, "projection_years": 1}
 SINGLE_AXIS = {"tracking": "single_axis", "max_angle": 20.0}
@@ -78,3 +81,47 @@ def test_top_level_tracker_settings_are_validated(settings, error, match):
 def test_array_entries_are_validated_before_the_weather_fetch(array, error, match):
     with pytest.raises(error, match=match):
         App({**BASE, "pv_arrays": [{"modules": 5, **array}]})
+
+
+def _rows(gcr=0.5, **settings):
+    return _PVArray(1, None, {"gcr": gcr}, tracking="single_axis", backtrack=False, **settings)
+
+
+def _sun(*zenith_azimuth):
+    zenith, azimuth = zip(*zenith_azimuth)
+    return pd.DataFrame({"apparent_zenith": zenith, "azimuth": azimuth}, dtype=float)
+
+
+def test_rows_that_do_not_backtrack_shade_each_other():
+    sun = _sun((80, 270), (80, 90), (30, 270), (80, 180), (95, 270))
+    # Flat ground, axis north-south, rows at their 60 degree limit: the next row
+    # covers 1 - cos(80) / (gcr * cos(80 - 60)) of a row.
+    low = 1 - np.cos(np.radians(80)) / (0.5 * np.cos(np.radians(20)))
+    np.testing.assert_allclose(_rows().row_shaded_fraction(sun), [low, low, 0, 0, 0], atol=1e-12)
+    assert _rows(gcr=0.1).row_shaded_fraction(sun).max() == 0
+    # Ground that falls to the west (the right of an axis to the south) puts the
+    # western row lower: less shade in the evening, more in the morning.
+    west, east = _rows(cross_axis_tilt=5.0).row_shaded_fraction(sun)[:2]
+    assert west < low < east
+
+
+def test_only_single_axis_rows_without_backtracking_shade():
+    sun = _sun((80, 270))
+    assert _PVArray(1, None, {"gcr": 0.5}, tracking="single_axis").row_shaded_fraction(sun) is None
+    assert _PVArray(1, None, {"gcr": 0.5}, tracking="dual_axis").row_shaded_fraction(sun) is None
+    assert _PVArray(1, None, {"gcr": 0.5}).row_shaded_fraction(sun) is None
+
+
+def test_row_shade_is_a_near_shading_loss_and_multiplies_with_a_table(synthetic_weather, porto_location):
+    half = {"azimuth_deg": [0, 180], "elevation_deg": [0, 90], "beam_shaded_fraction": [[0.5, 0.5], [0.5, 0.5]]}
+
+    def run(**settings):
+        array = {"modules": 1, "tracking": "single_axis", "backtrack": False, **settings}
+        return calculate_array_breakdowns(synthetic_weather, porto_location, [array])[0]
+
+    open_rows, dense, table, both = run(gcr=0.01), run(gcr=0.6), run(gcr=0.01, shading=half), run(gcr=0.6, shading=half)
+    # The flat shading loss of 3 % stands for the surroundings, so rows leave it.
+    assert dense.pvwatts_components_pct["shading"] == open_rows.pvwatts_components_pct["shading"] == 3
+    assert open_rows.poa_shaded_dc.sum() == pytest.approx(open_rows.poa_global_dc.sum(), rel=2e-3)
+    assert dense.poa_shaded_dc.sum() < 0.98 * dense.poa_global_dc.sum()
+    assert both.poa_shaded_dc.sum() < min(dense.poa_shaded_dc.sum(), table.poa_shaded_dc.sum())
