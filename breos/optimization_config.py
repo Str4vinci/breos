@@ -21,6 +21,8 @@ from dataclasses import fields
 from typing import Any, Mapping
 
 from breos.app_config import (
+    _PV_CHECKS,
+    _TRACKER_GEOMETRY_KEYS,
     APP_CONFIG_FIELDS,
     BATTERY_HISTORY_TABLE,
     BATTERY_INVERTER_COST_KEYS,
@@ -84,6 +86,9 @@ DEFAULT_OBJECTIVE_BASIS = "projected"
 # azimuths 90 and 270 on one fixed tilt. A search covers "single" only unless
 # [mode] layouts names more.
 LAYOUTS = ("single", "east_west")
+# The layout of every design of a study with [pv] tracking: the tracker turns
+# the panels, so no design has a tilt or an azimuth of its own.
+TRACKER_LAYOUT = "tracker"
 DEFAULT_LAYOUTS = ("single",)
 DEFAULT_EAST_WEST_TILT_DEG = 10.0
 
@@ -245,6 +250,7 @@ PV_TABLE = TableSpec(
         "module_width_m": number(minimum=0, min_exclusive=True),
         "module_length_m": number(minimum=0, min_exclusive=True),
         "degradation_rate": number(minimum=0, maximum=1, max_exclusive=True),
+        **{key: _PV_CHECKS[key] for key in ("tracking", *_TRACKER_GEOMETRY_KEYS)},
     },
 )
 
@@ -687,6 +693,7 @@ def resolve_optimization_config(config: Mapping[str, Any], *, battery_kwh: float
     pv["degradation_rate"] = _first_set(
         pv.get("degradation_rate"), financials.get("pv_degradation_rate"), default=DEFAULTS["pv_degradation_rate"]
     )
+    pv.setdefault("tracking", DEFAULTS["tracking"])
     # inverter_efficiency, else inverter.efficiency.
     resolved["inverter_efficiency"] = _first_set(
         resolved.get("inverter_efficiency"), inverter.get("efficiency"), default=DEFAULTS["inverter_efficiency"]
@@ -757,6 +764,11 @@ def resolve_optimization_config(config: Mapping[str, Any], *, battery_kwh: float
     mode.setdefault("fixed_azimuth", None)
     mode.setdefault("layouts", list(DEFAULT_LAYOUTS))
     mode.setdefault("east_west_tilt_deg", DEFAULT_EAST_WEST_TILT_DEG)
+    if pv["tracking"] != "fixed" and (mode["fixed_azimuth"] is not None or mode["layouts"] != list(DEFAULT_LAYOUTS)):
+        raise ValueError(
+            f"with pv.tracking = '{pv['tracking']}' the tracker turns the panels; remove mode.fixed_azimuth and "
+            "mode.layouts"
+        )
     if mode["fixed_azimuth"] is not None and "single" not in mode["layouts"]:
         raise ValueError(
             "mode.fixed_azimuth sets the azimuth of the single-array layout, which mode.layouts does not "
@@ -767,6 +779,7 @@ def resolve_optimization_config(config: Mapping[str, Any], *, battery_kwh: float
     step = ORIENTATION_STEP_DEG
     if (
         battery_kwh is None
+        and pv["tracking"] == "fixed"
         and "single" in mode["layouts"]
         and math.ceil(constraints["min_tilt_deg"] / step) * step > math.floor(max_tilt / step) * step
     ):

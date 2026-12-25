@@ -23,6 +23,7 @@ import pandas as pd
 from breos._projection_money import ProjectedMoney, YearColumns, money_from_frames, projected_money
 from breos._restart_file import RestartFile, pack_record, unpack_record
 from breos._used_battery import UsedPack, used_pack
+from breos.app_config import _TRACKER_GEOMETRY_KEYS
 from breos.app_inputs import require_hourly_weather_on_local_hours, resample_hourly_weather
 from breos.battery import AlignedSimulationInputs, BatteryConfig, align_simulation_inputs
 from breos.constants import (
@@ -61,6 +62,8 @@ from breos.optimization_config import (
     EARLY_STOP_FTOL,
     LAYOUTS,
     ORIENTATION_STEP_DEG,
+    PV_TABLE,
+    TRACKER_LAYOUT,
     adjusted_max_tilt_deg,
     positive_integer,
     resolve_optimization_config,
@@ -87,6 +90,7 @@ from breos.pv.model_options import (
     solar_position_warning_scope,
     warn_solar_position_fallback,
 )
+from breos.pv.tracker_shading import DualAxisLayout
 from breos.result_schema import RESULT_SCHEMA_VERSION
 from breos.smart_charging import resolve_instructions, smart_charging_provenance
 from breos.solar import (
@@ -94,6 +98,8 @@ from breos.solar import (
     PVModuleParams,
     _apply_pvwatts_loss_series,
     calculate_pv_production_dc,
+    calculate_pv_production_dc_tracking,
+    default_azimuth,
     resolve_pvwatts_losses,
 )
 from breos.tariffs import DEFAULT_CURRENCY, ExportSpec, ResolvedTariff, reference_tariff_provenance, tariff_provenance
@@ -991,15 +997,16 @@ EAST_WEST_AZIMUTHS = (90.0, 270.0)
 
 
 def _layout_arrays(layout: str, n_modules: int, tilt: Any, azimuth: Any) -> list[Tuple[int, Any, Any]]:
-    """The fixed arrays of one design, as ``(modules, tilt, azimuth)``.
+    """The arrays of one design, as ``(modules, tilt, azimuth)``.
 
     A ``"single"`` layout is one array. An ``"east_west"`` layout puts
     floor(n / 2) modules at azimuth 90 and the rest at 270, both at ``tilt``,
     so the extra module of an odd count faces west. This is the split of the
     exhaustive lattice the upcoming publication compares the search with. An
     empty array is dropped, as the App drops one, unless every array is empty.
+    A ``"tracker"`` layout is one array whose ``tilt`` and ``azimuth`` are None.
     """
-    if layout == "single":
+    if layout in ("single", TRACKER_LAYOUT):
         return [(int(n_modules), tilt, azimuth)]
     if layout != "east_west":
         raise ValueError(f"layout must be one of: {', '.join(LAYOUTS)}; got {layout!r}")
@@ -1013,7 +1020,7 @@ def _layout_dc_production(
 ) -> pd.Series:
     """The DC output of every array, summed as the App sums ``[[pv_arrays]]``.
 
-    ``array_dc(modules, tilt, azimuth)`` is one array's fixed-tilt PV model
+    ``array_dc(modules, tilt, azimuth)`` is one array's PV model
     run. The series are added in order with ``fill_value=0``, as
     ``calculate_multi_array_production`` does, so an East-West design gives
     the App's floats.
@@ -1370,20 +1377,26 @@ class _DesignStudy:
 
     def _module_dc(self, frame: pd.DataFrame, frame_index: int, tilt: Any, azimuth: Any) -> pd.Series:
         """One module's DC output before losses, which every module count at this orientation shares."""
-        return self.dc_cache.get(
-            (frame_index, _exact_key(tilt), _exact_key(azimuth)),
-            lambda: calculate_pv_production_dc(
-                weather_data=frame,
-                location=self.location,
-                tilt=tilt,
-                surface_azimuth=azimuth,
-                n_modules=1,
-                pv_params=self.pv_params,
-                freq=self.config["simulation"]["resolution"],
-                loss_overrides=_NO_PV_LOSSES,
+        pv = self.config["pv"]
+
+        def module_dc() -> pd.Series:
+            common: Dict[str, Any] = {
+                "weather_data": frame,
+                "location": self.location,
+                "n_modules": 1,
+                "pv_params": self.pv_params,
+                "freq": self.config["simulation"]["resolution"],
+                "loss_overrides": _NO_PV_LOSSES,
                 **self.model_options,
-            ),
-        )
+            }
+            if pv["tracking"] == "fixed":
+                return calculate_pv_production_dc(tilt=tilt, surface_azimuth=azimuth, **common)
+            tracker = {key: pv[key] for key in _TRACKER_GEOMETRY_KEYS if pv.get(key) is not None}
+            tracker.setdefault("axis_azimuth", default_azimuth(self.location.latitude))
+            tracker["dual_axis_layout"] = DualAxisLayout.from_mapping(tracker.get("dual_axis_layout"))
+            return calculate_pv_production_dc_tracking(tracking=pv["tracking"], **tracker, **common)
+
+        return self.dc_cache.get((frame_index, _exact_key(tilt), _exact_key(azimuth)), module_dc)
 
     def _aligned_design(
         self, arrays: Sequence[Tuple[int, Any, Any]], has_battery: bool
@@ -1504,7 +1517,7 @@ def evaluate_projected_design(
     *,
     n_modules: int,
     battery_kwh: float,
-    tilt: float,
+    tilt: Optional[float] = None,
     azimuth: Optional[float] = None,
     layout: str = "single",
     execution_backend: str = DEFAULT_EXECUTION_BACKEND,
@@ -1523,7 +1536,9 @@ def evaluate_projected_design(
         config: Nested projected-optimization configuration.
         n_modules: Installed PV module count.
         battery_kwh: Installed nominal battery capacity in kWh.
-        tilt: PV surface tilt in degrees, of every array.
+        tilt: PV surface tilt in degrees, of every array. With
+            ``pv.tracking`` in the config the tracker turns the panels, so
+            ``tilt``, ``azimuth`` and ``layout`` are left out.
         azimuth: PV surface azimuth in degrees, for the ``"single"`` layout.
             An East-West layout fixes its azimuths, so it takes none.
         layout: ``"single"``, one array at ``tilt`` and ``azimuth``, or
@@ -1565,11 +1580,22 @@ def evaluate_projected_design(
         raise ValueError("n_modules must be non-negative")
     if float(battery_kwh) < 0.0:
         raise ValueError("battery_kwh must be non-negative")
-    if layout == "single" and azimuth is None:
+    resolved = resolve_optimization_config(config, battery_kwh=float(battery_kwh))
+    if resolved["pv"]["tracking"] != "fixed":
+        if tilt is not None or azimuth is not None or layout not in ("single", TRACKER_LAYOUT):
+            raise ValueError("with pv.tracking the tracker turns the panels; do not pass a tilt, azimuth or layout")
+        layout = TRACKER_LAYOUT
+    elif tilt is None:
+        raise ValueError("fixed panels need a tilt")
+    elif layout == "single" and azimuth is None:
         raise ValueError("the single layout needs an azimuth")
-    if layout == "east_west" and azimuth is not None:
+    elif layout == "east_west" and azimuth is not None:
         raise ValueError("the east_west layout faces azimuths 90 and 270; do not pass an azimuth")
-    arrays = _layout_arrays(layout, int(n_modules), float(tilt), None if azimuth is None else float(azimuth))
+    elif layout not in LAYOUTS:
+        raise ValueError(f"layout must be one of: {', '.join(LAYOUTS)}; got {layout!r}")
+    arrays = _layout_arrays(
+        layout, int(n_modules), None if tilt is None else float(tilt), None if azimuth is None else float(azimuth)
+    )
 
     # Before the PV production model runs, not after it. Computing a year of
     # irradiance and then failing on a missing import wastes the expensive part
@@ -1581,7 +1607,7 @@ def evaluate_projected_design(
     study = _DesignStudy.resolve(
         tmy_data,
         houseload,
-        resolve_optimization_config(config, battery_kwh=float(battery_kwh)),
+        resolved,
         battery_kwh=float(battery_kwh),
         execution_backend=execution_backend,
         weather_by_year=weather_by_year,
@@ -1603,7 +1629,7 @@ def evaluate_projected_design(
     metrics = {
         "Modules": int(n_modules),
         "Battery_kWh": float(battery_kwh),
-        "Tilt": float(tilt),
+        "Tilt": np.nan if tilt is None else float(tilt),
         # An East-West design has two azimuths, which its layout names.
         "Azimuth": float(azimuth) if azimuth is not None else np.nan,
         "Layout": layout,
@@ -1750,6 +1776,8 @@ try:
             # The layouts searched, in LAYOUTS order, and the fixed tilt of
             # an East-West design.
             self.layouts = tuple(config["mode"]["layouts"])
+            if config["pv"]["tracking"] != "fixed":
+                self.layouts = (TRACKER_LAYOUT,)
             # None in a list of designs, where each East-West design has a tilt gene of its own.
             self.east_west_tilt_deg: Optional[float] = float(config["mode"]["east_west_tilt_deg"])
 
@@ -1892,7 +1920,9 @@ try:
             n_modules = int(round(x[0]))
             battery_kwh = float(x[1])
             layout = self.design_layout(x)
-            if layout == "east_west":
+            if layout == TRACKER_LAYOUT:
+                tilt = azimuth = None
+            elif layout == "east_west":
                 tilt, azimuth = x[2] if self.east_west_tilt_deg is None else self.east_west_tilt_deg, None
             else:
                 tilt = x[2]
@@ -2033,7 +2063,7 @@ def _design_columns(problem: Any, x: np.ndarray) -> pd.DataFrame:
 
     ``Modules``, ``Battery_kWh``, ``Tilt``, ``Azimuth`` and ``Layout``. An
     East-West row has the configured tilt and a NaN azimuth, since its two
-    arrays face 90 and 270.
+    arrays face 90 and 270. A tracker's row has neither.
     """
     fixed_azimuth = problem.fixed_azimuth
     designs = pd.DataFrame(x[:, :2], columns=["Modules", "Battery_kWh"])
@@ -2043,7 +2073,7 @@ def _design_columns(problem: Any, x: np.ndarray) -> pd.DataFrame:
     layouts = [problem.design_layout(row) for row in x]
     designs["Layout"] = layouts
     east_west = np.array([layout == "east_west" for layout in layouts], dtype=bool)
-    if east_west.any():
+    if east_west.any() or TRACKER_LAYOUT in layouts:
         if "Tilt" not in designs:
             designs["Tilt"] = np.nan
             designs["Azimuth"] = np.nan
@@ -2053,6 +2083,16 @@ def _design_columns(problem: Any, x: np.ndarray) -> pd.DataFrame:
         designs.loc[east_west, "Azimuth"] = np.nan
         designs = designs[["Modules", "Battery_kWh", "Tilt", "Azimuth", "Layout"]]
     return designs
+
+
+def _mode_record(problem: Any) -> Dict[str, Any]:
+    """The search's [mode] for its provenance, with the layouts it searched and any tracker's settings."""
+    config = problem.config
+    pv = config["pv"]
+    if pv["tracking"] == "fixed":
+        return {**config["mode"], "layouts": list(problem.layouts)}
+    tracker = {key: pv[key] for key in _TRACKER_GEOMETRY_KEYS if pv.get(key) is not None}
+    return {"layouts": list(problem.layouts), "tracking": pv["tracking"], **tracker}
 
 
 def _design_table(problem: Any, x: np.ndarray, records: Sequence[Mapping[str, Any]]) -> pd.DataFrame:
@@ -2456,7 +2496,7 @@ def optimize_system_multi_objective(
     # The search bounds and run settings the search used, defaults included.
     provenance = problem.study.provenance(
         constraints=dict(config["constraints"]),
-        mode={**config["mode"], "layouts": list(config["mode"]["layouts"])},
+        mode=_mode_record(problem),
         run_settings=settings,
         pareto_front=pareto_front,
         polish=None if polish_record is None else dict(polish_record),
@@ -2675,7 +2715,7 @@ def extend_search_horizon(
     }
     provenance = problem.study.provenance(
         constraints=dict(config["constraints"]),
-        mode={**config["mode"], "layouts": list(config["mode"]["layouts"])},
+        mode=_mode_record(problem),
         run_settings=settings,
         pareto_front="all_evaluated",
         extension=dict(extension),
@@ -2689,19 +2729,28 @@ def extend_search_horizon(
     return result
 
 
-def _design_vector(modules: Any, battery_kwh: Any, tilt: Any, azimuth: Any, layout: Any) -> list[float]:
-    """One row of a design table as ``[modules, battery_kwh, tilt, azimuth, layout]``, checked."""
+def _design_vector(
+    layouts: Sequence[str], modules: Any, battery_kwh: Any, tilt: Any, azimuth: Any, layout: Any
+) -> list[float]:
+    """One row of a design table as ``[modules, battery_kwh, tilt, azimuth, layout]``, checked.
+
+    ``layouts`` are the layouts the table may name. A tracker's row is ``[modules, battery_kwh]``.
+    """
     values = (modules, battery_kwh, tilt, azimuth)
     if any(isinstance(value, (bool, np.bool_)) for value in values):
         raise ValueError("the values of a design must be numbers, not True or False")
     # Adding 0.0 makes -0.0 a 0.0.
     modules, battery_kwh, tilt, azimuth = (math.nan if pd.isna(value) else float(value) + 0.0 for value in values)
-    if not isinstance(layout, str) or layout not in LAYOUTS:
-        raise ValueError(f"Layout must be one of {', '.join(LAYOUTS)}")
+    if not isinstance(layout, str) or layout not in layouts:
+        raise ValueError(f"Layout must be one of {', '.join(layouts)}")
     if not (modules >= 0 and modules.is_integer()):
         raise ValueError("Modules must be a whole number, 0 or more")
     if not 0 <= battery_kwh < math.inf:
         raise ValueError("Battery_kWh must be a finite number, 0 or more")
+    if layout == TRACKER_LAYOUT:
+        if not (math.isnan(tilt) and math.isnan(azimuth)):
+            raise ValueError("with pv.tracking the tracker turns the panels, so Tilt and Azimuth must be NaN or None")
+        return [modules, battery_kwh]
     if not math.isfinite(tilt):
         raise ValueError("Tilt must be a finite number")
     if layout == "single" and not math.isfinite(azimuth):
@@ -2712,10 +2761,10 @@ def _design_vector(modules: Any, battery_kwh: Any, tilt: Any, azimuth: Any, layo
     return [modules, battery_kwh, tilt, 0.0 if layout == "east_west" else azimuth, float(LAYOUTS.index(layout))]
 
 
-def _design_list_vectors(designs: pd.DataFrame) -> np.ndarray:
-    """The design vector of each row of ``designs``."""
+def _design_list_vectors(designs: pd.DataFrame, layouts: Sequence[str] = LAYOUTS) -> np.ndarray:
+    """The design vector of each row of ``designs``, whose layout is the first of ``layouts`` unless it says so."""
     columns = ["Modules", "Battery_kWh", "Tilt", "Azimuth", "Layout"]
-    missing = [name for name in columns[:3] if name not in designs]
+    missing = [name for name in columns[: 2 if TRACKER_LAYOUT in layouts else 3] if name not in designs]
     if missing or designs.empty:
         raise ValueError(f"designs needs {f'the column(s) {missing}' if missing else 'at least one row'}")
     table = designs[[name for name in columns if name in designs]]
@@ -2723,11 +2772,11 @@ def _design_list_vectors(designs: pd.DataFrame) -> np.ndarray:
         raise ValueError(f"designs has duplicate columns: {list(table.columns)}")
     table = table.reindex(columns=columns, fill_value=None)
     if "Layout" not in designs:
-        table["Layout"] = "single"
+        table["Layout"] = layouts[0]
     vectors = []
     for row, values in enumerate(table.itertuples(index=False, name=None)):
         try:
-            vectors.append(_design_vector(*values))
+            vectors.append(_design_vector(layouts, *values))
         except (TypeError, ValueError) as error:
             raise ValueError(f"designs row {row}, {dict(zip(columns, values, strict=True))}: {error}") from error
     return np.array(vectors)
@@ -2763,7 +2812,8 @@ def evaluate_design_list(
         designs: DataFrame with one row per design and the columns ``Modules``,
             ``Battery_kWh``, ``Tilt`` and ``Azimuth``, and optionally
             ``Layout``: ``"single"`` (the default) or ``"east_west"``, whose
-            ``Azimuth`` must be NaN or None. Other columns are ignored, so
+            ``Azimuth`` must be NaN or None. With ``pv.tracking`` in the
+            config, ``Modules`` and ``Battery_kWh`` are enough. Other columns are ignored, so
             ``details["evaluated"]`` of another result can be passed. The
             values do not have to be on the search's grid. A design listed
             twice is scored once.
@@ -2805,7 +2855,8 @@ def evaluate_design_list(
         restart_file is None or Path(restart_file).resolve() == Path(extend_from).resolve()
     ):
         raise ValueError("extend_from also needs restart_file, a different file for the new settings")
-    x = _design_list_vectors(designs)
+    on_tracker = PV_TABLE.validate(config.get("pv") or {}).get("tracking", "fixed") != "fixed"
+    x = _design_list_vectors(designs, (TRACKER_LAYOUT,) if on_tracker else LAYOUTS)
     largest_kwh = float(x[:, 1].max())
     # Refuses a wrong key also in the tables that a list does not read.
     search_kwh = resolve_optimization_config(config, battery_kwh=largest_kwh)["constraints"]["max_battery_kwh"]
@@ -2815,7 +2866,7 @@ def evaluate_design_list(
         {
             **config,
             "optimization": {},
-            "mode": {"layouts": list(LAYOUTS)},
+            "mode": {} if on_tracker else {"layouts": list(LAYOUTS)},
             # Decides only whether smart charging may run and which prices are needed, as for the search.
             "constraints": {**limits, "max_battery_kwh": max(search_kwh, math.ceil(largest_kwh))},
         }

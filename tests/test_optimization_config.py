@@ -52,7 +52,11 @@ def test_every_default_is_filled_in_by_name():
         "irradiance_resampling": "auto",
         "irradiance_decomposition": None,
     }
-    assert resolved["pv"] == {"module": default_module_key(), "degradation_rate": DEFAULTS["pv_degradation_rate"]}
+    assert resolved["pv"] == {
+        "module": default_module_key(),
+        "degradation_rate": DEFAULTS["pv_degradation_rate"],
+        "tracking": "fixed",
+    }
     assert resolved["inverter_efficiency"] == DEFAULTS["inverter_efficiency"]
     assert resolved["battery"]["temperature"] == DEFAULTS["battery_temperature"]
     assert resolved["location"] == {**MINIMAL["location"], "timezone": "UTC", "altitude": None, "name": ""}
