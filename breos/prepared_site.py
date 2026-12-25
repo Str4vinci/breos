@@ -22,6 +22,7 @@ import pandas as pd
 import pvlib
 from pvlib.location import Location
 
+from breos.app_config import _PV_CHECKS
 from breos.execution import require_backend, resolve_execution_backend
 from breos.pv import _solver
 from breos.pv.model_options import (
@@ -145,6 +146,11 @@ class PreparedSite:
         for name, angle in angles.items():
             if isinstance(angle, bool) or not isinstance(angle, Real) or not math.isfinite(angle):
                 raise ValueError(f"{name} must be one finite number of degrees, got {angle!r}")
+        if tracking != "fixed":
+            if backtrack is None:
+                raise ValueError("backtrack must be true or false")
+            for name, value in {**angles, "backtrack": backtrack, "gcr": gcr}.items():
+                _PV_CHECKS[name](value, name)
         pv_params = get_module(module) if isinstance(module, str) else copy.copy(module)
         options = resolve_pv_model_options(
             transposition_model=transposition_model,
