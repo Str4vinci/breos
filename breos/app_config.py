@@ -4201,11 +4201,10 @@ def _check_ac_cable_loss(cable: AcCable, rated_w: float | None, where: str) -> N
     Past that point more power into the cable delivers less, so one delivered
     power has two possible losses.
     """
-    loss_pct = cable.loss_pct_at(rated_w or 0.0)
-    if loss_pct > 50.0:
+    if cable.loss_pct_at(rated_w or 0.0) > 50.0:
         raise ValueError(
-            f"'{where}' would lose more than half of the {(rated_w or 0.0) / 1000:g} kW rated AC power "
-            f"({loss_pct:.1f} %). Check its length_m, cross_section_mm2, phases and voltage_v"
+            f"'{where}' would lose more than half of the {(rated_w or 0.0) / 1000:g} kW rated AC power. "
+            "Check its length_m, cross_section_mm2, phases and voltage_v"
         )
 
 
