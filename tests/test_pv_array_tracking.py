@@ -5,6 +5,7 @@ import pandas as pd
 import pytest
 
 from breos.app import App
+from breos.pv.tracker_shading import DualAxisLayout
 from breos.solar import _PVArray, calculate_array_breakdowns
 
 BASE = {"location": "porto", "annual_consumption_kwh": 3000, "projection_years": 1}
@@ -148,3 +149,74 @@ def test_the_waterfall_reports_the_row_shade_of_the_arrays_that_have_it(_patch_w
     assert mixed["near_shading"]["loss_kwh"] == pytest.approx(alone["loss_kwh"], abs=0.02)
     assert [a["array"] for a in mixed["near_shading"]["arrays"]] == [1]
     assert waterfall(n_modules=6, tracking="single_axis")["near_shading"] is None
+
+
+def test_dual_axis_trackers_shade_each_other():
+    zenith, azimuth = np.array([80.0, 80.0, 60.0, 95.0]), np.array([270.0, 180.0, 270.0, 270.0])
+    pair = DualAxisLayout(width_m=8, height_m=5, trackers_east_west=2, spacing_east_west_m=12)
+    # Facing the sun in the west, the western tracker covers 1 - 12 sin(10) / 5 of
+    # the eastern one, and nothing covers the western one.
+    low = 1 - 12 * np.sin(np.radians(10)) / 5
+    np.testing.assert_allclose(pair.shaded_fraction(zenith, azimuth, zenith, azimuth), [low / 2, 0, 0, 0], atol=1e-12)
+    # In a line of three, the nearer shadow covers more than the farther one.
+    line = DualAxisLayout(width_m=8, height_m=5, trackers_east_west=3, spacing_east_west_m=12)
+    np.testing.assert_allclose(line.shaded_fraction(zenith, azimuth, zenith, azimuth)[0], low * 2 / 3, atol=1e-12)
+
+
+def test_the_shadows_of_several_dual_axis_trackers_count_once():
+    # The sun in the south-west: the northern-eastern tracker of four gets the
+    # shadow of the diagonal one, and one from the side on its left and its right.
+    grid = DualAxisLayout(4, 4, 2, 2, 5, 5)
+    move, sin10 = 5 * np.sin(np.radians(45)) / 4, np.sin(np.radians(10))
+    beside, diagonal = (1 - move) * (1 - move * sin10), 1 - 2 * move * sin10
+    # The side shadows and the diagonal one all start at the bottom edge.
+    most = 2 * (1 - move) * (1 - move * sin10) + (2 * move - 1) * diagonal
+    sun = np.array([80.0]), np.array([225.0])
+    np.testing.assert_allclose(grid.shaded_fraction(*sun, *sun), (most + 2 * beside) / 4, atol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "layout,match",
+    [
+        ({"width_m": 8}, "'dual_axis_layout' needs"),
+        ({"width_m": 8, "height_m": 5, "trackers_east_west": 2}, "spacing_east_west_m is needed"),
+        ({"width_m": 8, "height_m": 5, "trackers_north_south": 11, "spacing_north_south_m": 9}, "from 1 to 10"),
+        ({"width_m": 8, "height_m": 5, "trackers_east_west": 2, "spacing_east_west_m": 6}, "longer edge"),
+        ({"width_m": 8, "height_m": 5, "spacing_m": 9}, "spacing_m"),
+    ],
+)
+def test_dual_axis_layouts_are_validated(layout, match):
+    with pytest.raises(ValueError, match=match):
+        App({**BASE, "n_modules": 10, "tracking": "dual_axis", "dual_axis_layout": layout})
+
+
+def test_a_dual_axis_layout_reaches_app_and_its_arrays(_patch_weather):
+    def result(**config):
+        app = App({**BASE, "tracking": "dual_axis", **config})
+        app.simulate()
+        return app.result()
+
+    layout = {"width_m": 8, "height_m": 5, "trackers_east_west": 2, "spacing_east_west_m": 9}
+    alone, pair = result(n_modules=10), result(n_modules=10, dual_axis_layout=layout)
+    array = result(pv_arrays=[{"modules": 10, "dual_axis_layout": layout}])
+    assert alone["pv_loss_waterfall"]["near_shading"] is None
+    assert pair["pv_dc_generation_kwh"] < alone["pv_dc_generation_kwh"]
+    assert array["pv_dc_generation_kwh"] == pytest.approx(pair["pv_dc_generation_kwh"], rel=1e-12)
+    for shaded in (pair, array):
+        (entry,) = shaded["pv_loss_waterfall"]["near_shading"]["arrays"]
+        assert (entry["form"], entry["dual_axis_layout"]) == ("dual_axis_layout", layout)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"trackers_east_west": 0},
+        {"width_m": float("nan")},
+        {"spacing_east_west_m": float("inf")},
+        {"trackers_north_south": True},
+        {"height_m": True},
+    ],
+)
+def test_a_layout_built_in_python_is_checked_too(change):
+    with pytest.raises(ValueError, match=next(iter(change))):
+        DualAxisLayout(**{"width_m": 4, "height_m": 4, "trackers_east_west": 2, "spacing_east_west_m": 5, **change})

@@ -32,6 +32,7 @@ from breos.pv.decomposition import decompose_ghi, needs_decomposition, weather_s
 from breos.pv.horizon import apply_terrain_horizon_profile
 from breos.pv.model_options import DEFAULT_SOLAR_POSITION, configured_pv_model_kwargs, solar_position_warning_scope
 from breos.pv.shading import ModuleMeanShading
+from breos.pv.tracker_shading import DualAxisLayout
 from breos.pv_modules import get_module
 from breos.solar import (
     PVProductionBreakdown,
@@ -763,6 +764,7 @@ def _build_pv_production_breakdown(
                 backtrack=cfg["backtrack"],
                 cross_axis_tilt=cfg["cross_axis_tilt"],
                 dual_axis_max_tilt=cfg["dual_axis_max_tilt"],
+                dual_axis_layout=DualAxisLayout.from_mapping(cfg["dual_axis_layout"]),
             )
         ]
     ages = [arr.get("age_years", 0.0) for arr in resolved.pv_arrays or [{}]]

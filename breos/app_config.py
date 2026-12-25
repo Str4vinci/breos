@@ -97,6 +97,7 @@ from breos.pv.mismatch import DEFAULT_BYPASS_DIODE_VOLTAGE_V
 from breos.pv.model_options import PER_ARRAY_MODEL_OPTION_KEYS, is_valid_albedo, normalise_model_name
 from breos.pv.shading import ShadingTable
 from breos.pv.temperature import validate_temperature_inputs
+from breos.pv.tracker_shading import MAX_TRACKERS_PER_DIRECTION, DualAxisLayout
 from breos.pv_modules import MODULES, PVModuleParams, catalogue_snapshot, get_module
 from breos.resources import load_config_json
 from breos.smart_charging import (
@@ -232,6 +233,10 @@ def _angle(low: float, high: float) -> Checker:
     return number(minimum=low, maximum=high, allow_none=True)
 
 
+def _dual_axis_layout(value: Any, where: str) -> dict[str, Any]:
+    return DUAL_AXIS_LAYOUT_TABLE.validate(value, where)
+
+
 # The PV keys an array may set as well as the top level, checked alike in
 # both places. None leaves a key unset, except where noted.
 _PV_CHECKS: dict[str, Checker] = {
@@ -246,6 +251,7 @@ _PV_CHECKS: dict[str, Checker] = {
     "backtrack": optional(boolean),
     "cross_axis_tilt": _angle(-90, 90),
     "dual_axis_max_tilt": _angle(0, 90),
+    "dual_axis_layout": optional(_dual_axis_layout),
     "temperature_model": choice(TEMPERATURE_MODELS),
     # gcr feeds the infinite_sheds view factors and the backtracking schedule;
     # pvlib takes any ratio and quietly computes a different rotation.
@@ -1221,6 +1227,15 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         doc="Maximum panel tilt for dual-axis tracking (degrees)",
         summary="pv.dual_axis_max_tilt",
     ),
+    "dual_axis_layout": AppConfigField(
+        check=_PV_CHECKS["dual_axis_layout"],
+        default=None,
+        doc=(
+            "Size and spacing of the dual-axis trackers, which then shade each other; see "
+            "[`[dual_axis_layout]`](#dual_axis_layout). `None` is one tracker alone"
+        ),
+        summary="pv.dual_axis_layout",
+    ),
     # The BatteryConfig defaults, so the App and the optimizer, which leaves
     # unset battery settings to BatteryConfig, resolve the same window.
     "battery_min_soc": AppConfigField(
@@ -1875,6 +1890,45 @@ _TRACKER_GEOMETRY_KEYS = (
     "backtrack",
     "cross_axis_tilt",
     "dual_axis_max_tilt",
+    "dual_axis_layout",
+)
+
+
+def _check_dual_axis_layout(table: dict[str, Any], where: str) -> None:
+    try:
+        DualAxisLayout(**table)
+    except ValueError as error:
+        raise ValueError(f"'{where}': {error}") from None
+
+
+_TRACKERS_IN_LINE = integer(minimum=1)
+_POSITIVE_LENGTH = number(minimum=0, min_exclusive=True)
+DUAL_AXIS_LAYOUT_TABLE = TableSpec(
+    "dual_axis_layout",
+    keys={
+        "width_m": _POSITIVE_LENGTH,
+        "height_m": _POSITIVE_LENGTH,
+        "trackers_east_west": _TRACKERS_IN_LINE,
+        "trackers_north_south": _TRACKERS_IN_LINE,
+        "spacing_east_west_m": _POSITIVE_LENGTH,
+        "spacing_north_south_m": _POSITIVE_LENGTH,
+    },
+    required=frozenset({"width_m", "height_m"}),
+    check=_check_dual_axis_layout,
+    docs={
+        "width_m": "Horizontal edge of one tracker's panel area (m). Required",
+        "height_m": "Edge of the panel area that rises when the tracker tilts (m). Required",
+        "trackers_east_west": f"Trackers in an east-west line, 1 to {MAX_TRACKERS_PER_DIRECTION} (default 1)",
+        "trackers_north_south": f"Trackers in a north-south line, 1 to {MAX_TRACKERS_PER_DIRECTION} (default 1)",
+        "spacing_east_west_m": (
+            "Distance between tracker centres, east to west (m), at least the longer edge of a tracker. "
+            "Required with more than one tracker in that direction"
+        ),
+        "spacing_north_south_m": (
+            "Distance between tracker centres, north to south (m), at least the longer edge of a tracker. "
+            "Required with more than one tracker in that direction"
+        ),
+    },
 )
 # Per-array overrides of electrical_environment for the string check.
 _PV_ARRAY_MOUNTING_KEYS = tuple(f.name for f in fields(ArrayMounting))
@@ -3049,6 +3103,7 @@ NESTED_TABLE_SPECS: Mapping[str, TableSpec] = {
     "smart_charging": SMART_CHARGING_TABLE,
     "vehicle": VEHICLE_TABLE,
     "period": PERIOD_TABLE,
+    "dual_axis_layout": DUAL_AXIS_LAYOUT_TABLE,
     "electrical_environment": ELECTRICAL_ENVIRONMENT_TABLE,
     "ac_cable": AC_CABLE_TABLE,
 }
@@ -3625,7 +3680,9 @@ def normalise_pv_arrays(
         if entry["tracking"] != "fixed":
             for key in _TRACKER_GEOMETRY_KEYS:
                 value = arr.get(key)
-                entry[key] = tracker_defaults[key] if value is None else value
+                value = tracker_defaults[key] if value is None else value
+                if key != "dual_axis_layout" or value is not None:
+                    entry[key] = value
         # A key set to None inherits the top-level value, as tilt does.
         for key in (*PER_ARRAY_MODEL_OPTION_KEYS, *_PV_ARRAY_MOUNTING_KEYS):
             if arr.get(key) is not None:

@@ -198,8 +198,13 @@ power_w = roof.evaluate(
 - Every panel needs a table. A panel without shade takes a table of zeros. The
   tables replace the flat `shading` loss unless `loss_overrides` states that
   loss.
-- Only fixed panels are supported. A tracker or `module_shading` raises an
-  error.
+- For panels on a tracker, leave out `tilt` and `azimuth` and give `tracking`
+  with the tracker's settings, for example
+  `site.orientation(tracking="single_axis", gcr=0.4)`. The other trackers' shade
+  is included as in an array; see
+  [Shading between trackers](../getting-started/configuration.md#shading-between-trackers).
+  A panel's table then holds only the shade of other objects.
+- `module_shading` raises an error.
 - Prepared objects cannot be changed and can be pickled. To use several cores,
   send the orientation to worker processes. Threads give the same values but
   are not faster.

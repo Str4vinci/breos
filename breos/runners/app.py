@@ -529,14 +529,16 @@ def _near_shading_summary(
     for index, arr in enumerate(arrays_with_module_shading(resolved) or [cfg]):
         table = as_shading_table(arr.get("shading"))
         row_shade = arr["tracking"] == "single_axis" and not arr["backtrack"]
-        if table is None and not row_shade:
+        layout = arr.get("dual_axis_layout") if arr["tracking"] == "dual_axis" else None
+        if table is None and layout is None and not row_shade:
             continue
         transposition = normalise_model_name(arr.get("transposition_model", cfg["transposition_model"]))
         arrays.append(
             {
                 "array": index,
-                **({"form": "tracker_rows"} if table is None else table.as_dict()),
+                **({"form": "tracker_rows" if row_shade else "dual_axis_layout"} if table is None else table.as_dict()),
                 **({"tracker_row_gcr": float(arr.get("gcr", cfg["gcr"]))} if row_shade else {}),
+                **({"dual_axis_layout": layout} if layout is not None else {}),
                 "circumsolar_shaded_with_beam": transposition in CIRCUMSOLAR_MODELS,
             }
         )

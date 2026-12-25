@@ -385,6 +385,7 @@
   "provenance.resolved_config.degradation_engine": "native",
   "provenance.resolved_config.diffuse_iam": "marion",
   "provenance.resolved_config.discount_rate": 0.03,
+  "provenance.resolved_config.dual_axis_layout": null,
   "provenance.resolved_config.dual_axis_max_tilt": 90.0,
   "provenance.resolved_config.electrical_environment.max_ambient_temp_c": 40,
   "provenance.resolved_config.electrical_environment.min_design_temp_c": -5,

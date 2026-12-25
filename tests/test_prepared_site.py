@@ -196,6 +196,39 @@ def test_a_panel_the_compiled_solver_refuses_goes_to_the_checked_one(roof, monke
     assert roof.evaluate(PANELS, execution_backend="numba").tobytes() == expected.tobytes()
 
 
+@pytest.mark.parametrize(
+    "tracker",
+    [
+        {"tracking": "single_axis"},
+        {"tracking": "single_axis", "backtrack": False, "gcr": 0.5, "axis_tilt": 5.0, "axis_azimuth": 160.0},
+        {"tracking": "single_axis", "backtrack": False, "max_angle": 45.0, "cross_axis_tilt": 4.0},
+        {"tracking": "dual_axis", "dual_axis_max_tilt": 60.0},
+        {
+            "tracking": "dual_axis",
+            "dual_axis_layout": {
+                "width_m": 8,
+                "height_m": 5,
+                "trackers_east_west": 2,
+                "spacing_east_west_m": 9,
+            },
+        },
+        {"tracking": "single_axis", "module": "Generic_600W_Bifacial", **BIFACIAL},
+    ],
+)
+def test_each_row_is_the_panel_on_its_tracker_alone(synthetic_weather, tracker):
+    settings = {"module": MODULE, **tracker}
+    site = breos.prepare_site(synthetic_weather, PORTO)
+    orientation = pickle.loads(pickle.dumps(site.orientation(**settings)))
+    power = orientation.evaluate(PANELS, execution_backend="python")
+    for row, shading in zip(power, PANELS, strict=True):
+        array = {"modules": 1, "shading": shading, **settings}
+        alone = calculate_array_breakdowns(synthetic_weather, PORTO, [array])[0].dc_after_losses.to_numpy()
+        assert row.tobytes() == alone.tobytes()
+    if numba_available():
+        compiled = orientation.evaluate(PANELS, execution_backend="numba")
+        np.testing.assert_allclose(compiled, power, rtol=1e-12, atol=1e-9)
+
+
 def test_no_panels_give_no_rows(synthetic_weather, roof):
     assert roof.evaluate([]).shape == (0, len(synthetic_weather))
 
@@ -203,7 +236,9 @@ def test_no_panels_give_no_rows(synthetic_weather, roof):
 @pytest.mark.parametrize(
     ("changes", "message"),
     [
-        ({"tracking": "single_axis"}, "prepared orientation is fixed"),
+        ({"tracking": "single_axis"}, "tilt and azimuth cannot be set with tracking='single_axis'"),
+        ({"tilt": None, "azimuth": None, "tracking": "tracker"}, "unknown tracking mode 'tracker'"),
+        ({"tilt": None}, "tilt must be one finite number"),
         ({"tilt": np.array([10.0, 20.0])}, "tilt must be one finite number"),
         ({"azimuth": float("nan")}, "azimuth must be one finite number"),
         ({"transposition_model": "peres"}, "Unknown transposition model 'peres'"),
@@ -245,3 +280,14 @@ def test_the_model_options_have_the_shared_names_and_defaults():
         **inspect.signature(breos.prepared_site.PreparedSite.orientation).parameters,
     }
     assert {key: parameters[key].default for key in PV_MODEL_DEFAULTS} == dict(PV_MODEL_DEFAULTS)
+
+
+@pytest.mark.parametrize(
+    "setting",
+    [{"backtrack": "false"}, {"backtrack": None}, {"gcr": 0.0}, {"gcr": float("nan")}, {"max_angle": -10.0}]
+    + [{"tracking": "dual_axis", "dual_axis_max_tilt": 120.0}],
+)
+def test_the_settings_of_a_tracker_have_the_limits_of_the_app(synthetic_weather, setting):
+    site = breos.prepare_site(synthetic_weather, PORTO)
+    with pytest.raises((TypeError, ValueError), match=list(setting)[-1]):
+        site.orientation(**{"tracking": "single_axis", "backtrack": False, **setting})

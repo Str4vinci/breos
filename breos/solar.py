@@ -63,6 +63,7 @@ from breos.pv.model_options import (
 )
 from breos.pv.shading import CIRCUMSOLAR_MODELS, ArrayShading, ModuleMeanShading, PanelShade, as_shading_table
 from breos.pv.temperature import calculate_cell_temperature
+from breos.pv.tracker_shading import DualAxisLayout
 from breos.pv_modules import PVModuleParams, get_module
 from breos.utils import (
     IRRADIANCE_COLUMN_ALIASES,
@@ -176,7 +177,7 @@ class IrradianceParts:
     diffuse, which its sky view factor scales and which can be negative where
     a Perez model's horizon term is; ``other`` the ground-reflected and rear
     irradiance, which shading does not reach. All are in W/m², after the shade
-    of the next tracker row but before the modules' own shading, with the cell
+    of the other trackers but before the modules' own shading, with the cell
     temperature and the sun's position at each step.
     """
 
@@ -249,7 +250,7 @@ class PVProductionBreakdown:
     # taken out of ``dc_after_losses``; None otherwise.
     dc_wiring_loss: Optional[pd.Series] = None
     # The plane-of-array stage after near shading, from a shading table or
-    # tracker rows that do not backtrack; None without either. ``poa_global_dc`` stays unshaded.
+    # from trackers that shade each other; None without either. ``poa_global_dc`` stays unshaded.
     poa_shaded_dc: Optional[pd.Series] = None
     # One array's irradiance by how near shading reaches it, when its strings
     # carry module shading; None otherwise.
@@ -395,6 +396,8 @@ class _OrientedIrradiance:
     ``iam`` and the rear side, with the weather values and the sun they came from.
     :func:`_irradiance_at_panel` adds one panel's shading and its cell
     temperature. ``rear_effective_irradiance`` is None without a rear-side model.
+    ``trackers_shaded`` is the beam share that the array's other trackers take
+    at each step, or None where they take none.
     """
 
     solarpos: pd.DataFrame
@@ -412,6 +415,7 @@ class _OrientedIrradiance:
     poa: Mapping[str, np.ndarray]
     iam: FrontIAM
     rear_effective_irradiance: Optional[np.ndarray]
+    trackers_shaded: Optional[np.ndarray] = None
 
     @cached_property
     def sun(self) -> tuple[np.ndarray, np.ndarray]:
@@ -434,14 +438,21 @@ class _OrientedIrradiance:
 
     @cached_property
     def shading_parts(self) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-        """The direct, circumsolar, other sky diffuse and ground-reflected irradiance, which shading scales apart."""
+        """The direct, circumsolar, other sky diffuse and ground-reflected irradiance, which shading scales apart.
+
+        The array's other trackers take their share of the first two before
+        any other shading does, so the kept shares multiply.
+        """
         direct, sky, ground = (
             self._part(name).astype(float) for name in ("poa_direct", "poa_sky_diffuse", "poa_ground_diffuse")
         )
         circumsolar = self._circumsolar()
         if circumsolar is None:
             circumsolar = np.zeros_like(sky)
-        return direct, circumsolar, sky - circumsolar, ground
+        sky_rest = sky - circumsolar
+        if self.trackers_shaded is not None:
+            direct, circumsolar = (part * (1.0 - self.trackers_shaded) for part in (direct, circumsolar))
+        return direct, circumsolar, sky_rest, ground
 
     def _part(self, name: str) -> np.ndarray:
         # Finite weather can still yield NaN POA, e.g. Reindl with a small negative
@@ -486,6 +497,7 @@ def _oriented_irradiance(
     surface_azimuth,
     pv_params: PVModuleParams,
     model_options: PVModelOptions,
+    trackers_shaded: Optional[np.ndarray] = None,
 ) -> _OrientedIrradiance:
     """Transpose the weather to one orientation and find its incidence-angle and rear-side terms.
 
@@ -608,13 +620,13 @@ def _oriented_irradiance(
         poa=poa,
         iam=iam,
         rear_effective_irradiance=rear_effective_irradiance,
+        trackers_shaded=trackers_shaded,
     )
 
 
 def _irradiance_at_panel(
     oriented: _OrientedIrradiance,
     shading: Optional[ArrayShading | PanelShade] = None,
-    rows_shaded: Optional[np.ndarray] = None,
 ) -> _IrradianceModelResult:
     """One panel's plane-of-array and effective irradiance and cell temperature, after its near shading.
 
@@ -628,8 +640,7 @@ def _irradiance_at_panel(
     sun's position, the sky diffuse by the sky view factor, and, with a
     transposition model that separates it, the circumsolar diffuse by the
     beam's shaded fraction. The ground-reflected and rear irradiance are not
-    shaded. ``rows_shaded`` is the beam share that the next tracker row takes
-    at each step.
+    shaded.
     """
     pv_params = oriented.pv_params
     poa_global = oriented.poa_global
@@ -639,14 +650,10 @@ def _irradiance_at_panel(
     poa_global_unshaded = None
     effective_irradiance_unshaded = None
     sun_azimuth, sun_elevation = oriented.sun
-    if shading is not None or rows_shaded is not None:
+    if shading is not None or oriented.trackers_shaded is not None:
         poa_global_unshaded = poa_global
         effective_irradiance_unshaded = front_effective_irradiance + rear_effective_irradiance
         direct, circumsolar, sky_rest, ground = oriented.shading_parts
-        if rows_shaded is not None:
-            # The rows take this light before the array's own shading does, so
-            # the kept shares multiply, for one table and for one per module.
-            direct, circumsolar = direct * (1.0 - rows_shaded), circumsolar * (1.0 - rows_shaded)
         beam_kept = 1.0 if shading is None else 1.0 - shading.beam_fraction(sun_azimuth, sun_elevation)
         sky_view = 1.0 if shading is None else shading.sky_view_factor
         shaded_direct = direct * beam_kept
@@ -893,6 +900,7 @@ class _PVArray:
     backtrack: bool = True
     cross_axis_tilt: float = 0.0
     dual_axis_max_tilt: float = 90.0
+    dual_axis_layout: Optional[DualAxisLayout] = None
     shading: Any = None
 
     def __post_init__(self) -> None:
@@ -900,11 +908,12 @@ class _PVArray:
             raise ValueError(f"unknown tracking mode {self.tracking!r}. Use 'fixed', 'single_axis', or 'dual_axis'.")
 
     def orientation(self, solarpos: pd.DataFrame) -> tuple[Any, Any, Optional[np.ndarray]]:
-        """Surface tilt and azimuth, and the beam share the other tracker rows take, None where they take none.
+        """Surface tilt and azimuth, and the beam share the other trackers take, None where they take none.
 
         The angles are scalars for a fixed array and one per step for a
-        tracker. Only single-axis rows that do not backtrack shade each
-        other; backtracking turns them so that they do not.
+        tracker. Dual-axis trackers shade each other with a
+        ``dual_axis_layout``, and single-axis rows where they do not
+        backtrack; backtracking turns them so that they do not.
         """
         if self.tracking == "fixed":
             return self.tilt, self.azimuth, None
@@ -934,7 +943,10 @@ class _PVArray:
         below_horizon = zenith >= 90.0
         surface_tilt = np.where(below_horizon, 0.0, surface_tilt)
         surface_azimuth = np.where(below_horizon, self.axis_azimuth, sun_azimuth)
-        return surface_tilt, surface_azimuth, None
+        shaded = None
+        if self.dual_axis_layout is not None:
+            shaded = self.dual_axis_layout.shaded_fraction(zenith, sun_azimuth, surface_tilt, surface_azimuth)
+        return surface_tilt, surface_azimuth, shaded
 
     def _row_shade(self, solarpos: pd.DataFrame, rotation: np.ndarray) -> np.ndarray:
         """The share of a row's width that the next row shades at each step, for a row inside a field of long rows.
@@ -1003,13 +1015,19 @@ def _array_breakdown(
     """
     times, solarpos, weather_aligned = grid
     pv_params = array.pv_params
-    surface_tilt, surface_azimuth, rows_shaded = array.orientation(solarpos)
+    surface_tilt, surface_azimuth, trackers_shaded = array.orientation(solarpos)
     model_options = resolve_pv_model_options(bifaciality=pv_params.bifaciality, **array.model_kwargs)
     shading = as_shading_table(array.shading)  # a malformed table is reported before any problem with the weather
     oriented = _oriented_irradiance(
-        weather_aligned, solarpos, surface_tilt, surface_azimuth, pv_params=pv_params, model_options=model_options
+        weather_aligned,
+        solarpos,
+        surface_tilt,
+        surface_azimuth,
+        pv_params=pv_params,
+        model_options=model_options,
+        trackers_shaded=trackers_shaded,
     )
-    detail = _irradiance_at_panel(oriented, shading, rows_shaded)
+    detail = _irradiance_at_panel(oriented, shading)
     n_modules = array.n_modules
     module_dc, module_operating = _module_dc_before_losses(
         detail.effective_irradiance,
@@ -1278,6 +1296,7 @@ def calculate_pv_production_dc_tracking(
     bifacial_model: str = DEFAULT_BIFACIAL_MODEL,
     pvrow_height: Optional[float] = None,
     pvrow_pitch: Optional[float] = None,
+    dual_axis_layout: Optional[DualAxisLayout] = None,
 ) -> pd.Series:
     """
     Calculate PV DC production for a tracking array (single- or dual-axis).
@@ -1300,6 +1319,8 @@ def calculate_pv_production_dc_tracking(
         gcr: Ground coverage ratio (array area / land area). Typical 0.3–0.4 for utility.
         cross_axis_tilt: Tilt of the axis perpendicular to the rotation axis (terrain slope).
         dual_axis_max_tilt: Maximum panel tilt for dual-axis. ``90`` = unlimited.
+        dual_axis_layout: Size and spacing of the dual-axis trackers, which then shade each other.
+            None is one tracker alone.
         pv_params: PV module parameters (uses defaults if None).
         freq: Time frequency (``"h"`` or ``"15min"``).
         degradation_rate: Annual compound PV degradation rate (0.005 = 0.5%/year).
@@ -1355,6 +1376,7 @@ def calculate_pv_production_dc_tracking(
         backtrack=backtrack,
         cross_axis_tilt=cross_axis_tilt,
         dual_axis_max_tilt=dual_axis_max_tilt,
+        dual_axis_layout=dual_axis_layout,
     ).dc_after_losses
 
 
@@ -1681,6 +1703,7 @@ def _configured_array(
             backtrack=arr.get("backtrack", True),
             cross_axis_tilt=arr.get("cross_axis_tilt", 0.0),
             dual_axis_max_tilt=arr.get("dual_axis_max_tilt", 90.0),
+            dual_axis_layout=DualAxisLayout.from_mapping(arr.get("dual_axis_layout")),
             shading=shading,
         )
     raise ValueError(
@@ -1792,7 +1815,7 @@ def calculate_multi_array_production(
             use ``tilt`` and ``azimuth``. Single-axis arrays can also set
             ``axis_tilt``, ``axis_azimuth``, ``max_angle``, ``backtrack``,
             ``gcr``, and ``cross_axis_tilt``. Dual-axis arrays can set
-            ``dual_axis_max_tilt``. Any array may also set
+            ``dual_axis_max_tilt``, ``dual_axis_layout``. Any array may also set
             ``transposition_model``, ``albedo``/``surface_type``,
             ``model_perez`` or ``temperature_model`` to override the
             function-level defaults, and ``shading``, the array's near-shading

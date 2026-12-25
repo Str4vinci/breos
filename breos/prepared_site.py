@@ -22,6 +22,7 @@ import pandas as pd
 import pvlib
 from pvlib.location import Location
 
+from breos.app_config import _PV_CHECKS
 from breos.execution import require_backend, resolve_execution_backend
 from breos.pv import _solver
 from breos.pv.model_options import (
@@ -42,6 +43,7 @@ from breos.pv.shading import (
     ShadingTable,
     as_shading_table,
 )
+from breos.pv.tracker_shading import DualAxisLayout
 from breos.pv_modules import PVModuleParams, get_module
 from breos.solar import (
     _DEFAULT_MODULE,
@@ -52,7 +54,9 @@ from breos.solar import (
     _oriented_irradiance,
     _OrientedIrradiance,
     _prepare_solarpos_and_weather,
+    _PVArray,
     _SolarGrid,
+    default_azimuth,
     resolve_pvwatts_losses,
 )
 from breos.weather import WEATHER_METADATA_KEY
@@ -78,7 +82,8 @@ def prepare_site(
     weather = weather_data.copy()
     # Only BREOS's own metadata is read; a caller's attribute might not pickle.
     weather.attrs = {key: value for key, value in weather.attrs.items() if key == WEATHER_METADATA_KEY}
-    return PreparedSite(_prepare_solarpos_and_weather(weather, location, resolution, solar_position))
+    grid = _prepare_solarpos_and_weather(weather, location, resolution, solar_position)
+    return PreparedSite(grid, location.latitude)
 
 
 @dataclass(frozen=True, eq=False)
@@ -86,14 +91,22 @@ class PreparedSite:
     """The weather and the sun at one site, from :func:`prepare_site`. It can be pickled."""
 
     _grid: _SolarGrid = field(repr=False)
+    _latitude: float = field(repr=False)
 
     def orientation(
         self,
         *,
-        tilt: float,
-        azimuth: float,
+        tilt: float | None = None,
+        azimuth: float | None = None,
         module: str | PVModuleParams = _DEFAULT_MODULE,
         tracking: str = "fixed",
+        axis_tilt: float = 0.0,
+        axis_azimuth: float | None = None,
+        max_angle: float = 60.0,
+        backtrack: bool = True,
+        cross_axis_tilt: float = 0.0,
+        dual_axis_max_tilt: float = 90.0,
+        dual_axis_layout: DualAxisLayout | Mapping[str, Any] | None = None,
         loss_overrides: Mapping[str, float] | None = None,
         transposition_model: str = DEFAULT_TRANSPOSITION_MODEL,
         albedo: float | None = None,
@@ -107,22 +120,37 @@ class PreparedSite:
         pvrow_height: float | None = None,
         pvrow_pitch: float | None = None,
     ) -> PreparedOrientation:
-        """Compute what every panel with this tilt, azimuth and module shares.
+        """Compute what every panel with this module and this orientation or tracker shares.
 
-        ``tilt`` and ``azimuth`` are in degrees, azimuth clockwise from north.
-        ``module`` is a catalogue name or a module's parameters. The model
-        options and ``loss_overrides`` have the names, defaults and checks of
-        :func:`breos.solar.calculate_array_breakdowns`. Only fixed panels are
-        supported: ``tracking`` other than ``"fixed"`` raises.
+        Fixed panels need ``tilt`` and ``azimuth``, in degrees, azimuth
+        clockwise from north. With ``tracking`` ``"single_axis"`` or
+        ``"dual_axis"`` the tracker sets both, so they must not be given. The
+        tracker's settings, the model options and ``loss_overrides`` have the
+        names, defaults and meaning of
+        :func:`breos.solar.calculate_array_breakdowns`, and trackers shade each
+        other as they do there. ``module`` is a catalogue name or a module's
+        parameters.
         """
+        angles: dict[str, Any] = {"tilt": tilt, "azimuth": azimuth}
         if tracking != "fixed":
-            raise ValueError(
-                f"a prepared orientation is fixed, got tracking={tracking!r}. "
-                "Use calculate_array_breakdowns for an array on a tracker."
-            )
-        for name, angle in (("tilt", tilt), ("azimuth", azimuth)):
+            given = [name for name, angle in angles.items() if angle is not None]
+            if given:
+                raise ValueError(f"{' and '.join(given)} cannot be set with tracking={tracking!r}")
+            angles = {
+                "axis_tilt": axis_tilt,
+                "axis_azimuth": default_azimuth(self._latitude) if axis_azimuth is None else axis_azimuth,
+                "max_angle": max_angle,
+                "cross_axis_tilt": cross_axis_tilt,
+                "dual_axis_max_tilt": dual_axis_max_tilt,
+            }
+        for name, angle in angles.items():
             if isinstance(angle, bool) or not isinstance(angle, Real) or not math.isfinite(angle):
                 raise ValueError(f"{name} must be one finite number of degrees, got {angle!r}")
+        if tracking != "fixed":
+            if backtrack is None:
+                raise ValueError("backtrack must be true or false")
+            for name, value in {**angles, "backtrack": backtrack, "gcr": gcr}.items():
+                _PV_CHECKS[name](value, name)
         pv_params = get_module(module) if isinstance(module, str) else copy.copy(module)
         options = resolve_pv_model_options(
             transposition_model=transposition_model,
@@ -139,10 +167,28 @@ class PreparedSite:
             pvrow_pitch=pvrow_pitch,
         )
         losses = resolve_pvwatts_losses(_losses_beside_table(dict(loss_overrides or {})))["components_pct"]
+        array = _PVArray(
+            1,
+            pv_params,
+            {"gcr": gcr},
+            tracking=tracking,
+            backtrack=backtrack,
+            dual_axis_layout=DualAxisLayout.from_mapping(dual_axis_layout),
+            **angles,
+        )
         times, solarpos, weather = self._grid
+        surface_tilt, surface_azimuth, trackers_shaded = array.orientation(solarpos)
         return PreparedOrientation(
             times,
-            _oriented_irradiance(weather, solarpos, tilt, azimuth, pv_params, options),
+            _oriented_irradiance(
+                weather,
+                solarpos,
+                surface_tilt,
+                surface_azimuth,
+                pv_params,
+                options,
+                trackers_shaded=trackers_shaded,
+            ),
             tuple(float(pct) / 100.0 for pct in losses.values()),
         )
 

@@ -1054,6 +1054,7 @@
    "backtrack": true,
    "cross_axis_tilt": 0.0,
    "dual_axis_max_tilt": 90.0,
+   "dual_axis_layout": null,
    "battery_min_soc": 0.1,
    "battery_max_soc": 0.9,
    "battery_eol_percentage": 0.7,
