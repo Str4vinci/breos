@@ -339,7 +339,8 @@ def warn_caller(message: str) -> None:
     frame = sys._getframe(1)
 
     def inside(name: str) -> bool:
-        return name.split(".")[0] == "breos" and name != "breos.cli"
+        # Decorated BREOS functions run through the two standard modules.
+        return name.split(".")[0] in ("breos", "contextlib", "functools") and name != "breos.cli"
 
     while frame.f_back is not None and inside(str(frame.f_globals.get("__name__", ""))):
         frame = frame.f_back

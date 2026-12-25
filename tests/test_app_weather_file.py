@@ -126,8 +126,10 @@ def test_weather_file_far_from_the_location_warns(tmp_path, monkeypatch, no_fetc
         r"^The weather file's coordinates \(41\.1579, -8\.6291\) are 7512 km from the configured location "
         r"\(-8\.63, 41\.16\)\. Check location\.latitude and location\.longitude, or use weather for this site\.$"
     )
-    with pytest.warns(UserWarning, match=message):
+    with pytest.warns(UserWarning, match=message) as caught:
         _run({**BASE, "location": location, "weather_file": "porto.csv.gz"})
+    # The warning names the user's file, not one of BREOS or the standard library.
+    assert [w.filename for w in caught if "coordinates" in str(w.message)] == [__file__]
 
 
 def test_weather_coordinates_only_warn_and_leave_the_result_unchanged(
@@ -164,6 +166,8 @@ def test_weather_coordinates_only_warn_and_leave_the_result_unchanged(
         ({"provider_api_request": "https://example.org/tmy?lat=41.5&lon=-8.5"}, (41.5, -8.5)),
         ({"provider_api_request": "https://example.org/tmy?lat=inf&lon=0"}, None),
         ({"provider_api_request": "https://example.org/tmy"}, None),
+        ({"provider_api_request": "http://[bad"}, None),
+        ({"latitude": False, "longitude": False}, None),
         ({}, None),
     ],
 )

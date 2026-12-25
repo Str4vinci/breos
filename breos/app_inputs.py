@@ -12,7 +12,7 @@ from dataclasses import asdict, dataclass, replace
 from datetime import timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterator, Mapping, NamedTuple, TypeVar, cast
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs
 
 import numpy as np
 import pandas as pd
@@ -526,9 +526,11 @@ def _weather_coordinates(metadata: Mapping[str, Any]) -> tuple[float, float] | N
     pairs = [(place.get("latitude"), place.get("longitude")) for place in places if isinstance(place, Mapping)]
     request = metadata.get("provider_api_request")
     if isinstance(request, str):
-        query = parse_qs(urlsplit(request).query)
+        query = parse_qs(request.partition("?")[2])
         pairs.append((query.get("lat", [None])[0], query.get("lon", [None])[0]))
     for pair in pairs:
+        if any(isinstance(value, bool) for value in pair):
+            continue
         try:
             latitude, longitude = map(float, pair)  # type: ignore[arg-type]
         except (TypeError, ValueError):
