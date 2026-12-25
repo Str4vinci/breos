@@ -194,10 +194,9 @@ on it.
 - BLAST selection changes aging while dispatch still applies the LFP
   temperature-capacity function. Exposing an NMC or NCA aging model must not
   imply that the whole pack model became chemistry-specific.
-- Bifacial and tracking limits stand until the tracker work in 0.10: the
-  bifacial path keeps an unshaded front and adds rear irradiance, and dual-axis
-  tracking has no row self-shading. Validate the existing behaviour before
-  adding geometry.
+- The bifacial path keeps an unshaded front for fixed rows and adds rear
+  irradiance. Trackers shade each other evenly over a module, without the
+  bypass-diode effect, and they hide no sky light from each other.
 - Monte Carlo represents only the uncertainty actually sampled. Historical
   weather resampling and annual demand multipliers say nothing about
   uncertainty in tariffs, degradation models, load timing, or future climate.

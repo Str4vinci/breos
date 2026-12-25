@@ -31,6 +31,7 @@ from breos.app_config import (  # noqa: E402
     APP_CONFIG_FIELDS,
     BATTERY_HISTORY_TABLE,
     COSTS_TABLE,
+    DUAL_AXIS_LAYOUT_TABLE,
     ELECTRICAL_ENVIRONMENT_TABLE,
     INDOOR_MODEL_TABLE,
     INVERTER_TABLE,
@@ -97,6 +98,13 @@ TABLES: tuple[tuple[str, TableSpec, str], ...] = (
         PV_ARRAY_TABLE,
         "One entry per array, as `[[pv_arrays]]` in TOML. `modules` is required; an array inherits each other "
         "key it omits from the top level. See [Multi-array PV systems](configuration.md#multi-array-pv-systems).",
+    ),
+    (
+        "dual_axis_layout",
+        DUAL_AXIS_LAYOUT_TABLE,
+        "The panel area and the grid of the dual-axis trackers, as `[dual_axis_layout]` in TOML, for the shade they "
+        "cast on each other. An array can have its own, as `[pv_arrays.dual_axis_layout]`. See [Shading between "
+        "trackers](configuration.md#shading-between-trackers).",
     ),
     (
         "inverters",

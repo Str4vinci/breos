@@ -57,6 +57,7 @@ is a `breos run` option that overrides the config file.
 | `degradation_engine` | `"native"` | `--degradation-engine` | `"native"` keeps Naumann/Lam; `"blast"` opts into a vendored BLAST cell model. One of `"native"`, `"blast"` |
 | `diffuse_iam` | `"marion"` | `--diffuse-iam` | Whether the incidence-angle modifier also applies to the diffuse POA components. `"marion"` weighs sky- and ground-diffuse with the view-factor-integrated selected IAM model (Marion 2017); `none` applies IAM to beam only, a known ~0.5-1% overestimate. One of `"none"`, `"marion"` |
 | `discount_rate` | `0.03` | `--discount-rate` | Nominal discount rate for NPV |
+| `dual_axis_layout` | `None` | — | Size and spacing of the dual-axis trackers, which then shade each other; see [`[dual_axis_layout]`](#dual_axis_layout). `None` is one tracker alone |
 | `dual_axis_max_tilt` | `90.0` | — | Maximum panel tilt for dual-axis tracking (degrees) |
 | `electrical_environment` | `None` | — | Design temperatures and mounting for the string check; see [`[electrical_environment]`](#electrical_environment). Set with `inverters` and `pv_strings` |
 | `electrical_fidelity` | `"aggregate"` | — | How energy depends on the string topology: `"aggregate"` ignores it; `"string"` applies each MPPT input's voltage, current and power limits, the inverter's power limit and its start-up voltage. `"string"` needs `inverters`, `pv_strings` and `electrical_environment`, a wiring without structural errors, and one inverter, or several with no battery or an AC-coupled one (`battery_coupling = "ac"`). One of `"aggregate"`, `"string"` |
@@ -185,6 +186,7 @@ One entry per array, as `[[pv_arrays]]` in TOML. `modules` is required; an array
 | `bifacial_model` |  | `bifacial_model` for this array; inherits the top-level value |
 | `cold_operating_cell_temp_c` |  | Coldest cell temperature while producing (°C) for this array's strings, instead of any mounting rise |
 | `cross_axis_tilt` |  | `cross_axis_tilt` for this array; inherits the top-level value |
+| `dual_axis_layout` |  | `dual_axis_layout` for this array; inherits the top-level value |
 | `dual_axis_max_tilt` |  | `dual_axis_max_tilt` for this array; inherits the top-level value |
 | `gcr` |  | `gcr` for this array; inherits the top-level value |
 | `hot_cell_temp_c` |  | Hottest cell temperature (°C) for this array's strings, instead of any mounting rise |
@@ -200,6 +202,19 @@ One entry per array, as `[[pv_arrays]]` in TOML. `modules` is required; an array
 | `tilt` |  | `tilt` for this array; inherits the top-level value |
 | `tracking` |  | `tracking` for this array; inherits the top-level value |
 | `transposition_model` |  | `transposition_model` for this array; inherits the top-level value |
+
+## dual_axis_layout
+
+The panel area and the grid of the dual-axis trackers, as `[dual_axis_layout]` in TOML, for the shade they cast on each other. An array can have its own, as `[pv_arrays.dual_axis_layout]`. See [Shading between trackers](configuration.md#shading-between-trackers).
+
+| Key | Required | Description |
+|---|---|---|
+| `height_m` | yes | Edge of the panel area that rises when the tracker tilts (m). Required |
+| `width_m` | yes | Horizontal edge of one tracker's panel area (m). Required |
+| `spacing_east_west_m` |  | Distance between tracker centres, east to west (m), at least the longer edge of a tracker. Required with more than one tracker in that direction |
+| `spacing_north_south_m` |  | Distance between tracker centres, north to south (m), at least the longer edge of a tracker. Required with more than one tracker in that direction |
+| `trackers_east_west` |  | Trackers in an east-west line, 1 to 10 (default 1) |
+| `trackers_north_south` |  | Trackers in a north-south line, 1 to 10 (default 1) |
 
 ## inverters
 
