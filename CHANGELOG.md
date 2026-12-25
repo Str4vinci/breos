@@ -9,6 +9,8 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 - `dual_axis_layout` describes a group of dual-axis trackers: the size of one
   tracker, the number of trackers and their spacing. They then shade each other
   when the sun is low. Without it, a dual-axis tracker stands alone, as before.
+- `breos.prepare_site` takes panels on single-axis and dual-axis trackers, with the
+  tracker settings of an array.
 - `battery_initial_soh` starts a project with a used battery, for example 0.8
   for one with 80 % of its capacity left. The battery continues its ageing curve:
   BREOS repeats a reference day (25 °C, one cycle between 80 % and 20 %) until a
