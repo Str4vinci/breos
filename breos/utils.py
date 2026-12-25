@@ -3,6 +3,8 @@ Utility functions for breos library.
 """
 
 import re
+import sys
+import warnings
 from functools import lru_cache
 from importlib.metadata import PackageNotFoundError, version
 from typing import Callable, cast
@@ -325,3 +327,21 @@ MET_COLUMN_ALIASES = {
 def find_met_column(columns, quantity: str) -> str | None:
     """Return the column holding ``quantity`` (``"temp_air"`` or ``"wind_speed"``), preferring the earlier aliases."""
     return next((alias for alias in MET_COLUMN_ALIASES[quantity] if alias in columns), None)
+
+
+def warn_caller(message: str) -> None:
+    """A ``UserWarning`` at the first caller outside BREOS.
+
+    One mistake found on several paths of a run then has one origin, and
+    Python's default filter shows it once. The command line counts as outside.
+    """
+    level = 1
+    frame = sys._getframe(1)
+
+    def inside(name: str) -> bool:
+        return name.split(".")[0] == "breos" and name != "breos.cli"
+
+    while frame.f_back is not None and inside(str(frame.f_globals.get("__name__", ""))):
+        frame = frame.f_back
+        level += 1
+    warnings.warn(message, UserWarning, stacklevel=level + 1)

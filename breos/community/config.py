@@ -30,6 +30,7 @@ from breos.app_config import (
     _validate_load_profile,
     _validate_time_and_weather,
     check_cost_currency,
+    check_location_keys,
     merge_defaults,
     normalize_config_keys,
     resolve_app_config,
@@ -37,6 +38,7 @@ from breos.app_config import (
     resolve_location,
     resolve_reference_tariff_spec,
     resolve_tariff_spec,
+    warn_timezone_far_from_longitude,
 )
 from breos.config_schema import boolean, choice, number
 from breos.economics import CostParams
@@ -235,6 +237,7 @@ def _shared_settings(raw: Mapping[str, Any]) -> SharedSettings:
     _check_fields(cfg)
     location = cfg["location"]
     if isinstance(location, dict):
+        check_location_keys(location, "community.location")
         for name, low, high in (("latitude", -90, 90), ("longitude", -180, 180)):
             if name not in location:
                 raise ValueError(f"'community.location' needs {name}")
@@ -248,7 +251,8 @@ def _shared_settings(raw: Mapping[str, Any]) -> SharedSettings:
             raise ValueError("'community.location.timezone' must name an IANA timezone") from exc
     elif not isinstance(location, str):
         raise TypeError("'community.location' must be a preset or a location table")
-    resolve_location(cfg)
+    _, longitude, zone, _ = resolve_location(cfg)
+    warn_timezone_far_from_longitude(longitude, zone)
     _validate_time_and_weather(cfg)
     _validate_economics(cfg)
     _validate_battery_and_degradation(cfg)  # App owns date/backend validation too.

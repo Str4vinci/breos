@@ -50,6 +50,7 @@ from breos.app_inputs import (
     load_consumption_profile,
     require_hourly_weather_on_local_hours,
     resample_hourly_weather,
+    warn_if_weather_far_away,
     weather_input_frequency,
 )
 from breos.app_results import _infinity_as_text
@@ -320,6 +321,8 @@ def _load_weather_years(
             f"No complete years found in weather file: {settings.weather_file}. "
             "Provide a multi-year historical CSV with a 'date' column."
         )
+
+    warn_if_weather_far_away(next(iter(weather_by_year.values())), resolved.lat, resolved.lon)
 
     indexed_by_year: dict[int, pd.DataFrame] = {}
     for year, df in weather_by_year.items():

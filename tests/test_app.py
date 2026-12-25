@@ -4,6 +4,7 @@ import json
 import math
 import warnings
 from copy import deepcopy
+from pathlib import Path
 from unittest import mock
 
 import pandas as pd
@@ -354,6 +355,14 @@ class TestAppValidation:
 
         with pytest.raises(ValueError, match=r"got 3 \(rates are fractions: 0\.05 means 5 %\)$"):
             REFERENCE_TARIFF_TABLE.keys["import_price_escalation"](3, "reference_tariff.import_price_escalation")
+
+    def test_one_mistake_warns_once_and_names_the_callers_file(self):
+        config = {**self.BASE, "location": {"latitude": 41.16, "longitude": -8.63, "timezone": "Asia/Tokyo"}}
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("default")
+            for _ in range(2):
+                App(config)
+        assert [Path(w.filename).name for w in caught if "Timezone" in str(w.message)] == ["test_app.py"]
 
     def test_timezone_far_from_longitude_warns(self):
         location = {"latitude": 41.16, "longitude": -8.63, "timezone": "Asia/Tokyo"}

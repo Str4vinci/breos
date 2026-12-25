@@ -160,7 +160,7 @@ from breos.tariffs import (
     storage_export_margins,
     validate_season_prices,
 )
-from breos.utils import get_hours_per_step
+from breos.utils import get_hours_per_step, warn_caller
 from breos.vehicle.config import VEHICLE_TABLE, VehicleConfig, validate_vehicle
 from breos.vehicle.export import vehicle_export_warnings
 from breos.weather import IRRADIANCE_RESAMPLING_POLICIES, validate_irradiance_resampling
@@ -182,7 +182,6 @@ def _fraction(check: Checker) -> Checker:
     return checked
 
 
-# Checks several keys share: a growth or discount rate, and an efficiency.
 # Checks several keys share: a growth or discount rate, and an efficiency.
 _RATE = _fraction(number(minimum=-1, maximum=1, min_exclusive=True, max_exclusive=True))
 
@@ -2236,6 +2235,18 @@ class ValidatedSpecs:
     export: ExportSpec | None = None
 
 
+def check_location_keys(location: Mapping[str, Any], where: str) -> None:
+    """Refuse a key that a coordinate table does not take."""
+    # A result's resolved_config records the location with its preset key, or None, and must replay.
+    extra = sorted(str(key) for key in location if key not in ("latitude", "longitude", "timezone", "preset"))
+    if extra:
+        names = ", ".join(f"'{where}.{key}'" for key in extra)
+        raise ValueError(
+            f"Unknown key{'s' if len(extra) > 1 else ''} {names}. A [{where}] table takes only latitude, longitude "
+            "and timezone; BREOS looks up the altitude itself"
+        )
+
+
 def validate_config(cfg: dict[str, Any]) -> ValidatedSpecs:
     """Validate user-facing App config before resolving derived values."""
     has_arrays = _validate_structure_and_location(cfg)
@@ -3155,20 +3166,12 @@ def _validate_structure_and_location(cfg: dict[str, Any]) -> bool:
 
     loc = cfg["location"]
     if isinstance(loc, dict):
-        location_fields = ("latitude", "longitude", "timezone")
-        for field in location_fields:
+        for field in ("latitude", "longitude", "timezone"):
             if field not in loc:
                 near = difflib.get_close_matches(field, [str(key) for key in loc], n=1, cutoff=0.6)
                 found = f" (found 'location.{near[0]}': a misspelling?)" if near else ""
                 raise ValueError(f"Custom location must include '{field}'{found}")
-        # A result's resolved_config records the location with its preset key, or None, and must replay.
-        extra = [str(key) for key in loc if key not in (*location_fields, "preset")]
-        if extra:
-            names = ", ".join(f"'location.{key}'" for key in sorted(extra))
-            raise ValueError(
-                f"Unknown key{'s' if len(extra) > 1 else ''} {names}. A [location] table takes only latitude, longitude "
-                "and timezone; BREOS looks up the altitude itself"
-            )
+        check_location_keys(loc, "location")
         number(minimum=-90, maximum=90)(loc["latitude"], "location.latitude")
         number(minimum=-180, maximum=180)(loc["longitude"], "location.longitude")
         if not isinstance(loc["timezone"], str):
@@ -3930,7 +3933,7 @@ def _resolve_power_limit_c_rate(cfg: dict[str, Any]) -> None:
 _TIMEZONE_SOLAR_MARGIN_HOURS = 3.5
 
 
-def _warn_timezone_far_from_longitude(longitude: float, timezone: str) -> None:
+def warn_timezone_far_from_longitude(longitude: float, timezone: str) -> None:
     """Warn when ``timezone``'s UTC offset is far from the solar time at ``longitude``."""
     zone = ZoneInfo(timezone)
     solar = longitude / 15.0
@@ -3941,11 +3944,9 @@ def _warn_timezone_far_from_longitude(longitude: float, timezone: str) -> None:
     ]
     gap, offset = min((abs((offset - solar + 12.0) % 24.0 - 12.0), offset) for offset in offsets)
     if gap > _TIMEZONE_SOLAR_MARGIN_HOURS:
-        warnings.warn(
+        warn_caller(
             f"Timezone '{timezone}' (UTC{offset:+g}) is {gap:.1f} hours from the solar time at longitude "
             f"{longitude:g} (UTC{solar:+.1f}). Check location.timezone and the sign of location.longitude.",
-            UserWarning,
-            stacklevel=3,
         )
 
 
@@ -3974,7 +3975,7 @@ def resolve_app_config(config: dict[str, Any]) -> ResolvedAppConfig:
         ]
 
     lat, lon, timezone, loc_key = resolve_location(cfg)
-    _warn_timezone_far_from_longitude(lon, timezone)
+    warn_timezone_far_from_longitude(lon, timezone)
     tilt, azimuth, axis_azimuth = resolve_orientation(cfg, lat)
     pv_arrays, array_modules, pv_module_key, pv_params, n_modules, avg_module_power_w, system_kwp = resolve_pv_system(
         cfg, tilt=tilt, azimuth=azimuth, axis_azimuth=axis_azimuth

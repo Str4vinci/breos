@@ -154,6 +154,41 @@ def test_weather_coordinates_only_warn_and_leave_the_result_unchanged(
         assert far[key] == near[key]
 
 
+@pytest.mark.parametrize(
+    ("metadata", "expected"),
+    [
+        ({"api_metadata": {"inputs": None}, "latitude": 41.15, "longitude": -8.63}, (41.15, -8.63)),
+        ({"api_metadata": {"inputs": {"location": {"latitude": 41, "longitude": -8}}}}, (41.0, -8.0)),
+        ({"latitude": float("inf"), "longitude": 0.0}, None),
+        ({"latitude": None, "longitude": "west"}, None),
+        ({"provider_api_request": "https://example.org/tmy?lat=41.5&lon=-8.5"}, (41.5, -8.5)),
+        ({"provider_api_request": "https://example.org/tmy?lat=inf&lon=0"}, None),
+        ({"provider_api_request": "https://example.org/tmy"}, None),
+        ({}, None),
+    ],
+)
+def test_weather_coordinates_are_read_or_left_out(metadata, expected):
+    from breos.app_inputs import _weather_coordinates
+
+    assert _weather_coordinates(metadata) == expected
+
+
+def test_montecarlo_warns_once_about_weather_from_another_place(tmp_path, synthetic_weather):
+    from breos.app_config import resolve_app_config
+    from breos.montecarlo import MonteCarloSettings, _load_weather_years
+    from breos.weather import WEATHER_METADATA_KEY, save_weather_csv
+
+    target = tmp_path / "porto.csv"
+    weather = synthetic_weather.rename_axis("date")
+    weather.attrs[WEATHER_METADATA_KEY] = {"source": "OpenMeteo_satellite", "latitude": 41.15, "longitude": -8.6}
+    save_weather_csv(weather, target)
+    resolved = resolve_app_config({**BASE, "location": "berlin"})
+    settings = MonteCarloSettings(weather_file=str(target), n_runs=1, target_year=2025)
+    with pytest.warns(UserWarning, match=r"^The weather file's coordinates") as caught:
+        _load_weather_years(resolved.cfg, resolved, settings)
+    assert len([w for w in caught if "coordinates" in str(w.message)]) == 1
+
+
 def test_a_missing_weather_file_is_rejected_at_construction(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     with pytest.raises(FileNotFoundError, match="weather_file not found: missing.csv"):

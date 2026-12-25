@@ -5,7 +5,6 @@ from __future__ import annotations
 import functools
 import json
 import math
-import warnings
 from contextlib import contextmanager
 from contextvars import ContextVar
 from copy import deepcopy
@@ -42,7 +41,13 @@ from breos.solar import (
     _PVArray,
     _sum_pv_breakdowns,
 )
-from breos.utils import _has_fixed_utc_offset, dominant_year, get_hours_per_step, remap_datetime_index_years
+from breos.utils import (
+    _has_fixed_utc_offset,
+    dominant_year,
+    get_hours_per_step,
+    remap_datetime_index_years,
+    warn_caller,
+)
 from breos.weather import (
     WEATHER_METADATA_KEY,
     AmbiguousWeatherError,
@@ -516,24 +521,24 @@ def _weather_coordinates(metadata: Mapping[str, Any]) -> tuple[float, float] | N
     them in its API response, and older PVGIS sidecars only in the request URL.
     """
     api = metadata.get("api_metadata")
-    pvgis = api.get("inputs", {}).get("location", {}) if isinstance(api, Mapping) else {}
-    for place in (metadata, pvgis):
-        if not isinstance(place, Mapping):
-            continue
-        lat, lon = place.get("latitude"), place.get("longitude")
-        if isinstance(lat, (int, float)) and isinstance(lon, (int, float)) and bool not in (type(lat), type(lon)):
-            return float(lat), float(lon)
+    inputs = api.get("inputs") if isinstance(api, Mapping) else None
+    places = [metadata, inputs.get("location") if isinstance(inputs, Mapping) else None]
+    pairs = [(place.get("latitude"), place.get("longitude")) for place in places if isinstance(place, Mapping)]
     request = metadata.get("provider_api_request")
     if isinstance(request, str):
         query = parse_qs(urlsplit(request).query)
+        pairs.append((query.get("lat", [None])[0], query.get("lon", [None])[0]))
+    for pair in pairs:
         try:
-            return float(query["lat"][0]), float(query["lon"][0])
-        except (KeyError, IndexError, ValueError):
-            return None
+            latitude, longitude = map(float, pair)  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            continue
+        if abs(latitude) <= 90.0 and abs(longitude) <= 360.0:  # also refuses a value that is not finite
+            return latitude, longitude
     return None
 
 
-def _warn_if_weather_far_away(weather: pd.DataFrame, latitude: float, longitude: float) -> None:
+def warn_if_weather_far_away(weather: pd.DataFrame, latitude: float, longitude: float) -> None:
     """Warn when the weather file states coordinates far from the configured location."""
     stated = _weather_coordinates(weather.attrs.get(WEATHER_METADATA_KEY) or {})
     if stated is None:
@@ -545,12 +550,10 @@ def _warn_if_weather_far_away(weather: pd.DataFrame, latitude: float, longitude:
     if distance > _WEATHER_DISTANCE_WARN_KM:
         # 5000 and 12 345, as the documentation writes numbers.
         km = f"{distance:.0f}" if distance < 10000 else f"{distance:,.0f}".replace(",", " ")
-        warnings.warn(
+        warn_caller(
             f"The weather file's coordinates ({stated[0]:g}, {stated[1]:g}) are {km} km from the configured "
             f"location ({latitude:g}, {longitude:g}). Check location.latitude and location.longitude, or use "
             "weather for this site.",
-            UserWarning,
-            stacklevel=3,
         )
 
 
@@ -616,7 +619,7 @@ def load_weather_for_simulation(
             ) from exc
 
     if weather is not None:
-        _warn_if_weather_far_away(weather, resolved.lat, resolved.lon)
+        warn_if_weather_far_away(weather, resolved.lat, resolved.lon)
 
     if weather is None and weather_source is not None:
         raise FileNotFoundError(
