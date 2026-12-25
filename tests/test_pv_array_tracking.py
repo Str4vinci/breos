@@ -215,6 +215,7 @@ def test_a_dual_axis_layout_reaches_app_and_its_arrays(_patch_weather):
         {"spacing_east_west_m": float("inf")},
         {"trackers_north_south": True},
         {"height_m": True},
+        {"spacing_east_west_m": np.True_},
     ],
 )
 def test_a_layout_built_in_python_is_checked_too(change):
