@@ -248,8 +248,8 @@ class PVProductionBreakdown:
     # DC lost in the strings' cables when the topology gives them, already
     # taken out of ``dc_after_losses``; None otherwise.
     dc_wiring_loss: Optional[pd.Series] = None
-    # The plane-of-array stage after near shading when the array has a
-    # shading table; None otherwise. ``poa_global_dc`` stays unshaded.
+    # The plane-of-array stage after near shading, from a shading table or
+    # tracker rows that do not backtrack; None without either. ``poa_global_dc`` stays unshaded.
     poa_shaded_dc: Optional[pd.Series] = None
     # One array's irradiance by how near shading reaches it, when its strings
     # carry module shading; None otherwise.

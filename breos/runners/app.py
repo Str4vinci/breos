@@ -536,7 +536,7 @@ def _near_shading_summary(
             {
                 "array": index,
                 **({"form": "tracker_rows"} if table is None else table.as_dict()),
-                **({"tracker_row_gcr": arr.get("gcr", cfg["gcr"])} if row_shade else {}),
+                **({"tracker_row_gcr": float(arr.get("gcr", cfg["gcr"]))} if row_shade else {}),
                 "circumsolar_shaded_with_beam": transposition in CIRCUMSOLAR_MODELS,
             }
         )

@@ -759,7 +759,8 @@ this permits mixed front-only and bifacial systems.
 BREOS keeps its existing unshaded front-side transposition chain and uses
 pvlib's infinite-sheds row geometry for the rear side only. This hybrid is a
 good approximation in the low-GCR limit, but it is front-optimistic for dense
-ground-mount rows because front-side row shading is not modeled. The rear
+ground-mount rows because front-side row shading is modeled only for
+[tracker rows that do not backtrack](#shading-between-tracker-rows). The rear
 estimate uses Hay-Davies when the front selects it and isotropic transposition
 for every other front-side model. Rear irradiance is included in the thermal
 balance as well as in DC power, so the cell-temperature model sees the
