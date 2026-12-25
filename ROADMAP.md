@@ -104,9 +104,14 @@ each earlier default.
 
 ## Next releases
 
-- **0.10** — used batteries, sourced household prices for European countries,
-  long studies that continue after an interruption, and faster runs. See the
-  [CHANGELOG](CHANGELOG.md).
+- **0.10** — trackers, used batteries, and country prices.
+  - Already on `develop`: used batteries, sourced household prices for European
+    countries, long studies that continue after an interruption, and faster
+    runs. See the [CHANGELOG](CHANGELOG.md).
+  - Still to do: single- and dual-axis trackers brought level with fixed
+    arrays. Checks against measured data come first, then shading between rows,
+    trackers in the optimizer, and trackers in the functions that evaluate many
+    panels at one site.
 - **0.11** — prices per time step, and support schemes.
   - Dynamic tariffs, demand response signals, and export decided from prices
     by the planner, for the home battery and the vehicle.
