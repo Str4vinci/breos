@@ -32,7 +32,7 @@ class DualAxisLayout:
     def __post_init__(self) -> None:
         for name in ("width_m", "height_m", "spacing_east_west_m", "spacing_north_south_m"):
             length = getattr(self, name)
-            if length is not None and (isinstance(length, bool) or not 0.0 < length < math.inf):
+            if length is not None and (isinstance(length, (bool, np.bool_)) or not 0.0 < length < math.inf):
                 raise ValueError(f"{name} must be a finite number above 0, got {length!r}")
         # Closer trackers would touch when they turn or lie flat.
         smallest = max(self.width_m, self.height_m)

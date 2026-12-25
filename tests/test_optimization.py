@@ -1240,7 +1240,15 @@ def test_a_tracker_search_and_a_list_score_the_fixed_design(sunny_inputs):
     search = optimize_system_multi_objective(tmy_data, houseload, config, pop_size=4, n_gen=2, seed=1)
     evaluated = search.details["evaluated"]
     assert set(evaluated["Layout"]) == {"tracker"} and evaluated[["Tilt", "Azimuth"]].isna().all(axis=None)
-    assert search.details["provenance"]["mode"] == {"layouts": ["tracker"], **TRACKER}
+    # The record names every setting of the tracker, also those left at their defaults.
+    axis = {"axis_tilt": 0.0, "axis_azimuth": 180.0, "max_angle": 60.0, "backtrack": True, "cross_axis_tilt": 0.0}
+    assert search.details["provenance"]["mode"] == {
+        "layouts": ["tracker"],
+        **axis,
+        "dual_axis_max_tilt": 90.0,
+        **TRACKER,
+        "gcr": 0.35,
+    }
     design = evaluated.iloc[0]
     fixed = evaluate_projected_design(
         tmy_data, houseload, config, n_modules=int(design["Modules"]), battery_kwh=float(design["Battery_kWh"])

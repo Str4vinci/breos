@@ -85,6 +85,7 @@ from breos.projection import (
 from breos.pv.decomposition import decompose_ghi, needs_decomposition, weather_step
 from breos.pv.model_options import (
     DEFAULT_SOLAR_POSITION,
+    PV_MODEL_DEFAULTS,
     configured_pv_model_kwargs,
     solar_position_record,
     solar_position_warning_scope,
@@ -99,7 +100,6 @@ from breos.solar import (
     _apply_pvwatts_loss_series,
     calculate_pv_production_dc,
     calculate_pv_production_dc_tracking,
-    default_azimuth,
     resolve_pvwatts_losses,
 )
 from breos.tariffs import DEFAULT_CURRENCY, ExportSpec, ResolvedTariff, reference_tariff_provenance, tariff_provenance
@@ -1391,9 +1391,8 @@ class _DesignStudy:
             }
             if pv["tracking"] == "fixed":
                 return calculate_pv_production_dc(tilt=tilt, surface_azimuth=azimuth, **common)
-            tracker = {key: pv[key] for key in _TRACKER_GEOMETRY_KEYS if pv.get(key) is not None}
-            tracker.setdefault("axis_azimuth", default_azimuth(self.location.latitude))
-            tracker["dual_axis_layout"] = DualAxisLayout.from_mapping(tracker.get("dual_axis_layout"))
+            tracker = {key: pv[key] for key in _TRACKER_GEOMETRY_KEYS}
+            tracker["dual_axis_layout"] = DualAxisLayout.from_mapping(tracker["dual_axis_layout"])
             return calculate_pv_production_dc_tracking(tracking=pv["tracking"], **tracker, **common)
 
         return self.dc_cache.get((frame_index, _exact_key(tilt), _exact_key(azimuth)), module_dc)
@@ -2091,8 +2090,9 @@ def _mode_record(problem: Any) -> Dict[str, Any]:
     pv = config["pv"]
     if pv["tracking"] == "fixed":
         return {**config["mode"], "layouts": list(problem.layouts)}
-    tracker = {key: pv[key] for key in _TRACKER_GEOMETRY_KEYS if pv.get(key) is not None}
-    return {"layouts": list(problem.layouts), "tracking": pv["tracking"], **tracker}
+    tracker = {key: pv[key] for key in ("tracking", *_TRACKER_GEOMETRY_KEYS)}
+    gcr = problem.model_options.get("gcr", PV_MODEL_DEFAULTS["gcr"])
+    return {"layouts": list(problem.layouts), **tracker, "gcr": gcr}
 
 
 def _design_table(problem: Any, x: np.ndarray, records: Sequence[Mapping[str, Any]]) -> pd.DataFrame:

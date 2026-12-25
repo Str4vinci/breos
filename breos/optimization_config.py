@@ -63,6 +63,7 @@ from breos.emissions import EmissionsParams
 from breos.pv.decomposition import DECOMPOSITION_MODELS
 from breos.pv.model_options import PV_MODEL_CONFIG_KEYS
 from breos.smart_charging import PLANNER_MODES
+from breos.solar import default_azimuth
 from breos.tariffs import DEFAULT_CURRENCY, check_currency, run_currency
 from breos.weather import IRRADIANCE_RESAMPLING_POLICIES
 
@@ -696,6 +697,11 @@ def resolve_optimization_config(config: Mapping[str, Any], *, battery_kwh: float
         pv.get("degradation_rate"), financials.get("pv_degradation_rate"), default=DEFAULTS["pv_degradation_rate"]
     )
     pv.setdefault("tracking", DEFAULTS["tracking"])
+    if pv["tracking"] != "fixed":
+        # Filled in here, so the model, the provenance and a saved search have the same tracker.
+        for key in _TRACKER_GEOMETRY_KEYS:
+            if pv.get(key) is None:
+                pv[key] = default_azimuth(location["latitude"]) if key == "axis_azimuth" else DEFAULTS[key]
     # inverter_efficiency, else inverter.efficiency.
     resolved["inverter_efficiency"] = _first_set(
         resolved.get("inverter_efficiency"), inverter.get("efficiency"), default=DEFAULTS["inverter_efficiency"]
