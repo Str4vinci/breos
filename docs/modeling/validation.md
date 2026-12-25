@@ -12,7 +12,7 @@ boundary that its source data can support.
 | DKA Solar Centre, Alice Springs | Fixed-plane irradiance transposition | All tested models were within `1.8%` of annual measured plane-of-array irradiance. Perez reproduced the measured west-to-north energy ratio within `0.60%`. |
 | IEA PVPS Task 13 module dataset | Faiman module-temperature calculation | At plane-of-array irradiance of at least `200 W/m2`, bias was `-0.038 C`, RMSE was `2.993 C`, and `r = 0.970` over `26,023` records. |
 | UCY PHAETHON PV test-bed | Faiman module-temperature calculation | At plane-of-array irradiance of at least `200 W/m2`, the default model had a bias of `+2.694 C`, RMSE of `3.821 C`, and `r = 0.972` over `12,708` records. |
-| NREL Mesa single-axis tracker | Rotation and backtracking, from the irradiance on the moving panels | With a fitted row spacing, the shape over the sun's height is within `2.2%`. Without backtracking, the model gives about 2.6 times the measured irradiance when the sun is lowest. The model's level is about `7%` above the sensor. |
+| NREL Mesa single-axis tracker | Rotation and backtracking, from the irradiance on the moving panels | With a fitted row spacing, the shape is within `3%` for a sun above 10 degrees and `6%` below. The model's level is about `7%` above the sensor. |
 | Reunion Island microgrid | Faiman temperature and the lumped battery-temperature helper | Diagnostic only. Both defaults disagree with the measured sensors by several degrees, which points to boundary and parameter differences. |
 
 The checks were rerun on the 0.8.0 release candidate at commit
@@ -108,30 +108,33 @@ unchanged.
 
 BREOS gives too much energy for the centre's dual-axis system (two trackers,
 10.5 kW). It was compared with the fixed array beside it (site 13, 20 degrees to
-the north, 5.25 kW), which has the same module type. On clear and cloudy steps
-of 2014 to 2016, without the days with faults, the tracker gave 1.10 times the
-energy of the fixed array per kWp. BREOS gives 1.36 times, which is 24% more.
+the north, 5.25 kW), which has the same module type. Over 2014 to 2016, the
+tracker gave 1.10 times the energy of the fixed array per kWp. BREOS gives
+1.36 times, which is 24% more. Only 4 of the 1096 days were left out, because
+the ratio of the two systems near noon was far from its monthly median.
 
 | Sun elevation (degrees) | Measured tracker / fixed | BREOS tracker / fixed |
 |---|---:|---:|
-| 10–20 | 2.64 | 3.55 |
-| 20–30 | 1.51 | 2.25 |
-| 30–45 | 1.16 | 1.56 |
-| 45–60 | 1.00 | 1.19 |
+| 20–30 | 1.41 | 1.94 |
+| 30–45 | 1.06 | 1.36 |
+| 45–60 | 0.98 | 1.16 |
 | 60–75 | 0.97 | 1.06 |
 | 75–90 | 0.97 | 1.04 |
 
-The gap depends mostly on the height of the sun and little on its direction, so
-shade from the other tracker does not explain it. If the panels could tilt only
-25 degrees, instead of the 90 that BREOS assumes by default, BREOS would follow
-the measured power within about 5% at every sun height, after one constant
-factor of 0.85. The fixed array has a factor of 0.96. A limited tilt is
-therefore a likely cause, but the centre's documents have not confirmed it, and
-part of the gap would remain. BREOS applies no correction for this gap. For a
-tracker with a known limit, set `dual_axis_max_tilt`.
+Below 20 degrees both systems give much less than modeled, so something may
+shade the site there, and the table leaves those hours out.
 
-From June 2017 to November 2018 the system gave half its usual power, as if one
-of the two trackers was off. Those years are not used.
+The gap depends mostly on the height of the sun and less on its direction, so
+shade from the other tracker is not the main cause. A limited tilt fits better.
+On clear hours, BREOS follows the measured power within about 5% at every sun
+height if the panels can tilt only 25 degrees, instead of the 90 that BREOS
+assumes by default. Even then the tracker gives 0.85 of the modeled power,
+against 0.94 for the fixed array, so part of the gap remains. The centre's
+documents have not confirmed a tilt limit. BREOS applies no correction for this
+gap. For a tracker with a known limit, set `dual_axis_max_tilt`.
+
+From June 2017 to November 2018 the system gave half its usual power near noon,
+as if one of the two trackers was off. Those years are not used.
 
 ## NREL Mesa single-axis tracker
 
@@ -142,32 +145,36 @@ System](https://doi.org/10.5439/1052221) on the same hill, which measures
 global, direct and diffuse irradiance separately. The comparison therefore
 tests the rotation of the panels, without the modules or the inverter.
 
-It uses the 20 clear days among every sixth day of 2015, in 15-minute steps.
-Three things had to be fitted, because the dataset does not state them:
+It uses 15-minute steps from every sixth day of 2015. The dataset does not
+state three things that the comparison needs:
 
-- The time labels drift against the weather station by up to 75 minutes. Each
-  day was shifted by the multiple of 5 minutes that fits best.
-- The row spacing. A `gcr` of 0.45 fits best, among steps of 0.05.
-- The level. The sensor reads 0.93 times the modeled irradiance. The dataset
-  does not say whether the sensor or the model causes this.
+- **Clock.** The time labels drift by up to 90 minutes. Each clear day was
+  shifted, in steps of 5 minutes, until the measured irradiance was symmetric
+  about solar noon. This does not use the model. Of 20 clear days, 13 were
+  symmetric enough to use.
+- **Level.** With the sun above 40 degrees, the sensor reads 0.94 times the
+  modeled irradiance. All values below are divided by this one factor. The
+  dataset does not say whether the sensor or the model causes it.
+- **Row spacing.** `gcr`, the row width over the row spacing, was varied in
+  steps of 0.05. The best fit is 0.45.
 
-The table gives the measured irradiance divided by the modeled irradiance and
-by that constant level. A value of 1 means that the model has the right shape.
+With the sun low, trackers that backtrack turn towards flat, so that the rows
+do not shade each other. The table gives the measured irradiance over the
+modeled one, after the level factor. A value of 1 is a perfect match. Both
+columns use the default rotation limit of 60 degrees.
 
-| Sun elevation (degrees) | Backtracking, `gcr` 0.45, limit 50 degrees | No backtracking, limit 60 degrees |
+| Sun elevation (degrees) | Backtracking, `gcr` 0.45 | No backtracking, rows alone |
 |---|---:|---:|
-| 3–10 | 1.02 | 0.39 |
-| 10–15 | 0.99 | 0.62 |
-| 15–20 | 0.98 | 0.84 |
-| 20–30 | 0.99 | 1.06 |
-| 30–40 | 1.01 | 1.11 |
-| 40–50 | 1.01 | 1.11 |
-| 50–60 | 1.00 | 1.11 |
-| 60–75 | 1.00 | 1.10 |
-| Normalized RMSE | 4.6% | 19.7% |
+| 3–10 | 0.94 | 0.32 |
+| 10–15 | 0.97 | 0.55 |
+| 15–20 | 0.98 | 0.77 |
+| 20–30 | 0.98 | 0.96 |
+| 30–40 | 1.00 | 1.00 |
+| 40–75 | 1.00 | 1.00 |
 
-The site backtracks, and BREOS reproduces how. The check does not test the
-absolute energy of a tracker, and it does not test rows that shade each other.
+The site backtracks, and BREOS reproduces how. The row spacing is fitted to the
+same data, so this checks the shape of the curve and not a prediction. The check
+does not cover the absolute energy of a tracker, or rows that shade each other.
 
 ## IEA PVPS Task 13 module dataset
 
