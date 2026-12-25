@@ -104,9 +104,19 @@ each earlier default.
 
 ## Next releases
 
-- **0.10** — prices per time step: dynamic tariffs, demand response signals,
-  and export decided from prices by the planner, for the home battery and the
-  vehicle.
+- **0.10** — trackers, used batteries, and country prices.
+  - Already on `develop`: used batteries, household prices for 25 European
+    countries with their sources (most still have provisional prices), long
+    studies that continue after an interruption, and faster runs. See the
+    [CHANGELOG](CHANGELOG.md).
+  - Still to do: single- and dual-axis trackers brought level with fixed
+    arrays. Checks against measured data come first, then shading between rows,
+    trackers in the optimizer, and trackers in `breos.prepare_site`.
+- **0.11** — prices per time step, and support schemes.
+  - Dynamic tariffs, demand response signals, and export decided from prices
+    by the planner, for the home battery and the vehicle.
+  - Loans and grants in the project economics, the internal rate of return,
+    and the minimum support that makes a system economically viable.
 - **1.0** — the rest of the recommended model defaults, with a documented
   upgrade note.
 
@@ -131,8 +141,8 @@ Not yet scheduled: switching the system's tariff from a given project year
 
 ## Economics
 
-- Cost presets in currencies other than EUR, and non-EU cost presets. Since
-  0.7.1 a run can use any currency, but only with costs it sets itself.
+- Better sources for the provisional prices of the cost presets, and presets
+  for countries outside Europe.
 - Economic sensitivity analysis on top of `App.revalue`: switching values and
   economic uncertainty in Monte Carlo.
 - Price-aware dispatch strategies beyond the 0.7 fixed-target and daily
@@ -184,9 +194,10 @@ on it.
 - BLAST selection changes aging while dispatch still applies the LFP
   temperature-capacity function. Exposing an NMC or NCA aging model must not
   imply that the whole pack model became chemistry-specific.
-- Bifacial and tracking limits stand: the bifacial path keeps an unshaded
-  front and adds rear irradiance, and dual-axis tracking has no row
-  self-shading. Validate the existing behaviour before adding geometry.
+- Bifacial and tracking limits stand until the tracker work in 0.10: the
+  bifacial path keeps an unshaded front and adds rear irradiance, and dual-axis
+  tracking has no row self-shading. Validate the existing behaviour before
+  adding geometry.
 - Monte Carlo represents only the uncertainty actually sampled. Historical
   weather resampling and annual demand multipliers say nothing about
   uncertainty in tariffs, degradation models, load timing, or future climate.
@@ -203,7 +214,6 @@ Features suggested by a comparison with the
 | Optimization of seasonal overnight charging targets | High |
 | Independent sizing of each replacement battery | High |
 | Financial scenarios based on the warranty compared with scenarios based on degradation | Medium |
-| The minimum subsidy that makes a system economically viable | Medium |
 
 Replacement sizing would extend the lifetime optimization. Today a 10 kWh
 battery is replaced with another 10 kWh battery. With falling storage
