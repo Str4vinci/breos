@@ -157,6 +157,13 @@ def _run_vehicle_span_numba(*arguments: Any) -> int:
     return int(_run_observed(vehicle_span_kernel, arguments))
 
 
+def _run_planner_span_numba(*arguments: Any) -> int:
+    """Run the compiled :func:`breos._planner_span.planner_span`."""
+    from breos._numba_span_kernels import planner_span_kernel
+
+    return int(_run_observed(planner_span_kernel, arguments))
+
+
 def require_numba_dispatch_day() -> Any:
     """Return the compiled dispatch callable, or explain what is missing.
 

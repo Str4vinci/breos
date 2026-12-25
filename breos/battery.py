@@ -81,6 +81,7 @@ from breos.vehicle import VehicleCarry, VehicleConfig, VehicleSchedule
 
 if TYPE_CHECKING:
     from breos._battery_span import BatterySpan
+    from breos._planner_span import PlannerSpan
     from breos._vehicle_span import VehicleSpan
     from breos.vehicle.lifecycle import VehicleLifecycle
 
@@ -3265,6 +3266,34 @@ def _simulate_core(
             keep_records=not summary_only,
         )
 
+    def build_planner_span() -> Optional["PlannerSpan"]:
+        """The compiled pass over a daily planner's plain days, or None where the loop below runs every day."""
+        if session is None or execution_backend != "numba":
+            return None
+        from breos._numba_dispatch import _dispatch_day_numba, _run_planner_span_numba
+        from breos._planner_span import PlannerSpan
+
+        if dispatch_day is not _dispatch_day_numba or not PlannerSpan.supports(
+            session, battery_config, aging, degradation_lifecycle, hours_per_step * 3600.0
+        ):
+            return None
+        return PlannerSpan(
+            run_kernel=_run_planner_span_numba,
+            session=session,
+            battery_config=battery_config,
+            aging=aging,
+            lifecycle=degradation_lifecycle,  # type: ignore[arg-type]  # supports() checked it
+            index=rng,
+            steps_per_day=steps_per_day,
+            hours_per_step=hours_per_step,
+            pv_dc_w=_pv_dc_vals,
+            load_w=_load_vals,
+            temperature_c=_temp_vals,
+            cap_wh=cap_wh,
+            finalize=finalize_degradation,
+            keep_records=not summary_only,
+        )
+
     session: Optional[_ControllerSession] = None
     if day_controller is not None:
         if dispatch_instructions is not None:
@@ -3424,8 +3453,26 @@ def _simulate_core(
 
     battery_span = build_battery_span()
     vehicle_span = build_vehicle_span(degradation_lifecycle)
+    planner_span = build_planner_span()
     window_start = 0
     while window_start < n_steps:
+        if planner_span is not None and not aging.retired and planner_span.ready(window_start):
+            assert session is not None
+            session.hand_over(window_start)
+            opened = planner_span.advance(window_start, pack_span(window_start), degradation_tracking)
+            if opened > window_start:
+                degradation_periods += (opened - window_start) // steps_per_day
+                window_start = opened
+                battery_soh_decimal, eff_charge, eff_discharge = (
+                    aging.soh_fraction,
+                    aging.eff_charge,
+                    aging.eff_discharge,
+                )
+                Battery_Energy_Wh = float(out.columns["Battery_Energy"][opened - 1])
+                Battery_PV_Origin_Energy_Wh = float(out.columns["Battery_PV_Origin_Energy_End"][opened - 1])
+                Battery_Grid_Origin_Energy_Wh = float(out.columns["Battery_Grid_Origin_Energy_End"][opened - 1])
+                if window_start == n_steps:
+                    break
         # A compiled pass closes the ordinary days, and returns with the first other one dispatched.
         dispatched = vehicle_span is not None or (battery_span is not None and not aging.retired)
         if dispatched:

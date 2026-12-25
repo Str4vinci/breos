@@ -21,6 +21,7 @@ Degradation windows stay positional; the session never moves them.
 
 from __future__ import annotations
 
+import bisect
 from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import TYPE_CHECKING, Any, Mapping, Protocol, Sequence, TypeAlias, cast
@@ -31,6 +32,7 @@ import pandas as pd
 from breos.dispatch_instructions import DispatchInstructions
 
 if TYPE_CHECKING:
+    from breos.smart_charging import SmartChargingSpec
     from breos.tariffs import ResolvedTariff
 
 # A configured-zone wall-clock slot: seconds after local midnight, and the DST
@@ -386,6 +388,10 @@ class _InstructionBuffer:
                 self.export_soc_floor = self._read_only(self._export)
             self._export[lo:hi] = instructions.export_soc_floor[offset : offset + count]
 
+    def writable(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """The arrays behind the read-only views, for a compiled pass that decides days itself."""
+        return self._discharge, self._reserve, self._target
+
     def executed(self) -> DispatchInstructions | None:
         """A copy of the instructions the call dispatched, one per simulated step.
 
@@ -532,6 +538,7 @@ class _ControllerSession:
         self._segment: tuple[int, int, int] | None = None
         self._seam_head: tuple[SlotKey, ...] | None = None
         self._day_input: ControllerDayInput | None = None
+        self._plan: tuple[tuple[SmartChargingSpec, DispatchInstructions, np.ndarray] | None] | None = None
 
     # -- calendar ---------------------------------------------------------
 
@@ -610,6 +617,130 @@ class _ControllerSession:
             calendar_positions=tuple(positions.tolist()),
             schedule_hash=self._tariff.schedule_hash,
         )
+
+    # -- the compiled pass (breos._planner_span) ---------------------------
+
+    @property
+    def day_starts(self) -> tuple[int, ...]:
+        """Each civil day's first step, and the simulated length after the last."""
+        return self._day_starts
+
+    @property
+    def import_prices(self) -> np.ndarray:
+        return self._import
+
+    @property
+    def export_prices(self) -> np.ndarray:
+        return self._export
+
+    @property
+    def decided(self) -> bool:
+        """Whether a day has been decided here, which binds the instructions' scalars."""
+        return self._day >= 0 and self.instructions.grid_import_limit_w is not None
+
+    def compiled_plan(self) -> tuple[SmartChargingSpec, DispatchInstructions, np.ndarray] | None:
+        """The controller's spec, its layout, and the days a compiled pass can decide; None for no such pass.
+
+        Such a day repeats a whole day before it, and the days of its horizon
+        are whole and have that day's slots. That leaves out the days at the
+        year's ends and those near a clock change.
+        """
+        if self._plan is None:
+            compiled_plan = getattr(self._controller, "compiled_plan", None)
+            # Prices for part of the run only are left to the Python planner, which raises where they end.
+            priced = len(self._import) == len(self._export) == self._n_steps
+            plan = compiled_plan(self._tariff) if compiled_plan and priced and self._marks is None else None
+            self._plan = (None if plan is None else (*plan, self._plain_days()),)
+        return self._plan[0]
+
+    def _plain_days(self) -> np.ndarray:
+        starts = np.asarray(self._day_starts, dtype=np.int64)
+        widths = np.diff(starts)
+        # Whether each day has the slots of the day before it.
+        alike = np.zeros(self._n_days, dtype=np.bool_)
+        alike[1:] = widths[1:] == widths[:-1]
+        steps = np.arange(self._n_steps)
+        before = np.maximum(steps - np.repeat(widths, widths), 0)
+        same_slot = (self._wall == self._wall[before]) & (self._fold == self._fold[before])
+        alike &= np.logical_and.reduceat(same_slot, starts[:-1])
+        # The first and the last day may be cut: neither is repeated nor planned.
+        alike[:2] = False
+        alike[-1:] = False
+        plain = np.zeros(self._n_days + 1, dtype=np.bool_)
+        if self._horizon_days > self._n_days:
+            return plain
+        for ahead in range(self._horizon_days):
+            shifted = np.zeros(self._n_days, dtype=np.bool_)
+            shifted[: self._n_days - ahead] = alike[ahead:]
+            plain[:-1] = shifted if ahead == 0 else plain[:-1] & shifted
+        return plain
+
+    def hand_over(self, position: int) -> None:
+        """Before a compiled pass from ``position``: write the rest of a day decided earlier."""
+        end, active = self._day_starts[self._day + 1], self._active
+        if position < end and active is not None:
+            self.instructions.write(position, active.instructions, active.cursor, end - position)
+
+    def resume_at(
+        self,
+        begin: int,
+        position: int,
+        target: float | None,
+        pv_dc_w: np.ndarray,
+        load_w: np.ndarray,
+        temperature_c: np.ndarray,
+    ) -> None:
+        """Take over at ``position`` from a compiled pass that began at ``begin``.
+
+        The session is then as if it had driven those steps itself. ``target``
+        is the last level the pass decided, None when it began no civil day.
+        """
+        if position == begin:
+            return
+        from breos._daily_targets import daily_target_instructions
+
+        starts = self._day_starts
+        # The day that holds ``position``, or that begins there and is not decided yet.
+        day = bisect.bisect_right(starts, position) - 1
+        completed = day - (bisect.bisect_right(starts, begin) - 1)
+        inside = position > starts[day]
+        ordinal = self._next_day_ordinal - 1 + (day - self._day)
+
+        def seen(which: int, stop: int, which_ordinal: int) -> PendingObservedCivilDay:
+            lo, hi = starts[which], starts[which + 1]
+            blank = PendingObservedCivilDay.empty(
+                which_ordinal, self._local_date(lo).isoformat(), self._timezone, self._slot_keys(lo, hi)
+            )
+            return blank.with_segment(
+                0, self._slot_keys(lo, stop), *(values[lo:stop].tolist() for values in (pv_dc_w, load_w, temperature_c))
+            )
+
+        if completed:
+            self._last_complete = seen(day - 1, starts[day], ordinal - 1).promote()
+            self._complete_days += completed
+        if inside:
+            pending = seen(day, position, ordinal)
+            active = self._active
+            if day != self._day:
+                lo, hi = starts[day], starts[day + 1]
+                plan = self.compiled_plan()
+                assert plan is not None and target is not None
+                active = _ActiveDecision(
+                    ordinal,
+                    pending.local_date,
+                    pending.slot_keys,
+                    0,
+                    daily_target_instructions(plan[1].take(slice(lo, hi)), (0, hi - lo), [target]),
+                    0,
+                )
+            assert active is not None
+            active.cursor = position - starts[day]
+            self._pending, self._active = pending, active
+        else:
+            # As after a day's last segment: the next decision replaces both.
+            self._pending = None
+            day, ordinal = day - 1, ordinal - 1
+        self._day, self._next_day_ordinal = day, ordinal + 1
 
     # -- the core's calls -------------------------------------------------
 
