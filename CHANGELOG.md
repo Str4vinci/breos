@@ -108,6 +108,11 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 
 ### Changed
 
+- The electricity prices of the `residential_pt` cost preset are the regulated
+  ones for 2027 at 6.9 kVA (ERSE). Import costs 0.2153 EUR/kWh (was 0.2582) and
+  the fixed charge is 0.4576 EUR per day (was 0.30). Export pays 0.0345 EUR/kWh
+  (was 0.04), the market price of the last twelve months less 25 %. The PV and
+  battery prices stay and are provisional.
 - The `residential_de` and `residential_es` cost presets have new prices, each
   with a source. In Germany, import costs 0.33 EUR/kWh (was 0.4042), export pays
   0.07 (was 0.079), PV costs 6900 EUR plus 722 EUR/kWp and a battery 1321 EUR

@@ -459,10 +459,10 @@
     },
     "residential_pt": {
         "currency": "EUR",
-        "sources": "Inverters: sun.store PV Index, July 2025, below 15 kW. No source recorded for the other prices.",
-        "provisional": ["electricity", "pv", "battery"],
-        "electricity_cost": 0.2582,
-        "electricity_sold_cost": 0.04,
+        "sources": "Prices with VAT, except the inverters. Import and fixed charge: regulated simple tariff for 6.9 kVA, 2027 (ERSE). Export: EDP Comercial formula on the market price, December 2025 to November 2026 (OMIE). Inverters: sun.store PV Index, July 2025, below 15 kW. No source recorded for the PV and battery prices.",
+        "provisional": ["pv", "battery"],
+        "electricity_cost": 0.2153,
+        "electricity_sold_cost": 0.0345,
         "module_cost_per_w": 0.125,
         "inverter_cost_per_kw_hybrid": 102.48,
         "inverter_cost_per_kw_simple": 48.37,
@@ -471,7 +471,7 @@
         "installation_cost_battery": 350,
         "maintenance_cost": 0,
         "maintenance_cost_per_panel": 10,
-        "daily_power_cost": 0.3,
+        "daily_power_cost": 0.4576,
         "other_costs": 0,
         "other_cost_per_module": 30
     },
