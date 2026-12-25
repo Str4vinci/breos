@@ -208,7 +208,14 @@ def test_a_dual_axis_layout_reaches_app_and_its_arrays(_patch_weather):
 
 
 @pytest.mark.parametrize(
-    "change", [{"trackers_east_west": 0}, {"width_m": float("nan")}, {"spacing_east_west_m": float("inf")}]
+    "change",
+    [
+        {"trackers_east_west": 0},
+        {"width_m": float("nan")},
+        {"spacing_east_west_m": float("inf")},
+        {"trackers_north_south": True},
+        {"height_m": True},
+    ],
 )
 def test_a_layout_built_in_python_is_checked_too(change):
     with pytest.raises(ValueError, match=next(iter(change))):
