@@ -1185,3 +1185,15 @@ def test_a_flag_is_its_key_with_hyphens_unless_the_field_spells_its_own():
         flag = "--" + key.replace("_", "-")
         own = {"model_perez": ("--perez-model",), "transposition_model": (flag, "--sky-model")}
         assert field.cli_flags == (own.get(key, (flag,)) if field.cli_help else ())
+
+
+def test_one_command_prints_a_repeated_breos_warning_once():
+    from breos import cli
+
+    shown: set[str] = set()
+
+    def text(message, filename=cli.__file__):
+        return cli._format_breos_warning(lambda *args: "default", shown, message, UserWarning, filename, 1)
+
+    assert [text("first"), text("first"), text("second")] == ["breos: warning: first\n", "", "breos: warning: second\n"]
+    assert [text("first", "/elsewhere.py") for _ in range(2)] == ["default", "default"]

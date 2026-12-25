@@ -1223,16 +1223,27 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _format_breos_warning(
-    default: Any, message: Warning | str, category: type[Warning], filename: str, lineno: int, line: str | None = None
+    default: Any,
+    shown: set[str],
+    message: Warning | str,
+    category: type[Warning],
+    filename: str,
+    lineno: int,
+    line: str | None = None,
 ) -> str:
     """Print BREOS's own warnings as one plain line, like its errors.
 
     A warning raised inside the breos package is meant for the user, so the
-    source path and code line add nothing. Other libraries keep the default
+    source path and code line add nothing, and one command prints each text
+    once: a sweep would repeat it for every point. Other libraries keep the default
     format, which names where the warning came from.
     """
     if Path(filename).resolve().is_relative_to(_PACKAGE_DIR):
-        return f"breos: warning: {message}\n"
+        text = f"breos: warning: {message}\n"
+        if text in shown:
+            return ""
+        shown.add(text)
+        return text
     return str(default(message, category, filename, lineno, line))
 
 
@@ -1245,7 +1256,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     # Only the format changes: filters and recorders such as pytest.warns still
     # apply. catch_warnings does not restore formatwarning, so restore it here.
     default_format = warnings.formatwarning
-    warnings.formatwarning = functools.partial(_format_breos_warning, default_format)
+    warnings.formatwarning = functools.partial(_format_breos_warning, default_format, set())
     try:
         return _dispatch(args)
     finally:

@@ -464,6 +464,20 @@ def test_site_tariff_currency_matches_community(config, site_type, index):
         parse_community_config(config)
 
 
+def test_community_location_is_checked_as_apps(config):
+    location = {"latitude": 41, "longitude": -8, "timezone": "Asia/Tokyo"}
+    config["community"]["location"] = {**location, "altitude": 100}
+    with pytest.raises(ValueError, match=r"^Unknown key 'community\.location\.altitude'"):
+        parse_community_config(config)
+    # The schedule refuses the zone later; the warning comes first and says why.
+    config["community"]["location"] = location
+    with (
+        pytest.raises(ValueError, match="Europe/Lisbon civil time"),
+        pytest.warns(UserWarning, match="^Timezone 'Asia/Tokyo'"),
+    ):
+        parse_community_config(config)
+
+
 def test_shared_economics_and_custom_location_are_injected_into_sites(config):
     config["community"].update(
         location={"latitude": 41, "longitude": -8, "timezone": "Europe/Lisbon"},

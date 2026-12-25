@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import functools
 import json
+import math
 from contextlib import contextmanager
 from contextvars import ContextVar
 from copy import deepcopy
@@ -11,6 +12,7 @@ from dataclasses import asdict, dataclass, replace
 from datetime import timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterator, Mapping, NamedTuple, TypeVar, cast
+from urllib.parse import parse_qs
 
 import numpy as np
 import pandas as pd
@@ -39,7 +41,13 @@ from breos.solar import (
     _PVArray,
     _sum_pv_breakdowns,
 )
-from breos.utils import _has_fixed_utc_offset, dominant_year, get_hours_per_step, remap_datetime_index_years
+from breos.utils import (
+    _has_fixed_utc_offset,
+    dominant_year,
+    get_hours_per_step,
+    remap_datetime_index_years,
+    warn_caller,
+)
 from breos.weather import (
     WEATHER_METADATA_KEY,
     AmbiguousWeatherError,
@@ -501,6 +509,56 @@ def _site_location(resolved: ResolvedAppConfig) -> Location:
     return Location(resolved.lat, resolved.lon, tz=resolved.timezone, altitude=_altitude(resolved.lat, resolved.lon))
 
 
+# Weather grids are tens of km wide; a file stating coordinates farther than
+# this from the configured location is likely for another site.
+_WEATHER_DISTANCE_WARN_KM = 50.0
+
+
+def _weather_coordinates(metadata: Mapping[str, Any]) -> tuple[float, float] | None:
+    """The site coordinates a weather file's metadata states, or None.
+
+    Open-Meteo files state ``latitude`` and ``longitude``; a PVGIS fetch states
+    them in its API response, and older PVGIS sidecars only in the request URL.
+    """
+    api = metadata.get("api_metadata")
+    inputs = api.get("inputs") if isinstance(api, Mapping) else None
+    places = [metadata, inputs.get("location") if isinstance(inputs, Mapping) else None]
+    pairs = [(place.get("latitude"), place.get("longitude")) for place in places if isinstance(place, Mapping)]
+    request = metadata.get("provider_api_request")
+    if isinstance(request, str):
+        query = parse_qs(request.partition("?")[2])
+        pairs.append((query.get("lat", [None])[0], query.get("lon", [None])[0]))
+    for pair in pairs:
+        if any(isinstance(value, bool) for value in pair):
+            continue
+        try:
+            latitude, longitude = map(float, pair)  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            continue
+        if abs(latitude) <= 90.0 and abs(longitude) <= 360.0:  # also refuses a value that is not finite
+            return latitude, longitude
+    return None
+
+
+def warn_if_weather_far_away(weather: pd.DataFrame, latitude: float, longitude: float) -> None:
+    """Warn when the weather file states coordinates far from the configured location."""
+    stated = _weather_coordinates(weather.attrs.get(WEATHER_METADATA_KEY) or {})
+    if stated is None:
+        return
+    lat1, lon1, lat2, lon2 = map(math.radians, (*stated, latitude, longitude))
+    # Great-circle distance by the haversine formula, on a 6371 km sphere.
+    h = math.sin((lat2 - lat1) / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin((lon2 - lon1) / 2) ** 2
+    distance = 2 * 6371.0 * math.asin(min(1.0, math.sqrt(h)))
+    if distance > _WEATHER_DISTANCE_WARN_KM:
+        # 5000 and 12 345, as the documentation writes numbers.
+        km = f"{distance:.0f}" if distance < 10000 else f"{distance:,.0f}".replace(",", " ")
+        warn_caller(
+            f"The weather file's coordinates ({stated[0]:g}, {stated[1]:g}) are {km} km from the configured "
+            f"location ({latitude:g}, {longitude:g}). Check location.latitude and location.longitude, or use "
+            "weather for this site.",
+        )
+
+
 def load_weather_for_simulation(
     resolved: ResolvedAppConfig,
     freq: str,
@@ -561,6 +619,9 @@ def load_weather_for_simulation(
                 f"{', '.join(exc.filenames)}. Set the 'weather_source' config key (CLI: --weather-source) "
                 f"to one of: {', '.join(exc.sources)}; or leave one matching file in the directory."
             ) from exc
+
+    if weather is not None:
+        warn_if_weather_far_away(weather, resolved.lat, resolved.lon)
 
     if weather is None and weather_source is not None:
         raise FileNotFoundError(

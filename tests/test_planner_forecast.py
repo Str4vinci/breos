@@ -651,7 +651,7 @@ def test_a_standalone_period_uses_its_own_year_for_tariff_resolution(site):
         tariff=tariff,
         start_date="2019-01-01",
         resolution="h",
-        location={"latitude": 39.03, "longitude": 125.75, "timezone": timezone, "altitude": 30},
+        location={"latitude": 39.03, "longitude": 125.75, "timezone": timezone},
     )
     assert result["provenance"]["smart_charging"]["planner_forecast"]["decisions"] == 1
 
@@ -703,7 +703,7 @@ def test_a_standalone_period_looks_back_across_a_clock_change(site, monkeypatch)
         tariff=tariff,
         start_date="2018-01-01",
         resolution="15min",
-        location={"latitude": 39.03, "longitude": 125.75, "timezone": timezone, "altitude": 30},
+        location={"latitude": 39.03, "longitude": 125.75, "timezone": timezone},
     )
     assert result["provenance"]["smart_charging"]["planner_forecast"]["decisions"] == 1
     # 15 minutes before midnight on the new offset is 23:15 on the old one,

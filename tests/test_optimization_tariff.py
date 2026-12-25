@@ -183,7 +183,7 @@ def test_optimizer_reuses_apps_export_validation(tariff_case, monkeypatch, tarif
     with pytest.raises(ValueError, match=message) as app_error:
         resolve_app_config(
             {
-                "location": config["location"],
+                "location": {key: config["location"][key] for key in ("latitude", "longitude", "timezone")},
                 "start_date": "2026-01-01",
                 "annual_consumption_kwh": 4000,
                 "n_modules": 4,
