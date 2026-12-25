@@ -85,6 +85,7 @@ from breos.projection import (
 from breos.pv.decomposition import decompose_ghi, needs_decomposition, weather_step
 from breos.pv.model_options import (
     DEFAULT_SOLAR_POSITION,
+    PV_MODEL_DEFAULTS,
     configured_pv_model_kwargs,
     solar_position_record,
     solar_position_warning_scope,
@@ -2090,7 +2091,8 @@ def _mode_record(problem: Any) -> Dict[str, Any]:
     if pv["tracking"] == "fixed":
         return {**config["mode"], "layouts": list(problem.layouts)}
     tracker = {key: pv[key] for key in ("tracking", *_TRACKER_GEOMETRY_KEYS)}
-    return {"layouts": list(problem.layouts), **tracker}
+    gcr = problem.model_options.get("gcr", PV_MODEL_DEFAULTS["gcr"])
+    return {"layouts": list(problem.layouts), **tracker, "gcr": gcr}
 
 
 def _design_table(problem: Any, x: np.ndarray, records: Sequence[Mapping[str, Any]]) -> pd.DataFrame:

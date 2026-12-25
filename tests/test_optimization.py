@@ -1247,6 +1247,7 @@ def test_a_tracker_search_and_a_list_score_the_fixed_design(sunny_inputs):
         **axis,
         "dual_axis_max_tilt": 90.0,
         **TRACKER,
+        "gcr": 0.35,
     }
     design = evaluated.iloc[0]
     fixed = evaluate_projected_design(
