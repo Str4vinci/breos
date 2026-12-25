@@ -2,6 +2,7 @@
 
 import json
 import math
+import warnings
 from copy import deepcopy
 from unittest import mock
 
@@ -317,11 +318,68 @@ class TestAppValidation:
         with pytest.raises(ValueError, match=r"got 0\.1 and a BrokenFloat"):
             App({**self.BASE, "battery_kwh": 5.0, "battery_min_soc": 0.1, "battery_max_soc": BrokenFloat(1.1)})
 
-    def test_custom_location_still_ignores_extra_keys(self):
-        # Only a missing field reports a near miss; an extra key is not refused,
-        # so configs that carry a name or an altitude keep validating.
-        location = {"latitude": 41.1, "longitude": -8.6, "timezone": "Europe/Lisbon", "name": "home", "latitde": 0}
+    def test_custom_location_refuses_extra_keys(self):
+        # An extra key used to be ignored, so a misspelt duplicate ran silently.
+        location = {"latitude": 41.1, "longitude": -8.6, "timezone": "Europe/Lisbon", "altitude": 3000, "latitud": 3}
+        with pytest.raises(
+            ValueError, match=r"^Unknown keys 'location\.altitude', 'location\.latitud'\. A \[location\] "
+        ):
+            App({**self.BASE, "location": location})
+
+    def test_a_results_resolved_location_replays(self):
+        location = {"latitude": 41.1, "longitude": -8.6, "timezone": "Europe/Lisbon", "preset": None}
         App({**self.BASE, "location": location})
+
+    @pytest.mark.parametrize(
+        ("key", "value"),
+        [
+            ("discount_rate", 5),
+            ("inflation_rate", 2),
+            ("import_price_escalation", 3),
+            ("om_escalation", 1),
+            ("sell_price_inflation", 2),
+            ("replacement_cost_learning", 5),
+            ("pv_degradation_rate", 1),
+        ],
+    )
+    def test_rate_given_in_percent_is_refused(self, key, value):
+        # discount_rate = 5 (meant 5 %) used to run and price the project at 500 % a year.
+        with pytest.raises(
+            ValueError, match=rf"^'{key}' must be .*; got {value} \(rates are fractions: 0\.05 means 5 %\)$"
+        ):
+            App({**self.BASE, key: value})
+
+    def test_reference_tariff_escalation_given_in_percent_is_refused(self):
+        from breos.app_config import REFERENCE_TARIFF_TABLE
+
+        with pytest.raises(ValueError, match=r"got 3 \(rates are fractions: 0\.05 means 5 %\)$"):
+            REFERENCE_TARIFF_TABLE.keys["import_price_escalation"](3, "reference_tariff.import_price_escalation")
+
+    def test_timezone_far_from_longitude_warns(self):
+        location = {"latitude": 41.16, "longitude": -8.63, "timezone": "Asia/Tokyo"}
+        message = (
+            r"^Timezone 'Asia/Tokyo' \(UTC\+9\) is 9\.6 hours from the solar time at longitude -8\.63 \(UTC-0\.6\)\. "
+            r"Check location\.timezone and the sign of location\.longitude\.$"
+        )
+        with pytest.warns(UserWarning, match=message):
+            App({**self.BASE, "location": location})
+
+    @pytest.mark.parametrize(
+        ("latitude", "longitude", "timezone"),
+        [
+            (39.47, 75.99, "Asia/Shanghai"),  # Kashgar, 2.9 hours
+            (51.82, 173.18, "America/Adak"),  # Attu, across the date line
+            (1.87, -157.40, "Pacific/Kiritimati"),  # UTC+14
+            (-32.89, -68.83, "America/Argentina/Mendoza"),
+            (42.24, -8.72, "Europe/Madrid"),
+            (41.16, -8.63, "UTC"),
+        ],
+    )
+    def test_real_timezones_far_from_solar_time_do_not_warn(self, latitude, longitude, timezone):
+        location = {"latitude": latitude, "longitude": longitude, "timezone": timezone}
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", UserWarning)
+            App({**self.BASE, "location": location})
 
     @pytest.mark.parametrize("start_date", ["2025-07-01", "2025-01-15", "2025-12-31"])
     def test_start_date_other_than_1_january_fails_early(self, start_date):
@@ -348,7 +406,12 @@ class TestAppValidation:
                 "'inverter_efficiency' must be between 0 and 1 (exclusive of the lower bound); got 0",
             ),
             ({"resolution": "30min"}, ValueError, "'resolution' must be one of: h, 15min; got '30min'"),
-            ({"discount_rate": -1}, ValueError, "'discount_rate' must be > -1; got -1"),
+            (
+                {"discount_rate": -1},
+                ValueError,
+                "'discount_rate' must be between -1 and 1 (exclusive of the lower bound, exclusive of the upper "
+                "bound); got -1 (rates are fractions: 0.05 means 5 %)",
+            ),
             (
                 {"battery_min_soc": 0.9, "battery_max_soc": 0.2},
                 ValueError,

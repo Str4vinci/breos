@@ -108,6 +108,16 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 
 ### Changed
 
+- Two kinds of config that ran before are now refused. A rate of 1 or more is a
+  percentage given as a fraction: write 0.05 for 5 %. This applies to
+  `discount_rate`, `inflation_rate`, `import_price_escalation` (also in
+  `[reference_tariff]`), `om_escalation` and `sell_price_inflation`, in App and
+  the optimizer. App's `[location]` table takes only `latitude`, `longitude` and
+  `timezone`; it ignored other keys, so remove them.
+- App warns about a weather file whose metadata states coordinates more than
+  50 km from the location, for example with latitude and longitude swapped, and
+  about a time zone more than 3.5 hours from the solar time of the longitude.
+  The run continues, and its results do not change.
 - The electricity prices of the `residential_pt` cost preset are the regulated
   ones for 2027 at 6.9 kVA (ERSE). Import costs 0.2153 EUR/kWh (was 0.2582) and
   the fixed charge is 0.4576 EUR per day (was 0.30). Export pays 0.0345 EUR/kWh

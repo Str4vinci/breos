@@ -113,6 +113,47 @@ def test_a_compressed_weather_file_keeps_its_sidecar_metadata(tmp_path, monkeypa
     assert result["provenance"]["resolved_config"]["weather_file"] == "porto.csv.gz"
 
 
+def test_weather_file_far_from_the_location_warns(tmp_path, monkeypatch, no_fetch):
+    # Latitude and longitude swapped: the committed PVGIS sidecar states Porto's
+    # coordinates in its request URL, and the run used to proceed silently.
+    target = tmp_path / "porto.csv.gz"
+    target.write_bytes(COMMITTED_TMY.read_bytes())
+    Path(f"{target}.metadata.json").write_bytes(Path(f"{COMMITTED_TMY}.metadata.json").read_bytes())
+    monkeypatch.chdir(tmp_path)
+    location = {"latitude": -8.63, "longitude": 41.16, "timezone": "Europe/Lisbon"}
+
+    message = (
+        r"^The weather file's coordinates \(41\.1579, -8\.6291\) are 7512 km from the configured location "
+        r"\(-8\.63, 41\.16\)\. Check location\.latitude and location\.longitude, or use weather for this site\.$"
+    )
+    with pytest.warns(UserWarning, match=message):
+        _run({**BASE, "location": location, "weather_file": "porto.csv.gz"})
+
+
+def test_weather_coordinates_only_warn_and_leave_the_result_unchanged(
+    tmp_path, monkeypatch, synthetic_weather, no_fetch
+):
+    import warnings
+
+    from breos.weather import WEATHER_METADATA_KEY, save_weather_csv
+
+    monkeypatch.chdir(tmp_path)
+    for name, latitude in (("near", 41.3), ("far", 45.0)):
+        weather = synthetic_weather.copy()
+        weather.attrs[WEATHER_METADATA_KEY] = {"source": "OpenMeteo_satellite", "latitude": latitude, "longitude": -8.6}
+        save_weather_csv(weather, tmp_path / f"{name}.csv")
+    location = {"latitude": 41.15, "longitude": -8.63, "timezone": "Europe/Lisbon"}
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UserWarning)
+        near = _run({**BASE, "location": location, "weather_file": "near.csv"})
+    with pytest.warns(UserWarning, match=r"^The weather file's coordinates \(45, -8\.6\) are 428 km from"):
+        far = _run({**BASE, "location": location, "weather_file": "far.csv"})
+
+    for key in ("usable_ac_system_production_kwh", "self_consumption_kwh", "grid_import_kwh", "npv_savings"):
+        assert far[key] == near[key]
+
+
 def test_a_missing_weather_file_is_rejected_at_construction(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     with pytest.raises(FileNotFoundError, match="weather_file not found: missing.csv"):
