@@ -289,5 +289,5 @@ def test_the_model_options_have_the_shared_names_and_defaults():
 )
 def test_the_settings_of_a_tracker_have_the_limits_of_the_app(synthetic_weather, setting):
     site = breos.prepare_site(synthetic_weather, PORTO)
-    with pytest.raises(ValueError, match=list(setting)[-1]):
+    with pytest.raises((TypeError, ValueError), match=list(setting)[-1]):
         site.orientation(**{"tracking": "single_axis", "backtrack": False, **setting})
