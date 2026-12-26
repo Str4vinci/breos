@@ -328,8 +328,6 @@ included in the metrics, while the financial table retains their annual source
 columns. These tables are intended as stable source data for custom
 analysis and plots; BREOS does not require a particular visualization layer.
 
->>>
-
 ### Saving a search
 
 `optimize_system_multi_objective(..., restart_file="search.breos")` saves every

@@ -48,6 +48,7 @@ the authoritative license text. Core and optional dependencies currently include
 - **numba** — BSD
 - **numpy** — BSD 3-Clause
 - **openmeteo-requests** — MIT
+- **openpyxl** — MIT
 - **pandas** — BSD 3-Clause
 - **pvlib** — BSD 3-Clause
 - **pymoo** — Apache 2.0
