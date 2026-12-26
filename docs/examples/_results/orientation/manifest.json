@@ -1,10 +1,10 @@
 {
  "case": "orientation",
  "title": "Array tilt and azimuth",
- "breos_version": "0.9.1",
- "git_describe": "v0.9.1-263-g0d6b796c-dirty",
- "generated_utc": "2026-12-24T20:06:47+00:00",
- "runtime_s": 222.3,
+ "breos_version": "0.10.0",
+ "git_describe": "v0.9.1-380-g1e0e1902",
+ "generated_utc": "2026-12-26T15:40:58+00:00",
+ "runtime_s": 128.2,
  "cheap": false,
  "configs": {
   "configs/examples/pv-only.toml": "b05d6a251ee3a4b9a4510866f9268b740434280ced704f9e8e4654363c35c8b0"

@@ -1,10 +1,10 @@
 {
  "case": "replacement_timing",
  "title": "Battery replacement timing",
- "breos_version": "0.9.1",
- "git_describe": "v0.9.1-263-g0d6b796c-dirty",
- "generated_utc": "2026-12-24T20:03:04+00:00",
- "runtime_s": 59.6,
+ "breos_version": "0.10.0",
+ "git_describe": "v0.9.1-380-g1e0e1902",
+ "generated_utc": "2026-12-26T15:40:20+00:00",
+ "runtime_s": 90.3,
  "cheap": false,
  "configs": {
   "configs/examples/quickstart.toml": "f6c4bca0d4c3b28c126e5eb3bd8e41f12fb0f144297447dfe7b530202c759156"

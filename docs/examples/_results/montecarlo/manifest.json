@@ -1,10 +1,10 @@
 {
  "case": "montecarlo",
  "title": "Monte Carlo analysis of weather and demand",
- "breos_version": "0.9.1",
- "git_describe": "v0.9.1-375-gc2a7428a",
- "generated_utc": "2026-12-26T12:18:51+00:00",
- "runtime_s": 139.0,
+ "breos_version": "0.10.0",
+ "git_describe": "v0.9.1-380-g1e0e1902",
+ "generated_utc": "2026-12-26T15:42:13+00:00",
+ "runtime_s": 203.2,
  "cheap": false,
  "configs": {
   "configs/examples/montecarlo.toml": "f8aed7e52e2a98849b02c9337dbe73b90ffe1f35e9dcba0ac618cde84cd32442"
@@ -37,7 +37,7 @@
   "end": "2024-12-31"
  },
  "n_runs": 10000,
- "n_procs": 6,
+ "n_procs": 3,
  "example_config_n_runs": 100,
  "runs_columns": [
   "run",
