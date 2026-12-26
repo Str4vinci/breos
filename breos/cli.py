@@ -726,11 +726,12 @@ def _run_sweep_groups(
     tasks: Iterator[_SweepTask], n_tasks: int, n_procs: int, save: _SaveRecord, finish: Callable[[_SweepRows], None]
 ) -> None:
     """Run each group and give its record to ``save`` and its rows to ``finish``, in this process, once they are ready."""
+    if n_procs > 1 and n_tasks > 2:
+        # The first alone, so that the workers find the downloaded weather and the compiled code on disk.
+        finish(_run_sweep_group(next(tasks), save))
+        _run_in_sweep_workers(tasks, min(n_procs, n_tasks - 1), save, finish)
+        return
     with reuse_prepared_inputs():
-        if n_procs > 1 and n_tasks > 2:
-            # The first alone, so that the workers find the downloaded weather and the compiled code on disk.
-            finish(_run_sweep_group(next(tasks), save))
-            _run_in_sweep_workers(tasks, min(n_procs, n_tasks - 1), save, finish)
         for task in tasks:
             finish(_run_sweep_group(task, save))
 
@@ -745,6 +746,9 @@ def _run_in_sweep_workers(
     # One registry for the sweep, so that a warning of another library is shown once. The same for a log message.
     shown: dict[Any, Any] = {}
     logged: set[tuple[str, str]] = set()
+    if sys.platform == "win32":
+        # It can wait for 63 connections at once.
+        n_procs = min(n_procs, 60)
     try:
         for _ in range(n_procs):
             connection, its_end = context.Pipe()
@@ -757,13 +761,7 @@ def _run_in_sweep_workers(
             # Not without a limit: on Windows, Ctrl-C does not end such a wait.
             ready: list[Any] = wait(busy, timeout=0.5)
             for connection in ready:
-                try:
-                    kind, content = connection.recv()
-                except (EOFError, ConnectionResetError):
-                    raise RuntimeError(
-                        "a process of the sweep stopped before its run was done, perhaps because the computer ran out "
-                        "of memory; try a smaller --n-procs"
-                    ) from None
+                kind, content = connection.recv()
                 if kind == "record":
                     save(*content)
                 elif kind == "warning":
@@ -782,12 +780,22 @@ def _run_in_sweep_workers(
                         busy.remove(connection)
                     else:
                         connection.send(task)
+    except (EOFError, ConnectionResetError, BrokenPipeError):
+        raise RuntimeError(
+            "a process of the sweep stopped before its run was done. Without another error above, the computer may "
+            "have run out of memory; try a smaller --n-procs"
+        ) from None
     finally:
         # Also after an error or Ctrl-C: nothing that a worker still does is needed.
-        for connection, process in workers.items():
-            if process.pid is not None:
-                process.terminate()
+        started = [process for process in workers.values() if process.pid is not None]
+        for process in started:
+            process.terminate()
+        for process in started:
+            process.join(timeout=5)
+            if process.is_alive():
+                process.kill()
                 process.join()
+        for connection in workers:
             connection.close()
 
 

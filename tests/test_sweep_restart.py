@@ -207,8 +207,10 @@ def test_another_sweep_or_input_is_refused(sweep, tmp_path, monkeypatch, synthet
     # The same grid in another order gives the runs other numbers.
     swapped = "".join(reversed(grid.splitlines(keepends=True)))
     assert "order of the [sweep] keys was" in sweep(base, swapped, 20, "20.db")
-    assert "output 20.db conflicts" in sweep(base, grid, 20, "20.db", output="20.db").replace(f"{tmp_path}/", "")
-    assert "output new.db conflicts" in sweep(base, grid, 30, "new.db", "new.db").replace(f"{tmp_path}/", "")
+    assert "output 20.db conflicts" in sweep(base, grid, 20, "20.db", output="20.db").replace(
+        f"{tmp_path.as_posix()}/", ""
+    )
+    assert "output new.db conflicts" in sweep(base, grid, 30, "new.db", "new.db").replace(f"{tmp_path.as_posix()}/", "")
     assert "--extend-from also needs --restart-file" in sweep(base, grid, 30, None, "20.db")
     varied = "projection_years = [2, 3]\n"
     assert "cannot extend a sweep that varies projection_years" in sweep(base, varied, None, "new.db", "20.db")
@@ -237,8 +239,8 @@ def test_a_changed_input_file_is_refused_by_name(sweep, tmp_path, monkeypatch, s
     for name, table in tables.items():
         table.to_csv(tmp_path / f"{name}.csv", index_label="date")
     base = (
-        f'weather_file = "{tmp_path.as_posix()}/weather.csv"\nbattery_temperature = "{tmp_path}/battery_temperature.csv"\n'
-        f'load_profile = "custom"\nload_profile_file = "{tmp_path}/load.csv"\nload_profile_unit = "kWh"\n'
+        f'weather_file = "{tmp_path.as_posix()}/weather.csv"\nbattery_temperature = "{tmp_path.as_posix()}/battery_temperature.csv"\n'
+        f'load_profile = "custom"\nload_profile_file = "{tmp_path.as_posix()}/load.csv"\nload_profile_unit = "kWh"\n'
     )
     grid = "battery_kwh = [5.0]\n"
     new = sweep(base, grid, 1, "1.db")

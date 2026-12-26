@@ -83,8 +83,8 @@ breos sweep --config config.toml --output sweep_results.csv --n-procs 4
 ```
 
 The CSV is the same for every number of processes. Runs that share one
-simulation stay in one process. The first simulation runs alone. Up to four new
-processes then share the others. Each needs a moment to load BREOS and prepares
+simulation stay in one process. The first simulation runs alone. Here, up to
+four new processes then share the others. Each needs a moment to load BREOS and prepares
 weather and PV for itself, so a short sweep is not faster with more processes.
 Each process holds the inputs of one run in memory.
 
