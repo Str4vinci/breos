@@ -168,7 +168,7 @@
   "load_distribution": "normal",
   "target_year": 2025,
   "seed": 42,
-  "execution_backend": "python"
+  "execution_backend": "numba"
  },
  "tmy_ghi_kwh_m2": 1713.28,
  "tmy_file": "porto_tmy_2005_2023_pvgis-sarah3.csv.gz",
