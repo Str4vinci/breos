@@ -4090,6 +4090,7 @@ def resolve_app_config(config: dict[str, Any]) -> ResolvedAppConfig:
     ac_cable = (
         None if cfg["ac_cable"] is None else _built(AcCable, AC_CABLE_TABLE.validate(cfg["ac_cable"]), "ac_cable")
     )
+    cable_key = "ac_cable"
     if electrical is not None and any(inverter.ac_cable is not None for inverter in electrical.inverters):
         if len(electrical.inverters) == 1:
             # One inverter has one cable to the meter, given in either place.
@@ -4097,12 +4098,21 @@ def resolve_app_config(config: dict[str, Any]) -> ResolvedAppConfig:
                 raise ValueError("Give the inverter's AC cable as '[ac_cable]' or 'inverters[0].ac_cable', not both")
             own = electrical.inverters[0].ac_cable
             assert own is not None
-            ac_cable = _built(AcCable, dict(own), "inverters[0].ac_cable")
+            cable_key = "inverters[0].ac_cable"
+            ac_cable = _built(AcCable, dict(own), cable_key)
         elif electrical.fidelity != "string":
             raise ValueError(
                 "An inverter's own 'ac_cable' with several inverters needs electrical_fidelity = 'string', which "
                 "converts each inverter on its own"
             )
+        else:
+            for i, inverter in enumerate(electrical.inverters):
+                if inverter.ac_cable is not None:
+                    _check_ac_cable_loss(
+                        AcCable(**dict(inverter.ac_cable)), float(inverter.nominal_power_w), f"inverters[{i}].ac_cable"
+                    )
+    if ac_cable is not None:
+        _check_ac_cable_loss(ac_cable, ac_capacity_w, cable_key)
     return ResolvedAppConfig(
         cfg=cfg,
         lat=lat,
@@ -4183,6 +4193,19 @@ def resolve_app_revaluation(
         export=export,
         cost_params=cost_params,
     )
+
+
+def _check_ac_cable_loss(cable: AcCable, rated_w: float | None, where: str) -> None:
+    """Refuse a cable that loses more than half of the inverters' rated AC power.
+
+    Past that point more power into the cable delivers less, so one delivered
+    power has two possible losses.
+    """
+    if cable.loss_pct_at(rated_w or 0.0) > 50.0:
+        raise ValueError(
+            f"'{where}' would lose more than half of the {(rated_w or 0.0) / 1000:g} kW rated AC power. "
+            "Check its length_m, cross_section_mm2, phases and voltage_v"
+        )
 
 
 def _inverter_conversion(

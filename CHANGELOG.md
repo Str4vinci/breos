@@ -210,6 +210,10 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 
 ### Fixed
 
+- An AC cable that would lose more than 50 % of the inverter's rated power is
+  refused, as are such cables of several inverters. BREOS ran it and reported a
+  loss that was too low. It points to a wrong length, cross-section or voltage
+  (#633).
 - With a BLAST ageing model, a replacement battery took the cell temperature of
   the battery it replaced as its own first temperature. It now starts at the
   temperature around it.
