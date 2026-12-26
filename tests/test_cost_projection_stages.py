@@ -119,7 +119,7 @@ def test_avoided_emissions_leave_out_what_is_netted_at_the_meter(ledger):
         rows["Grid_AC_To_Vehicle_kWh"] = 100.0
     exports = ["Export_kWh", "PV_Export_kWh"]
     if ledger == "vehicle exporting only grid energy":
-        rows["PV_Export_kWh"] = 0.0
+        rows["PV_Export_kWh"] = 0  # whole numbers are accepted too
         exports.remove("PV_Export_kWh")
     gross = rows.assign(Netted_At_Meter_kWh=100.0)
     for column in ("Import_kWh", *exports):
