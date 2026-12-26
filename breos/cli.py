@@ -10,6 +10,8 @@ import functools
 import hashlib
 import itertools
 import json
+import logging
+import logging.handlers
 import multiprocessing
 import os
 import shlex
@@ -19,7 +21,8 @@ import sys
 import tomllib
 import warnings
 from collections.abc import Callable, Iterator
-from contextlib import nullcontext
+from contextlib import nullcontext, suppress
+from multiprocessing.connection import wait
 from pathlib import Path
 from typing import Any, NamedTuple, Sequence
 
@@ -37,7 +40,7 @@ from breos.app_config import (
     resolve_app_config,
     validate_montecarlo_config,
 )
-from breos.app_inputs import _PREPARED_INPUTS_CACHE, _input_cache_key, reuse_prepared_inputs
+from breos.app_inputs import _input_cache_key, reuse_prepared_inputs
 from breos.app_results import _infinity_as_text
 from breos.config_schema import MappingOf, unknown_keys_message
 from breos.constants import _ROUND_TRIP_EFFICIENCY
@@ -663,76 +666,129 @@ class _SweepRun(NamedTuple):
 
 # The runs that share one simulation, the simulated one first, and what the restart file holds of that one.
 _SweepTask = tuple[list[_SweepRun], SavedRun | None]
-# Their CSV rows by place in the grid, and the simulated run's new record when there is a restart file.
-_SweepOutcome = tuple[dict[int, dict[str, Any]], tuple[str, bytes] | None]
+# Their CSV rows by place in the grid.
+_SweepRows = dict[int, dict[str, Any]]
+# Takes the number of a simulated run and its record for the restart file.
+_SaveRecord = Callable[[int, tuple[str, bytes]], None]
 
 
-def _run_sweep_group(task: _SweepTask) -> _SweepOutcome:
-    """Simulate the first run of a group and price the others from it."""
+def _run_sweep_group(task: _SweepTask, save: _SaveRecord) -> _SweepRows:
+    """Simulate the first run of a group, ``save`` its record if there is a restart file, and price the others from it."""
     (first, *repriced), saved = task
     app = App(first.config)
-    record = None
     if saved is None:
         app.simulate()
     else:
-        record = simulate_saved(app, first.place + 1, saved)
+        save(first.place + 1, simulate_saved(app, first.place + 1, saved))
     rows = {first.place: _sweep_row(first.place + 1, first.varied, first.summary, app.result())}
     for run in repriced:
         assert run.changes is not None
         rows[run.place] = _sweep_row(run.place + 1, run.varied, run.summary, app.revalue(run.changes))
-    return rows, record
+    return rows
 
 
-# A warning as text, so that no worker has to send an object that only it can rebuild.
-_WorkerWarning = tuple[str, type[Warning], str, int]
+class _LogToParent(logging.handlers.QueueHandler):
+    """Sends a worker's log records, as text, over its connection."""
+
+    queue: Any
+
+    def enqueue(self, record: logging.LogRecord) -> None:
+        self.queue.send(("log", record))
 
 
-def _initialize_sweep_worker() -> None:
-    """Initialise a sweep worker: one native thread, and one input preparation kept between its groups."""
+def _sweep_worker(connection: Any) -> None:
+    """Run the groups that the parent sends, and send it each record, warning, log message and row.
+
+    A message is a pair of its kind and its content. "ready" and "rows" ask for the next group.
+    """
     # Ctrl-C reaches every process of the terminal. The parent stops the workers.
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     limit_worker_threads()
-    # As reuse_prepared_inputs, for the life of the process.
-    _PREPARED_INPUTS_CACHE.set({})
+    logging.getLogger().addHandler(_LogToParent(connection))
+    connection.send(("ready", {}))
+    # One input preparation is kept between the groups. Without a parent, the connection ends.
+    with reuse_prepared_inputs(), suppress(EOFError):
+        while True:
+            task = connection.recv()
+            answer: tuple[str, Any]
+            with warnings.catch_warnings(record=True) as caught:
+                try:
+                    answer = "rows", _run_sweep_group(task, lambda *record: connection.send(("record", record)))
+                except _REPORTED_ERRORS as exc:
+                    # Only its text is printed, and some errors of other libraries lose it between processes.
+                    answer = "error", str(exc)
+            for w in caught:
+                connection.send(("warning", (str(w.message), w.category, w.filename, w.lineno)))
+            connection.send(answer)
 
 
-def _run_sweep_group_in_worker(task: _SweepTask) -> tuple[_SweepOutcome, list[_WorkerWarning]]:
-    """:func:`_run_sweep_group`, with its warnings for the parent to show."""
-    with warnings.catch_warnings(record=True) as caught:
-        try:
-            outcome = _run_sweep_group(task)
-        except _REPORTED_ERRORS as exc:
-            # Only its text is printed, and some errors of other libraries lose it between processes.
-            raise RuntimeError(str(exc)) from None
-    return outcome, [(str(w.message), w.category, w.filename, w.lineno) for w in caught]
-
-
-def _run_sweep_groups(tasks: Iterator[_SweepTask], n_procs: int, finish: Callable[[_SweepOutcome], None]) -> None:
-    """Run each group and give its outcome to ``finish``, in this process, as soon as it is ready."""
+def _run_sweep_groups(
+    tasks: Iterator[_SweepTask], n_tasks: int, n_procs: int, save: _SaveRecord, finish: Callable[[_SweepRows], None]
+) -> None:
+    """Run each group and give its record to ``save`` and its rows to ``finish``, in this process, once they are ready."""
     with reuse_prepared_inputs():
-        if n_procs > 1:
-            # Alone, so that the workers find the downloaded weather and the compiled code on disk.
-            finish(_run_sweep_group(next(tasks)))
-            waiting = list(tasks)
-            if len(waiting) > 1:
-                _run_in_sweep_workers(waiting, n_procs, finish)
-                return
-            tasks = iter(waiting)
+        if n_procs > 1 and n_tasks > 2:
+            # The first alone, so that the workers find the downloaded weather and the compiled code on disk.
+            finish(_run_sweep_group(next(tasks), save))
+            _run_in_sweep_workers(tasks, min(n_procs, n_tasks - 1), save, finish)
         for task in tasks:
-            finish(_run_sweep_group(task))
+            finish(_run_sweep_group(task, save))
 
 
-def _run_in_sweep_workers(tasks: list[_SweepTask], n_procs: int, finish: Callable[[_SweepOutcome], None]) -> None:
+def _run_in_sweep_workers(
+    tasks: Iterator[_SweepTask], n_procs: int, save: _SaveRecord, finish: Callable[[_SweepRows], None]
+) -> None:
     # A fresh process on every system: a forked one would hold the open restart file and none of the solver's threads.
     context = multiprocessing.get_context("spawn")
-    # One registry for the sweep, so that a warning of another library is shown once.
+    # Its connection and process. The connection has another type on Windows.
+    workers: dict[Any, Any] = {}
+    # One registry for the sweep, so that a warning of another library is shown once. The same for a log message.
     shown: dict[Any, Any] = {}
-    # An error or Ctrl-C leaves this block, which stops the workers at once.
-    with context.Pool(min(n_procs, len(tasks)), initializer=_initialize_sweep_worker) as pool:
-        for outcome, caught in pool.imap_unordered(_run_sweep_group_in_worker, tasks):
-            for text, category, filename, line in caught:
-                warnings.warn_explicit(text, category, filename, line, registry=shown)
-            finish(outcome)
+    logged: set[tuple[str, str]] = set()
+    try:
+        for _ in range(n_procs):
+            connection, its_end = context.Pipe()
+            workers[connection] = context.Process(target=_sweep_worker, args=(its_end,), daemon=True)
+            workers[connection].start()
+            # Only the worker holds its end now, so the connection ends when the worker does.
+            its_end.close()
+        busy = list(workers)
+        while busy:
+            # Not without a limit: on Windows, Ctrl-C does not end such a wait.
+            ready: list[Any] = wait(busy, timeout=0.5)
+            for connection in ready:
+                try:
+                    kind, content = connection.recv()
+                except (EOFError, ConnectionResetError):
+                    raise RuntimeError(
+                        "a process of the sweep stopped before its run was done, perhaps because the computer ran out "
+                        "of memory; try a smaller --n-procs"
+                    ) from None
+                if kind == "record":
+                    save(*content)
+                elif kind == "warning":
+                    text, category, filename, line = content
+                    warnings.warn_explicit(text, category, filename, line, registry=shown)
+                elif kind == "log":
+                    if (content.name, content.getMessage()) not in logged:
+                        logged.add((content.name, content.getMessage()))
+                        logging.getLogger(content.name).handle(content)
+                elif kind == "error":
+                    raise RuntimeError(content)
+                else:
+                    finish(content)
+                    task = next(tasks, None)
+                    if task is None:
+                        busy.remove(connection)
+                    else:
+                        connection.send(task)
+    finally:
+        # Also after an error or Ctrl-C: nothing that a worker still does is needed.
+        for connection, process in workers.items():
+            if process.pid is not None:
+                process.terminate()
+                process.join()
+            connection.close()
 
 
 def _sweep(args: argparse.Namespace) -> int:
@@ -816,14 +872,12 @@ def _sweep(args: argparse.Namespace) -> int:
         opened = open_sweep_records(restart_file, extend_from, ran, _dates_as_text(grid), years)
     with opened as records:
 
-        def finish(outcome: _SweepOutcome) -> None:
-            rows, record = outcome
-            by_index.update(rows)
-            if record is not None:
-                records.store(min(rows) + 1, record)
+        def save(run: int, record: tuple[str, bytes]) -> None:
+            records.store(run, record)
 
+        # One by one, so that the records of a long sweep are not all in memory.
         tasks = ((group, None if records is None else records.saved(first + 1)) for first, group in groups.items())
-        _run_sweep_groups(tasks, args.n_procs, finish)
+        _run_sweep_groups(tasks, len(groups), args.n_procs, save, by_index.update)
     rows = [by_index[index] for index in range(len(runs))]
 
     _write_sweep_csv(rows, args.output)

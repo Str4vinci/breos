@@ -2,6 +2,7 @@
 
 import itertools
 import json
+import multiprocessing
 import sqlite3
 from dataclasses import replace
 
@@ -10,6 +11,7 @@ import pytest
 
 from breos import cli, projection
 from breos._restart_file import RestartFile
+from breos._sweep_restart import SweepRecords
 from breos.app import App
 from breos.pv_modules import MODULES
 from tests.backend_parity import needs_numba
@@ -235,7 +237,7 @@ def test_a_changed_input_file_is_refused_by_name(sweep, tmp_path, monkeypatch, s
     for name, table in tables.items():
         table.to_csv(tmp_path / f"{name}.csv", index_label="date")
     base = (
-        f'weather_file = "{tmp_path}/weather.csv"\nbattery_temperature = "{tmp_path}/battery_temperature.csv"\n'
+        f'weather_file = "{tmp_path.as_posix()}/weather.csv"\nbattery_temperature = "{tmp_path}/battery_temperature.csv"\n'
         f'load_profile = "custom"\nload_profile_file = "{tmp_path}/load.csv"\nload_profile_unit = "kWh"\n'
     )
     grid = "battery_kwh = [5.0]\n"
@@ -289,14 +291,14 @@ def test_a_run_that_a_record_cannot_hold_refuses_the_whole_sweep(sweep, tmp_path
 def test_workers_write_the_csv_and_the_records_of_one_process(sweep, tmp_path, monkeypatch, synthetic_weather):
     # A file, because a worker is a fresh process that no monkeypatch reaches.
     synthetic_weather.to_csv(tmp_path / "weather.csv", index_label="date")
-    base = f'weather_file = "{tmp_path}/weather.csv"\nresolution = "15min"\n' + NATIVE
-    pools = []
-    monkeypatch.setattr(cli, "_run_in_sweep_workers", _counted(cli._run_in_sweep_workers, pools))
+    base = f'weather_file = "{tmp_path.as_posix()}/weather.csv"\nresolution = "15min"\n' + NATIVE
+    started = []
+    monkeypatch.setattr(cli, "_run_in_sweep_workers", _counted(cli._run_in_sweep_workers, started))
     one = sweep(base, NATIVE_GRID, 2, "one.db")
-    assert not pools
+    assert not started
 
     assert sweep(base, NATIVE_GRID, 2, "two.db", n_procs=2) == one
-    assert pools == [3]
+    assert started == [2]
     assert _records(tmp_path / "two.db") == _records(tmp_path / "one.db")
 
     # Half a sweep, from one process, continued by two, and extended.
@@ -309,9 +311,9 @@ def test_workers_write_the_csv_and_the_records_of_one_process(sweep, tmp_path, m
 
 
 def _counted(run, calls):
-    def counted(tasks, n_procs, finish):
-        calls.append(len(tasks))
-        run(tasks, n_procs, finish)
+    def counted(tasks, n_procs, *arguments):
+        calls.append(n_procs)
+        run(tasks, n_procs, *arguments)
 
     return counted
 
@@ -319,17 +321,54 @@ def _counted(run, calls):
 def test_a_worker_reports_its_error_and_warnings_as_one_process_does(sweep, tmp_path, synthetic_weather, recwarn):
     synthetic_weather.to_csv(tmp_path / "weather.csv", index_label="date")
     (tmp_path / "empty.csv").write_text("date,ghi\n", encoding="utf-8")
-    base = f'weather_file = "{tmp_path}/weather.csv"\nbattery_kwh = 0.0\n'
+    base = f'weather_file = "{tmp_path.as_posix()}/weather.csv"\nbattery_kwh = 0.0\n'
     reported = []
     for n_procs in (1, 2):
         recwarn.clear()
         assert sweep(base, "n_modules = [6, 7, 8]\n", 1, n_procs=n_procs)
-        reported.append({(str(warning.message), warning.category) for warning in recwarn})
+        # A ResourceWarning is about an object of another test.
+        reported.append({(str(w.message), w.category) for w in recwarn if w.category is not ResourceWarning})
     assert reported[0] == reported[1] and any("solar_position" in text for text, _ in reported[0])
 
     # The first run is good, so the error comes from a worker.
-    files = ", ".join(f'"{tmp_path}/{name}.csv"' for name in ("weather", "empty", "empty"))
+    files = ", ".join(f'"{tmp_path.as_posix()}/{name}.csv"' for name in ("weather", "empty", "empty"))
     grid = f"weather_file = [{files}]\nn_modules = [6, 7]\n"
     one, two = (sweep("battery_kwh = 0.0\n", grid, 1, n_procs=n_procs) for n_procs in (1, 2))
     assert one == two and one.startswith("breos: error: ")
     assert "--n-procs must be at least 1" in sweep(base, "n_modules = [6]\n", 1, n_procs=0)
+
+
+def test_a_run_is_saved_before_its_prices_are_varied(sweep, tmp_path, monkeypatch):
+    def interrupted(*_):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli.App, "revalue", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        sweep(NATIVE, "discount_rate = [0.03, 0.07]\n", 1, "one.db")
+    monkeypatch.undo()
+
+    assert len(_records(tmp_path / "one.db")) == 1
+
+
+def test_a_worker_that_dies_ends_the_sweep_and_keeps_what_is_saved(sweep, tmp_path, monkeypatch, synthetic_weather):
+    synthetic_weather.to_csv(tmp_path / "weather.csv", index_label="date")
+    store = SweepRecords.store
+
+    def store_and_kill(records, run, record):
+        store(records, run, record)
+        for process in multiprocessing.active_children():
+            process.kill()
+
+    monkeypatch.setattr(SweepRecords, "store", store_and_kill)
+    error = sweep(
+        f'weather_file = "{tmp_path.as_posix()}/weather.csv"\nbattery_kwh = 0.0\n',
+        "n_modules = [5, 6, 7, 8, 9]\n",
+        1,
+        "one.db",
+        n_procs=2,
+    )
+
+    assert "stopped before its run was done" in error
+    assert not multiprocessing.active_children()
+    # The one of this process and at least one of a worker.
+    assert len(_records(tmp_path / "one.db")) >= 2
