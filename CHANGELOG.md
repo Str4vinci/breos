@@ -61,11 +61,13 @@ cost preset give other financial results than in 0.9.1.
 - `[costs] battery_replacement_cost_fixed` adds a price to each battery
   replacement that does not depend on its size, such as labour. It is 0 by
   default. Until now a replacement could only cost the price per kWh, or a whole
-  price of your own.
+  price of your own. A whole price (`battery_replacement_cost`) replaces the
+  calculated one, so include the labour in it.
 - `[costs] inverter_cost_fixed` adds a price for each PV or hybrid inverter that
   does not depend on its size, and `battery_inverter_cost_fixed` the same for an
   AC-coupled battery's own inverter. `inverter_replacement_labour` adds the
-  labour of each inverter replacement. All three are 0 by default, in App, Monte
+  labour of each inverter replaced at the end of its own life, not of a battery
+  inverter replaced with its battery. All three are 0 by default, in App, Monte
   Carlo, sweeps, communities and the optimizer.
 - `battery_replacement_soh` replaces a worn battery with a used one, which brings
   its own age, use and resistance. It needs `battery_replacement_cost`, the price
@@ -85,7 +87,8 @@ cost preset give other financial results than in 0.9.1.
   its workers.
 - `extend_search_horizon` scores the designs of a saved search again over a
   longer horizon, for example 30 years after 20. It simulates only the years
-  that change, 11 of 30 in this example, and each design's values are bit for
+  that change, 11 of 30 in this example (more with
+  `battery.replacement_min_remaining_years` above 1), and each design's values are bit for
   bit those of a new projection. It is not a new search: it adds no designs, and
   a new search over the longer horizon can find others. The extension writes its
   own file and only reads the saved one.
@@ -98,7 +101,8 @@ cost preset give other financial results than in 0.9.1.
   interrupted sweep can continue: give the same command again. With
   `--extend-from FILE`, the saved file of the same sweep over fewer
   `projection_years`, and a new `--restart-file`, a sweep simulates only the
-  first year and the years that change, 12 of 30 after 20. The CSV is the same as
+  first year and the years that change, 12 of 30 after 20 (more with
+  `battery_replacement_min_remaining_years` above 1). The CSV is the same as
   that of a new sweep. A sweep with economic battery replacement, a vehicle or
   `daily_persistence` smart charging cannot be saved.
 - `breos montecarlo --restart-file FILE`, and `run_montecarlo(restart_file=...)`
@@ -106,7 +110,7 @@ cost preset give other financial results than in 0.9.1.
   can continue: give the same command again. With `--extend-from FILE`
   (`extend_from`), the saved file of the same study over fewer years, and a new
   `--restart-file`, each run simulates only the years that change, 11 of 30 after
-  20, and draws weather and load only for the new years. With a `seed`, the
+  20 (more with `battery_replacement_min_remaining_years` above 1), and draws weather and load only for the new years. With a `seed`, the
   results are bit for bit those of a new study. A study with economic battery
   replacement or a vehicle cannot be saved.
 - A saved study can start another one with a new end-of-life rule for the
@@ -137,12 +141,14 @@ cost preset give other financial results than in 0.9.1.
   effect on them. For 20 modules in Porto the yearly DC energy falls by 1.4 %
   at a `gcr` of 0.2, 4.7 % at the default 0.35 and 9.0 % at 0.5. Trackers that
   backtrack, which is the default, give the same results as before.
-- Two kinds of config that ran before are now refused. A rate of 1 or more is a
+- Some configs that ran before are now refused. A rate of 1 or more is a
   percentage given as a fraction: write 0.05 for 5 %. This applies to
   `discount_rate`, `inflation_rate`, `import_price_escalation` (also in
   `[reference_tariff]`) and `om_escalation`, in App and the optimizer. The
   `[location]` table of App and of a community takes only `latitude`,
-  `longitude` and `timezone`; it ignored other keys, so remove them.
+  `longitude` and `timezone`; it ignored other keys, so remove them. The
+  optimizer checks a top-level `gcr` for fixed panels too, where it has no effect:
+  remove it, or give a number above 0 and at most 1.
 - App and Monte Carlo warn about a weather file whose metadata states coordinates more than
   50 km from the location, for example with latitude and longitude swapped, and
   about a time zone more than 3.5 hours from the solar time of the longitude.
@@ -167,10 +173,10 @@ cost preset give other financial results than in 0.9.1.
   replacement.
 - The optimizer's `battery.initial_soh` is a fraction, as in App: 0.8 instead of
   80. A value above 1 is refused. Below 1 the battery now starts with the age and
-  use of its past, not only with less capacity, so results change, and it must be
-  above `battery.eol_percentage`.
-- The optimizer refuses `battery.enable_resistance_fade` with the BLAST engine
-  when it reads the config, as App does, and takes only true or false for it.
+  use of its past, not only with less capacity, so results change, and the value must
+  be above `battery.eol_percentage`.
+- The optimizer refuses `battery.enable_resistance_fade = true` with the BLAST
+  engine when it reads the config, as App does. The key takes only true or false.
 - The BLAST state that `return_degradation_state=True` returns holds only the
   newest value of each model array, as the native state does. It held one value
   per simulated day, 1.6 to 3.5 MB as JSON after 19 years, and is now about

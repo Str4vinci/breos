@@ -121,7 +121,9 @@ AC-coupled battery's inverter is added in the same way, unless
 only. App takes one whole price, `battery_replacement_cost`, and lowers all of it,
 so the two then give a different NPV for an AC-coupled battery. They agree when
 the inverter has its own lifetime in both (`battery.inverter_lifetime_years`, in
-App `battery_inverter_lifetime_years`), which also replaces it on its own schedule.
+App `battery_inverter_lifetime_years`), which also replaces it on its own schedule,
+and `battery_replacement_cost_fixed` is 0. That fixed part is added to a price per
+kWh, never to a whole price, and learning does not lower it.
 `battery.replacement_cost` is one whole price for every design, so give only one
 of the two. A used replacement (`battery.replacement_soh` below 1) needs one of
 them, because the storage cost per kWh is that of the first battery:

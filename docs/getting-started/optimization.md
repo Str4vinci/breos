@@ -99,7 +99,8 @@ print(pareto[["Modules", "Battery_kWh", "Tilt", "Azimuth", "Layout"]])
 `pareto` is a DataFrame with one row per non-dominated design, holding the
 sizing columns above, the objective values, ZEB diagnostics, and the
 `Projected_*` fields. `Layout` is `"single"` unless the search also tries
-East–West roofs (see below). There is no single best row. Pick the design
+East–West roofs (see below) or sizes a tracker. A tracker has the layout
+`"tracker"`, and its `Tilt` and `Azimuth` are `NaN`. There is no single best row. Pick the design
 whose balance of independence and cost matches the project.
 
 {py:func}`~breos.plotting.plot_pareto_front` draws the front, two objectives
