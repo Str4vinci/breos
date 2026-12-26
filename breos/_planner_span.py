@@ -169,7 +169,7 @@ def run_candidates(
     instructions: DayInstructions,
     battery: BatteryLimits,
     inverter: InverterModel,
-    coupling: AcCoupling,
+    coupling: Optional[AcCoupling],
     hours: float,
     work: PlannerWork,
     keep_flows: bool,
@@ -195,7 +195,8 @@ def run_candidates(
         _thermal,
     ) = battery
     (inv_eff, inv_cap_wh, ac_output_scale, curve_ac, curve_eff, cable_k, _night_wh, pow_two) = inverter
-    (ac_coupled, battery_inverter_wh, battery_inverter_eff) = coupling[:3]
+    if coupling is not None:
+        (battery_inverter_wh, battery_inverter_eff) = coupling[:2]
     grid_eff, grid_import_cap_wh = instructions[4], instructions[5]
     flat_ac, flat_eff = curve_ac[:0], curve_eff[:0]
     full_cap_wh = _derated_cap(inv_cap_wh, 1.0)
@@ -266,7 +267,7 @@ def run_candidates(
                 target_energy = emin + target * (emax - emin)
                 if allowed:
                     floor = target_energy
-            if ac_coupled:
+            if coupling is not None:
                 result = _dispatch_ac_step(
                     pv_wh,
                     calendar.chain_ac[source],
@@ -378,7 +379,7 @@ def plan_target(
     instructions: DayInstructions,
     battery: BatteryLimits,
     inverter: InverterModel,
-    coupling: AcCoupling,
+    coupling: Optional[AcCoupling],
     hours: float,
     work: PlannerWork,
 ) -> int:
@@ -562,9 +563,9 @@ def planner_span(
     series: StepSeries,
     battery: BatteryLimits,
     inverter: InverterModel,
-    coupling: AcCoupling,
+    coupling: Optional[AcCoupling],
     site: SiteLimits,
-    vehicle: VehicleDay,
+    vehicle: Optional[VehicleDay],
     discharge_out: np.ndarray,
     reserve_out: np.ndarray,
     target_out: np.ndarray,

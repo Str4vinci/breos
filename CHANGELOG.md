@@ -212,6 +212,8 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 - Runs with an electric car are faster in the same way. Results do not change.
 - So are runs with the daily planner (`daily_persistence`), except on the days
   near a clock change and at the ends of the year. Results do not change.
+- With Numba, the first run after an installation compiles only the code it uses:
+  none for a car or an AC-coupled battery without one. Results do not change.
 - The `breos` command starts through `breos.__main__`, and `python -m breos` now
   works too. An editable installation needs `uv sync` or `pip install -e .` once
   more.

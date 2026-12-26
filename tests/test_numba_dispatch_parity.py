@@ -522,3 +522,23 @@ def test_compiled_conversion_applies_zero_derate_to_unbounded_inverter():
     np.testing.assert_array_equal(ac, [0.0, 960.0])
     np.testing.assert_array_equal(loss, [0.0, 40.0])
     np.testing.assert_array_equal(clip, [1000.0, 0.0])
+
+
+@pytest.mark.parametrize("function", ["_dispatch_day", "run_candidates"])
+def test_a_run_without_a_vehicle_or_an_ac_battery_does_not_compile_their_code(function):
+    from numba.core import analysis, compiler, ir, types
+
+    from breos import _dispatch, _planner_span
+
+    source = getattr(_dispatch, function, None) or getattr(_planner_span, function)
+    names = source.__code__.co_varnames[: source.__code__.co_argcount]
+
+    def called(absent):
+        blocks = compiler.run_frontend(source)
+        analysis.dead_branch_prune(blocks, [types.none if name in absent else types.float64 for name in names])
+        values = [statement.value for block in blocks.blocks.values() for statement in block.find_insts(ir.Assign)]
+        return {value.name for value in values if isinstance(value, ir.Global)}
+
+    optional = {"_dispatch_ac_step", "_dispatch_vehicle_step", "_dispatch_vehicle_away_step"}
+    assert called(()) & optional == ({"_dispatch_ac_step"} if function == "run_candidates" else optional)
+    assert not called(("coupling", "vehicle")) & optional
