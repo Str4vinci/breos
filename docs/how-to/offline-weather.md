@@ -2,7 +2,7 @@
 
 ## Run the same place again
 
-BREOS keeps each PVGIS download, so a second run of the same place needs no
+BREOS keeps each PVGIS or NASA POWER download, so a second run of the same place needs no
 network and skips the download. There is nothing to set up. The copy is
 used for the same request only: other coordinates, another calendar year or
 UTC offset, or a different terrain-horizon setting downloads again, and so
@@ -22,10 +22,10 @@ breos cache clear   # delete them
 Set the environment variable `BREOS_CACHE_DIR` to use another folder, or to
 `off` to keep nothing.
 
-A copy is used for 90 days, because PVGIS updates its typical years from time
+A copy is used for 90 days, because the providers update their data from time
 to time. After that BREOS downloads again, and if that fails it uses the old
 copy and warns. `provenance.weather.retrieval` in the results records whether
-the weather came from `"cache"` or `"download"`, and when PVGIS sent it.
+the weather came from `"cache"` or `"download"`, and when it was downloaded.
 
 For a study, do not rely on this cache: results would change when PVGIS updates
 its data. Keep the weather file with the study, as the next sections show. A
@@ -33,6 +33,56 @@ its data. Keep the weather file with the study, as the next sections show. A
 
 Open-Meteo responses have their own cache, `.cache.sqlite` in the working
 directory, for 30 days.
+
+## When PVGIS is not available
+
+If PVGIS does not answer, BREOS can take the weather from
+[NASA POWER](https://power.larc.nasa.gov/), which covers the whole world and
+needs no account:
+
+```bash
+breos run --config config.toml --weather-provider nasa-power
+```
+
+or `weather_provider = "nasa-power"` in the config. BREOS never changes the
+provider by itself, because the results would differ. With this setting it does
+not read the `weather/` folder.
+
+`weather_year` chooses the year:
+
+| `weather_year` | Weather |
+|---|---|
+| `"typical"` (default) | Twelve real months, each the most typical of 2005 to 2023 in sunlight, temperature, humidity and wind (ISO 15927-4). Temperature, wind and humidity are blended over the eight hours on each side of a join |
+| `"nearest-average"` | The one real year of 2005 to 2023 with yearly sunlight nearest to the average |
+| A year, such as `2019` | That year. NASA POWER has them from 2001 |
+
+`provenance.weather.year_selection` in the results names the year, or the year
+of each month. A 29 February is left out, and filled for a leap year as for
+PVGIS.
+
+NASA POWER differs from PVGIS in two ways:
+
+- **There is no terrain shading.** PVGIS includes the hills on the horizon. The
+  results record `horizon.status = "not_applied"`. Set
+  [`horizon_profile`](sky-model-and-horizon.md) to add your own horizon.
+- **The sunlight grid is coarse**, about 100 km. It misses local differences,
+  for example near a coast or mountains.
+
+Yearly sunlight on a surface tilted 30° toward the equator, for the typical year
+of each provider. The PVGIS years are the files in `validation/data/weather/`:
+
+| Site | PVGIS (kWh/m²) | NASA POWER (kWh/m²) | Difference |
+|---|---:|---:|---:|
+| Porto | 1937 | 1827 | -5.7 % |
+| Berlin | 1276 | 1162 | -9.0 % |
+| Nairobi | 1804 | 1805 | 0.0 % |
+| Golden, Colorado | 2278 | 2048 | -10.1 % |
+| Melbourne | 1876 | 1847 | -1.5 % |
+| São Paulo | 1770 | 1665 | -5.9 % |
+| New Delhi | 2164 | 1780 | -17.8 % |
+
+PVGIS typical years differ among themselves too. Two downloads for Porto in
+December 2026, for points 1 km apart, gave 1833 and 1897 kWh/m².
 
 ## Keep a weather file with the project
 
@@ -109,7 +159,7 @@ or `weather_file = "inputs/porto_tmy.csv"` in a config file, or
 relative path is taken from the working directory, as for `rlp_directory`
 and `battery_temperature`. Any filename works, a gzip-compressed `.csv.gz` is
 read as it is, and the location may be a preset or a coordinate dict. The
-App then neither scans `weather/` nor fetches from PVGIS, and a missing file
+App then neither scans `weather/` nor fetches weather, and a missing file
 is an error when the App is built. A digest-matching `.csv.metadata.json`
 sidecar next to the file is read as for the cache, and the year rules above
 apply.

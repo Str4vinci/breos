@@ -6,6 +6,14 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 
 ### Added
 
+- `weather_provider = "nasa-power"` (`--weather-provider`) takes the weather from
+  NASA POWER, for use when PVGIS is down. `weather_year` chooses a typical year
+  built from the months of 2005 to 2023 by the method of ISO 15927-4 (the
+  default), the real year with sunlight nearest to the average, or a named year.
+  PVGIS stays the default. NASA POWER has no terrain shading and a coarser
+  sunlight grid; at seven sites its typical year gave 0 to 18 % less sunlight on a
+  tilted surface. `breos.fetch_nasa_power_weather` returns the same weather.
+- The error of a failed PVGIS download names the ways to go on.
 - `dual_axis_layout` describes a group of dual-axis trackers: the size of one
   tracker, the number of trackers and their spacing. They then shade each other
   when the sun is low. Without it, a dual-axis tracker stands alone, as before.

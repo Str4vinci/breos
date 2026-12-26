@@ -1046,6 +1046,8 @@
    "smart_charging": null,
    "weather_file": null,
    "weather_source": null,
+   "weather_provider": "pvgis",
+   "weather_year": "typical",
    "pv_arrays": null,
    "tracking": "fixed",
    "axis_tilt": 0.0,

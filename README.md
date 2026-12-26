@@ -114,7 +114,7 @@ for the full list of extras and a source setup.
 
 ## Features
 
-- **Weather:** TMY from PVGIS, local weather files, and historical data from Open-Meteo at hourly or 15-minute resolution.
+- **Weather:** typical years from PVGIS or NASA POWER, local weather files, and historical data from Open-Meteo at hourly or 15-minute resolution.
 - **PV production:** pvlib CEC single-diode model, with a small example module catalog to get started.
 - **Multi-array systems:** combine multiple faces/orientations (e.g. an east-west roof) at the DC stage instead of one representative tilt.
 - **Battery:** energy balance with calendar + cycle aging (Naumann 2020, Lam 2025) and field-calibrated LFP parameters, or one of 14 vendored BLAST-Lite aging models.
@@ -179,7 +179,7 @@ BREOS stands on work done by others:
 - **[demandlib](https://demandlib.readthedocs.io/)** — basis for the bundled
   example H0 load profiles.
 - **[pymoo](https://pymoo.org/)** — NSGA-II multi-objective optimization.
-- **PVGIS (EU JRC)** and **Open-Meteo:** weather and solar
+- **PVGIS (EU JRC)**, **NASA POWER** and **Open-Meteo:** weather and solar
   resource data.
 
 Model choices, defaults, and any errors in how these are combined are BREOS's

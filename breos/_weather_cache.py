@@ -1,7 +1,7 @@
-"""PVGIS downloads kept between runs, in the user's cache folder.
+"""PVGIS and NASA POWER downloads kept between runs, in the user's cache folder.
 
 One file per request, named by a digest of every request parameter and holding
-the parsed hourly frame, PVGIS's metadata and the download date. A file that
+the hourly frame, the provider's metadata and the download date. A file that
 cannot be read is a miss, and a folder that cannot be written keeps nothing:
 the cache never stops a run that could download.
 """
@@ -27,9 +27,10 @@ import pandas as pd
 logger = logging.getLogger(__name__)
 
 CACHE_DIR_VARIABLE = "BREOS_CACHE_DIR"
-# PVGIS changes its typical years rarely, but it does.
+# The providers change their data rarely, but they do.
 MAX_AGE = timedelta(days=90)
 _FORMAT = 1
+_FOLDERS = ("pvgis-tmy", "nasa-power")
 
 Response = tuple[pd.DataFrame, dict[str, Any]]
 
@@ -50,28 +51,37 @@ def cache_directory() -> Path | None:
     return (Path(base) if os.path.isabs(base) else Path.home() / ".cache") / "breos"
 
 
-def _tmy_folder() -> Path | None:
+def _download_folder(name: str) -> Path | None:
     try:
         root = cache_directory()
     except RuntimeError:  # no home folder
         return None
-    return None if root is None else root / "pvgis-tmy"
+    return None if root is None else root / name
 
 
 def clear_cache() -> int:
     """Delete the stored downloads and nothing else; return how many there were."""
-    folder = _tmy_folder()
-    if folder is None or not folder.is_dir():
-        return 0
-    stored = list(folder.glob("*.npz"))
-    for path in [*stored, *folder.glob("*.tmp")]:
-        path.unlink(missing_ok=True)
-    with contextlib.suppress(OSError):
-        folder.rmdir()
-    return len(stored)
+    count = 0
+    for name in _FOLDERS:
+        folder = _download_folder(name)
+        if folder is None or not folder.is_dir():
+            continue
+        stored = list(folder.glob("*.npz"))
+        for path in [*stored, *folder.glob("*.tmp")]:
+            path.unlink(missing_ok=True)
+        with contextlib.suppress(OSError):
+            folder.rmdir()
+        count += len(stored)
+    return count
 
 
-def cached_tmy(request: Mapping[str, Any], download: Callable[[], Response]) -> tuple[pd.DataFrame, dict, dict]:
+def cached_weather(
+    request: Mapping[str, Any],
+    download: Callable[[], Response],
+    *,
+    provider: str = "PVGIS",
+    folder: str = "pvgis-tmy",
+) -> tuple[pd.DataFrame, dict, dict]:
     """The hourly frame and metadata of ``request``, stored or downloaded, and where they came from.
 
     ``request`` holds every parameter that decides the response. A stored copy
@@ -80,14 +90,14 @@ def cached_tmy(request: Mapping[str, Any], download: Callable[[], Response]) -> 
     """
     import requests
 
-    folder = _tmy_folder()
+    directory = _download_folder(folder)
     key, path = "", None
-    if folder is not None:
+    if directory is not None:
         key = json.dumps({"format": _FORMAT, **request}, sort_keys=True)
-        path = folder / f"{hashlib.sha256(key.encode()).hexdigest()[:32]}.npz"
+        path = directory / f"{hashlib.sha256(key.encode()).hexdigest()[:32]}.npz"
     stored = None if path is None else _read(path, key)
     if stored is not None and abs(datetime.now(timezone.utc) - stored[2]) <= MAX_AGE:
-        logger.info("Using the PVGIS weather downloaded on %s from %s", stored[2].date(), path)
+        logger.info("Using the %s weather downloaded on %s from %s", provider, stored[2].date(), path)
         return stored[0], stored[1], _record("cache", stored[2])
     try:
         frame, metadata = download()
@@ -95,7 +105,7 @@ def cached_tmy(request: Mapping[str, Any], download: Callable[[], Response]) -> 
         if stored is None:
             raise
         warnings.warn(
-            f"The PVGIS download failed ({type(exc).__name__}), so this run uses the weather downloaded on "
+            f"The {provider} download failed ({type(exc).__name__}), so this run uses the weather downloaded on "
             f"{stored[2].date()}, which is older than {MAX_AGE.days} days",
             UserWarning,
             stacklevel=3,
@@ -106,7 +116,7 @@ def cached_tmy(request: Mapping[str, Any], download: Callable[[], Response]) -> 
         try:
             _write(path, key, frame, metadata, retrieved)
         except (OSError, TypeError, ValueError) as exc:
-            logger.info("The PVGIS weather was not kept in %s: %s", path.parent, exc)
+            logger.info("The %s weather was not kept in %s: %s", provider, path.parent, exc)
     return frame, metadata, _record("download", retrieved)
 
 
@@ -160,5 +170,5 @@ def _read(path: Path, key: str) -> tuple[pd.DataFrame, dict[str, Any], datetime]
     except FileNotFoundError:
         return None
     except Exception as exc:  # zipfile and NumPy raise many types for a damaged file, and each is a miss
-        logger.info("Ignoring the stored PVGIS weather %s: %s", path, exc)
+        logger.info("Ignoring the stored weather %s: %s", path, exc)
         return None

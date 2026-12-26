@@ -83,7 +83,8 @@ season where configured). For example, with
 Set these App keys once in `[community]`; repeating one inside a site is
 refused even if its value agrees:
 
-`location`, `weather_file`, `weather_source`, `start_date`, `resolution`,
+`location`, `weather_file`, `weather_source`, `weather_provider`,
+`weather_year`, `start_date`, `resolution`,
 `projection_years`, `currency`, `execution_backend`, `discount_rate`,
 `inflation_rate`, `import_price_escalation`, `om_escalation`,
 `replacement_cost_learning`, `sell_price_inflation`.

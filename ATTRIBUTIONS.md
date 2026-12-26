@@ -36,6 +36,7 @@ Users can still provide these files locally through `rlp_directory` when their s
 |---------|---------|---------|---------|
 | **Open-Meteo** Historical Weather API | `breos/weather.py` (`fetch_weather_data`) | Data licensed **CC-BY 4.0**. | **Free API tier is non-commercial.** Commercial workloads require a paid Open-Meteo subscription. Attribution required: "Weather data by Open-Meteo.com". |
 | **PVGIS** (JRC) | `breos/weather.py` (`fetch_tmy_weather_data`) | Governed by Commission Decision 2011/833/EU on reuse of Commission documents — free reuse including commercial, with attribution. | Attribution: "© European Union, [year], PVGIS". |
+| **NASA POWER** Hourly API | `breos/nasa_power.py` (`fetch_nasa_power_weather`) | NASA asks for its reference in publications; see its [referencing guide](https://power.larc.nasa.gov/docs/referencing/). | Attribution: "The data was obtained from National Aeronautics and Space Administration (NASA) Langley Research Center's Prediction Of Worldwide Energy Resources (POWER) project funded through the NASA Earth Science Division", with the version and the access date. |
 
 ## Python dependencies
 

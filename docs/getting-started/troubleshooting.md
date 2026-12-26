@@ -37,7 +37,9 @@ keys.
 The quickstart simulation loads a matching file from the current working
 directory's `weather/` folder when available; otherwise it uses the PVGIS
 weather it kept from an earlier run of the same place, or fetches it. Check
-internet access and retry before changing model settings.
+internet access and retry before changing model settings. If PVGIS is down, run
+with `--weather-provider nasa-power`; see
+[When PVGIS is not available](../how-to/offline-weather.md#when-pvgis-is-not-available).
 
 For repeatable or offline work, seed the weather cache as shown in
 [Run offline with cached weather](../how-to/offline-weather.md).
