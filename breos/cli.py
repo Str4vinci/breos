@@ -10,18 +10,21 @@ import functools
 import hashlib
 import itertools
 import json
+import multiprocessing
 import os
 import shlex
+import signal
 import sqlite3
 import sys
 import tomllib
 import warnings
+from collections.abc import Callable, Iterator
 from contextlib import nullcontext
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, NamedTuple, Sequence
 
 from breos._run_summary import format_run_summary
-from breos._sweep_restart import open_sweep_records, refuse_unsaved_run
+from breos._sweep_restart import SavedRun, open_sweep_records, refuse_unsaved_run, simulate_saved
 from breos._weather_cache import CACHE_DIR_VARIABLE, cache_directory, clear_cache
 from breos.app import App, _revalued_config
 from breos.app_config import (
@@ -34,12 +37,12 @@ from breos.app_config import (
     resolve_app_config,
     validate_montecarlo_config,
 )
-from breos.app_inputs import _input_cache_key, reuse_prepared_inputs
+from breos.app_inputs import _PREPARED_INPUTS_CACHE, _input_cache_key, reuse_prepared_inputs
 from breos.app_results import _infinity_as_text
 from breos.config_schema import MappingOf, unknown_keys_message
 from breos.constants import _ROUND_TRIP_EFFICIENCY
 from breos.degradation import get_battery_model_profile, list_battery_models
-from breos.execution import EXECUTION_BACKENDS
+from breos.execution import EXECUTION_BACKENDS, limit_worker_threads
 from breos.io import nonfinite_to_none
 from breos.load_profiles import PROFILES, resolve_profile_file
 from breos.meter_files import METER_SOURCES
@@ -47,6 +50,10 @@ from breos.pv_modules import MODULES
 from breos.resources import load_config_json, rlp_resource
 from breos.solar import resolve_pvwatts_losses
 from breos.utils import package_version
+
+# Printed as one line instead of a traceback. ImportError covers a missing
+# optional extra, such as numba for execution_backend="numba".
+_REPORTED_ERRORS = (ImportError, OSError, TypeError, ValueError, RuntimeError, sqlite3.Error)
 
 
 def _sha256(path: Path) -> str:
@@ -643,6 +650,91 @@ def _config_text(value: Any) -> str:
     return json.dumps(value, sort_keys=True, default=repr)
 
 
+class _SweepRun(NamedTuple):
+    """One grid point: its place in the grid, varied values, run config and resolved summary."""
+
+    place: int
+    varied: dict[str, Any]
+    config: dict[str, Any]
+    summary: dict[str, Any]
+    # The revalue() changes that price the run from the first run of its group; None for that first run.
+    changes: dict[str, Any] | None
+
+
+# The runs that share one simulation, the simulated one first, and what the restart file holds of that one.
+_SweepTask = tuple[list[_SweepRun], SavedRun | None]
+# Their CSV rows by place in the grid, and the simulated run's new record when there is a restart file.
+_SweepOutcome = tuple[dict[int, dict[str, Any]], tuple[str, bytes] | None]
+
+
+def _run_sweep_group(task: _SweepTask) -> _SweepOutcome:
+    """Simulate the first run of a group and price the others from it."""
+    (first, *repriced), saved = task
+    app = App(first.config)
+    record = None
+    if saved is None:
+        app.simulate()
+    else:
+        record = simulate_saved(app, first.place + 1, saved)
+    rows = {first.place: _sweep_row(first.place + 1, first.varied, first.summary, app.result())}
+    for run in repriced:
+        assert run.changes is not None
+        rows[run.place] = _sweep_row(run.place + 1, run.varied, run.summary, app.revalue(run.changes))
+    return rows, record
+
+
+# A warning as text, so that no worker has to send an object that only it can rebuild.
+_WorkerWarning = tuple[str, type[Warning], str, int]
+
+
+def _initialize_sweep_worker() -> None:
+    """Initialise a sweep worker: one native thread, and one input preparation kept between its groups."""
+    # Ctrl-C reaches every process of the terminal. The parent stops the workers.
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    limit_worker_threads()
+    # As reuse_prepared_inputs, for the life of the process.
+    _PREPARED_INPUTS_CACHE.set({})
+
+
+def _run_sweep_group_in_worker(task: _SweepTask) -> tuple[_SweepOutcome, list[_WorkerWarning]]:
+    """:func:`_run_sweep_group`, with its warnings for the parent to show."""
+    with warnings.catch_warnings(record=True) as caught:
+        try:
+            outcome = _run_sweep_group(task)
+        except _REPORTED_ERRORS as exc:
+            # Only its text is printed, and some errors of other libraries lose it between processes.
+            raise RuntimeError(str(exc)) from None
+    return outcome, [(str(w.message), w.category, w.filename, w.lineno) for w in caught]
+
+
+def _run_sweep_groups(tasks: Iterator[_SweepTask], n_procs: int, finish: Callable[[_SweepOutcome], None]) -> None:
+    """Run each group and give its outcome to ``finish``, in this process, as soon as it is ready."""
+    with reuse_prepared_inputs():
+        if n_procs > 1:
+            # Alone, so that the workers find the downloaded weather and the compiled code on disk.
+            finish(_run_sweep_group(next(tasks)))
+            waiting = list(tasks)
+            if len(waiting) > 1:
+                _run_in_sweep_workers(waiting, n_procs, finish)
+                return
+            tasks = iter(waiting)
+        for task in tasks:
+            finish(_run_sweep_group(task))
+
+
+def _run_in_sweep_workers(tasks: list[_SweepTask], n_procs: int, finish: Callable[[_SweepOutcome], None]) -> None:
+    # A fresh process on every system: a forked one would hold the open restart file and none of the solver's threads.
+    context = multiprocessing.get_context("spawn")
+    # One registry for the sweep, so that a warning of another library is shown once.
+    shown: dict[Any, Any] = {}
+    # An error or Ctrl-C leaves this block, which stops the workers at once.
+    with context.Pool(min(n_procs, len(tasks)), initializer=_initialize_sweep_worker) as pool:
+        for outcome, caught in pool.imap_unordered(_run_sweep_group_in_worker, tasks):
+            for text, category, filename, line in caught:
+                warnings.warn_explicit(text, category, filename, line, registry=shown)
+            finish(outcome)
+
+
 def _sweep(args: argparse.Namespace) -> int:
     config = _load_config(args.config)
     _ignore_unused_runner_sections(config, command="sweep", used_sections=frozenset({"sweep"}))
@@ -652,6 +744,8 @@ def _sweep(args: argparse.Namespace) -> int:
     restart_file, extend_from = args.restart_file, args.extend_from
     if extend_from is not None and restart_file is None:
         raise ValueError("--extend-from also needs --restart-file, a new file for the new sweep")
+    if args.n_procs < 1:
+        raise ValueError("--n-procs must be at least 1")
 
     grid = _normalise_sweep_grid(raw_grid)
     # Every grid point is resolved before the first one runs, so a bad
@@ -711,30 +805,25 @@ def _sweep(args: argparse.Namespace) -> int:
     order = sorted(
         range(len(runs)), key=lambda index: (first_seen[input_keys[simulated_by[index]]], simulated_by[index])
     )
+    groups: dict[int, list[_SweepRun]] = {}
+    for index in order:
+        groups.setdefault(simulated_by[index], []).append(_SweepRun(index, *runs[index], changes_for.get(index)))
     by_index: dict[int, dict[str, Any]] = {}
-    base: tuple[int, App] | None = None
     opened: Any = nullcontext()
     if restart_file is not None:
         # What ran, not "auto" or a default that the file leaves out.
         ran = _dates_as_text({**config, "execution_backend": ", ".join(sorted(backends))})
         opened = open_sweep_records(restart_file, extend_from, ran, _dates_as_text(grid), years)
-    with reuse_prepared_inputs(), opened as records:
-        for index in order:
-            varied, run_config, summary = runs[index]
-            if index in changes_for:
-                assert base is not None and base[0] == simulated_by[index]
-                result = base[1].revalue(changes_for[index])
-            else:
-                # One finished run is kept at a time; the order keeps each group together.
-                base = None
-                app = App(run_config)
-                if records is None:
-                    app.simulate()
-                else:
-                    records.simulate(app, index + 1)
-                result = app.result()
-                base = (index, app)
-            by_index[index] = _sweep_row(index + 1, varied, summary, result)
+    with opened as records:
+
+        def finish(outcome: _SweepOutcome) -> None:
+            rows, record = outcome
+            by_index.update(rows)
+            if record is not None:
+                records.store(min(rows) + 1, record)
+
+        tasks = ((group, None if records is None else records.saved(first + 1)) for first, group in groups.items())
+        _run_sweep_groups(tasks, args.n_procs, finish)
     rows = [by_index[index] for index in range(len(runs))]
 
     _write_sweep_csv(rows, args.output)
@@ -1187,6 +1276,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Start from the saved runs of the same sweep over fewer projection_years, or with another end-of-life "
         "rule for the battery. This file is only read; --restart-file must name another one for the new sweep.",
     )
+    sweep.add_argument("--n-procs", type=int, default=1, help="Worker processes for independent runs (default: 1).")
     sweep.add_argument("--json", action="store_true", help="Print machine-readable summary to stdout.")
     sweep.set_defaults(func=_sweep)
 
@@ -1314,9 +1404,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 def _dispatch(args: argparse.Namespace) -> int:
     try:
         return args.func(args)
-    # ImportError covers a missing optional extra, such as numba for
-    # execution_backend="numba".
-    except (ImportError, OSError, TypeError, ValueError, RuntimeError, sqlite3.Error) as exc:
+    except _REPORTED_ERRORS as exc:
         print(f"breos: error: {exc}", file=sys.stderr)
         return 1
 
