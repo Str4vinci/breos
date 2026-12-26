@@ -445,7 +445,7 @@ class _DayEvaluator:
         self.step_arrays = [
             value
             for value in (
-                *(value for group in self.day_arguments[3:] for value in group),
+                *(value for group in self.day_arguments[3:] if group is not None for value in group),
                 problem.import_price_per_kwh,
                 problem.export_price_per_kwh,
             )
