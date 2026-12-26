@@ -754,6 +754,8 @@ def _run_input_files(resolved: ResolvedAppConfig) -> list[Path]:
     cache = Path("weather")
     if cfg["weather_file"] is not None:
         weather = [Path(cfg["weather_file"])]
+    elif cfg["weather_provider"] != "pvgis":
+        weather = []
     elif resolved.loc_key and cache.is_dir():
         # Every saved typical year of the site: the run picks one of them.
         parsed = [(path, parse_weather_filename(path.name)) for path in cache.iterdir()]
@@ -1051,7 +1053,7 @@ def _cache_command(args: argparse.Namespace) -> int:
     elif args.action == "path":
         print(folder)
     else:
-        print(f"Deleted {clear_cache()} stored PVGIS download(s) from {folder}")
+        print(f"Deleted {clear_cache()} stored weather download(s) from {folder}")
     return 0
 
 
@@ -1107,7 +1109,7 @@ def build_parser() -> argparse.ArgumentParser:
     validate.add_argument("--json", action="store_true", help="Write machine-readable JSON.")
     validate.set_defaults(func=_validate_config)
 
-    cache = subparsers.add_parser("cache", help="Find or clear the PVGIS weather kept between runs.")
+    cache = subparsers.add_parser("cache", help="Find or clear the PVGIS and NASA POWER weather kept between runs.")
     cache.add_argument("action", choices=("path", "clear"), help="Print the cache folder, or delete what it holds.")
     cache.set_defaults(func=_cache_command)
 

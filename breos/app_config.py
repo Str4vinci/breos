@@ -91,6 +91,7 @@ from breos.execution import (
 from breos.holidays import NAMED_HOLIDAY_CALENDARS
 from breos.inverter import AcCable, InverterConversion, inverter_ac_capacity_w
 from breos.load_profiles import PROFILE_UNITS, resolve_profile_key, validate_profile_options
+from breos.nasa_power import WEATHER_PROVIDERS, check_weather_year
 from breos.pv.decomposition import DECOMPOSITION_MODELS
 from breos.pv.horizon import normalise_horizon_profile
 from breos.pv.mismatch import DEFAULT_BYPASS_DIODE_VOLTAGE_V
@@ -339,6 +340,10 @@ def _upper(value: Any) -> Any:
 
 def _underscored(value: Any) -> Any:
     return value.replace("-", "_") if isinstance(value, str) and value else value
+
+
+def _whole_number_text(value: Any) -> Any:
+    return int(value) if isinstance(value, str) and value.isdecimal() else value
 
 
 def _path_string(value: Any) -> str | None:
@@ -1167,6 +1172,31 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
             "[Run offline with cached weather](../how-to/offline-weather.md)"
         ),
         summary="simulation.weather_source",
+    ),
+    "weather_provider": AppConfigField(
+        default="pvgis",
+        normalizer=_lower,
+        check=choice(WEATHER_PROVIDERS),
+        cli_help="Service that supplies the weather when no local file is used.",
+        doc=(
+            '`"pvgis"` uses a matching file in `weather/`, or else fetches a typical year from PVGIS. `"nasa-power"` '
+            "reads no local file and fetches from NASA POWER, for use when PVGIS is not available. Its sunlight grid "
+            "is coarser and it has no terrain shading; see "
+            "[When PVGIS is not available](../how-to/offline-weather.md#when-pvgis-is-not-available)"
+        ),
+        summary="simulation.weather_provider",
+    ),
+    "weather_year": AppConfigField(
+        default="typical",
+        check=check_weather_year,
+        normalizer=_whole_number_text,
+        cli_help="Year of NASA POWER weather: 'typical', 'nearest-average' or a year such as 2019.",
+        doc=(
+            'Year of NASA POWER weather. `"typical"` joins the most typical month of each kind from 2005 to 2023 '
+            '(ISO 15927-4), `"nearest-average"` takes the one real year with sunlight nearest to their average, and a '
+            'number such as `2019` takes that year. PVGIS supplies `"typical"` only'
+        ),
+        summary="simulation.weather_year",
     ),
     # Config-file/API-only fields.
     "costs": AppConfigField(
@@ -3357,6 +3387,7 @@ def _validate_time_and_weather(cfg: dict[str, Any]) -> None:
     )
     _validate_weather_source(cfg)
     _validate_weather_file(cfg)
+    _validate_weather_provider(cfg)
     cfg["horizon_profile"] = normalise_horizon_profile(cfg["horizon_profile"])
     cfg["bifacial_model"] = normalise_model_name(cfg["bifacial_model"])
     overrides = cfg.get("pv_loss_overrides")
@@ -3409,6 +3440,17 @@ def _validate_weather_file(cfg: dict[str, Any]) -> None:
         )
     if not Path(weather_file).is_file():
         raise FileNotFoundError(f"weather_file not found: {weather_file}")
+
+
+def _validate_weather_provider(cfg: dict[str, Any]) -> None:
+    """Refuse a provider next to a local file, and a ``weather_year`` PVGIS cannot supply."""
+    if cfg["weather_provider"] == "pvgis":
+        if cfg["weather_year"] != "typical":
+            raise ValueError("'weather_year' needs weather_provider = 'nasa-power'; PVGIS supplies a typical year only")
+        return
+    for key in ("weather_file", "weather_source"):
+        if cfg[key] is not None:
+            raise ValueError(f"'weather_provider' fetches weather, and '{key}' reads a local file; set one of them")
 
 
 def _validate_economics(cfg: dict[str, Any]) -> None:
@@ -3957,8 +3999,16 @@ def override_config(base: Mapping[str, Any], overrides: Mapping[str, Any]) -> di
     Setting ``inverter_ac_rating_kw`` over a file that sets
     ``inverter_loading_ratio`` replaces the ratio, as any flag replaces the
     file's value. Both set in one layer still raise when the config resolves.
+    The weather keys work the same way: a local file replaces a provider and
+    its year, NASA POWER replaces a local file, and PVGIS a NASA POWER year.
     """
     dropped = {EXCLUSIVE_ALTERNATIVES[key] for key in overrides if key in EXCLUSIVE_ALTERNATIVES}
+    if overrides.get("weather_file") is not None or overrides.get("weather_source") is not None:
+        dropped |= {"weather_provider", "weather_year"}
+    if overrides.get("weather_provider") == "nasa-power":
+        dropped |= {"weather_file", "weather_source"}
+    elif overrides.get("weather_provider") == "pvgis":
+        dropped.add("weather_year")
     return {key: value for key, value in base.items() if key not in dropped or key in overrides}
 
 

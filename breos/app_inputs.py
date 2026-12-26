@@ -27,6 +27,7 @@ from breos.app_config import (
 )
 from breos.electrical import string_cable_loss, string_limited_dc
 from breos.inverter import AcCable, InverterConversion, InverterUnits, ac_derate
+from breos.nasa_power import fetch_nasa_power_weather
 from breos.pv import _solver
 from breos.pv.decomposition import decompose_ghi, needs_decomposition, weather_step
 from breos.pv.horizon import apply_terrain_horizon_profile
@@ -571,6 +572,8 @@ def load_weather_for_simulation(
     solar_position: str = DEFAULT_SOLAR_POSITION,
     irradiance_resampling: str = "auto",
     weather_source: str | None = None,
+    weather_provider: str = "pvgis",
+    weather_year: str | int = "typical",
     period: SimulationPeriod | None = None,
     weather_file: str | None = None,
     irradiance_decomposition: str | None = None,
@@ -594,6 +597,9 @@ def load_weather_for_simulation(
     filename's source part. A requested source with no matching file is also
     an error, so it never silently becomes a PVGIS fetch.
 
+    ``weather_provider = "nasa-power"`` skips the scan and fetches
+    ``weather_year`` from NASA POWER.
+
     ``irradiance_decomposition`` names the pvlib model that estimates DNI and
     DHI for weather with GHI only (see :func:`breos.pv.decomposition.decompose_ghi`).
     It runs on the restamped weather at its own resolution, before the
@@ -606,6 +612,10 @@ def load_weather_for_simulation(
     if weather_file is not None:
         weather = read_weather_csv(weather_file)
         _require_one_year_weather(weather)
+    elif weather_provider == "nasa-power":
+        weather, _ = fetch_nasa_power_weather(
+            resolved.lat, resolved.lon, weather_year, sample_year=start_year, timezone=resolved.timezone
+        )
     elif resolved.loc_key and weather_path.is_dir():
         try:
             weather = deps.load_weather(
@@ -632,13 +642,19 @@ def load_weather_for_simulation(
         )
 
     if weather is None:
-        weather, _ = deps.fetch_tmy_weather_data(
-            latitude=resolved.lat,
-            longitude=resolved.lon,
-            sample_year=start_year,
-            timezone=resolved.timezone,
-            use_horizon=horizon_profile is None,
-        )
+        try:
+            weather, _ = deps.fetch_tmy_weather_data(
+                latitude=resolved.lat,
+                longitude=resolved.lon,
+                sample_year=start_year,
+                timezone=resolved.timezone,
+                use_horizon=horizon_profile is None,
+            )
+        except OSError as exc:  # every error of requests is one
+            raise ConnectionError(
+                f"PVGIS did not supply weather ({type(exc).__name__}: {exc}). Try again later, set 'weather_file' to "
+                "a weather file, or set 'weather_provider' to 'nasa-power' (CLI: --weather-provider nasa-power)."
+            ) from exc
 
     _ensure_weather_horizon_metadata(weather)
     # Both weather loaders return a DatetimeIndex.
@@ -856,6 +872,8 @@ def prepare_simulation_inputs(
         irradiance_resampling=cfg["irradiance_resampling"],
         irradiance_decomposition=cfg["irradiance_decomposition"],
         weather_source=cfg["weather_source"],
+        weather_provider=cfg["weather_provider"],
+        weather_year=cfg["weather_year"],
         period=period,
         weather_file=cfg["weather_file"],
     )
@@ -1226,6 +1244,8 @@ def _weather_files_fingerprint(cfg: dict[str, Any], resolved: ResolvedAppConfig)
     """
     if cfg["weather_file"] is not None:
         paths = [Path(cfg["weather_file"])]
+    elif cfg["weather_provider"] == "nasa-power":
+        paths = []
     else:
         directory = Path.cwd() / "weather"
         paths = []

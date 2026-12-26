@@ -29,7 +29,7 @@ from pvlib.location import Location
 
 from breos._sun_cache import sun_frame
 from breos._timestamps import TimestampFormatError, iso_timestamp_text
-from breos._weather_cache import cached_tmy
+from breos._weather_cache import cached_weather
 from breos.constants import (
     DEFAULT_INDOOR_CEILING_C,
     DEFAULT_INDOOR_COUPLING_ALPHA,
@@ -697,6 +697,21 @@ def fill_leap_day(weather: pd.DataFrame) -> pd.DataFrame:
     return filled
 
 
+def _timezone_at(latitude: float, longitude: float) -> Optional[str]:
+    from timezonefinder import TimezoneFinder
+
+    return TimezoneFinder().timezone_at(lat=latitude, lng=longitude)
+
+
+def standard_utc_offset(latitude: float, longitude: float, timezone: Optional[str], year: int) -> timedelta:
+    """The UTC offset on 1 January of ``year`` in ``timezone``, which is looked up from the coordinates if None."""
+    # Use the year's first real instant when local New Year midnight is skipped or repeated.
+    start = pd.Timestamp(f"{year}-01-01").tz_localize(
+        timezone or _timezone_at(latitude, longitude), nonexistent="shift_forward", ambiguous=True
+    )
+    return cast(timedelta, start.utcoffset())
+
+
 def fetch_tmy_weather_data(
     latitude: float,
     longitude: float,
@@ -748,19 +763,8 @@ def fetch_tmy_weather_data(
         if is_leap_year(sample_year):
             coerce_year = sample_year - 1
 
-        if timezone is None:
-            from timezonefinder import TimezoneFinder
-
-            tf = TimezoneFinder()
-            timezone = tf.timezone_at(lat=latitude, lng=longitude)
-
-        # Use the year's first real instant when local New Year midnight is skipped or repeated.
-        utc_offset = (
-            pd.Timestamp(f"{sample_year}-01-01")
-            .tz_localize(timezone, nonexistent="shift_forward", ambiguous=True)
-            .utcoffset()
-        )
-        offset_hours = cast(timedelta, utc_offset).total_seconds() / 3600
+        timezone = timezone or _timezone_at(latitude, longitude)
+        offset_hours = standard_utc_offset(latitude, longitude, timezone, sample_year).total_seconds() / 3600
         if not float(offset_hours).is_integer():
             raise ValueError(
                 "PVGIS TMY coercion cannot safely roll a fractional-hour timezone "
@@ -782,10 +786,19 @@ def fetch_tmy_weather_data(
         "roll_utc_offset": roll_utc_offset,
         "coerce_year": None if coerce_year is None else int(coerce_year),
     }
-    tmy_data, metadata, retrieval = cached_tmy(
+
+    def download() -> Tuple[pd.DataFrame, dict]:
+        import requests
+
+        try:
+            return pvlib.iotools.get_pvgis_tmy(latitude, longitude, timeout=120, **request)
+        except KeyError as exc:  # pvlib expects a "message" in every error, and PVGIS does not always send one
+            raise requests.HTTPError(f"PVGIS sent an answer without {exc}") from exc
+
+    tmy_data, metadata, retrieval = cached_weather(
         # pvlib parses the response, so another version of it downloads again.
         {**request, "latitude": float(latitude), "longitude": float(longitude), "pvlib": pvlib.__version__},
-        lambda: pvlib.iotools.get_pvgis_tmy(latitude, longitude, timeout=120, **request),
+        download,
     )
 
     irradiance_offset = float(metadata.get("inputs", {}).get("location", {}).get("irradiance_time_offset", 0.0))

@@ -53,6 +53,8 @@ SHARED_APP_KEYS = frozenset(
         "location",
         "weather_file",
         "weather_source",
+        "weather_provider",
+        "weather_year",
         "start_date",
         "resolution",
         "projection_years",
@@ -146,6 +148,8 @@ class SharedSettings:
     location: str | Mapping[str, Any]
     weather_file: str | None
     weather_source: str | None
+    weather_provider: str
+    weather_year: str | int
     start_date: str
     resolution: Literal["15min"]
     projection_years: int

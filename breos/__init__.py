@@ -77,6 +77,7 @@ if _typing.TYPE_CHECKING:
         build_year_cache,
         run_montecarlo,
     )
+    from breos.nasa_power import fetch_nasa_power_weather
     from breos.optimization import (
         OptimizationResult,
         ProjectedDesignResult,
@@ -165,6 +166,7 @@ _EXPORTS = {
     "apply_indoor_temperature_model": "breos.weather",
     "fetch_forecast_archive": "breos.weather",
     "fetch_satellite_weather": "breos.weather",
+    "fetch_nasa_power_weather": "breos.nasa_power",
     "fetch_tmy_weather_data": "breos.weather",
     "fetch_weather_data": "breos.weather",
     "load_weather": "breos.weather",
@@ -242,6 +244,7 @@ __all__ = [
     # Weather
     "load_weather",
     "fetch_tmy_weather_data",
+    "fetch_nasa_power_weather",
     "decompose_ghi",
     "fetch_weather_data",
     "fetch_forecast_archive",
