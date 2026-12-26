@@ -2767,10 +2767,12 @@ def _dispatch_day_candidates(
             site,
             vehicle,
         )
-        out_import[c, :n] = matrix[R_GRID_IMPORT, lo:hi]
-        out_export[c, :n] = matrix[L_PV_AC_EXPORT, lo:hi]
-        out_discharge[c, :n] = matrix[L_BATTERY_DISCHARGE_DC, lo:hi]
-        out_unserved[c, :n] = matrix[L_SITE_LOAD_UNSERVED, lo:hi]
+        # Step by step: Numba takes seconds to compile the assignment of a slice.
+        for k in range(n):
+            out_import[c, k] = matrix[R_GRID_IMPORT, lo + k]
+            out_export[c, k] = matrix[L_PV_AC_EXPORT, lo + k]
+            out_discharge[c, k] = matrix[L_BATTERY_DISCHARGE_DC, lo + k]
+            out_unserved[c, k] = matrix[L_SITE_LOAD_UNSERVED, lo + k]
         out_end[c] = matrix[R_BATTERY_ENERGY, hi - 1]
 
 
