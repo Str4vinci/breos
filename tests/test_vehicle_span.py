@@ -32,6 +32,7 @@ VEHICLE = dict(
     },
 )
 BATTERY = dict(nominal_energy_wh=5000.0, inverter_ac_capacity_w=4000.0, power_limit_c_rate=0.5)
+AC = dict(coupling="ac", battery_inverter_ac_capacity_w=2500.0, battery_inverter_efficiency=0.95)
 # The day-by-day fade is about 1e-4 of health, so these thresholds are crossed within the run.
 CASES = {
     "battery and vehicle": ({}, {}),
@@ -41,6 +42,11 @@ CASES = {
     "vehicle kept past end of life": ({}, dict(eol_percentage=0.998, enable_replacement=False)),
     "battery retired": (
         dict(eol_percentage=0.998, enable_replacement=False, skipped_replacement_action="retire"),
+        {},
+    ),
+    "ac battery and vehicle": (AC, {}),
+    "ac battery retired": (
+        dict(AC, eol_percentage=0.998, enable_replacement=False, skipped_replacement_action="retire"),
         {},
     ),
     "resistance fade": (dict(enable_resistance_fade=True), dict(calendar_model="naumann")),
@@ -115,6 +121,7 @@ def test_the_cases_cross_their_thresholds():
         ("both replaced", "replaced"),
         ("vehicle retired", "retired"),
         ("battery retired", "retired"),
+        ("ac battery retired", "retired"),
     ):
         core = _run(*CASES[case], freq="h", backend="python")
         events = [*core.aging.end_of_life_events, *core.vehicle_end_of_life_events]

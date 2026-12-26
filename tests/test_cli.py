@@ -3,6 +3,7 @@
 import csv
 import json
 import logging
+import os
 import re
 import subprocess
 import sys
@@ -1243,16 +1244,62 @@ def test_a_long_study_names_the_numba_extra(monkeypatch, capsys, requested, avai
     assert ("breos[fast]" in capsys.readouterr().err) is hint
 
 
+@pytest.mark.skipif(os.name == "nt", reason="needs POSIX permissions and links")
+def test_a_link_to_a_missing_file_is_checked_where_the_file_goes(tmp_path):
+    for name, mode in (("open", 0o755), ("closed", 0o555)):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "link.csv").symlink_to(tmp_path / ("closed" if name == "open" else "open") / "runs.csv")
+    (tmp_path / "closed").chmod(0o555)
+    try:
+        if os.access(tmp_path / "closed", os.W_OK):
+            pytest.skip("this user may write everywhere")
+        cli._check_writable([tmp_path / "closed" / "link.csv"])
+        with pytest.raises(ValueError, match="no permission"):
+            cli._check_writable([tmp_path / "open" / "link.csv"])
+    finally:
+        (tmp_path / "closed").chmod(0o755)
+
+
+def test_a_device_is_a_valid_output():
+    cli._check_writable([Path(os.devnull)], make_parents=False)
+
+
+@pytest.mark.parametrize("backends", [["auto", "python"], ["python", "auto"]])
+def test_a_sweep_suggests_numba_for_any_auto_run(monkeypatch, tmp_path, capsys, backends):
+    _fake_sweep_app(monkeypatch, lambda config: {"npv_savings": 1.0})
+    monkeypatch.setattr("breos._numba_dispatch.numba_available", lambda: False)
+    config = tmp_path / "sweep.toml"
+    config.write_text(
+        'location = "porto"\nn_modules = 8\nannual_consumption_kwh = 3500\n\n[sweep]\n'
+        f"execution_backend = {json.dumps(backends)}\n",
+        encoding="utf-8",
+    )
+    assert cli.main(["sweep", "--config", str(config), "--output", str(tmp_path / "runs.csv")]) == 0
+    assert "breos[fast]" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize(
-    ("config", "text"),
+    ("config", "currency", "text"),
     [
-        ({}, "BREOS defaults (no cost preset)"),
-        ({"cost_preset": "residential_pt"}, "cost preset residential_pt"),
+        ({}, "EUR", "BREOS defaults (no cost preset)"),
+        ({"cost_preset": "residential_pt"}, "EUR", "cost preset residential_pt"),
         (
-            {"cost_preset": "residential_pt", "costs": {"electricity_cost": 0.3}, "tariff": {"name": "x"}},
-            "cost preset residential_pt, with own [costs] and [tariff]",
+            {
+                "cost_preset": "residential_pt",
+                "costs": {"electricity_cost": 0.3},
+                "reference_tariff": {"import_prices": {"all": 0.2}},
+                "export": {"site_export_limit_kva": 5},
+            },
+            "EUR",
+            "cost preset residential_pt and your own [costs], [reference_tariff]",
         ),
+        (
+            {"export": {"prices": {"all": 0.1}}, "battery_replacement_cost": 900.0},
+            "EUR",
+            "BREOS defaults (no cost preset) and your own [export], battery_replacement_cost",
+        ),
+        ({"costs": {"electricity_cost": 0.3}}, "USD", "your own config"),
     ],
 )
-def test_the_summary_says_where_the_prices_come_from(config, text):
-    assert _price_source(config) == text
+def test_the_summary_says_where_the_prices_come_from(config, currency, text):
+    assert _price_source(config, currency) == text

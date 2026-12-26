@@ -168,12 +168,22 @@ def _battery_block(result: dict[str, Any]) -> list[str]:
     return [title, _row("Health at the end", _number(final_soh, 1), "%", note)]
 
 
-def _price_source(config: dict[str, Any]) -> str:
+def _price_source(config: dict[str, Any], currency: str) -> str:
     """Where the run's prices come from: a preset or the defaults, then what the config sets itself."""
     preset = config.get("cost_preset")
-    source = f"cost preset {preset}" if preset else "BREOS defaults (no cost preset)"
-    own = [f"[{table}]" for table in ("costs", "tariff") if config.get(table)]
-    return f"{source}, with own {' and '.join(own)}" if own else source
+    own = [f"[{table}]" for table in ("costs", "tariff", "reference_tariff") if config.get(table)]
+    if (config.get("export") or {}).get("prices"):
+        own.append("[export]")
+    if config.get("battery_replacement_cost") is not None:
+        own.append("battery_replacement_cost")
+    if preset:
+        source = f"cost preset {preset}"
+    elif currency == "EUR":
+        source = "BREOS defaults (no cost preset)"
+    else:
+        # The defaults are in EUR, so a run in other money must set every price.
+        return "your own config"
+    return f"{source} and your own {', '.join(own)}" if own else source
 
 
 def _economics_block(result: dict[str, Any]) -> list[str]:
@@ -191,7 +201,7 @@ def _economics_block(result: dict[str, Any]) -> list[str]:
     if discount_rate is not None:
         details.append(f"{_number(discount_rate * 100, 1).removesuffix('.0')} % discount rate")
     title += ", " + ", ".join(d for d in details if d)
-    lines = [title, _text_row("Prices from", _price_source(provenance.get("resolved_config") or {}))]
+    lines = [title, _text_row("Prices from", _price_source(provenance.get("resolved_config") or {}, currency))]
     lines += _metric_row(result, "Investment", "total_investment", currency)
     lines += _metric_row(result, "Net present value", "npv_savings", currency)
     payback = result.get("payback_year")

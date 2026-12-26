@@ -33,7 +33,7 @@ Battery over 20 years
   Health at the end             88.1 %         replaced in year 17
 
 Economics, 20 years, EUR, 3 % discount rate
-  Prices from                 cost preset residential_pt
+  Prices from               cost preset residential_pt
   Investment                    7788 EUR
   Net present value             1538 EUR
   Discounted payback              18 years

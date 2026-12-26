@@ -201,6 +201,8 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   bits as before. Panels whose shading tables share their axes can come as one
   mapping with an array of all tables.
 - With Numba, BLAST battery ageing runs in compiled code. Results do not change.
+- With Numba, module shading takes about a third less time to compile in the first
+  run after an installation. Results do not change.
 - The optimizer and Monte Carlo are faster. They compute the money and the
   headline figures of a design or run directly from its yearly totals, and build
   the yearly tables only when they are asked for. A Monte Carlo study with PV
@@ -212,14 +214,18 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 - Runs with an electric car are faster in the same way. Results do not change.
 - So are runs with the daily planner (`daily_persistence`), except on the days
   near a clock change and at the ends of the year. This needs the native ageing
-  model and the default settings `forecast = "persistence"` and
-  `decision_boundary = "civil_day"`. Results do not change.
+  model, the default settings `forecast = "persistence"` and
+  `decision_boundary = "civil_day"`, and no site import or export limit. Results
+  do not change.
+- With Numba, the first run after an installation compiles only the code it uses:
+  none for a car or an AC-coupled battery without one. A run with the faster daily
+  planner compiles the simulated day once instead of three times. Results do not
+  change.
 - The summary of `breos run` names where the prices come from: the cost preset or
-  the BREOS defaults, and your own `[costs]` and `[tariff]`.
-- `breos run`, `breos sweep` and `breos montecarlo` check that the output can be
-  written before they simulate.
-- A sweep or Monte Carlo study without Numba says that `breos[fast]` makes it
-  faster.
+  the BREOS defaults, and the prices of your own.
+- `breos run`, `breos sweep` and `breos montecarlo` check for a missing folder or
+  permission at the output before they simulate.
+- A sweep or Monte Carlo study without Numba suggests to install `breos[fast]`.
 - `breos --version` answers without loading the simulator.
 - The `breos` command starts through `breos.__main__`, and `python -m breos` now
   works too. An editable installation needs `uv sync` or `pip install -e .` once

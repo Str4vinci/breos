@@ -121,7 +121,7 @@ def vehicle_span(
     series: StepSeries,
     battery: BatteryLimits,
     inverter: InverterModel,
-    coupling: AcCoupling,
+    coupling: Optional[AcCoupling],
     site: SiteLimits,
     vehicle: VehicleDay,
     window: VehicleWindow,
@@ -155,14 +155,13 @@ def vehicle_span(
     0 writes row ``d`` of ``records`` and ``vehicle_records``.
     """
     (battery_energy, pv_origin, grid_origin, soh_fraction, eff_charge, eff_discharge) = state
-    vehicle_enabled = vehicle[0]
-    (vehicle_energy, vehicle_pv, vehicle_grid, vehicle_away, was_plugged) = vehicle[1:6]
-    vehicle_retired = vehicle[7]
-    vehicle_mode = vehicle[8]
-    (rating_wh, charger_eff, eff_c, eff_d, import_cap_wh) = vehicle[15:20]
-    (away_power_w, away_efficiency) = vehicle[21:23]
-    (plugged, countdown, charge_period, discharge_period) = vehicle[23:27]
-    (charge_ahead, export_period, charge_steps, drive_first, park_hours, drive_second) = vehicle[27:33]
+    (vehicle_energy, vehicle_pv, vehicle_grid, vehicle_away, was_plugged) = vehicle[:5]
+    vehicle_retired = vehicle[6]
+    vehicle_mode = vehicle[7]
+    (rating_wh, charger_eff, eff_c, eff_d, import_cap_wh) = vehicle[14:19]
+    (away_power_w, away_efficiency) = vehicle[20:22]
+    (plugged, countdown, charge_period, discharge_period) = vehicle[22:26]
+    (charge_ahead, export_period, charge_steps, drive_first, park_hours, drive_second) = vehicle[26:32]
     hours = site[0]
     while lo < n_steps:
         hi = min(lo + steps_per_day, n_steps)
@@ -173,7 +172,7 @@ def vehicle_span(
             matrix,
             lo,
             hi,
-            DayState(battery_energy, pv_origin, grid_origin, soh_fraction, eff_charge, eff_discharge),
+            (battery_energy, pv_origin, grid_origin, soh_fraction, eff_charge, eff_discharge),
             instructions,
             series,
             battery,
@@ -181,7 +180,6 @@ def vehicle_span(
             coupling,
             site,
             VehicleDay(
-                vehicle_enabled,
                 vehicle_energy,
                 vehicle_pv,
                 vehicle_grid,
@@ -242,7 +240,7 @@ def vehicle_span(
                 hi,
                 n_steps,
             )
-        if vehicle_enabled and not python_closes:
+        if not python_closes:
             copy_values(vehicle_before, vehicle_pack)
             save_rainflow(vehicle_rainflow, vehicle_saved)
             if (
@@ -273,34 +271,33 @@ def vehicle_span(
         grid_origin = matrix[R_GRID_ORIGIN_END, last]
         if age_stationary:
             soh_fraction, eff_charge, eff_discharge = open_next_day(health, pack, growth, resistance, records[day])
-        if vehicle_enabled:
-            # As VehicleLifecycle.close: the day's fade can leave the pack over its ceiling.
-            vehicle_energy = matrix[R_VEHICLE_ENERGY_ONBOARD, last]
-            vehicle_pv = matrix[R_VEHICLE_PV_ORIGIN_ENERGY_END, last]
-            vehicle_grid = matrix[R_VEHICLE_GRID_ORIGIN_ENERGY_END, last]
-            vehicle_away = matrix[R_VEHICLE_AWAY_ORIGIN_ENERGY_END, last]
-            was_plugged = matrix[R_VEHICLE_PLUGGED, last] != 0.0
-            capacity = window.nominal_wh * vehicle_pack[P_SOH]
-            clipped = max(0.0, vehicle_energy - window.max_soc * capacity)
-            if clipped > 0.0:
-                pv_loss = clipped * vehicle_pv / vehicle_energy if vehicle_energy > 0.0 else 0.0
-                grid_loss = clipped * vehicle_grid / vehicle_energy if vehicle_energy > 0.0 else 0.0
-                away_loss = clipped * vehicle_away / vehicle_energy if vehicle_energy > 0.0 else 0.0
-                matrix[L_VEHICLE_CAPACITY_WINDOW_LOSS, last] = clipped / hours
-                matrix[L_PV_ORIGIN_VEHICLE_CAPACITY_WINDOW_LOSS, last] = pv_loss / hours
-                matrix[L_GRID_ORIGIN_VEHICLE_CAPACITY_WINDOW_LOSS, last] = grid_loss / hours
-                matrix[L_AWAY_ORIGIN_VEHICLE_CAPACITY_WINDOW_LOSS, last] = away_loss / hours
-                vehicle_energy -= clipped
-                vehicle_pv -= pv_loss
-                vehicle_grid -= grid_loss
-                vehicle_away = min(vehicle_grid, max(0.0, vehicle_away - away_loss))
-            matrix[R_VEHICLE_ENERGY_ONBOARD, last] = vehicle_energy
-            matrix[R_VEHICLE_ENERGY, last] = vehicle_energy if was_plugged else 0.0
-            matrix[R_VEHICLE_PV_ORIGIN_ENERGY_END, last] = vehicle_pv
-            matrix[R_VEHICLE_GRID_ORIGIN_ENERGY_END, last] = vehicle_grid
-            matrix[R_VEHICLE_AWAY_ORIGIN_ENERGY_END, last] = vehicle_away
-            matrix[R_VEHICLE_SOH, last] = vehicle_pack[P_SOH]
-            matrix[R_VEHICLE_SOC_ABSOLUTE, last] = vehicle_energy / capacity if capacity > 0.0 else 0.0
+        # As VehicleLifecycle.close: the day's fade can leave the pack over its ceiling.
+        vehicle_energy = matrix[R_VEHICLE_ENERGY_ONBOARD, last]
+        vehicle_pv = matrix[R_VEHICLE_PV_ORIGIN_ENERGY_END, last]
+        vehicle_grid = matrix[R_VEHICLE_GRID_ORIGIN_ENERGY_END, last]
+        vehicle_away = matrix[R_VEHICLE_AWAY_ORIGIN_ENERGY_END, last]
+        was_plugged = matrix[R_VEHICLE_PLUGGED, last] != 0.0
+        capacity = window.nominal_wh * vehicle_pack[P_SOH]
+        clipped = max(0.0, vehicle_energy - window.max_soc * capacity)
+        if clipped > 0.0:
+            pv_loss = clipped * vehicle_pv / vehicle_energy if vehicle_energy > 0.0 else 0.0
+            grid_loss = clipped * vehicle_grid / vehicle_energy if vehicle_energy > 0.0 else 0.0
+            away_loss = clipped * vehicle_away / vehicle_energy if vehicle_energy > 0.0 else 0.0
+            matrix[L_VEHICLE_CAPACITY_WINDOW_LOSS, last] = clipped / hours
+            matrix[L_PV_ORIGIN_VEHICLE_CAPACITY_WINDOW_LOSS, last] = pv_loss / hours
+            matrix[L_GRID_ORIGIN_VEHICLE_CAPACITY_WINDOW_LOSS, last] = grid_loss / hours
+            matrix[L_AWAY_ORIGIN_VEHICLE_CAPACITY_WINDOW_LOSS, last] = away_loss / hours
+            vehicle_energy -= clipped
+            vehicle_pv -= pv_loss
+            vehicle_grid -= grid_loss
+            vehicle_away = min(vehicle_grid, max(0.0, vehicle_away - away_loss))
+        matrix[R_VEHICLE_ENERGY_ONBOARD, last] = vehicle_energy
+        matrix[R_VEHICLE_ENERGY, last] = vehicle_energy if was_plugged else 0.0
+        matrix[R_VEHICLE_PV_ORIGIN_ENERGY_END, last] = vehicle_pv
+        matrix[R_VEHICLE_GRID_ORIGIN_ENERGY_END, last] = vehicle_grid
+        matrix[R_VEHICLE_AWAY_ORIGIN_ENERGY_END, last] = vehicle_away
+        matrix[R_VEHICLE_SOH, last] = vehicle_pack[P_SOH]
+        matrix[R_VEHICLE_SOC_ABSOLUTE, last] = vehicle_energy / capacity if capacity > 0.0 else 0.0
         lo = hi
     return lo
 
