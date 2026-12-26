@@ -1260,8 +1260,31 @@ def test_a_link_to_a_missing_file_is_checked_where_the_file_goes(tmp_path):
         (tmp_path / "closed").chmod(0o755)
 
 
-def test_a_device_is_a_valid_output():
+def test_a_device_is_a_valid_output_whatever_its_permissions(monkeypatch):
+    monkeypatch.setattr(os, "access", lambda *args: False)
     cli._check_writable([Path(os.devnull)], make_parents=False)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs links")
+def test_a_link_into_a_missing_folder_is_refused(tmp_path):
+    link = tmp_path / "runs.csv"
+    link.symlink_to(tmp_path / "missing" / "runs.csv")
+    with pytest.raises(ValueError, match="not an existing folder"):
+        cli._check_writable([link])
+
+
+def test_a_restart_file_needs_an_existing_folder(monkeypatch, tmp_path, capsys):
+    simulated = _fake_sweep_app(monkeypatch, lambda config: {"npv_savings": 1.0})
+    config = tmp_path / "sweep.toml"
+    config.write_text(
+        'location = "porto"\nn_modules = 8\nannual_consumption_kwh = 3500\n\n[sweep]\nbattery_kwh = [2.0, 4.0]\n',
+        encoding="utf-8",
+    )
+    restart = tmp_path / "missing" / "study.sqlite"
+    flags = ["--output", str(tmp_path / "runs.csv"), "--restart-file", str(restart)]
+    assert cli.main(["sweep", "--config", str(config), *flags]) == 1
+    assert "not an existing folder" in capsys.readouterr().err
+    assert not simulated
 
 
 @pytest.mark.parametrize("backends", [["auto", "python"], ["python", "auto"]])
@@ -1288,10 +1311,11 @@ def test_a_sweep_suggests_numba_for_any_auto_run(monkeypatch, tmp_path, capsys, 
                 "cost_preset": "residential_pt",
                 "costs": {"electricity_cost": 0.3},
                 "reference_tariff": {"import_prices": {"all": 0.2}},
+                "vehicle": {"battery_cost_per_kwh": 120},
                 "export": {"site_export_limit_kva": 5},
             },
             "EUR",
-            "cost preset residential_pt and your own [costs], [reference_tariff]",
+            "cost preset residential_pt and your own [costs], [reference_tariff], [vehicle]",
         ),
         (
             {"export": {"prices": {"all": 0.1}}, "battery_replacement_cost": 900.0},

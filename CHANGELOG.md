@@ -215,8 +215,8 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 - So are runs with the daily planner (`daily_persistence`), except on the days
   near a clock change and at the ends of the year. This needs the native ageing
   model, the default settings `forecast = "persistence"` and
-  `decision_boundary = "civil_day"`, and no site import or export limit. Results
-  do not change.
+  `decision_boundary = "civil_day"`, at least two `target_levels`, and no site
+  import or export limit. Results do not change.
 - With Numba, the first run after an installation compiles only the code it uses:
   none for a car or an AC-coupled battery without one. A run with the faster daily
   planner compiles the simulated day once instead of three times. Results do not

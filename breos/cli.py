@@ -815,8 +815,9 @@ def _check_writable(outputs: list[Path], make_parents: bool = True) -> None:
                 raise ValueError(f"cannot write {output}: no permission")
             continue
         # A new file needs its folder. A link to a missing file creates that file, so follow it.
+        # The studies make the folders of the path as written, never those a link points into.
         folder = output.resolve().parent
-        while make_parents and not folder.exists() and folder != folder.parent:
+        while make_parents and not output.is_symlink() and not folder.exists() and folder != folder.parent:
             folder = folder.parent
         if not folder.is_dir():
             raise ValueError(f"cannot write {output}: {folder} is not an existing folder")
