@@ -45,7 +45,7 @@ PVWATTS_CURVE_CONSTANT = -0.0059
 SITE_LIMIT_TOLERANCE_W = 1e-6
 
 # Empty schedules use the resolved schedule's readonly array types too, so
-# toggling a vehicle does not introduce another Numba signature.
+# a vehicle without one of them does not introduce another Numba signature.
 _EMPTY_EXPORT_FLOORS = np.empty(0, dtype=np.float64)
 _EMPTY_EXPORT_FLOORS.setflags(write=False)
 _EMPTY_VEHICLE_MASK: np.ndarray = np.empty(0, dtype=np.bool_)

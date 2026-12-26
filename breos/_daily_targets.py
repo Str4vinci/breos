@@ -235,8 +235,8 @@ class DailyTargetProblem:
                 raise ValueError(f"'{name}' must hold one value per instruction step ({n}), got shape {array.shape}")
             if not np.isfinite(array).all():
                 raise ValueError(f"'{name}' must be finite")
-            # Read-only here; the planner dispatches on writable copies, so
-            # the compiled kernel keeps the one signature production uses.
+            # Read-only, as the run's own series are, so Numba compiles the
+            # day once for both.
             array.setflags(write=False)
             object.__setattr__(self, name, array)
         object.__setattr__(self, "day_starts", tuple(int(s) for s in _checked_day_starts(self.day_starts, n)))

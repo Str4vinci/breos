@@ -10,6 +10,7 @@ import functools
 import hashlib
 import itertools
 import json
+import os
 import shlex
 import sqlite3
 import sys
@@ -119,6 +120,8 @@ def _run(args: argparse.Namespace) -> int:
     if args.dry_run:
         return _write_payload(_resolved_config_summary(config), args, "the resolved config")
 
+    if args.output:
+        _check_writable([args.output], make_parents=False)
     app = App(config)
     app.simulate()
     # An undefined metric (an LCOE with no production) is reported as null.
@@ -662,6 +665,7 @@ def _sweep(args: argparse.Namespace) -> int:
     # each group; the CSV keeps the grid order.
     input_keys: list[str | None] = []
     backends: set[str] = set()
+    requested_backends: set[str] = set()
     years = 0
     # A dict keeps each file once, in the order the runs name them.
     inputs = dict.fromkeys([args.config] if extend_from is None else [args.config, extend_from])
@@ -673,11 +677,16 @@ def _sweep(args: argparse.Namespace) -> int:
         if extend_from is not None and resolved.period is not None:
             raise ValueError("--extend-from cannot extend a [period] sweep, because it has no project horizon")
         backends.add(resolved.cfg["execution_backend"])
+        requested_backends.add(resolved.requested_execution_backend)
         years = years or resolved.cfg["projection_years"]
         runs.append((varied, run_config, _config_summary(resolved)))
         input_keys.append(_input_cache_key(resolved.cfg, resolved))
     outputs = [args.output] if restart_file is None else [restart_file, args.output]
     _check_output_paths(list(inputs), outputs, "sweep output")
+    if restart_file is not None:
+        _check_writable([restart_file], make_parents=False)
+    if len(runs) > 1 and "auto" in requested_backends:
+        _suggest_numba("auto")
     # Runs that differ only in money keys whose re-pricing gives the same
     # floats as a new simulation share one simulation: the first run of the
     # group simulates, and App.revalue prices the others.
@@ -792,6 +801,40 @@ def _check_output_paths(inputs: list[Path], outputs: list[Path], what: str = "Mo
             if path == other or (path.exists() and other.exists() and path.samefile(other)):
                 raise ValueError(f"{what} {output} conflicts with an input or another output ({other})")
         protected.append(path)
+    _check_writable(outputs)
+
+
+def _check_writable(outputs: list[Path], make_parents: bool = True) -> None:
+    """Refuse a destination that cannot be written, before a long run and without touching the file."""
+    for output in outputs:
+        if output.is_dir():
+            raise ValueError(f"cannot write {output}: it is a folder")
+        if output.exists():
+            # Only a regular file: a terminal or a pipe can be open for writing whatever its permissions say.
+            if output.is_file() and not os.access(output, os.W_OK):
+                raise ValueError(f"cannot write {output}: no permission")
+            continue
+        # A new file needs its folder. A link to a missing file creates that file, so follow it.
+        # The studies make the folders of the path as written, never those a link points into.
+        folder = output.resolve().parent
+        while make_parents and not output.is_symlink() and not folder.exists() and folder != folder.parent:
+            folder = folder.parent
+        if not folder.is_dir():
+            raise ValueError(f"cannot write {output}: {folder} is not an existing folder")
+        if not os.access(folder, os.W_OK):
+            raise ValueError(f"cannot write {output}: no permission in {folder}")
+
+
+def _suggest_numba(requested: str | None) -> None:
+    """Suggest Numba on stderr for a study of many runs, when ``auto`` does not find it."""
+    from breos._numba_dispatch import numba_available
+
+    if requested in (None, "auto") and not numba_available():
+        print(
+            "breos: Numba is not available, and most studies are much faster with it. "
+            'Install it with: pip install "breos[fast]"',
+            file=sys.stderr,
+        )
 
 
 def _montecarlo(args: argparse.Namespace) -> int:
@@ -859,6 +902,9 @@ def _montecarlo(args: argparse.Namespace) -> int:
         # Fail before the run, not after it, when the plots extra is missing.
         import breos.plotting  # noqa: F401
 
+    if args.restart_file is not None:
+        _check_writable([args.restart_file], make_parents=False)
+    _suggest_numba(settings.execution_backend or config.get("execution_backend"))
     result = run_montecarlo(config, settings, restart_file=args.restart_file, extend_from=args.extend_from)
     # The weather loader records the digest when it reads the source, which
     # may have changed by the time a long simulation finishes.

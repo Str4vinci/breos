@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gc
+import sys
 
 
 def main() -> int:
@@ -13,6 +14,12 @@ def main() -> int:
     spares a short run a quarter of its time. The command owns its process, so
     nothing else is affected; the library itself never freezes objects.
     """
+    if sys.argv[1:] == ["--version"]:
+        from breos._version import package_version
+
+        # Answered here: the command line loads pandas first.
+        print(f"breos {package_version()}")
+        return 0
     gc.disable()
     try:
         from breos import cli

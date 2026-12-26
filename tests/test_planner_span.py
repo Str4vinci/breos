@@ -246,6 +246,9 @@ def test_a_planner_run_compiles_the_day_once(case, monkeypatch):
     def record(kernel, arguments):
         first = 4 if kernel.__name__ == "planner_span_kernel" else 3
         types.setdefault(kernel.__name__, set()).add(tuple(typeof(group) for group in arguments[first : first + 8]))
+        if first == 3:
+            # Each candidate's reserve and target levels take the place of two of the instructions.
+            assert not any(levels.flags.writeable for levels in arguments[12:14])
         return observed(kernel, arguments)
 
     monkeypatch.setattr(_numba_dispatch, "_run_observed", record)

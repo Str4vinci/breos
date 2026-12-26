@@ -213,10 +213,20 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   do not change.
 - Runs with an electric car are faster in the same way. Results do not change.
 - So are runs with the daily planner (`daily_persistence`), except on the days
-  near a clock change and at the ends of the year. Results do not change.
+  near a clock change and at the ends of the year. This needs the native ageing
+  model, the default settings `forecast = "persistence"` and
+  `decision_boundary = "civil_day"`, at least two `target_levels`, and no site
+  import or export limit. Results do not change.
 - With Numba, the first run after an installation compiles only the code it uses:
-  none for a car or an AC-coupled battery without one. A run with the daily planner
-  compiles the simulated day once instead of three times. Results do not change.
+  none for a car or an AC-coupled battery without one. A run with the faster daily
+  planner compiles the simulated day once instead of three times. Results do not
+  change.
+- The summary of `breos run` names where the prices come from: the cost preset or
+  the BREOS defaults, and the prices of your own.
+- `breos run`, `breos sweep` and `breos montecarlo` check for a missing folder or
+  permission at the output before they simulate.
+- A sweep or Monte Carlo study without Numba suggests to install `breos[fast]`.
+- `breos --version` answers without loading the simulator.
 - The `breos` command starts through `breos.__main__`, and `python -m breos` now
   works too. An editable installation needs `uv sync` or `pip install -e .` once
   more.
@@ -224,7 +234,7 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 ### Fixed
 
 - An AC cable that would lose more than 50 % of the inverter's rated power is
-  refused, as are such cables of several inverters. BREOS ran it and reported a
+  refused, as are such cables of several inverters. BREOS ran it and could report a
   loss that was too low. It points to a wrong length, cross-section or voltage
   (#633).
 - With a BLAST ageing model, a replacement battery took the cell temperature of
