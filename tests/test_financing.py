@@ -5,12 +5,12 @@ import pandas as pd
 import pytest
 
 from breos.economics import cost_analysis_projection
-from breos.financing import Loan, Support, financed_projection, internal_rate_of_return
+from breos.financing import Loan, Support, _zero_npv_log_rates, financed_projection, internal_rate_of_return
 
 INVESTMENT = 1000.0
 
 
-def _projection(years=10, discount_rate=0.03, replaced_in=None):
+def _projection(years=10, discount_rate=0.03, replaced_in=None, investment=INVESTMENT):
     """A system of 1000 that saves 200 a year at constant prices, with a battery of 300 replaced within a year."""
     rows = pd.DataFrame(
         {
@@ -30,7 +30,7 @@ def _projection(years=10, discount_rate=0.03, replaced_in=None):
         "daily_power_cost": 0.0,
         "annual_operation_cost": 0.0,
         "replacement_cost_each": 300.0,
-        "total_initial_cost": INVESTMENT,
+        "total_initial_cost": investment,
     }
     return cost_analysis_projection(rows, costs, years, inflation_rate=0.0, discount_rate=discount_rate)
 
@@ -48,7 +48,7 @@ def test_without_support_or_loan_the_money_is_that_of_the_projection():
     assert result.currency == "EUR"
 
 
-@pytest.mark.parametrize("replaced_in", [None, 6])
+@pytest.mark.parametrize("replaced_in", [None, 6, 7, 10])
 def test_the_return_is_the_discount_rate_at_which_the_npv_is_zero(replaced_in):
     irr = financed_projection(_projection(replaced_in=replaced_in)).irr
 
@@ -108,13 +108,79 @@ def test_the_return_is_missing_when_it_is_not_defined():
     assert internal_rate_of_return([0, 1], [100.0, -110.0]) is None
     # 10 % and 20 % both give zero.
     assert internal_rate_of_return([0, 1, 2], [-100.0, 230.0, -132.0]) is None
+    # No rate does.
+    assert internal_rate_of_return([0, 1, 2], [-100.0, 100.0, -50.0]) is None
+
+
+@pytest.mark.parametrize(
+    ("times", "cashflows", "rate"),
+    [
+        # -50 % gives zero too, but only 10 % divides the rates that gain from those that lose.
+        ([0, 1, 2], [-100.0, 160.0, -55.0], 0.1),
+        ([0, 1, 2, 3], [-100.0, 110.0, -100.0, 110.0], 0.1),
+        ([0, 1], [-100.0, 0.5], -0.995),
+        ([0, 1], [-100.0, 100.0], 0.0),
+        ([0, 0.5, 1], [-100.0, 0.0, 121.0], 0.21),
+    ],
+)
+def test_the_return_is_the_only_rate_that_is_not_negative(times, cashflows, rate):
+    assert internal_rate_of_return(times, cashflows) == pytest.approx(rate, abs=1e-11)
+
+
+def test_every_rate_with_an_npv_of_zero_is_found():
+    rng = np.random.default_rng(1)
+    for _ in range(300):
+        # The product of (1 + r) - (1 + rate) is the NPV, compounded, of flows with exactly these rates.
+        factors = np.sort(rng.uniform(0.3, 2.5, rng.integers(1, 6)))
+        if len(factors) > 1 and np.diff(factors).min() < 0.05:
+            continue
+        flows = -np.poly(factors)
+
+        found = np.exp(_zero_npv_log_rates(np.arange(len(flows)) * 0.7, flows)) ** 0.7
+
+        np.testing.assert_allclose(found, factors, rtol=1e-6)
+
+
+@pytest.mark.parametrize("investment", [1000.0, 1000.1, 1234.56, 999.99])
+@pytest.mark.parametrize("grant", [0.1, 0.4, 0.7])
+def test_rounding_does_not_delay_the_payback(investment, grant):
+    projection = _projection(investment=investment)
+
+    result = financed_projection(projection, Support(share=grant), Loan(share=1 - grant, rate=0.03, years=10))
+
+    assert (result.own_money, result.payback_year) == (0.0, 0)
+
+
+@pytest.mark.parametrize("whole", [np.uint8, np.uint64, np.int32])
+def test_whole_numbers_of_numpy_give_the_same_loan_and_support(whole):
+    def value(year, term):
+        support = Support(amount=100.0, paid_in_years=[0, year])
+        return financed_projection(_projection(), support, Loan(rate=0.04, years=term, amount=500.0)).npv
+
+    assert value(whole(2), whole(10)) == value(2, 10)
+
+
+def test_support_keeps_its_years_when_the_list_given_changes():
+    years = [1, 2]
+    support = Support(amount=100.0, paid_in_years=years)
+    years[1] = 1
+
+    assert support.paid_in_years == (1, 2)
+
+
+def test_a_later_refund_can_come_on_top_of_a_loan_for_the_whole_invoice():
+    result = financed_projection(
+        _projection(), Support(share=0.3, paid_in_years=[2]), Loan(share=1.0, rate=0.02, years=10)
+    )
+
+    assert (result.own_money, result.support_total) == (0.0, 300.0)
 
 
 @pytest.mark.parametrize(
     ("arguments", "message"),
     [
         ({"support": Support(amount=100.0, paid_in_years=[11])}, "year 11, after the project of 10 years"),
-        ({"support": Support(amount=1100.0)}, "together more than the investment"),
+        ({"support": Support(amount=1100.0)}, "support .* more than the investment"),
         ({"support": Support(share=0.5), "loan": Loan(share=0.6, rate=0.02, years=5)}, "together more than"),
     ],
 )

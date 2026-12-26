@@ -102,13 +102,22 @@ print(result.yearly)
   `paid_in_years=range(1, 11)` and is paid in equal parts.
 - Payments are made at year ends and do not grow with inflation. The loan has
   one payment a year, so its interest is a little higher than with monthly
-  payments at the same rate.
+  payments at the same effective yearly rate.
 - A loan raises the NPV when its rate is below the discount rate, and lowers it
-  when its rate is above. A debt left when the project ends is paid then.
-- `irr` is the yearly return on the owner's money. It is `None` when the owner
-  pays nothing on day one, or when no single rate exists.
+  when its rate is above. A debt left when the project ends is repaid then,
+  without a fee.
+- The support can be at most the investment, and so can the support on day one
+  and the loan together. A refund paid later can come on top of a loan for the
+  whole invoice.
+- `irr` is the yearly return on the owner's money. A loan raises it but also the
+  risk, so do not compare it with the interest of a savings account. It is
+  `None` when the owner pays nothing on day one, or when several rates or none
+  give an NPV of zero. A negative rate counts only when no other exists.
+- `lowest_cash_balance` looks at day one and the year ends only.
 - The projection keeps its own NPV, payback and LCOE. Without support and a
-  loan, the smallest grant on day one that makes the NPV zero is minus the NPV.
+  loan, the smallest grant on day one that brings the NPV to zero is minus the
+  NPV when that is negative, and none is needed otherwise. If it is more than the
+  investment, no grant is enough.
 
 ## Emissions
 

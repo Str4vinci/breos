@@ -19,8 +19,8 @@ from scipy.optimize import brentq
 
 from breos.economics import _booking_exponents, _discount_factor, _initial_investment, _sustained_payback_index
 
-# The lowest and highest yearly return looked for: -99 % and 100 000 %.
-_RETURN_LIMITS = (-0.99, 1000.0)
+# Balances below this share of the investment are rounding.
+_ROUNDING = 1e-9
 
 
 def _amount(name: str, share: float | None, amount: float | None) -> None:
@@ -65,6 +65,7 @@ class Support:
         years = tuple(self.paid_in_years)
         if not years or len(set(years)) < len(years) or not all(_is_whole(year, 0) for year in years):
             raise ValueError(f"support.paid_in_years must be different whole years from 0; got {self.paid_in_years!r}")
+        object.__setattr__(self, "paid_in_years", tuple(int(year) for year in years))
 
     def total(self, investment: float) -> float:
         """What it pays in all for an ``investment``, not discounted."""
@@ -77,7 +78,7 @@ class Loan:
     """A loan paid out on day one and paid back in equal parts at each year end.
 
     Attributes:
-        rate: The nominal interest rate for one year, as a fraction.
+        rate: The effective interest rate for one year, as a fraction, not adjusted for inflation.
         years: The number of payments.
         share: Its size as a fraction of the total investment.
         amount: Its size in the currency of the study, instead of ``share``.
@@ -94,6 +95,9 @@ class Loan:
             raise ValueError(f"loan.rate must be a fraction of at least 0; got {self.rate!r}")
         if not _is_whole(self.years, 1):
             raise ValueError(f"loan.years must be a whole number of at least 1; got {self.years!r}")
+        # A NumPy integer can overflow in the formulas below.
+        object.__setattr__(self, "years", int(self.years))
+        object.__setattr__(self, "rate", float(self.rate))
 
     def principal(self, investment: float) -> float:
         """The money borrowed for an ``investment``."""
@@ -127,12 +131,15 @@ class FinancedProjection:
         payback_year: The first year from which the discounted money stays
             zero or above; 0 when the owner is never behind; None when never.
         irr: The yearly return on the owner's money, as a fraction; see
-            :func:`internal_rate_of_return`. None when ``own_money`` is 0.
+            :func:`internal_rate_of_return`. None when ``own_money`` is 0. A
+            loan raises it, and its risk too.
         own_money: What the owner pays on day one.
         support_total: The support paid in all.
         loan_payment_per_year: The yearly payment of the loan; 0 without one.
-        debt_at_end: What is still owed when the project ends. The last row holds it as paid.
-        lowest_cash_balance: The lowest ``Cash_After_Cumulative``.
+        debt_at_end: The debt left after the last payment within the project.
+            The last row holds it as repaid then, without a fee.
+        lowest_cash_balance: The lowest ``Cash_After_Cumulative``, a balance
+            at day one or a year end. It can be lower within a year.
         currency: The projection's currency, or None when it records none.
     """
 
@@ -154,10 +161,11 @@ def internal_rate_of_return(
     """The yearly rate at which dated cashflows have a net present value of zero, as a fraction.
 
     ``times`` are years from day one, in any order; money received is
-    positive. None when the rate is not defined: the first money is not paid
-    out, no rate gives zero, or more than one can. With a year of net cost
-    after a year of net gain, such as a battery replacement, only a positive
-    rate is given.
+    positive. With a later year of net cost, such as a battery replacement,
+    several rates can give zero. The rate is then the only one that is not
+    negative: every rate from 0 up to it gives a net gain. Without one, it is
+    the only negative rate. None when there is no such single rate, or when
+    the first money is received, not paid.
     """
     moments, position = np.unique(np.asarray(times, dtype=float), return_inverse=True)
     flows = np.bincount(position, weights=np.asarray(cashflows, dtype=float))
@@ -166,27 +174,48 @@ def internal_rate_of_return(
     moments, flows = moments[flows != 0.0], flows[flows != 0.0]
     if not len(flows) or flows[0] > 0.0:
         return None
-
-    def value(rate: float) -> float:
-        # Relative to the first flow, so a rate near -1 does not lose the others' sign.
-        return float(np.sum(flows * np.exp(-(moments - moments[0]) * math.log1p(rate))))
-
-    lowest, highest = _RETURN_LIMITS
-    if _sign_changes(flows) != 1:
-        # A later cost, such as a battery, can allow several rates. There is one positive rate
-        # when the running total turns positive once and stays so (Norstrom's condition).
-        total = np.cumsum(flows)
-        if _sign_changes(total) != 1 or total[-1] <= 0.0:
-            return None
-        lowest = 0.0
-    if not value(lowest) > 0.0 > value(highest):
-        return None
-    return float(brentq(value, lowest, highest, xtol=1e-12))
+    with np.errstate(over="ignore"):
+        rates = np.expm1(_zero_npv_log_rates(moments, flows))
+    # A rate of 0 can come out one digit below it.
+    not_negative = rates[rates > -1e-12]
+    found = not_negative if len(not_negative) else rates
+    return float(found[0]) if len(found) == 1 and np.isfinite(found[0]) else None
 
 
-def _sign_changes(values: np.ndarray) -> int:
-    signs = np.sign(values[values != 0.0])
-    return int(np.count_nonzero(signs[1:] != signs[:-1]))
+def _zero_npv_log_rates(moments: np.ndarray, flows: np.ndarray) -> list[float]:
+    """Every ``log(1 + rate)`` at which the flows, none of them 0 and in order of time, have an NPV of zero.
+
+    Discounted to a moment between two flows of opposite sign, the NPV has a
+    derivative whose flows change sign once less. The zeros of that derivative
+    split the rates into ranges with at most one zero of the NPV in each.
+    """
+    changes = np.flatnonzero(np.sign(flows[1:]) != np.sign(flows[:-1]))
+    if not len(changes):
+        return []
+    pivot = (moments[changes[0]] + moments[changes[0] + 1]) / 2.0
+    turning = _zero_npv_log_rates(moments, flows * (pivot - moments))
+
+    def value(log_rate: float) -> float:
+        # Relative to the largest factor, so nothing overflows. The sign is that of the NPV.
+        exponents = -moments * log_rate
+        terms = flows * np.exp(exponents - exponents.max())
+        total = float(terms.sum())
+        return total if abs(total) > 1e-13 * float(np.abs(terms).sum()) else 0.0
+
+    def far(start: float, step: float, sign: float) -> float:
+        # Far enough, the last flow decides the sign below and the first flow above.
+        while value(start + step) * sign <= 0.0:
+            step *= 2.0
+        return start + step
+
+    lowest = far(min(turning, default=0.0), -1.0, flows[-1])
+    highest = far(max(turning, default=0.0), 1.0, flows[0])
+    zeros = [point for point in turning if value(point) == 0.0]
+    edges = [lowest, *turning, highest]
+    for low, high in zip(edges[:-1], edges[1:], strict=True):
+        if value(low) * value(high) < 0.0:
+            zeros.append(float(brentq(value, low, high, xtol=1e-13)))
+    return sorted(zeros)
 
 
 def financed_projection(
@@ -207,8 +236,9 @@ def financed_projection(
 
     Raises:
         ValueError: If ``projection`` does not record its investment and
-            discount rate, support is paid after the project ends, or support
-            and loan together are more than the investment.
+            discount rate, support is paid after the project ends, the support
+            is more than the investment, or the support on day one and the
+            loan together are.
     """
     supports = [support] if isinstance(support, Support) else list(support)
     investment, discount_rate = _initial_investment(projection), projection.attrs.get("discount_rate")
@@ -228,10 +258,14 @@ def financed_projection(
         support_paid[list(scheme.paid_in_years)] += scheme.total(investment) / len(scheme.paid_in_years)
     support_total = float(support_paid.sum())
     principal = 0.0 if loan is None else loan.principal(investment)
+    on_day_one = float(support_paid[0])
     # A sum of shares that make 1 can be one digit above it.
-    if support_total + principal > investment * (1 + 1e-12):
+    most = investment * (1 + 1e-12)
+    if support_total > most:
+        raise ValueError(f"The support ({support_total:.2f}) is more than the investment ({investment:.2f})")
+    if on_day_one + principal > most:
         raise ValueError(
-            f"Support ({support_total:.2f}) and loan ({principal:.2f}) are together more than "
+            f"Support on day one ({on_day_one:.2f}) and loan ({principal:.2f}) are together more than "
             f"the investment ({investment:.2f})"
         )
 
@@ -247,12 +281,15 @@ def financed_projection(
         ([-investment], (projection["Cost_No_Sys_Annual"] - projection["Cost_System_Annual"]).to_numpy(dtype=float))
     )
     after = before + support_paid + loan_money
-    if abs(after[0]) <= 1e-9 * investment:
+    if abs(after[0]) <= _ROUNDING * investment:
         # Paid by others in full. What is left is rounding, which would give an endless return.
         after[0] = 0.0
     added_npv = np.cumsum((support_paid + loan_money) * _discount_factor(discount_rate, years.astype(float)))
     # The projection's own values, which take each replacement at its own time.
     npv = np.concatenate(([-investment], projection["Savings_Cumulative_NPV"].to_numpy(dtype=float))) + added_npv
+    if supports or loan is not None:
+        # A balance that comes out as -1e-13 instead of 0 would delay the payback.
+        npv[np.abs(npv) <= _ROUNDING * investment] = 0.0
     running = np.cumsum(after)
 
     replacement = projection["Cost_Replacement"].to_numpy(dtype=float)
