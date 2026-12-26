@@ -2,6 +2,15 @@
 
 All notable changes to BREOS are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased]
+
+### Added
+
+- `optimization.method = "size_grid"` sizes a system from a coarse grid of module
+  counts and battery sizes, with steps to the neighbours of the best designs.
+  It has no random seed and stops at `optimization.max_designs` (400). NSGA-II
+  stays the default.
+
 ## [0.10.0] - 2026-12-26
 
 BREOS 0.10.0 sizes and prepares systems on trackers, models used batteries, has
