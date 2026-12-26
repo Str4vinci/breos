@@ -75,6 +75,7 @@ def test_wrong_levels_raise(levels):
     ("columns", "message"),
     [
         ({"NPV": [1.0, np.nan, 1.0, 1.0, 1.0, 1.0]}, "finite"),
+        ({"NPV": pd.NaT}, "finite"),
         ({"Grid_Independence_%": [1.0, np.inf, 1.0, 1.0, 1.0, 1.0]}, "finite"),
         ({"Feasible": "False"}, "true and false"),
         ({"Feasible": False}, "no feasible design"),
@@ -84,6 +85,25 @@ def test_wrong_levels_raise(levels):
 def test_tables_that_cannot_be_compared_raise(columns, message):
     with pytest.raises(ValueError, match=message):
         pick_designs(_table(**columns))
+
+
+@pytest.mark.parametrize("codes", ["GBP", ["EUR", "GBP"] * 3])
+def test_a_currency_column_must_agree_with_the_recorded_currency(codes):
+    table = _table(currency=codes)
+    table.attrs["currency"] = "EUR"
+
+    with pytest.raises(ValueError, match="another currency"):
+        pick_designs(table)
+
+
+def test_the_other_columns_of_a_table_are_kept_as_they_are():
+    table = _table(design_id=np.arange(6, dtype="uint64") + np.uint64(2**63)).reset_index(drop=True)
+
+    # The same design twice, from a table that forbids duplicate labels.
+    picks = pick_designs(table.set_flags(allows_duplicate_labels=False), [0.0])
+
+    assert picks["Modules"].tolist() == [7, 7]
+    assert picks["design_id"].tolist() == [2**63 + 2] * 2
 
 
 def test_a_missing_column_is_named():

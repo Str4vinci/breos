@@ -170,7 +170,7 @@ feasible design reaches has an empty row.
 - A negative NPV at `best_npv` means that every feasible design scored costs
   more than it saves, compared with no system.
 - Grid independence is that of the whole project, not a minimum for each year. It
-  falls as the panels and the battery age.
+  can fall as the panels and the battery age.
 
 `pick_designs` also takes a table. Filter it first to compare only some designs,
 for example those with a battery. To use a table saved as CSV, read it with

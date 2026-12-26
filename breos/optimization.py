@@ -2966,7 +2966,7 @@ def pick_designs(
         ValueError: If a level is not a fraction from 0 to 1 or is given
             twice, a column is missing, a feasible design has no finite
             independence or NPV, ``Feasible`` holds other values than true and
-            false, the table names several currencies, or no design is feasible.
+            false, the table records several currencies, or no design is feasible.
     """
     levels = _grid_independence_levels(grid_independence)
     table = designs.details["evaluated"] if isinstance(designs, OptimizationResult) else designs
@@ -2974,7 +2974,11 @@ def pick_designs(
     if missing:
         raise ValueError(f"The designs have no column {' and no column '.join(missing)}")
     currency = _recorded_currency(table)
+    if currency is not None and "currency" in table and set(table["currency"].dropna().astype(str)) - {currency}:
+        raise ValueError(f"The table records {currency}, but its currency column names another currency")
     rows = _feasible_rows(table)
+    if table[["Grid_Independence_%", "NPV"]].iloc[rows].isna().any(axis=None):
+        raise ValueError("A feasible design has no finite Grid_Independence_% or NPV")
     independence, npv = (
         pd.to_numeric(table[column], errors="coerce").to_numpy(dtype=float, na_value=np.nan)[rows]
         for column in ("Grid_Independence_%", "NPV")
@@ -2991,13 +2995,18 @@ def pick_designs(
         picked[f"min_grid_independence_{level}"] = reaching[0] if len(reaching) else None
 
     nullable = {
-        column: "boolean" if pd.api.types.is_bool_dtype(dtype) else "Int64"
+        column: "boolean"
+        if pd.api.types.is_bool_dtype(dtype)
+        else "UInt64"
+        if pd.api.types.is_unsigned_integer_dtype(dtype)
+        else "Int64"
         for column, dtype in table.dtypes.items()
         if pd.api.types.is_bool_dtype(dtype) or pd.api.types.is_integer_dtype(dtype)
     }
     # Row -1 is in no table, so reindexing leaves it empty.
     positions = [-1 if pick is None else rows[pick] for pick in picked.values()]
-    picks = table.reset_index(drop=True).astype(nullable).reindex(positions).reset_index(drop=True)
+    source = table.reset_index(drop=True).set_flags(allows_duplicate_labels=True)
+    picks = source.astype(nullable).reindex(positions).reset_index(drop=True)
     picks.insert(0, "Pick", list(picked))
     given_up = [np.nan if pick is None else npv[pick] - npv[order[0]] for pick in picked.values()]
     picks.insert(list(picks).index("NPV") + 1, "NPV_vs_Best", given_up)
