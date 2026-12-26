@@ -2,7 +2,12 @@
 
 All notable changes to BREOS are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
-## [Unreleased]
+## [0.10.0] - 2026-12-26
+
+BREOS 0.10.0 sizes and prepares systems on trackers, models used batteries, has
+cost presets for 25 European countries and lets long studies continue after an
+interruption. Many runs are faster. Runs with the Portuguese, German or Spanish
+cost preset give other financial results than in 0.9.1.
 
 ### Added
 
