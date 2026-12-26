@@ -642,7 +642,7 @@ def planner_span(
                 matrix,
                 begin,
                 end,
-                DayState(energy, pv_part, grid_part, soh_fraction, eff_charge, eff_discharge),
+                (energy, pv_part, grid_part, soh_fraction, eff_charge, eff_discharge),
                 instructions,
                 series,
                 battery,

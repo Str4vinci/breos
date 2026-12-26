@@ -122,7 +122,7 @@ def battery_span(
             matrix,
             lo,
             hi,
-            DayState(energy, pv_origin, grid_origin, soh_fraction, eff_charge, eff_discharge),
+            (energy, pv_origin, grid_origin, soh_fraction, eff_charge, eff_discharge),
             instructions,
             series,
             battery,

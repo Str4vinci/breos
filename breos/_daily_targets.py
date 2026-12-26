@@ -81,6 +81,7 @@ from breos.battery import (
     BatteryConfig,
     _dispatch_no_battery_vectorized,
     _pv_inverter_conversion,
+    _read_only_view,
     _ResultBuffers,
     _step_energy_cap,
 )
@@ -387,7 +388,11 @@ class _DayEvaluator:
         self.problem = problem
         self.wear_cost_per_kwh = wear_cost_per_kwh
         self.buffers = _ResultBuffers(len(problem.instructions))
-        self.series = (np.array(problem.pv_dc_w), np.array(problem.load_w), np.array(problem.temperature_c))
+        # Contiguous and read-only, as the run's own arrays are: Numba compiles the day anew for other types.
+        pv_dc_w, load_w, temperature_c = (
+            _read_only_view(np.array(values)) for values in (problem.pv_dc_w, problem.load_w, problem.temperature_c)
+        )
+        self.series = (pv_dc_w, load_w, temperature_c)
         self.dispatch_candidates = _resolve_dispatch_candidates(execution_backend)
         # Row k is daily_target_instructions at levels[k] on every day: the
         # per-level arrays are all that differ between levels. Adding 0.0
@@ -395,8 +400,8 @@ class _DayEvaluator:
         base = problem.instructions.grid_target_fraction
         held = problem.instructions.discharge_allowed & ~np.isnan(base)
         column = np.asarray(levels, dtype=np.float64)[:, None] + 0.0
-        self.target_levels = np.where(np.isnan(base), np.nan, column)
-        self.reserve_levels = np.where(held, column, problem.instructions.reserve_fraction)
+        self.target_levels = _read_only_view(np.where(np.isnan(base), np.nan, column))
+        self.reserve_levels = _read_only_view(np.where(held, column, problem.instructions.reserve_fraction))
         self.scratch = (*(np.empty((0, 0)) for _ in range(4)), np.empty(0))
         self.grid_days: dict[bytes, tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
         soh, eff_charge, eff_discharge = problem.health()

@@ -19,6 +19,8 @@ from __future__ import annotations
 import sys
 from typing import Any, Sequence
 
+import numpy as np
+
 from breos._dispatch import _day_arguments
 
 
@@ -107,6 +109,34 @@ def _dispatch_day_numba(out: Any, *args: Any, **state: Any) -> None:
     _run_packed_numba(_day_arguments(out, *args, **state))
 
 
+def _dispatch_day_candidates_numba(*arguments: Any) -> None:
+    """Run the compiled :func:`breos._dispatch._dispatch_day_candidates`."""
+    from breos._numba_dispatch_kernels import _dispatch_day_candidates_kernel
+
+    _run_observed(_dispatch_day_candidates_kernel, arguments)
+
+
+def _dispatch_planner_day_numba(out: Any, *args: Any, **state: Any) -> None:
+    """:func:`_dispatch_day_numba` as a planner's only candidate.
+
+    A planner run compiles :func:`breos._dispatch._dispatch_day_candidates`
+    anyway, so the few days its compiled pass leaves out need no kernel of
+    their own.
+    """
+    arguments = _day_arguments(out, *args, **state)
+    lo, hi, (energy_wh, *_), instructions = arguments[1:5]
+    unread = np.empty((1, hi - lo))
+    _dispatch_day_candidates_numba(
+        *arguments,
+        np.array([energy_wh]),
+        instructions[1][None],
+        instructions[2][None],
+        np.zeros(1, dtype=np.int64),
+        *(unread,) * 4,
+        np.empty(1),
+    )
+
+
 def _run_packed_numba(arguments: Sequence[Any]) -> None:
     """Run the compiled ``_dispatch_day`` on a packing of ``_day_arguments``."""
     _run_observed(_kernel(), arguments)
@@ -182,9 +212,7 @@ def require_numba_dispatch_day() -> Any:
 def require_numba_dispatch_candidates() -> Any:
     """Return the compiled :func:`breos._dispatch._dispatch_day_candidates`, or explain what is missing."""
     require_numba_dispatch_day()
-    from breos._numba_dispatch_kernels import _dispatch_day_candidates_kernel
-
-    return _dispatch_day_candidates_kernel
+    return _dispatch_day_candidates_numba
 
 
 def require_numba_rainflow_day() -> Any:

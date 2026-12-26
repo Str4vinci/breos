@@ -2102,7 +2102,7 @@ def _dispatch_day(
     matrix: np.ndarray,
     lo: int,
     hi: int,
-    state: DayState,
+    state: Tuple[float, float, float, float, float, float],  # DayState's fields
     instructions: DayInstructions,
     series: StepSeries,
     battery: BatteryLimits,
@@ -2689,6 +2689,16 @@ def _dispatch_day(
         )
 
 
+def _shared_dispatch_day(*arguments: Any) -> None:
+    """:func:`_dispatch_day`, for :func:`_dispatch_day_candidates`.
+
+    Numba reuses a compiled helper only between callers with the same options.
+    Called through here, the day loop has the options of a planner's pass over
+    many days, and the two compile it once.
+    """
+    _dispatch_day(*arguments)
+
+
 def _dispatch_day_candidates(
     matrix: np.ndarray,
     lo: int,
@@ -2736,12 +2746,13 @@ def _dispatch_day_candidates(
         # Written only on a step the site import limit leaves short, so the
         # last candidate's entries would stay.
         matrix[L_SITE_LOAD_UNSERVED, lo:hi] = 0.0
-        _dispatch_day(
+        _shared_dispatch_day(
             matrix,
             lo,
             hi,
-            DayState(start_energies[c], pv_origin, grid_origin, soh_fraction, eff_charge, eff_discharge),
-            DayInstructions(
+            # Plain tuples, as _day_arguments packs them: Numba compiles the day anew for a named one.
+            (start_energies[c], pv_origin, grid_origin, soh_fraction, eff_charge, eff_discharge),
+            (
                 discharge_allowed,
                 reserve_levels[level],
                 target_levels[level],
