@@ -108,3 +108,12 @@ def test_without_shunt_leakage_the_voltage_is_exact_to_the_short_circuit_current
     voltage, slope = kernel.module_voltage(4.0, photo, saturation, series, np.inf, diode)
     assert voltage == pytest.approx(diode * np.log1p(6.0 / saturation) - 4.0 * series, rel=1e-12)
     assert slope == pytest.approx(-diode / 6.0 - series, rel=1e-9)
+
+
+def test_numbers_are_sorted_as_numpy_does():
+    values = np.random.default_rng(2).integers(0, 9, (200, 12)) / 7.0
+    for size in range(1, 13):
+        for row in values[:, :size]:
+            ordered = np.empty(size)
+            kernel._sort_into(ordered, row.copy())
+            assert ordered.tolist() == np.sort(row).tolist()

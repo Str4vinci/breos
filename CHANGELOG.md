@@ -201,6 +201,8 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   bits as before. Panels whose shading tables share their axes can come as one
   mapping with an array of all tables.
 - With Numba, BLAST battery ageing runs in compiled code. Results do not change.
+- With Numba, module shading takes about a third less time to compile in the first
+  run after an installation. Results do not change.
 - The optimizer and Monte Carlo are faster. They compute the money and the
   headline figures of a design or run directly from its yearly totals, and build
   the yearly tables only when they are asked for. A Monte Carlo study with PV
