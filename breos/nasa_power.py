@@ -1,6 +1,6 @@
 """One year of hourly weather from NASA POWER, for use when PVGIS is not available.
 
-NASA POWER serves measured years, not a typical one, so BREOS picks the
+NASA POWER serves historical years, not a typical one, so BREOS picks the
 year here: a typical year put together from twelve months by the method of
 ISO 15927-4, the one real year with the most ordinary sunlight, or a year the
 user names.
@@ -40,6 +40,8 @@ _TIMEOUT_S = 120
 _HOURS = 8760
 _CALENDAR = pd.date_range("2001-01-01", periods=_HOURS, freq="h")
 _SMOOTHED_HOURS = 8
+# Part of the cache key: raise it when the choice or the joining of the months changes.
+_SELECTION_VERSION = 1
 
 
 def check_weather_year(value: Any, name: str = "weather_year") -> str | int:
@@ -78,7 +80,8 @@ def fetch_nasa_power_weather(
             sunlight is nearest to their average. A number takes that year.
         sample_year: Calendar year of the returned index. A leap year gets a 29
             February copied from 28 February; the source's own is left out.
-        timezone: Time zone of the location, detected if None. The index
+        timezone: Time zone of the location. If None it is detected, which
+            needs the ``weather`` extra. The index
             starts at local midnight on the zone's UTC offset of 1 January. It
             stays in UTC where that offset is not a whole number of hours.
 
@@ -93,8 +96,11 @@ def fetch_nasa_power_weather(
     """
     weather_year = check_weather_year(weather_year)
     first, last = TYPICAL_YEARS if isinstance(weather_year, str) else (weather_year, weather_year)
+    # Before the download, as the lookup of a missing timezone can fail.
+    offset = standard_utc_offset(latitude, longitude, timezone, sample_year)
     request = {
         "url": URL,
+        "selection_version": _SELECTION_VERSION,
         "latitude": float(latitude),
         "longitude": float(longitude),
         "weather_year": weather_year,
@@ -111,7 +117,6 @@ def fetch_nasa_power_weather(
     raw, metadata, retrieval = cached_weather(request, download, provider="NASA POWER", folder="nasa-power")
 
     calendar_year = sample_year - 1 if is_leap_year(sample_year) else sample_year
-    offset = standard_utc_offset(latitude, longitude, timezone, sample_year)
     hours = offset.total_seconds() / 3600
     clock: dt.timezone = dt.timezone.utc
     if hours.is_integer():
@@ -171,9 +176,14 @@ def _download_years(
                 raise requests.HTTPError(
                     f"NASA POWER answered {response.status_code}: {response.text[:300]}", response=response
                 )
-            body = response.json()
-            header = body["header"]
-            years |= _split_years(body["properties"]["parameter"], header["fill_value"], start, end)
+            try:
+                body = response.json()
+                header = body["header"]
+                parameters = {name: body["properties"]["parameter"][name] for name in _COLUMNS}
+                fill_value = float(header["fill_value"])
+            except (KeyError, TypeError) as exc:
+                raise requests.RequestException(f"NASA POWER sent an answer without {exc}", response=response) from exc
+            years |= _split_years(parameters, fill_value, start, end)
     return years, {key: header.get(key) for key in ("title", "api", "sources")}
 
 
@@ -249,8 +259,9 @@ def _join_months(years: Mapping[int, np.ndarray], chosen: Mapping[int, int]) -> 
     """The chosen months in one year, with temperature, wind and humidity blended where two years meet.
 
     Over the eight hours on each side of a join, the weight moves in a
-    straight line from the earlier month's year to the later one's. Each year
-    is read as a circle, so December joins January.
+    straight line from the earlier month's year to the later one's. December
+    joins January, but no source year runs on from its December to its own
+    January: there each side is blended with the other's hour at the join.
     """
     month_of_hour = _CALENDAR.month.to_numpy()
     joined = np.empty((_HOURS, len(_NAMES)))
@@ -260,7 +271,11 @@ def _join_months(years: Mapping[int, np.ndarray], chosen: Mapping[int, int]) -> 
     later = ((steps + _SMOOTHED_HOURS + 0.5) / (2 * _SMOOTHED_HOURS))[:, None]
     for month, year in chosen.items():
         before = chosen[12 if month == 1 else month - 1]
-        hours = (int(np.argmax(month_of_hour == month)) + steps) % _HOURS
-        blend = (1 - later) * years[before][hours] + later * years[year][hours]
+        hours = int(np.argmax(month_of_hour == month)) + steps
+        earlier_values, later_values = years[before][hours], years[year][hours]
+        if month == 1:
+            earlier_values[steps >= 0] = years[before][-1]
+            later_values[steps < 0] = years[year][0]
+        blend = (1 - later) * earlier_values + later * later_values
         joined[hours, _IRRADIANCE:] = blend[:, _IRRADIANCE:]
     return joined

@@ -4,9 +4,10 @@
 
 BREOS keeps each PVGIS or NASA POWER download, so a second run of the same place needs no
 network and skips the download. There is nothing to set up. The copy is
-used for the same request only: other coordinates, another calendar year or
-UTC offset, or a different terrain-horizon setting downloads again, and so
-does a new pvlib version.
+used for the same request only. Other coordinates download again. For PVGIS,
+so does another calendar year or UTC offset, a different terrain-horizon
+setting, or a new pvlib version. For NASA POWER, so does another
+`weather_year`.
 
 ```bash
 breos cache path    # where the downloads are
@@ -23,13 +24,13 @@ Set the environment variable `BREOS_CACHE_DIR` to use another folder, or to
 `off` to keep nothing.
 
 A copy is used for 90 days, because the providers update their data from time
-to time. After that BREOS downloads again, and if that fails it uses the old
-copy and warns. `provenance.weather.retrieval` in the results records whether
+to time. After that BREOS downloads again, and if the provider does not answer
+it uses the old copy and warns. `provenance.weather.retrieval` in the results records whether
 the weather came from `"cache"` or `"download"`, and when it was downloaded.
 
 For a study, do not rely on this cache: results would change when PVGIS updates
 its data. Keep the weather file with the study, as the next sections show. A
-`weather_file` or a matching file in `weather/` always comes first.
+`weather_file` or a matching file in `weather/` comes before a PVGIS download.
 
 Open-Meteo responses have their own cache, `.cache.sqlite` in the working
 directory, for 30 days.
@@ -59,6 +60,10 @@ not read the `weather/` folder.
 `provenance.weather.year_selection` in the results names the year, or the year
 of each month. A 29 February is left out, and filled for a leap year as for
 PVGIS.
+
+Where local time is not a whole number of hours from UTC, as in India, set
+`resolution = "15min"`. The weather hours do not start on local hours there,
+so BREOS refuses an hourly run.
 
 NASA POWER differs from PVGIS in two ways:
 

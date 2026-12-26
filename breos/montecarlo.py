@@ -628,13 +628,19 @@ def _reject_period(cfg: dict[str, Any]) -> None:
         )
 
 
-def _reject_weather_file(cfg: dict[str, Any]) -> None:
-    """Refuse the App's one-year ``weather_file``: a study samples ``MonteCarloSettings.weather_file``."""
+def _reject_app_weather(cfg: dict[str, Any]) -> None:
+    """Refuse the App's choice of one-year weather: a study samples ``MonteCarloSettings.weather_file``."""
     if cfg.get("weather_file") is not None:
         raise ValueError(
             "'weather_file' names the App's one-year weather and is not used by Monte Carlo, which samples the "
             "years of MonteCarloSettings.weather_file ([montecarlo].weather_file in a config file). "
             "Remove 'weather_file' from the config."
+        )
+    if cfg["weather_provider"] != "pvgis":
+        raise ValueError(
+            f"weather_provider = {cfg['weather_provider']!r} is not used by Monte Carlo, which samples the years of "
+            "MonteCarloSettings.weather_file ([montecarlo].weather_file in a config file). "
+            "Remove 'weather_provider' and 'weather_year' from the config."
         )
 
 
@@ -694,7 +700,7 @@ def build_year_cache(config: dict[str, Any], settings: MonteCarloSettings) -> Mo
     cfg = _with_study_backend(resolved.cfg, settings)
     require_backend(cfg["execution_backend"])
     _reject_period(cfg)
-    _reject_weather_file(cfg)
+    _reject_app_weather(cfg)
     _reject_planned_smart_charging(resolved)
     _reject_several_string_inverters(resolved)
     weather_key = _weather_cache_key(cfg, resolved, settings)
@@ -1528,7 +1534,7 @@ def run_montecarlo(
     if cfg["degradation_engine"] == "blast":
         raise ValueError("degradation_engine='blast' is not supported with Monte Carlo yet")
     _reject_period(cfg)
-    _reject_weather_file(cfg)
+    _reject_app_weather(cfg)
     if cfg["horizon_profile"] is not None:
         raise ValueError(
             "'horizon_profile' is not supported with Monte Carlo weather files yet because their "

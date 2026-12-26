@@ -3999,8 +3999,16 @@ def override_config(base: Mapping[str, Any], overrides: Mapping[str, Any]) -> di
     Setting ``inverter_ac_rating_kw`` over a file that sets
     ``inverter_loading_ratio`` replaces the ratio, as any flag replaces the
     file's value. Both set in one layer still raise when the config resolves.
+    The weather keys work the same way: a local file replaces a provider and
+    its year, NASA POWER replaces a local file, and PVGIS a NASA POWER year.
     """
     dropped = {EXCLUSIVE_ALTERNATIVES[key] for key in overrides if key in EXCLUSIVE_ALTERNATIVES}
+    if overrides.get("weather_file") is not None or overrides.get("weather_source") is not None:
+        dropped |= {"weather_provider", "weather_year"}
+    if overrides.get("weather_provider") == "nasa-power":
+        dropped |= {"weather_file", "weather_source"}
+    elif overrides.get("weather_provider") == "pvgis":
+        dropped.add("weather_year")
     return {key: value for key, value in base.items() if key not in dropped or key in overrides}
 
 

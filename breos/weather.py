@@ -786,10 +786,19 @@ def fetch_tmy_weather_data(
         "roll_utc_offset": roll_utc_offset,
         "coerce_year": None if coerce_year is None else int(coerce_year),
     }
+
+    def download() -> Tuple[pd.DataFrame, dict]:
+        import requests
+
+        try:
+            return pvlib.iotools.get_pvgis_tmy(latitude, longitude, timeout=120, **request)
+        except KeyError as exc:  # pvlib expects a "message" in every error, and PVGIS does not always send one
+            raise requests.HTTPError(f"PVGIS sent an answer without {exc}") from exc
+
     tmy_data, metadata, retrieval = cached_weather(
         # pvlib parses the response, so another version of it downloads again.
         {**request, "latitude": float(latitude), "longitude": float(longitude), "pvlib": pvlib.__version__},
-        lambda: pvlib.iotools.get_pvgis_tmy(latitude, longitude, timeout=120, **request),
+        download,
     )
 
     irradiance_offset = float(metadata.get("inputs", {}).get("location", {}).get("irradiance_time_offset", 0.0))

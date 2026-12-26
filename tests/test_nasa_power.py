@@ -1,6 +1,7 @@
 """Weather from NASA POWER. Every response here is built in the test."""
 
 import json
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -9,6 +10,8 @@ import pytest
 import requests
 
 from breos import App, nasa_power
+from breos.app_config import override_config
+from breos.montecarlo import MonteCarloSettings, build_year_cache, run_montecarlo
 from breos.nasa_power import _HOURS, _NAMES, _join_months, _typical_months, fetch_nasa_power_weather
 
 ORDINARY = 2014
@@ -78,6 +81,15 @@ def test_joined_months_blend_temperature_but_not_sunlight():
     assert temperature[[-9, -1, 0, 8]].tolist() == [16.0, 8.5, 7.5, 0.0]
 
 
+def test_december_and_january_that_meet_stay_as_they_are():
+    # 2010 starts at 10 degrees and ends at 30; 2011 starts at -10 and ends at 10.
+    ramp = np.linspace(0, 20, _HOURS)[:, None] * np.ones(len(_NAMES))
+    years = {2010: 10 + ramp, 2011: -10 + ramp}
+    joined = _join_months(years, {month: 2010 if month < 7 else 2011 for month in range(1, 13)})
+    temperature = joined[:, _NAMES.index("temp_air")]
+    assert temperature[np.arange(-10, 10)] == pytest.approx(10, abs=0.03)
+
+
 @pytest.mark.parametrize(
     ("timezone", "first_utc", "sample_year", "hours"),
     [
@@ -137,6 +149,45 @@ def test_the_year_nearest_the_average_is_one_real_year(nasa):
 def test_settings_that_cannot_work_together_are_refused(settings, message):
     with pytest.raises(ValueError, match=message):
         App({**APP, **settings})
+
+
+@pytest.mark.parametrize(
+    ("base", "override", "left"),
+    [
+        ({"weather_source": "pvgis-sarah3"}, {"weather_provider": "nasa-power"}, {}),
+        ({"weather_provider": "nasa-power", "weather_year": 2019}, {"weather_file": "a.csv"}, {}),
+        ({"weather_provider": "nasa-power", "weather_year": 2019}, {"weather_provider": "pvgis"}, {}),
+        ({"weather_year": 2019}, {"weather_provider": "nasa-power"}, {"weather_year": 2019}),
+        ({"weather_file": "a.csv"}, {"weather_provider": "pvgis"}, {"weather_file": "a.csv"}),
+    ],
+)
+def test_a_flag_replaces_the_weather_setting_it_conflicts_with(base, override, left):
+    kept = override_config(base, override)
+    assert {key: value for key, value in kept.items() if key not in override} == left
+
+
+def test_monte_carlo_refuses_the_provider_it_would_not_use():
+    settings = MonteCarloSettings(weather_file="unused.csv")
+    for study in (build_year_cache, run_montecarlo):
+        with pytest.raises(ValueError, match="'nasa-power' is not used by Monte Carlo"):
+            study({**APP, "weather_provider": "nasa-power", "weather_year": 2019}, settings)
+
+
+def test_an_answer_without_a_column_is_a_failed_download(nasa, monkeypatch):
+    monkeypatch.setattr(sys.modules[__name__], "_year", lambda year, full=_year: full(year).drop(columns="RH2M"))
+    with pytest.raises(requests.RequestException, match="without 'RH2M'"):
+        fetch_nasa_power_weather(41.0, -8.0, 2019, timezone="UTC")
+
+
+def test_a_pvgis_error_without_a_message_names_the_other_provider(monkeypatch, tmp_path):
+    def no_message(*_args, **_kwargs):
+        raise KeyError("message")
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("BREOS_CACHE_DIR", "off")
+    monkeypatch.setattr("pvlib.iotools.get_pvgis_tmy", no_message)
+    with pytest.raises(ConnectionError, match="--weather-provider nasa-power"):
+        App(APP).simulate()
 
 
 def test_when_pvgis_is_down_the_error_names_the_other_provider(monkeypatch, tmp_path):
