@@ -285,6 +285,26 @@ def _alike(share, light, t, k, u):
     return True
 
 
+@njit(**_OPTIONS)
+def _copy_unit(values, t, u, k):
+    """``values[t, k] = values[t, u]``, element by element: Numba takes seconds to compile the assignment."""
+    for h in range(values.shape[2]):
+        for p in range(values.shape[3]):
+            values[t, k, h, p] = values[t, u, h, p]
+
+
+@njit(**_OPTIONS)
+def _sort_into(ordered, values):
+    """The numbers of ``values`` in ascending order. A string has few, and Numba takes seconds to compile ``np.sort``."""
+    for k in range(values.size):
+        value = values[k]
+        j = k
+        while j > 0 and ordered[j - 1] > value:
+            ordered[j] = ordered[j - 1]
+            j -= 1
+        ordered[j] = value
+
+
 @njit(cache=True, nogil=True)
 def merge_units(share, light):
     """Each step's distinct units first, in ``share`` and ``light`` themselves; returns how often each occurs."""
@@ -299,8 +319,8 @@ def merge_units(share, light):
                     break
             else:
                 if kept < u:
-                    share[t, kept] = share[t, u]
-                    light[t, kept] = light[t, u]
+                    _copy_unit(share, t, u, kept)
+                    _copy_unit(light, t, u, kept)
                 weight[t, kept] = 1.0
                 kept += 1
     return weight
@@ -317,7 +337,7 @@ def solve_steps(weight, share, photo, shunt, saturation, series, diode, bypass_v
     steps, units = weight.shape
     power, current, open_circuit = np.zeros(steps), np.zeros(steps), np.zeros(steps)
     limit = np.empty((units, 2))
-    carries, own, bounds = np.empty(units), np.empty(units), np.empty(units)
+    carries, own, bounds, ordered = np.empty(units), np.empty(units), np.empty(units), np.empty(units)
     for t in range(steps):
         n = 0
         while n < units and weight[t, n] > 0.0:
@@ -335,7 +355,8 @@ def solve_steps(weight, share, photo, shunt, saturation, series, diode, bypass_v
                 limit[u, h] = least if least < math.inf else -1.0
         for u in range(n):
             carries[u] = 0.5 * (limit[u, 0] + limit[u, 1]) if limit[u, 1] >= 0.0 else limit[u, 0]
-        limits = np.sort(carries[:n])
+        limits = ordered[:n]
+        _sort_into(limits, carries[:n])
         string = (
             weight[t, :n],
             share[t, :n],
