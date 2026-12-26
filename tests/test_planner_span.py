@@ -231,3 +231,25 @@ def test_missing_prices_raise_like_the_day_by_day_planner():
             _run(scenario, backend, settings=dict(forecast_horizon_days=1))
         messages.append(repr(error.value))
     assert messages[0] == messages[1]
+
+
+@needs_numba
+@pytest.mark.parametrize("case", ["one day ahead", "ac coupled"])
+def test_a_planner_run_compiles_the_day_once(case, monkeypatch):
+    """Numba compiles the day anew for every other set of argument types."""
+    from numba import typeof
+
+    from breos import _numba_dispatch
+
+    observed, types = _numba_dispatch._run_observed, {}
+
+    def record(kernel, arguments):
+        first = 4 if kernel.__name__ == "planner_span_kernel" else 3
+        types.setdefault(kernel.__name__, set()).add(tuple(typeof(group) for group in arguments[first : first + 8]))
+        return observed(kernel, arguments)
+
+    monkeypatch.setattr(_numba_dispatch, "_run_observed", record)
+    (start, zone), settings, battery = CASES[case]
+    _run(_busy(start, DAYS, "h", zone), "numba", settings=settings, battery=battery)
+    assert types.keys() == {"planner_span_kernel", "_dispatch_day_candidates"}
+    assert len(set.union(*types.values())) == 1, types

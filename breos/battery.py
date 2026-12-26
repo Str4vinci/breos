@@ -3454,6 +3454,9 @@ def _simulate_core(
     battery_span = build_battery_span()
     vehicle_span = build_vehicle_span(degradation_lifecycle)
     planner_span = build_planner_span()
+    dispatch_segment = dispatch_day
+    if planner_span is not None:
+        from breos._numba_dispatch import _dispatch_planner_day_numba as dispatch_segment
     window_start = 0
     while window_start < n_steps:
         if planner_span is not None and not aging.retired and planner_span.ready(window_start):
@@ -3568,7 +3571,7 @@ def _simulate_core(
                     **vehicle_state,
                 )
                 if run_packed is None:
-                    dispatch_day(out, _pv_dc_vals, _load_vals, _temp_vals, segment_start, segment_end, **day_state)
+                    dispatch_segment(out, _pv_dc_vals, _load_vals, _temp_vals, segment_start, segment_end, **day_state)
                 else:
                     packed = _day_arguments(
                         out, _pv_dc_vals, _load_vals, _temp_vals, segment_start, segment_end, **day_state

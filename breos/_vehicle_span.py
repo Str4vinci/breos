@@ -172,7 +172,7 @@ def vehicle_span(
             matrix,
             lo,
             hi,
-            DayState(battery_energy, pv_origin, grid_origin, soh_fraction, eff_charge, eff_discharge),
+            (battery_energy, pv_origin, grid_origin, soh_fraction, eff_charge, eff_discharge),
             instructions,
             series,
             battery,

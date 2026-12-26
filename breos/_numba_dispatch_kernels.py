@@ -78,6 +78,7 @@ for _helper in (
     _dispatch._vehicle_drive,
     _dispatch._dispatch_vehicle_away_step,
     _dispatch._dispatch_day,
+    _dispatch._shared_dispatch_day,
 ):
     register_jitable(**_OPTIONS)(_helper)
 
