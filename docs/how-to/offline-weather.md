@@ -5,8 +5,9 @@
 BREOS keeps each PVGIS or NASA POWER download, so a second run of the same place needs no
 network and skips the download. There is nothing to set up. The copy is
 used for the same request only. Other coordinates download again. For PVGIS,
-so does another calendar year or UTC offset, a different terrain-horizon
-setting, or a new pvlib version. For NASA POWER, so does another
+so does another UTC offset, a different terrain-horizon setting, a new pvlib
+version, or another calendar year (a leap year shares the copy of the year
+before it). For NASA POWER, so does another
 `weather_year`.
 
 ```bash
