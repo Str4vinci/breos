@@ -138,7 +138,8 @@ level and in the monthly and annual rows.
 If import and export occur in the same step, the ledger column
 `Netted_At_Meter` records their offset for billing. The bill uses only the
 remaining direction. Each export source receives its proportional share of
-the billed export. A result whose year 1 has such an offset reports it as
+the billed export. Avoided emissions use the same net import and export. A
+result whose year 1 has such an offset reports it as
 `netted_at_meter_kwh`, and annual rows report `netted_at_meter_kwh` when
 present.
 

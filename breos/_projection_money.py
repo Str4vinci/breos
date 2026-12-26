@@ -164,9 +164,10 @@ def _avoided_co2(rows: YearColumns, emissions: "EmissionsParams") -> tuple[float
     unattributed = (
         rows["Battery_AC_To_Load_kWh"] - rows["PV_Origin_Battery_AC_Load_kWh"] - rows["Grid_Origin_Battery_AC_Load_kWh"]
     )
-    self_consumed = (rows[baseline] - rows["Import_kWh"]) + away - unattributed
+    netted: Any = rows["Netted_At_Meter_kWh"] if "Netted_At_Meter_kWh" in rows else 0.0
+    self_consumed = (rows[baseline] - (rows["Import_kWh"] - netted)) + away - unattributed
     co2_self = self_consumed * emissions.avoided_intensity_gco2_kwh / 1000
-    co2_export = rows["Export_kWh"] * emissions.export_displacement_intensity_gco2_kwh / 1000
+    co2_export = (rows["Export_kWh"] - netted) * emissions.export_displacement_intensity_gco2_kwh / 1000
     return float(np.cumsum(co2_self + co2_export)[-1]), float(np.cumsum(co2_self)[-1])
 
 

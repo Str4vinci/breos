@@ -1152,9 +1152,12 @@ def add_co2_projection(proj: pd.DataFrame, year_rows: pd.DataFrame, emissions_pa
     Use avoided purchases on a full ledger. This includes grid-supplied
     inverter night draw and excludes energy from an unattributed initial
     battery charge. Partial ledgers retain the generation-based calculation.
+    Import and export that offset each other in a step (``Netted_At_Meter_kWh``)
+    never cross the meter, so both are net here, as on the bill.
     """
     from breos.emissions import calculate_co2_projection
 
+    netted = year_rows["Netted_At_Meter_kWh"].to_numpy() if "Netted_At_Meter_kWh" in year_rows else 0.0
     household = {}
     baseline = "Load_kWh"
     if "Baseline_Import_kWh" in year_rows:
@@ -1176,7 +1179,7 @@ def add_co2_projection(proj: pd.DataFrame, year_rows: pd.DataFrame, emissions_pa
         household = {
             "yearly_baseline_import_kwh": year_rows[baseline].to_numpy(),
             "yearly_baseline_away_kwh": year_rows["Baseline_Away_kWh"].to_numpy() if vehicle else zeros,
-            "yearly_import_kwh": year_rows["Import_kWh"].to_numpy(),
+            "yearly_import_kwh": year_rows["Import_kWh"].to_numpy() - netted,
             "yearly_away_kwh": year_rows["Vehicle_Away_Charge_Purchased_kWh"].to_numpy() if vehicle else zeros,
             "yearly_unattributed_battery_kwh": (
                 year_rows["Battery_AC_To_Load_kWh"]
@@ -1191,9 +1194,12 @@ def add_co2_projection(proj: pd.DataFrame, year_rows: pd.DataFrame, emissions_pa
             column = f"PV_Origin_{source}_AC_Export_kWh"
             if column in year_rows:
                 pv_export += year_rows[column].to_numpy()
+        # Each export source loses its proportional share of the offset, as on the bill.
+        export = year_rows["Export_kWh"].to_numpy()
+        pv_export = pv_export * np.divide(export - netted, export, out=np.ones(len(export)), where=export > 0.0)
     co2_proj = calculate_co2_projection(
         proj["PV_Production_kWh"].to_numpy(),
-        proj["Export_kWh"].to_numpy(),
+        proj["Export_kWh"].to_numpy() - netted,
         emissions_params,
         None if household else _grid_shift_kwh(year_rows),
         yearly_pv_export_kwh=pv_export,

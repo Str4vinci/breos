@@ -230,6 +230,12 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   or a weather, forecast, load, battery temperature or car trip file that a run
   reads, also one from the `weather/` directory. It wrote the CSV over that
   file. `breos montecarlo` now refuses the car trip file too.
+- Avoided emissions use net import and export where they offset each other at the
+  meter within a step, as the bill does. The energy was charged at the grid
+  factor and credited at the export factor, although it never crossed the meter.
+  Totals change only where there is such an offset, for example when a vehicle
+  charges while the battery exports, and a separate export factor. Yearly tables
+  of a vehicle without its reference household can also change with one factor (#635).
 
 ## [0.9.1] - 2026-12-22
 

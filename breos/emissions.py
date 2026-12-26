@@ -81,7 +81,8 @@ def calculate_co2_projection(
 
     Args:
         yearly_pv_kwh: Array of PV production per year (kWh)
-        yearly_export_kwh: Array of grid export per year (kWh)
+        yearly_export_kwh: Array of grid export per year (kWh). Pass this and
+            the imports net of what offsets at the meter within a step.
         emissions_params: Emissions parameters
         yearly_pv_export_kwh: PV delivered to the grid by the inverter or a store,
             for the self-consumption calculation. Defaults to yearly_export_kwh.
