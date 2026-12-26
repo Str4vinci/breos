@@ -120,7 +120,9 @@ class Loan:
 
 @dataclass(frozen=True)
 class FinancedProjection:
-    """The owner's money with support and a loan. Money is nominal unless it says NPV.
+    """The owner's money with support and a loan.
+
+    Money is not adjusted for inflation. Only the two values named NPV are discounted to day one.
 
     Attributes:
         yearly: One row per year from 0, day one: ``Cash_Before``, the
@@ -131,8 +133,7 @@ class FinancedProjection:
         payback_year: The first year from which the discounted money stays
             zero or above; 0 when the owner is never behind; None when never.
         irr: The yearly return on the owner's money, as a fraction; see
-            :func:`internal_rate_of_return`. None when ``own_money`` is 0. A
-            loan raises it, and its risk too.
+            :func:`internal_rate_of_return`. None when ``own_money`` is 0.
         own_money: What the owner pays on day one.
         support_total: The support paid in all.
         loan_payment_per_year: The yearly payment of the loan; 0 without one.
@@ -163,9 +164,9 @@ def internal_rate_of_return(
     ``times`` are years from day one, in any order; money received is
     positive. With a later year of net cost, such as a battery replacement,
     several rates can give zero. The rate is then the only one that is not
-    negative: every rate from 0 up to it gives a net gain. Without one, it is
-    the only negative rate. None when there is no such single rate, or when
-    the first money is received, not paid.
+    negative: every rate from 0 up to it gives a net gain, every higher rate
+    a net loss. Without one, it is the only negative rate. None when there is
+    no such single rate, or when the first money is received, not paid.
     """
     moments, position = np.unique(np.asarray(times, dtype=float), return_inverse=True)
     flows = np.bincount(position, weights=np.asarray(cashflows, dtype=float))
@@ -176,46 +177,51 @@ def internal_rate_of_return(
         return None
     with np.errstate(over="ignore"):
         rates = np.expm1(_zero_npv_log_rates(moments, flows))
-    # A rate of 0 can come out one digit below it.
-    not_negative = rates[rates > -1e-12]
+    # A rate of 0 can come out as rounding on either side of it.
+    rates[np.abs(rates) < 1e-12] = 0.0
+    not_negative = rates[rates >= 0.0]
     found = not_negative if len(not_negative) else rates
-    return float(found[0]) if len(found) == 1 and np.isfinite(found[0]) else None
+    return float(found[0]) if len(found) == 1 and -1.0 < found[0] < math.inf else None
 
 
 def _zero_npv_log_rates(moments: np.ndarray, flows: np.ndarray) -> list[float]:
-    """Every ``log(1 + rate)`` at which the flows, none of them 0 and in order of time, have an NPV of zero.
+    """Every ``log(1 + rate)`` at which the NPV of the flows, in order of time, changes its sign.
 
     Discounted to a moment between two flows of opposite sign, the NPV has a
     derivative whose flows change sign once less. The zeros of that derivative
-    split the rates into ranges with at most one zero of the NPV in each.
+    split the rates into ranges with at most one zero of the NPV in each. A
+    rate at which the NPV only touches zero is left out.
     """
+    # The size of the flows does not matter, and each step below would multiply it.
+    flows = flows / np.abs(flows).max()
+    moments, flows = moments[flows != 0.0], flows[flows != 0.0]
     changes = np.flatnonzero(np.sign(flows[1:]) != np.sign(flows[:-1]))
     if not len(changes):
         return []
-    pivot = (moments[changes[0]] + moments[changes[0] + 1]) / 2.0
-    turning = _zero_npv_log_rates(moments, flows * (pivot - moments))
+    distance = moments[changes[0]] / 2.0 + moments[changes[0] + 1] / 2.0 - moments
+    turning = _zero_npv_log_rates(moments, flows * (distance / np.abs(distance).max()))
 
     def value(log_rate: float) -> float:
         # Relative to the largest factor, so nothing overflows. The sign is that of the NPV.
-        exponents = -moments * log_rate
+        exponents = -(moments - moments[0]) * log_rate
         terms = flows * np.exp(exponents - exponents.max())
         total = float(terms.sum())
         return total if abs(total) > 1e-13 * float(np.abs(terms).sum()) else 0.0
 
     def far(start: float, step: float, sign: float) -> float:
-        # Far enough, the last flow decides the sign below and the first flow above.
-        while value(start + step) * sign <= 0.0:
+        # Far enough, the last flow decides the sign below and the first flow above. A float holds no rate past 2000.
+        while value(start + step) * sign <= 0.0 and abs(step) < 2000.0:
             step *= 2.0
         return start + step
 
     lowest = far(min(turning, default=0.0), -1.0, flows[-1])
     highest = far(max(turning, default=0.0), 1.0, flows[0])
-    zeros = [point for point in turning if value(point) == 0.0]
-    edges = [lowest, *turning, highest]
-    for low, high in zip(edges[:-1], edges[1:], strict=True):
-        if value(low) * value(high) < 0.0:
-            zeros.append(float(brentq(value, low, high, xtol=1e-13)))
-    return sorted(zeros)
+    edges = [edge for edge in (lowest, *turning, highest) if value(edge) != 0.0]
+    return [
+        float(brentq(value, low, high, xtol=1e-13))
+        for low, high in zip(edges[:-1], edges[1:], strict=True)
+        if value(low) * value(high) < 0.0
+    ]
 
 
 def financed_projection(

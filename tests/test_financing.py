@@ -108,6 +108,11 @@ def test_the_return_is_missing_when_it_is_not_defined():
     assert internal_rate_of_return([0, 1], [100.0, -110.0]) is None
     # 10 % and 20 % both give zero.
     assert internal_rate_of_return([0, 1, 2], [-100.0, 230.0, -132.0]) is None
+    # At 10 % the NPV touches zero, and is negative at every other rate.
+    assert internal_rate_of_return([0, 1, 2], [-100.0, 220.0, -121.0]) is None
+    # Two rates next to each other, and none.
+    assert internal_rate_of_return([0, 1, 2], [-100.0, 220.0, -120.99999999996]) is None
+    assert internal_rate_of_return([0, 1, 2], [-100.0, 220.0, -121.00000000004]) is None
     # No rate does.
     assert internal_rate_of_return([0, 1, 2], [-100.0, 100.0, -50.0]) is None
 
@@ -125,6 +130,33 @@ def test_the_return_is_missing_when_it_is_not_defined():
 )
 def test_the_return_is_the_only_rate_that_is_not_negative(times, cashflows, rate):
     assert internal_rate_of_return(times, cashflows) == pytest.approx(rate, abs=1e-11)
+
+
+@pytest.mark.parametrize(
+    ("times", "cashflows"),
+    [
+        ([1.0, np.nextafter(1.0, 2.0)], [-100.0, 110.0]),
+        ([0.0, 1.0, 10.0], [-1e308, 1e308, -1e308]),
+        ([0.0, 1e-310], [-1.0, 2.0]),
+        ([1e308, 1.7e308], [-1.0, 100.0]),
+        ([0.0, 1.0], [-1.0, 1e-300]),
+        (range(300), [-100.0, 101.0] * 150),
+    ],
+)
+def test_extreme_cashflows_come_to_an_end(times, cashflows):
+    with np.errstate(all="ignore"):
+        rate = internal_rate_of_return(times, cashflows)
+
+    assert rate is None or rate > -1.0
+
+
+def test_a_loan_raises_the_return_only_when_it_is_cheaper_than_the_system():
+    alone, cheap, dear = (
+        financed_projection(_projection(), loan=loan).irr
+        for loan in (None, Loan(rate=0.05, years=10, share=0.5), Loan(rate=0.25, years=10, share=0.5))
+    )
+
+    assert cheap > alone > dear
 
 
 def test_every_rate_with_an_npv_of_zero_is_found():
