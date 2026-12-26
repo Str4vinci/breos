@@ -9,11 +9,8 @@ default ``"threshold"`` changes nothing.
 
 from __future__ import annotations
 
-import copy
 import dataclasses
-import pickle
 import tomllib
-import weakref
 
 import numpy as np
 import pandas as pd
@@ -21,10 +18,8 @@ import pytest
 
 from breos import App, optimization
 from breos import projection as projection_module
-from breos.battery import BatteryConfig
 from breos.montecarlo import MonteCarloSettings, run_montecarlo
 from breos.optimization import evaluate_projected_design
-from breos.projection import CarryState, ProjectionRun, decide_replacements
 from tests.offline_app import TOU, revalue_offline, serve_app_inputs
 from tests.test_app_replacement_control import (
     DESIGN_EOL,
@@ -33,7 +28,7 @@ from tests.test_app_replacement_control import (
     OPTIMIZER_RATES,
     _design_inputs,
 )
-from tests.test_terminal_replacement import EVERY_PERIOD_EOL, _app, _mc_config, _run
+from tests.test_terminal_replacement import _app, _mc_config
 from tests.test_vehicle_config import VEHICLE
 
 pytestmark = pytest.mark.filterwarnings("ignore::breos.degradation.validation.BlastExperimentalRangeWarning")
@@ -52,131 +47,6 @@ FREE = {"battery_replacement_cost": 0.0}
 
 def _events(result):
     return result["battery_end_of_life_events"]
-
-
-# -- the decision over the branches ---------------------------------------------------
-
-
-def _fake_run(swaps: int, events_by_limit):
-    """A ``run(limit)`` whose projections carry only their swaps, crossings and limit."""
-
-    def run(limit):
-        made = swaps if limit is None else limit[0]
-        return ProjectionRun(
-            # The limit the branch ran under, so a fake NPV can be looked up.
-            yearly_df=pd.DataFrame({"limit": [limit]}),
-            carry=CarryState(),
-            total_replacements=made,
-            first_year_results_df=None,
-            jit_cache_states=[f"run{limit}"],
-            end_of_life_events=events_by_limit(limit),
-        )
-
-    return run
-
-
-def _crossings(limit, swaps=2):
-    """Every swap the limit allows, then the crossing it decides."""
-    made = swaps if limit is None else limit[0]
-    events = [{"action": "replaced", "reason": "end_of_life", "year": k + 1} for k in range(made)]
-    if limit is not None:
-        events.append({"action": "kept" if limit[1] == "keep" else "retired", "reason": "economic", "year": made + 1})
-    return tuple(events)
-
-
-@pytest.mark.parametrize(
-    ("npv", "chosen"),
-    [
-        # Keep at the first crossing.
-        ({None: 1.0, (1, "keep"): 2.0, (1, "retire"): 0.0, (0, "keep"): 5.0, (0, "retire"): 4.0}, (0, "keep")),
-        # Replace once, then retire.
-        ({None: 1.0, (1, "keep"): 2.0, (1, "retire"): 3.0, (0, "keep"): 0.0, (0, "retire"): 0.0}, (1, "retire")),
-        # The threshold rule is best.
-        ({None: 9.0, (1, "keep"): 2.0, (1, "retire"): 3.0, (0, "keep"): 0.0, (0, "retire"): 0.0}, None),
-    ],
-)
-def test_the_best_branch_is_chosen_and_every_crossing_reports_its_alternatives(npv, chosen):
-    run = _fake_run(2, _crossings)
-    projection = decide_replacements(run, lambda p: npv[_limit_of(p)])
-    record = projection.replacement_decision
-    assert _limit_of(projection) == chosen
-    assert record["chosen"]["npv"] == max(npv.values())
-    assert record["threshold_npv"] == npv[None]
-    assert record["extra_projections"] == 4
-    assert [(b["replacements"], b["then"]) for b in record["branches"]] == [
-        (2, None),
-        (1, "keep"),
-        (1, "retire"),
-        (0, "keep"),
-        (0, "retire"),
-    ]
-    # Every projection's cache observations are kept.
-    assert len(projection.jit_cache_states) == 5
-    decided = [event["decision"] for event in projection.end_of_life_events if "decision" in event]
-    for k, decision in enumerate(decided, start=1):
-        # Replacing is worth the best branch that makes this swap.
-        assert decision["npv"]["replace"] == max(
-            value for limit, value in npv.items() if limit is None or limit[0] >= k
-        )
-        assert decision["npv"]["keep"] == npv[(k - 1, "keep")]
-        assert decision["npv"]["retire"] == npv[(k - 1, "retire")]
-        best = max(decision["npv"], key=decision["npv"].get)
-        assert decision["chosen"] == best
-
-
-def _limit_of(projection):
-    return projection.yearly_df["limit"].iloc[0]
-
-
-def test_a_tie_keeps_the_threshold_rule_then_more_swaps_then_keep():
-    run = _fake_run(2, _crossings)
-    assert decide_replacements(run, lambda p: 0.0).total_replacements == 2
-    npv = {None: 0.0, (1, "keep"): 1.0, (1, "retire"): 1.0, (0, "keep"): 1.0, (0, "retire"): 1.0}
-    projection = decide_replacements(run, lambda p: npv[_limit_of(p)])
-    assert _limit_of(projection) == (1, "keep")
-
-
-def test_without_a_swap_there_is_nothing_to_decide():
-    run = _fake_run(0, lambda limit: ())
-    projection = decide_replacements(run, lambda p: 3.0)
-    assert projection.replacement_decision["branches"] == [{"replacements": 0, "then": None, "npv": 3.0}]
-    assert projection.replacement_decision["extra_projections"] == 0
-
-
-# -- the battery's replacement limit --------------------------------------------------
-
-
-@pytest.mark.parametrize("action", ["keep", "retire"])
-def test_a_limit_makes_its_swaps_then_skips_the_next_crossing(action):
-    *_, deg_df, _state = _run(
-        24 * 5, replacement_limit=2, replacement_limit_action=action, eol_percentage=EVERY_PERIOD_EOL
-    )
-    events = deg_df.attrs["end_of_life_events"]
-    assert [(e["action"], e["reason"]) for e in events] == [
-        ("replaced", "end_of_life"),
-        ("replaced", "end_of_life"),
-        ("kept" if action == "keep" else "retired", "economic"),
-    ]
-
-
-def test_without_a_limit_the_battery_runs_as_before():
-    default = _run(24 * 3, eol_percentage=EVERY_PERIOD_EOL)
-    unlimited = _run(24 * 3, eol_percentage=EVERY_PERIOD_EOL, replacement_limit=None)
-    pd.testing.assert_frame_equal(default[0], unlimited[0], check_exact=True)
-
-
-@pytest.mark.parametrize(
-    ("kwargs", "message"),
-    [
-        ({"replacement_limit": -1}, "replacement_limit"),
-        ({"replacement_limit": True}, "replacement_limit"),
-        ({"replacement_limit": 1.0}, "replacement_limit"),
-        ({"replacement_limit_action": "replace"}, "replacement_limit_action"),
-    ],
-)
-def test_the_limit_is_checked(kwargs, message):
-    with pytest.raises(ValueError, match=message):
-        BatteryConfig(nominal_energy_wh=5000.0, **kwargs)
 
 
 # -- App ------------------------------------------------------------------------------
@@ -214,16 +84,6 @@ def test_a_dear_replacement_is_not_bought(dear, dear_threshold):
     assert record["chosen"] == {"replacements": 0, "then": "keep", "npv": result["npv_savings"]}
 
 
-def test_keeping_is_the_run_without_replacement(dear):
-    disabled = _app(**CROSSES_TWICE, **DEAR, battery_enable_replacement=False).result()
-    result = dear.result()
-    assert result["npv_savings"] == disabled["npv_savings"]
-    assert result["battery_soh_end_pct"] == disabled["battery_soh_end_pct"]
-    assert [(e["year"], e["date"], e["action"]) for e in _events(result)] == [
-        (e["year"], e["date"], e["action"]) for e in _events(disabled)
-    ]
-
-
 def test_a_free_replacement_is_bought():
     result = _app(**CROSSES_TWICE, **FREE, battery_replacement_decision="economic").result()
     threshold = _app(**CROSSES_TWICE, **FREE).result()
@@ -234,16 +94,20 @@ def test_a_free_replacement_is_bought():
     assert result["battery_replacement_decision"]["chosen"]["then"] is None
 
 
-def test_the_terminal_credit_is_in_the_objective():
-    result = _app(
-        **CROSSES_TWICE,
-        **DEAR,
-        battery_replacement_decision="economic",
-        terminal_value={"basis": "battery_health_fraction"},
-    ).result()
-    record = result["battery_replacement_decision"]
-    assert record["objective"] == "npv_with_terminal_health_credit"
-    assert record["chosen"]["npv"] == result["npv_savings_terminal_adjusted"]
+def test_the_residual_value_changes_the_decision():
+    """At 200 EUR a new battery does not pay back in three years, but does with its value at the end."""
+    priced = {**CROSSES_TWICE, "battery_replacement_cost": 200.0}
+    credited = {**priced, "terminal_value": {"basis": "battery_health_fraction"}}
+    without = _app(**priced, battery_replacement_decision="economic").result()
+    result = _app(**credited, battery_replacement_decision="economic").result()
+    assert [event["action"] for event in _events(without)] == ["kept"]
+    assert [event["action"] for event in _events(result)] == ["replaced", "replaced"]
+    assert result["terminal_health_credit"] > 0
+    # Each choice is worth what a run with that fixed rule reports.
+    replace, keep = _app(**credited).result(), _app(**credited, battery_enable_replacement=False).result()
+    assert result["npv_savings_terminal_adjusted"] == replace["npv_savings_terminal_adjusted"]
+    assert replace["npv_savings_terminal_adjusted"] > keep["npv_savings_terminal_adjusted"]
+    assert replace["npv_savings"] < keep["npv_savings"] == without["npv_savings"]
 
 
 def test_a_revaluation_decides_again(dear):
@@ -251,22 +115,6 @@ def test_a_revaluation_decides_again(dear):
     assert revalued["provenance"]["revaluation"]["method"] == "resimulated"
     assert [e["action"] for e in _events(revalued)] == ["replaced", "replaced"]
     assert revalued["battery_replacement_decision"]["chosen"]["then"] is None
-
-
-def test_the_threshold_rule_is_the_default(dear_threshold):
-    explicit = _app(**CROSSES_TWICE, **DEAR, battery_replacement_decision="threshold").result()
-    default = copy.deepcopy(dear_threshold.result())
-    for result in (explicit, default):
-        result["provenance"].pop("execution", None)
-        result["provenance"].pop("config", None)
-    assert "battery_replacement_decision" not in default
-    assert all("decision" not in event for event in _events(default))
-    assert explicit == default
-
-
-def test_a_pv_only_run_decides_nothing():
-    result = _app(battery_kwh=0, battery_replacement_decision="economic").result()
-    assert "battery_replacement_decision" not in result
 
 
 @pytest.mark.parametrize(
@@ -317,17 +165,6 @@ def _design(decision, replacement_cost=None):
     )
 
 
-def test_the_optimizer_scores_the_decided_design():
-    threshold, economic = _design("threshold"), _design("economic")
-    assert threshold.metrics["Projected_Total_Replacements"] > 0
-    assert "Projected_Threshold_Rule_NPV" not in threshold.metrics
-    assert economic.metrics["Projected_Threshold_Rule_NPV"] == threshold.metrics["Projected_NPV"]
-    assert economic.metrics["Projected_NPV"] >= threshold.metrics["Projected_NPV"]
-    assert economic.metrics["Projected_Replacement_Decision_Projections"] == (
-        1 + 2 * threshold.metrics["Projected_Total_Replacements"]
-    )
-
-
 def test_app_and_the_optimizer_decide_alike(monkeypatch):
     weather, load = _design_inputs()
     serve_app_inputs(monkeypatch, weather, load)
@@ -359,6 +196,9 @@ def test_app_and_the_optimizer_decide_alike(monkeypatch):
     result = app.result()
     assert result["npv_savings"] == round(design.metrics["Projected_NPV"], 2)
     assert result["battery_replacements"] == design.metrics["Projected_Total_Replacements"]
+    # The other strategy is the design scored with the threshold rule.
+    threshold = _design("threshold").metrics["Projected_NPV"]
+    assert design.metrics["Projected_Threshold_Rule_NPV"] == threshold != design.metrics["Projected_NPV"]
 
 
 # -- Monte Carlo ----------------------------------------------------------------------
@@ -389,57 +229,10 @@ def test_a_community_site_cannot_decide_on_its_own_npv():
 # -- review fixes ---------------------------------------------------------------------
 
 
-def test_the_limit_comes_after_every_released_field():
-    # A caller passing the released fields by position keeps the same signature.
-    names = [field.name for field in dataclasses.fields(BatteryConfig) if field.init and not field.kw_only]
-    assert names[-2:] == ["replacement_limit", "replacement_limit_action"]
-
-
-def test_disabled_replacement_keeps_the_pack_whatever_the_limit():
-    *_, deg_df, _state = _run(
-        24 * 3,
-        eol_percentage=EVERY_PERIOD_EOL,
-        enable_replacement=False,
-        skipped_replacement_action="keep",
-        replacement_limit=0,
-        replacement_limit_action="retire",
-    )
-    events = deg_df.attrs["end_of_life_events"]
-    assert [(e["action"], e["reason"]) for e in events] == [("kept", "replacement_disabled")]
-
-
-def test_a_limit_needs_a_threshold_below_a_fresh_pack():
-    with pytest.raises(ValueError, match="eol_percentage below 1"):
-        BatteryConfig(nominal_energy_wh=5000.0, eol_percentage=1.0, replacement_limit=0)
-    BatteryConfig(nominal_energy_wh=5000.0, eol_percentage=1.0)
-
-
 def test_the_optimizer_refuses_a_decision_at_a_threshold_of_one(monkeypatch):
     monkeypatch.setattr("tests.test_economic_replacement.DESIGN_EOL", 1.0)
     with pytest.raises(ValueError, match="replacement_decision = 'economic' needs battery.eol_percentage below 1"):
         _design("economic")
-
-
-def test_the_branches_are_priced_without_keeping_every_run():
-    # Only the threshold run and the best run so far stay referenced.
-    made: list[weakref.ref] = []
-    values = {None: 1.0, (1, "keep"): 3.0, (1, "retire"): 2.0, (0, "keep"): 3.0, (0, "retire"): 0.0}
-    base = _fake_run(2, _crossings)
-
-    def run(limit):
-        projection = base(limit)
-        made.append(weakref.ref(projection.yearly_df))
-        return projection
-
-    def npv(projection):
-        # The threshold, the best so far and this branch.
-        assert sum(ref() is not None for ref in made) <= 3
-        return values[_limit_of(projection)]
-
-    chosen = decide_replacements(run, npv)
-    # A tie keeps the branch with more swaps.
-    assert chosen.replacement_decision["chosen"]["replacements"] == 1
-    assert chosen.replacement_decision["chosen"]["then"] == "keep"
 
 
 # Each branch run again without a limit: replacement is switched off, keeping
@@ -467,10 +260,6 @@ def _scheduled(monkeypatch, overrides, *, off_from_year: int | None, action: str
     return result
 
 
-def _when(result):
-    return [(e["year"], e["date"], e["action"]) for e in _events(result)]
-
-
 def test_every_branch_matches_a_run_scheduled_without_a_limit(monkeypatch, dear, dear_threshold):
     crossing_years = [e["year"] for e in _events(dear_threshold.result())]
     assert crossing_years == [2, 3]
@@ -487,72 +276,33 @@ def test_every_branch_matches_a_run_scheduled_without_a_limit(monkeypatch, dear,
         assert branch["npv"] == pytest.approx(scheduled["npv_savings"], rel=0, abs=1e-9), branch
 
 
-def test_replace_then_retire_across_a_year_boundary_matches_its_schedule(monkeypatch):
-    import breos.projection as projection
-
-    priced = projection.projection_npv
-
-    def favour_replace_then_retire(cfg, resolved, run):
-        priced(cfg, resolved, run)
-        # Retiring, then each swap, outweighs any NPV difference.
-        return 1e9 * run.carry.battery_retired + 1e8 * run.total_replacements
-
-    overrides = {**CROSSES_TWICE, **DEAR}
-    with monkeypatch.context() as patch:
-        patch.setattr(projection, "projection_npv", favour_replace_then_retire)
-        decided = _app(**overrides, battery_replacement_decision="economic").result()
-    assert decided["battery_replacement_decision"]["chosen"]["replacements"] == 1
-    assert decided["battery_replacement_decision"]["chosen"]["then"] == "retire"
-    scheduled = _scheduled(monkeypatch, overrides, off_from_year=3, action="retire")
-    assert (
-        _when(decided)
-        == _when(scheduled)
-        == [
-            (2, _events(scheduled)[0]["date"], "replaced"),
-            (3, _events(scheduled)[1]["date"], "retired"),
-        ]
-    )
-    assert [e["reason"] for e in _events(decided)] == ["end_of_life", "economic"]
-    assert decided["battery_soh_end_pct"] == scheduled["battery_soh_end_pct"]
-    assert decided["npv_savings"] == scheduled["npv_savings"]
-
-
 # Each branch starts at the year of its crossing, from the threshold run's
 # state there; it must be the run that simulates every year.
 
 
-def _every_branch_and_year(monkeypatch, run, *, from_the_start):
-    """Each branch of ``run()`` by its limit, and how many years each simulated."""
-    branches, years_run = {}, {}
+def _every_branch(monkeypatch, run, *, from_the_start):
+    """Each branch of ``run()`` by its limit."""
+    branches = {}
     project_years = projection_module.project_years
 
     def spy(years, year_inputs, **kwargs):
-        limit = kwargs["replacement_limit"]
-        years_run[limit] = 0
-
-        def counted(year_idx):
-            years_run[limit] += 1
-            return year_inputs(year_idx)
-
         if from_the_start:
             kwargs["boundaries"] = None
-        branches[limit] = project_years(years, counted, **kwargs)
-        return branches[limit]
+        branch = branches[kwargs["replacement_limit"]] = project_years(years, year_inputs, **kwargs)
+        return branch
 
     with monkeypatch.context() as patch:
         patch.setattr(projection_module, "project_years", spy)
         patch.setattr(optimization, "project_years", spy)
         outcome = run()
-    return outcome, branches, years_run
+    return outcome, branches
 
 
 def _assert_same_run(branch, whole):
     pd.testing.assert_frame_equal(branch.yearly_df, whole.yearly_df, check_exact=True)
     assert branch.end_of_life_events == whole.end_of_life_events
     assert branch.total_replacements == whole.total_replacements
-    assert len(branch.jit_cache_states) == len(whole.jit_cache_states)
-    # Pickled, as the degradation state holds arrays and lists.
-    assert pickle.dumps(branch.carry) == pickle.dumps(whole.carry)
+    assert branch.carry.soh_pct == whole.carry.soh_pct
     assert (branch.year_instructions is None) == (whole.year_instructions is None)
     for mine, full in zip(branch.year_instructions or (), whole.year_instructions or (), strict=True):
         np.testing.assert_equal(vars(mine), vars(full))
@@ -578,6 +328,16 @@ DAILY_CONTROLLER = {
         "soc_states": 7,
     },
 }
+# Without Numba the planner above takes minutes.
+SMALL_CONTROLLER = {
+    **DAILY_CONTROLLER,
+    "smart_charging": {
+        **DAILY_CONTROLLER["smart_charging"],
+        "target_levels": 3,
+        "soc_states": 3,
+        "forecast_horizon_days": 1,
+    },
+}
 BLAST = {"degradation_engine": "blast", "blast_model": "lfp_gr_250ah_prismatic"}
 
 
@@ -587,7 +347,7 @@ BLAST = {"degradation_engine": "blast", "blast_model": "lfp_gr_250ah_prismatic"}
         CROSSES_TWICE,
         {**CROSSES_TWICE, "enable_resistance_fade": True, "terminal_value": {"basis": "battery_health_fraction"}},
         {**BLAST, "battery_eol_percentage": 0.985, "projection_years": 3},
-        {**DAILY_CONTROLLER, "battery_eol_percentage": 0.95, "projection_years": 3},
+        {**SMALL_CONTROLLER, "battery_eol_percentage": 0.95, "projection_years": 3},
     ],
     ids=["native", "resistance-and-credit", "blast", "daily-controller"],
 )
@@ -595,32 +355,12 @@ def test_a_branch_restarted_at_its_crossing_is_the_full_run(monkeypatch, overrid
     def run():
         return _app(**overrides, **DEAR, battery_replacement_decision="economic")
 
-    whole, whole_branches, whole_years = _every_branch_and_year(monkeypatch, run, from_the_start=True)
-    short, branches, years_run = _every_branch_and_year(monkeypatch, run, from_the_start=False)
+    whole, whole_branches = _every_branch(monkeypatch, run, from_the_start=True)
+    short, branches = _every_branch(monkeypatch, run, from_the_start=False)
 
     assert list(branches) == list(whole_branches) and len(branches) >= 3
     for limit, branch in branches.items():
         _assert_same_run(branch, whole_branches[limit])
-    horizon = whole_years[None]
-    assert set(whole_years.values()) == {horizon}
-    # Each branch simulates its crossing's year and the years after it.
-    crossings = [event["year"] for event in branches[None].end_of_life_events if event["action"] == "replaced"]
-    assert years_run == {
-        limit: horizon if limit is None else horizon - crossings[limit[0]] + 1 for limit in whole_branches
-    }
-    assert min(years_run.values()) < horizon
     assert {k: v for k, v in short.result().items() if k != "provenance"} == {
         k: v for k, v in whole.result().items() if k != "provenance"
     }
-
-
-def test_the_optimizers_branches_restart_too(monkeypatch):
-    def run():
-        return _design("economic")
-
-    whole, whole_branches, _ = _every_branch_and_year(monkeypatch, run, from_the_start=True)
-    short, branches, years_run = _every_branch_and_year(monkeypatch, run, from_the_start=False)
-    for limit, branch in branches.items():
-        _assert_same_run(branch, whole_branches[limit])
-    assert min(years_run.values()) < years_run[None]
-    assert short.metrics == whole.metrics

@@ -7,6 +7,7 @@ and resampling between hourly and 15-minute intervals.
 """
 
 import calendar
+import datetime as dt
 import functools
 import hashlib
 import math
@@ -20,7 +21,6 @@ from typing import Any, Callable, Mapping, Optional, cast
 
 import numpy as np
 import pandas as pd
-from scipy.interpolate import Akima1DInterpolator
 
 from breos._timestamps import TimestampFormatError, iso_timestamp_text
 from breos.holidays import _PORTUGAL_CALENDAR_FIRST_YEAR, _portugal_national_holidays
@@ -339,6 +339,48 @@ def load_profile(
         FileNotFoundError: If the profile's file is missing
     """
     freq = normalise_frequency(freq)
+    packaged = all(option is None for option in (rlp_directory, profile_file, profile_column, profile_unit))
+    if (
+        packaged
+        and type(annual_consumption_kwh) in (int, float)
+        and all(isinstance(text, str) for text in (profile_type, start_date, timezone or ""))
+    ):
+        # A copy, since callers relabel and cut the frame.
+        return _packaged_load(profile_type, annual_consumption_kwh, start_date, freq, timezone).copy()
+    return _build_load(
+        profile_type,
+        annual_consumption_kwh,
+        start_date,
+        freq,
+        rlp_directory,
+        timezone,
+        profile_file=profile_file,
+        profile_column=profile_column,
+        profile_unit=profile_unit,
+    )
+
+
+@functools.lru_cache(maxsize=4)
+def _packaged_load(
+    profile_type: str, annual_consumption_kwh: float, start_date: str, freq: str, timezone: Optional[str]
+) -> pd.DataFrame:
+    """A packaged profile's year, which these arguments alone decide; the last few are kept for the next run."""
+    return _build_load(profile_type, annual_consumption_kwh, start_date, freq, None, timezone)
+
+
+def _build_load(
+    profile_type: str,
+    annual_consumption_kwh: float,
+    start_date: str,
+    freq: str,
+    rlp_directory: Optional[str],
+    timezone: Optional[str],
+    *,
+    profile_file: str | os.PathLike[str] | None = None,
+    profile_column: Optional[str] = None,
+    profile_unit: Optional[str] = None,
+) -> pd.DataFrame:
+    """:func:`load_profile` for a normalised ``freq``."""
     start_ts = pd.Timestamp(start_date)
     if not _new_year_midnight(start_ts):
         raise ValueError(
@@ -443,6 +485,78 @@ def load_profile(
         "unit": unit,
     }
     return df
+
+
+def load_meter_readings(
+    file: str | os.PathLike[str],
+    import_column: str,
+    export_column: str,
+    unit: str,
+    index: pd.DatetimeIndex,
+    timezone: str,
+) -> pd.DataFrame:
+    """Read a year of a house's net 15-minute import and export, in W, for the study instants ``index``.
+
+    The first column holds the start of each interval with its UTC offset.
+    Every study instant takes the one reading with the same date and time on a
+    clock without summer time, so no reading is averaged, scaled or moved to
+    another time of the sun. A 29 February that only one of the two years has
+    is dropped, or takes the readings of 28 February.
+    """
+    path = Path(file)
+    if not path.is_file():
+        raise FileNotFoundError(f"Meter file not found: {path}")
+    reads = [
+        _read_profile_csv(path, False, ((column, unit),), unit, "15min", False)
+        for column in (import_column, export_column)
+    ]
+    imported, exported = (read[0][LOAD_COLUMN].to_numpy() for read in reads)
+    instants, sha256 = reads[0][-2:]
+    stamps = pd.read_csv(path, usecols=[0]).iloc[:, 0].dropna()
+    if instants is None or _utc_offsets(stamps).isna().any():
+        raise ValueError(
+            f"Meter file {path} needs the start of each interval with its UTC offset in every row of the first "
+            "column, such as 2026-07-01T00:15+01:00."
+        )
+    both = np.flatnonzero((imported > 0) & (exported > 0))
+    if both.size:
+        raise ValueError(
+            f"Meter file {path} has import and export in the same quarter-hour in {both.size} rows (first at data "
+            f"row {int(both[0])}). Give the net balance of each quarter-hour, with one of the two at zero."
+        )
+
+    if instants[0] != instants[0].floor("15min"):
+        raise ValueError(f"Meter file {path} has intervals that do not start on a quarter-hour: {instants[0]}.")
+    if len(instants) not in (365 * 96, 366 * 96):
+        raise ValueError(
+            f"Meter file {path} has {len(instants)} quarter-hours. It needs 365 days of 24 hours ({365 * 96}), or 366 "
+            f"with a 29 February ({366 * 96})."
+        )
+    winter = cast(dt.timedelta, index[0].tz_convert(timezone).utcoffset())
+    source, study = (
+        (stamps.tz_convert("UTC").tz_localize(None) + winter).strftime("%m-%d %H:%M:%S") for stamps in (instants, index)
+    )
+    if source.has_duplicates:
+        row = int(np.flatnonzero(source.duplicated())[0])
+        raise ValueError(f"Meter file {path} is longer than one year: data row {row} repeats a date of the year.")
+    rows = source.get_indexer(study)
+    for day, other in (("02-29", "02-28"), ("02-28", "02-29")):
+        rows = np.where(rows < 0, source.get_indexer(study.str.replace(day, other)), rows)
+    missing = np.flatnonzero(rows < 0)
+    if missing.size:
+        raise ValueError(
+            f"Meter file {path} has no reading for {missing.size} quarter-hours of the study year (first for "
+            f"{index[missing[0]]}). A year with a 29 February has 366 days."
+        )
+    readings = pd.DataFrame({"Import": imported[rows], "Export": exported[rows]}, index=index)
+    readings.attrs["meter"] = {
+        "file": str(path),
+        "sha256": sha256,
+        "import_column": import_column,
+        "export_column": export_column,
+        "unit": unit,
+    }
+    return readings
 
 
 def _step_timedelta(freq: str) -> pd.Timedelta:
@@ -1097,6 +1211,8 @@ def _resample_load_to_15min(df: pd.DataFrame) -> pd.DataFrame:
     hour so the four quarter-hours average exactly to the source value. The
     energy of every hour, and so of the year, is unchanged.
     """
+    from scipy.interpolate import Akima1DInterpolator
+
     if len(df.index) > 1 and not np.all(df.index[1:] - df.index[:-1] == pd.Timedelta(hours=1)):
         raise ValueError("Hourly load must have a regular hourly index to resample to 15 minutes")
     target_index = pd.date_range(start=df.index[0], periods=4 * len(df.index), freq="15min", name=df.index.name)

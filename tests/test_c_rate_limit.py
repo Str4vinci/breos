@@ -39,3 +39,20 @@ def test_one_c_stores_and_releases_the_same_power(backend):
     assert released.max() == pytest.approx(5_000.0, rel=1e-9)
     assert results["Battery_Charge_Input"].max() > 5_000.0
     assert results["Battery_AC_To_Load"].max() < 5_000.0
+
+
+@pytest.mark.parametrize(
+    "limits",
+    [
+        {"max_charge_power_w": 4_000.0, "max_discharge_power_w": 4_000.0, "inverter_ac_capacity_w": 50_000.0},
+        {"coupling": "ac", "battery_inverter_ac_capacity_w": 4_000.0, "battery_inverter_efficiency": 1.0},
+    ],
+    ids=["limits-in-watts", "ac-coupled"],
+)
+def test_a_limit_in_watts_or_a_battery_inverter_replaces_the_default_half_c(limits):
+    pv, load = _two_days()
+    config = BatteryConfig(nominal_energy_wh=5_000.0, inverter_efficiency=1.0, **limits)
+    results = simulate_energy_balance(pv_dc=pv, houseload=load, battery_config=config, freq="15min")[0]
+    # Half a C would be 2.5 kW.
+    assert results["Battery_Charge_Input"].max() == pytest.approx(4_000.0)
+    assert results["Battery_AC_To_Load"].max() == pytest.approx(4_000.0)

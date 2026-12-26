@@ -5,6 +5,7 @@ import pandas as pd
 import pytest
 
 from breos.economics import (
+    COST_CONFIG_KEY_TO_PARAM,
     DEFAULT_REPLACEMENT_YEAR_FRACTION,
     CostParams,
     calculate_costs,
@@ -14,6 +15,7 @@ from breos.economics import (
     replacement_booking_time,
     replacement_fraction_from_steps,
 )
+from breos.resources import load_config_json
 
 
 class TestCostDefaultsSingleSource:
@@ -119,13 +121,13 @@ class TestCostDefaultsSingleSource:
         }
 
         assert app_config.resolve_costs(cfg) == CostParams(
-            electricity_cost=0.2582,
-            electricity_sold_cost=0.04,
-            daily_power_cost=0.3,
+            electricity_cost=0.2153,
+            electricity_sold_cost=0.0345,
+            daily_power_cost=0.4576,
             module_cost_per_w=0.125,
             battery_cost_per_kwh=500,
             dc_ac_ratio=1.25,
-            inverter_cost_per_kw=102.58,
+            inverter_cost_per_kw=102.48,
             inverter_cost_per_kw_nobatt=48.37,
             installation_cost_per_module=350,
             battery_installation_cost=350,
@@ -175,7 +177,7 @@ class TestCalculateCosts:
         )
         assert costs["battery_cost"] == pytest.approx(5 * 500.0)
         # With battery → hybrid inverter (more expensive)
-        assert costs["inverter_cost"] == pytest.approx(102.58 * (10 * 550 / 1000) / 1.25, rel=0.01)
+        assert costs["inverter_cost"] == pytest.approx(102.48 * (10 * 550 / 1000) / 1.25, rel=0.01)
         assert costs["total_initial_cost"] > costs["pv_cost"] + costs["battery_cost"]
 
     def test_capex_uses_selected_module_mpp(self):
@@ -580,3 +582,41 @@ def test_lcoe_discounts_a_float32_swap_instant_in_its_own_dtype():
         (pd.Series([100.0] * 3) * discount).sum()
     )
     assert lcoe == expected
+
+
+@pytest.mark.parametrize(
+    ("preset", "kwp", "kwh", "quoted"),
+    [
+        # The installed price each source gives, inverter included, with the hybrid surcharge beside it.
+        ("residential_at", 10, 10, 13320 + 7800),
+        ("residential_be", 5, 15, 5000 + 9000),
+        ("residential_ch", 5, 10, 14506 + 6964),
+        ("residential_de", 10, 10, 14120 + 4001),
+        ("residential_es", 5, 5, 7435 + 3900),
+        ("residential_fr", 6, 9, 11700 + 8100),
+        ("residential_gb", 5, 10, 8223.5 + 8442),
+        ("residential_nl", 4, 10, 3557 + 7500),
+        ("residential_bg", 5, 10, 6260 + 2150),
+        ("residential_cy", 10, 10, 9920 + 9000),
+        ("residential_cz", 10, 10, 267500 + 105000),
+        ("residential_ee", 10, 7, 11500 + 4025),
+        ("residential_gr", 5, 10, 5500 + 5500),
+        ("residential_hr", 6, 9, 5880 + 1996),
+        ("residential_lv", 10, 10, 10200 + 5400),
+        ("residential_pl", 10, 10, 34000 + 25000),
+        ("residential_sk", 10, 10, 9310 + 4400),
+        ("residential_dk", 10, 10, 109860 + 50000),
+        ("residential_fi", 7, 10, 7000 + 8000),
+        ("residential_ie", 5, 5, 8445 + 2350),
+        ("residential_it", 6, 10, 9960 + 6000),
+        ("residential_lu", 6, 5, 11760 + 4500),
+        ("residential_no", 10, 10, 205000 + 95800),
+        ("residential_se", 10, 10, 170000 + 120000),
+    ],
+)
+def test_a_country_preset_adds_up_to_its_quoted_prices(preset, kwp, kwh, quoted):
+    prices = load_config_json("costs.json")[preset]
+    params = cost_params_from_config({key: prices[key] for key in COST_CONFIG_KEY_TO_PARAM if key in prices})
+    costs = calculate_costs(n_modules=2 * kwp, module_power_w=500, battery_capacity_wh=1000 * kwh, cost_params=params)
+    hybrid = (params.inverter_cost_per_kw - params.inverter_cost_per_kw_nobatt) * kwp / params.dc_ac_ratio
+    assert costs["total_initial_cost"] == pytest.approx(quoted + hybrid, abs=0.1)

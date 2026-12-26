@@ -2,6 +2,276 @@
 
 All notable changes to BREOS are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.10.0] - 2026-12-26
+
+BREOS 0.10.0 sizes and prepares systems on trackers, models used batteries, has
+cost presets for 25 European countries and lets long studies continue after an
+interruption. Many runs are faster. Runs with the Portuguese, German or Spanish
+cost preset give other financial results than in 0.9.1.
+
+### Added
+
+- `weather_provider = "nasa-power"` (`--weather-provider`) takes the weather from
+  NASA POWER, for use when PVGIS is down. `weather_year` chooses a typical year
+  built from the months of 2005 to 2023 by the method of ISO 15927-4 (the
+  default), the real year with sunlight nearest to the average, or a named year.
+  PVGIS stays the default. NASA POWER has no terrain shading and a coarser
+  sunlight grid; at seven sites its typical year gave 0 to 18 % less sunlight on a
+  tilted surface. `breos.fetch_nasa_power_weather` returns the same weather.
+- When a PVGIS download fails, the error lists the ways to continue: try again
+  later, set `weather_file` or use `weather_provider = "nasa-power"`.
+- `dual_axis_layout` describes a group of dual-axis trackers: the size of one
+  tracker, the number of trackers and their spacing. They then shade each other
+  when the sun is low. Without it, a dual-axis tracker stands alone, as before.
+- `breos.prepare_site` takes panels on single-axis and dual-axis trackers, with the
+  tracker settings of an array.
+- `[pv] tracking` puts every design of an optimizer study on single-axis or
+  dual-axis trackers. The search then chooses the module count and the battery.
+  `evaluate_projected_design` and `evaluate_design_list` take trackers too.
+- `battery_initial_soh` starts a project with a used battery, for example 0.8
+  for one with 80 % of its capacity left. The battery continues its ageing curve:
+  BREOS repeats a reference day (25 °C, one cycle between 80 % and 20 %) until a
+  new battery reaches that health. `[battery_history]` describes another past.
+  The result reports the years and full cycles the past implies. This works with
+  the native and the BLAST models.
+- The optimizer starts every design with a used battery when `battery.initial_soh`
+  is below 1, with its past in `[battery.history]`. `battery.replacement_soh`
+  replaces a worn battery with a used one, and `battery.replacement_cost_per_kwh`
+  prices each replacement by the capacity of the design. `calculate_costs` takes
+  the same price as `replacement_cost_per_kwh`. With used batteries, the
+  provenance of the optimizer and of Monte Carlo records their health and past.
+- Cost presets for homes in Austria, Belgium (Flanders), France, Great Britain,
+  the Netherlands and Switzerland: `residential_at`, `residential_be`,
+  `residential_fr`, `residential_gb` (GBP), `residential_nl` and
+  `residential_ch` (CHF). They use prices for 2027 where these are known and name
+  the source and date of each price. The PV price of `residential_fr` and the PV
+  and battery prices of `residential_be` are provisional, because their sources
+  do not state the VAT.
+- Provisional cost presets for homes in Denmark, Finland, Ireland, Italy,
+  Luxembourg, Norway and Sweden. The PV or battery prices, or both, come from
+  single sellers or comparison sites.
+- Provisional cost presets for homes in Bulgaria, Croatia, Cyprus, Czechia,
+  Estonia, Greece, Latvia, Poland and Slovakia. The PV and battery prices come
+  from single sellers or comparison sites.
+- `[costs] installation_cost_per_kwp` and `installation_cost_pv` price a PV
+  system the way offers and surveys quote it: per installed kWp, plus a fixed
+  part that a system without modules does not pay. Both are 0 by default.
+- `breos list cost-presets` and the options page show which prices of a cost
+  preset are provisional, so without a survey or public source behind them.
+- `[costs] battery_replacement_cost_fixed` adds a price to each battery
+  replacement that does not depend on its size, such as labour. It is 0 by
+  default. Until now a replacement could only cost the price per kWh, or a whole
+  price of your own. A whole price (`battery_replacement_cost`) replaces the
+  calculated one, so include the labour in it.
+- `[costs] inverter_cost_fixed` adds a price for each PV or hybrid inverter that
+  does not depend on its size, and `battery_inverter_cost_fixed` the same for an
+  AC-coupled battery's own inverter. `inverter_replacement_labour` adds the
+  labour of each inverter replaced at the end of its own life, not of a battery
+  inverter replaced with its battery. All three are 0 by default, in App, Monte
+  Carlo, sweeps, communities and the optimizer.
+- `battery_replacement_soh` replaces a worn battery with a used one, which brings
+  its own age, use and resistance. It needs `battery_replacement_cost`, the price
+  of that battery. The estimated residual value then uses that price and the
+  health left compared with the health of the used battery.
+- `optimize_system_multi_objective(restart_file=...)` saves every design the
+  search scores, so that an interrupted search can continue. The same call made
+  again simulates the missing designs, and only the last project year of the
+  saved ones (more with `battery.replacement_min_remaining_years` above 1). Its
+  result is bit for bit that of an uninterrupted search.
+  `details["evaluation_counts"]["from_restart_file"]` counts the designs that
+  started from the file. The same call with another `n_gen` also continues, and
+  gives the result of a new search with that `n_gen`. A file from another BREOS
+  version, or from a search with other settings or input data, is refused. A
+  search with `battery.replacement_decision = "economic"` cannot be saved.
+  Ctrl-C now also stops a search with `n_procs` above 1, which used to wait for
+  its workers.
+- `extend_search_horizon` scores the designs of a saved search again over a
+  longer horizon, for example 30 years after 20. It simulates only the years
+  that change, 11 of 30 in this example (more with
+  `battery.replacement_min_remaining_years` above 1), and each design's values are bit for
+  bit those of a new projection. It is not a new search: it adds no designs, and
+  a new search over the longer horizon can find others. The extension writes its
+  own file and only reads the saved one.
+- `evaluate_design_list` scores a table of designs without a search, for example
+  a whole design grid or a few product combinations. The values are those that a
+  search gives the same designs. With `restart_file` an interrupted list can
+  continue and a saved list can take more designs, and with `extend_from` it can
+  start from the saved file of a list over fewer years.
+- `breos sweep --restart-file FILE` saves every simulated run, so that an
+  interrupted sweep can continue: give the same command again. With
+  `--extend-from FILE`, the saved file of the same sweep over fewer
+  `projection_years`, and a new `--restart-file`, a sweep simulates only the
+  first year and the years that change, 12 of 30 after 20 (more with
+  `battery_replacement_min_remaining_years` above 1). The CSV is the same as
+  that of a new sweep. A sweep with economic battery replacement, a vehicle or
+  `daily_persistence` smart charging cannot be saved.
+- `breos montecarlo --restart-file FILE`, and `run_montecarlo(restart_file=...)`
+  in Python, save the runs of a Monte Carlo study, so that an interrupted study
+  can continue: give the same command again. With `--extend-from FILE`
+  (`extend_from`), the saved file of the same study over fewer years, and a new
+  `--restart-file`, each run simulates only the years that change, 11 of 30 after
+  20 (more with `battery_replacement_min_remaining_years` above 1), and draws weather and load only for the new years. With a `seed`, the
+  results are bit for bit those of a new study. A study with economic battery
+  replacement or a vehicle cannot be saved.
+- A saved study can start another one with a new end-of-life rule for the
+  battery: `eol_percentage`, `enable_replacement`, `allow_terminal_replacement`,
+  `replacement_min_remaining_years` and `skipped_replacement_action`. Change the
+  config and use `extend_search_horizon`, `extend_from` or `--extend-from`, over
+  the same horizon or a longer one. Each design or run simulates again from the
+  first year in which its battery reaches the old or the new `eol_percentage`,
+  or as for a longer horizon if that is earlier.
+  Its values are bit for bit those of a new projection with the new rule. The
+  designs of a search stay the ones that it chose under its own rule.
+- Each cost preset says where its prices come from, and which have no recorded
+  source: `breos list cost-presets --json` and the packaged options page.
+- A community household that already has PV of unknown size can take part with
+  its meter readings: `[participants.metered]` names a CSV file with a year of
+  net 15-minute import and export. Its export enters the pool, and its savings
+  are the gain from sharing alone.
+- `breos convert-meter --source eredes FILE.xlsx house.csv` turns the
+  quarter-hour workbook of an E-REDES supply that injects into that CSV file. It
+  prints the period, the totals, and the estimated and filled readings, and does
+  not copy the supply point or meter number. Reading Excel files needs the new
+  extra: `pip install "breos[excel]"`.
+
+### Changed
+
+- Single-axis trackers with `backtrack = false` now shade each other when the
+  sun is low, for the row spacing that `gcr` gives. Until now `gcr` had no
+  effect on them. For 20 modules in Porto the yearly DC energy falls by 1.4 %
+  at a `gcr` of 0.2, 4.7 % at the default 0.35 and 9.0 % at 0.5. Trackers that
+  backtrack, which is the default, give the same results as before.
+- Some configs that ran before are now refused. A rate of 1 or more is a
+  percentage given as a fraction: write 0.05 for 5 %. This applies to
+  `discount_rate`, `inflation_rate`, `import_price_escalation` (also in
+  `[reference_tariff]`) and `om_escalation`, in App and the optimizer. The
+  `[location]` table of App and of a community takes only `latitude`,
+  `longitude` and `timezone`; it ignored other keys, so remove them. The
+  optimizer checks a top-level `gcr` for fixed panels too, where it has no effect:
+  remove it, or give a number above 0 and at most 1.
+- App and Monte Carlo warn about a weather file whose metadata states coordinates more than
+  50 km from the location, for example with latitude and longitude swapped, and
+  about a time zone more than 3.5 hours from the solar time of the longitude.
+  The run continues, and its results do not change.
+- The electricity prices of the `residential_pt` cost preset are the regulated
+  ones for 2027 at 6.9 kVA (ERSE). Import costs 0.2153 EUR/kWh (was 0.2582) and
+  the fixed charge is 0.4576 EUR per day (was 0.30). Export pays 0.0345 EUR/kWh
+  (was 0.04), the market price of the last twelve months less 25 %. The PV and
+  battery prices stay and are provisional.
+- The `residential_de` and `residential_es` cost presets have new prices, each
+  with a source. In Germany, import costs 0.33 EUR/kWh (was 0.4042), export pays
+  0.07 (was 0.079), the fixed charge is 0.4904 EUR per day (was 0.30), PV costs
+  6900 EUR plus 722 EUR/kWp and a battery 1321 EUR plus 268 EUR/kWh (was 400 EUR
+  plus 500 EUR/kWh). For a small plug-in system, set `installation_cost_pv` to 0,
+  so that the 6900 EUR do not apply. In Spain, import costs 0.1949 (was 0.2841),
+  export pays 0.044 (was 0.08), the fixed charge is 0.5056 EUR per day (was 0.30),
+  PV costs 1487 EUR/kWp and a battery 780 EUR/kWh. Both PV prices include a simple
+  inverter of 0.8 kW per kWp.
+- The price of a hybrid inverter is now 102.48 EUR/kW by default and in the
+  Portuguese and German presets, the value of its source; it was 102.58. A DC-coupled system with a battery costs
+  0.10 EUR less for each kW of its inverter, at the start and at each inverter
+  replacement.
+- The optimizer's `battery.initial_soh` is a fraction, as in App: 0.8 instead of
+  80. A value above 1 is refused. Below 1 the battery now starts with the age and
+  use of its past, not only with less capacity, so results change, and the value must
+  be above `battery.eol_percentage`.
+- The optimizer refuses `battery.enable_resistance_fade = true` with the BLAST
+  engine when it reads the config, as App does. The key takes only true or false.
+- The BLAST state that `return_degradation_state=True` returns holds only the
+  newest value of each model array, as the native state does. It held one value
+  per simulated day, 1.6 to 3.5 MB as JSON after 19 years, and is now about
+  1 kB. Results do not change, and states saved by earlier versions still load.
+  Code that read the daily history from the state can use the `SOH` and
+  `Cumulative_FEC` columns of the daily degradation table.
+- Without Numba, runs with module-shaded strings in parallel on one input are
+  about 10 % faster. The open-circuit voltage of an input is now solved only at the
+  steps where it decides whether the inverter starts. Results do not change, but
+  the solver's count of recovered steps can be lower.
+- The yearly cost projection takes about a third of the time, 1.6 instead of
+  4.9 ms for 25 years. The optimizer runs it once per design and Monte Carlo
+  once per run. Results do not change.
+- With Numba, runs with `pv_strings[i].module_shading` are much faster. A year
+  of a test roof with 28 modules takes about 1 s instead of 25 s when its four
+  strings share two MPPT inputs, and about 1.4 s instead of 12 s when each has
+  its own. Two new solvers find the best operating point: one for a string
+  alone on its input, one for strings in parallel. They use up to 8 of the CPUs
+  that the process may use, and one in the worker processes of the optimizer
+  and Monte Carlo. The number of CPUs does not change the results.
+  Results change slightly. On the test roofs, a string alone on its input gives
+  up to 0.31 W more in an hour, and an input with several strings up to 1.2 W
+  more. The annual DC energy is up to 0.001 % higher, and 0.0024 % where tight
+  current limits hold the input back. Runs without Numba, modules with a stated
+  breakdown voltage and modules with more than two parallel cell strings keep
+  the earlier solver and its results. With module shading, `execution_backend`
+  can therefore change the results.
+- Runs start faster. `import breos` takes 0.02 instead of 0.9 s, because pandas,
+  pvlib and SciPy load only when they are needed, and `breos --help` takes 0.5
+  instead of 0.8 s. Load, temperature and inverter data are prepared once per
+  projection, not once per year. Results do not change.
+- Configurations with large shading tables are copied and recorded faster.
+  Results do not change.
+- With Numba, `evaluate` of a prepared orientation takes about half the time:
+  2.5 instead of 5.5 ms for a panel and an hourly year. The compiled solve agrees
+  with the Python one within 1e-12 W; `execution_backend="python"` gives the same
+  bits as before. Panels whose shading tables share their axes can come as one
+  mapping with an array of all tables.
+- With Numba, BLAST battery ageing runs in compiled code. Results do not change.
+- The optimizer and Monte Carlo are faster. They compute the money and the
+  headline figures of a design or run directly from its yearly totals, and build
+  the yearly tables only when they are asked for. A Monte Carlo study with PV
+  only converts each weather year once. Results do not change.
+- With Numba and the native ageing model, battery runs without a car or a daily
+  planner are faster: the ordinary days of a year are dispatched and aged in one
+  compiled call, and the years of a projection reuse one results matrix. Results
+  do not change.
+- Runs with an electric car are faster in the same way. Results do not change.
+- So are runs with the daily planner (`daily_persistence`), except on the days
+  near a clock change and at the ends of the year. This needs the native ageing
+  model, the default settings `forecast = "persistence"` and
+  `decision_boundary = "civil_day"`, at least two `target_levels`, and no site
+  import or export limit. Results do not change.
+- With Numba, the first run after an installation can take longer than in 0.9.1,
+  because more code is compiled: up to 4 times with module shading. It compiles
+  only the parts that the run uses, such as an electric car. Results do not change.
+- The summary of `breos run` names where the prices come from: the cost preset or
+  the BREOS defaults, and the prices of your own.
+- `breos run`, `breos sweep` and `breos montecarlo` check for a missing folder or
+  permission at the output before they simulate.
+- A sweep or Monte Carlo study without Numba suggests installing `breos[fast]`.
+- `breos --version` answers without loading the simulator.
+- The `breos` command starts through `breos.__main__`, and `python -m breos` now
+  works too. An editable installation needs `uv sync` or `pip install -e .` once
+  more.
+
+### Fixed
+
+- An AC cable that would lose more than 50 % of the inverter's rated power is
+  refused, as are such cables of several inverters. BREOS ran it and could report a
+  loss that was too low. It points to a wrong length, cross-section or voltage
+  (#633).
+- With a BLAST ageing model, a replacement battery took the cell temperature of
+  the battery it replaced as its own first temperature. It now starts at the
+  temperature around it.
+- A module-shaded string alone on its MPPT input lost power, or delivered
+  nothing, in hours when the maximum MPPT voltage fell inside the voltage drop
+  at a bypass diode's switch. It now runs at that voltage, with and without
+  Numba.
+- Strings with module shading in parallel on one MPPT input could lose power, or
+  deliver nothing, in hours when the input's or a string's maximum current
+  limited them. The search no longer drops a voltage range because a tabled
+  current reads slightly too high, and looks again where such a limit binds
+  (#634).
+- `breos sweep` refuses an `--output` that is one of its own inputs: the config,
+  or a weather, forecast, load, battery temperature or car trip file that a run
+  reads, also one from the `weather/` directory. It wrote the CSV over that
+  file. `breos montecarlo` now refuses the car trip file too.
+- Avoided emissions use net import and export where they offset each other at the
+  meter within a step, as the bill does. The energy was charged at the grid
+  factor and credited at the export factor, although it never crossed the meter.
+  Totals change only where there is such an offset, for example when a vehicle
+  charges while the battery exports, and a separate export factor. Yearly tables
+  of a vehicle without its reference household can also change with one factor (#635).
+
 ## [0.9.1] - 2026-12-22
 
 BREOS 0.9.1 is a bug-fix release. It fixes wrong results and crashes found in

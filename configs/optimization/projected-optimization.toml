@@ -34,6 +34,7 @@ module = "Suntech_STP550S_STC"   # `breos list modules` shows the catalogue
 module_width_m = 1.134
 module_length_m = 2.278
 degradation_rate = 0.005         # fraction per year
+# tracking = "single_axis"       # or "dual_axis": every design is on that tracker; remove [mode]
 
 [battery]
 eol_percentage = 0.70            # replace once usable capacity drops below this
@@ -50,6 +51,8 @@ temperature = 25.0
 indoor_model = { enabled = false }
 enable_replacement = true
 replacement_cost = "calculate"
+# replacement_cost_per_kwh = 150.0  # price of a replacement, when it differs from the storage cost per kWh
+# replacement_soh = 0.8  # replace a worn battery with a used one; needs a replacement price
 
 [optimization]
 # Candidates are scored over the whole horizon from simulated yearly values.
@@ -89,12 +92,12 @@ enforce_zeb = false              # true makes the ZEB ratio a hard constraint
 
 [costs]
 # Prices from the residential_pt cost preset; replace them with your own quotes.
-electricity_cost = 0.2582        # EUR/kWh imported
-electricity_sold_cost = 0.04     # EUR/kWh exported
-daily_power_cost = 0.30          # EUR/day standing charge
+electricity_cost = 0.2153        # EUR/kWh imported
+electricity_sold_cost = 0.0345   # EUR/kWh exported
+daily_power_cost = 0.4576        # EUR/day standing charge
 module_cost_per_w = 0.125        # EUR/W of module rating
 storage_cost_per_kwh = 500.0     # EUR/kWh of nominal capacity
-inverter_cost_per_kw_hybrid = 102.58  # EUR/kW AC, with a battery
+inverter_cost_per_kw_hybrid = 102.48  # EUR/kW AC, with a battery
 inverter_cost_per_kw_simple = 48.37   # EUR/kW AC, PV only
 installation_cost_per_module = 350.0  # EUR per module
 installation_cost_battery = 350.0     # EUR, once, with a battery

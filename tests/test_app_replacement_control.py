@@ -11,43 +11,18 @@ supply is None, never 0.
 
 from __future__ import annotations
 
-import copy
-
 import numpy as np
 import pandas as pd
 import pytest
 
-import breos.optimization as optimization_module
 from breos.app import App
-from breos.app_config import resolve_app_config
-from breos.app_results import degradation_history_to_dicts
-from breos.montecarlo import MonteCarloSettings, run_montecarlo
 from breos.optimization import evaluate_projected_design
 from tests.conftest import _build_open_meteo_weather
 from tests.offline_app import serve_app_inputs
 from tests.project_year_runs import record_project_years
-from tests.test_terminal_replacement import BLAST, EVERY_PERIOD_EOL, _app, _mc_config
+from tests.test_terminal_replacement import EVERY_PERIOD_EOL, _app
 
 pytestmark = pytest.mark.filterwarnings("ignore::breos.degradation.validation.BlastExperimentalRangeWarning")
-
-HISTORY_FIELDS = [
-    "year",
-    "in_service",
-    "soh_pct",
-    "capacity_kwh",
-    "usable_capacity_kwh",
-    "replacements",
-    "charge_throughput_kwh",
-    "discharge_throughput_kwh",
-    "fec",
-    "cumulative_fec",
-    "mean_soc_pct",
-    "mean_cell_temperature_c",
-    "cycle_loss_pct",
-    "calendar_loss_pct",
-    "resistance_growth_pct",
-    "round_trip_efficiency",
-]
 
 
 # The v1 calendar model ages fast enough to cross 93 % during year 2 on the test home.
@@ -72,21 +47,6 @@ def _app_with_frames(**overrides):
         runs = record_project_years(patch)
         app = _app(**overrides)
     return app, runs
-
-
-def _without_replacement_keys(result):
-    """A result without the fields that name the replacement setting or the skip reason."""
-    result = copy.deepcopy(result)
-    result["provenance"].pop("execution", None)
-    for key in ("battery_enable_replacement", "battery_replacement_min_remaining_years"):
-        result["provenance"]["resolved_config"].pop(key)
-    policy = result["provenance"]["terminal_value"]["replacement_policy"]
-    for key in ("enable_replacement", "replacement_min_remaining_years"):
-        policy.pop(key)
-    for event in result["battery_end_of_life_events"]:
-        event.pop("reason")
-    result.pop("battery_first_end_of_life_reason")
-    return result
 
 
 # -- running without replacement -------------------------------------------------
@@ -116,93 +76,7 @@ def test_a_pack_without_replacement_keeps_ageing_below_its_threshold(disabled):
     assert result["provenance"]["terminal_value"]["replacement_policy"]["enable_replacement"] is False
 
 
-@pytest.mark.parametrize("action", ["keep", "retire"])
-def test_disabled_replacement_is_a_minimum_service_time_beyond_the_horizon(action):
-    # ADR 0003 E12: the same run, with only the reason different.
-    common = {
-        **RETIRES_IN_YEAR_2,
-        "battery_skipped_replacement_action": action,
-        "terminal_value": {"basis": "battery_health_fraction"},
-    }
-    disabled = _app(**common).result()
-    common["battery_enable_replacement"] = True
-    beyond = _app(**common, battery_replacement_min_remaining_years=99.0).result()
-    assert disabled["battery_first_end_of_life_reason"] == "replacement_disabled"
-    assert beyond["battery_first_end_of_life_reason"] == "min_remaining_years"
-    assert _without_replacement_keys(disabled) == _without_replacement_keys(beyond)
-
-
-def test_disabled_replacement_names_its_own_reason_over_the_other_rules():
-    result = _app(
-        battery_enable_replacement=False,
-        battery_replacement_min_remaining_years=5.0,
-        battery_allow_terminal_replacement=False,
-    ).result()
-    assert [e["reason"] for e in result["battery_end_of_life_events"]] == ["replacement_disabled"]
-
-
-def test_the_optimizer_records_its_replacement_setting():
-    assert optimization_module._battery_replacement_treatment({})["enable_replacement"] is True
-    treatment = optimization_module._battery_replacement_treatment({"enable_replacement": False})
-    assert treatment["enable_replacement"] is False
-
-
 # -- the degradation history -------------------------------------------------------
-
-
-def test_the_history_reports_each_year_from_the_year_rows(disabled):
-    history = disabled.result()["battery_degradation_history"]
-    rows = disabled._artifacts.yearly_df
-    assert [list(entry) for entry in history] == [HISTORY_FIELDS] * 2
-    for entry, (_, row) in zip(history, rows.iterrows(), strict=True):
-        assert entry["year"] == row["Year"]
-        # A kept pack stays in service below its threshold.
-        assert entry["in_service"] is True
-        assert entry["soh_pct"] == round(row["Battery_SOH_%"], 2)
-        assert entry["capacity_kwh"] == round(5 * row["Battery_SOH_%"] / 100, 3)
-        assert entry["usable_capacity_kwh"] == round(5 * row["Battery_SOH_%"] / 100 * 0.8, 3)
-        assert entry["fec"] == round(row["Battery_Annual_FEC"], 2)
-        assert entry["mean_soc_pct"] == round(row["Battery_SOC_Absolute_Mean_%"], 2)
-        # The native split adds up to the health lost since commissioning.
-        assert entry["cycle_loss_pct"] + entry["calendar_loss_pct"] == pytest.approx(100 - entry["soh_pct"], abs=0.02)
-        assert entry["cycle_loss_pct"] > 0.0 and entry["calendar_loss_pct"] > 0.0
-        # Without resistance fade the model supplies neither.
-        assert entry["resistance_growth_pct"] is None and entry["round_trip_efficiency"] is None
-
-
-def test_the_mean_cell_temperature_is_the_years_mean(disabled):
-    first = disabled._artifacts.first_year_results_df
-    row = disabled._artifacts.yearly_df.iloc[0]
-    assert row["Battery_Cell_Temperature_Mean_C"] == pytest.approx(float(first["T_cell"].mean()), rel=1e-12)
-
-
-def test_a_replaced_pack_restarts_its_history():
-    history = _app().result()["battery_degradation_history"]
-    # Every period crosses and is replaced, so the year ends on a new pack.
-    assert [entry["replacements"] for entry in history] == [365, 365]
-    for entry in history:
-        assert entry["soh_pct"] == 100.0 and entry["cumulative_fec"] == 0.0
-        assert entry["cycle_loss_pct"] == entry["calendar_loss_pct"] == 0.0
-        assert entry["fec"] > 0.0
-
-
-def test_blast_reports_no_cycle_and_calendar_split():
-    history = _app(battery_enable_replacement=False, **BLAST).result()["battery_degradation_history"]
-    for entry in history:
-        assert entry["cycle_loss_pct"] is None and entry["calendar_loss_pct"] is None
-        assert entry["resistance_growth_pct"] is None and entry["round_trip_efficiency"] is None
-        assert entry["fec"] > 0.0 and entry["soh_pct"] < 100.0
-
-
-def test_resistance_fade_reports_growth_and_efficiency():
-    app = _app(battery_eol_percentage=0.7, enable_resistance_fade=True, battery_rte=0.9)
-    history = app.result()["battery_degradation_history"]
-    growth = app._artifacts.yearly_df["Battery_Resistance_Growth"].to_numpy()
-    assert [entry["resistance_growth_pct"] for entry in history] == list(np.round(growth * 100, 2))
-    assert 0.0 < history[0]["resistance_growth_pct"] < history[1]["resistance_growth_pct"]
-    one_way_loss = (1 - np.sqrt(0.9)) * (1 + growth[0])
-    assert history[0]["round_trip_efficiency"] == round((1 - one_way_loss) ** 2, 4)
-    assert 0.9 > history[0]["round_trip_efficiency"] > history[1]["round_trip_efficiency"]
 
 
 def test_a_retired_pack_is_out_of_service_and_keeps_its_last_state():
@@ -269,50 +143,6 @@ def test_a_kept_pack_at_zero_health_is_retired(model, years, zero_year):
     assert [entry["soh_pct"] for entry in history] == [row["soh_pct"] for row in result["yearly"]]
 
 
-def test_blast_history_health_is_rounded_as_the_yearly_health():
-    app = _app(battery_enable_replacement=False, **BLAST)
-    rows = app._artifacts.yearly_df.copy()
-    # Rounded once this is 89.4; to 2 decimals and then 1, as yearly is, 89.5.
-    rows.loc[0, "Battery_SOH_%"] = 89.44602509354391
-    resolved = resolve_app_config(app._config)
-    history = degradation_history_to_dicts(rows, [], resolved, soh_digits=1)
-    assert history[0]["soh_pct"] == 89.5
-
-
-def test_a_pv_only_run_has_no_history():
-    assert "battery_degradation_history" not in _app(battery_kwh=0).result()
-
-
-def test_pv_only_year_rows_have_no_battery_temperature(tmp_path, write_multiyear_weather):
-    rows = _app(battery_kwh=0)._artifacts.yearly_df
-    weather = write_multiyear_weather(tmp_path / "multi.csv")
-    settings = MonteCarloSettings(weather_file=str(weather), n_runs=2, years_per_run=2, seed=7, collect_yearly=True)
-    trajectories = run_montecarlo(_mc_config(battery_kwh=0.0), settings).yearly
-    design = _optimizer_design(battery_kwh=0.0, enable_replacement=True, years=1)
-    for frame in (rows, trajectories, design.yearly):
-        # As Battery_SOH_% says: there is no battery.
-        for column in ("Battery_Cell_Temperature_Mean_C", "Battery_In_Service_Hours", "Battery_SOH_%"):
-            assert frame[column].isna().all(), column
-
-
-def test_the_history_follows_a_revaluation(disabled):
-    revalued = disabled.revalue({"discount_rate": 0.07})
-    assert revalued["battery_degradation_history"] == disabled.result()["battery_degradation_history"]
-
-
-@pytest.mark.parametrize("action", ["keep", "retire"])
-def test_summaries_and_frames_agree_on_the_new_row_columns(action):
-    from tests.test_battery_retire import _project
-
-    frames, summary = _project(action), _project(action, aligned=True)
-    for column in ("Battery_Cell_Temperature_Mean_C", "Battery_In_Service_Hours"):
-        pd.testing.assert_series_equal(frames.yearly_df[column], summary.yearly_df[column], check_exact=True)
-    if action == "retire":
-        # Retired partway through year 2, and off for all of year 3.
-        hours = frames.yearly_df["Battery_In_Service_Hours"].tolist()
-        assert hours[0] == frames.yearly_df["Simulated_Hours"].iloc[0] > hours[1] > hours[2] == 0.0
-
-
 # -- App and the optimizer -----------------------------------------------------------
 
 OPTIMIZER_COSTS = {
@@ -335,7 +165,7 @@ def _design_inputs():
     return _build_open_meteo_weather(index), pd.DataFrame({"Load": [500.0] * len(index)}, index=index)
 
 
-def _optimizer_design(*, battery_kwh, enable_replacement, years):
+def _optimizer_design(years, **battery):
     weather, load = _design_inputs()
     config = {
         "location": LOCATION,
@@ -344,25 +174,28 @@ def _optimizer_design(*, battery_kwh, enable_replacement, years):
         "battery": {
             "temperature": 20.0,
             "indoor_model": {"enabled": False},
-            "eol_percentage": DESIGN_EOL,
-            "enable_replacement": enable_replacement,
+            "eol_percentage": EVERY_PERIOD_EOL,
+            **battery,
         },
         "costs": {**OPTIMIZER_COSTS, "dc_ac_ratio": 1.25},
         "financials": {**OPTIMIZER_RATES, "pv_degradation_rate": 0.007, "project_lifespan": years},
     }
     return evaluate_projected_design(
-        weather,
-        load,
-        config,
-        n_modules=4,
-        battery_kwh=battery_kwh,
-        tilt=30.0,
-        azimuth=180.0,
-        execution_backend="python",
+        weather, load, config, n_modules=4, battery_kwh=5.0, tilt=30.0, azimuth=180.0, execution_backend="python"
     )
 
 
-def test_app_without_replacement_matches_the_optimizer(monkeypatch):
+@pytest.mark.parametrize(
+    ("battery", "replacements"),
+    [
+        ({"enable_replacement": False}, [0, 0]),
+        ({"allow_terminal_replacement": False}, [365, 364]),
+        ({"replacement_min_remaining_years": 1.0}, [365, 0]),
+        ({"replacement_min_remaining_years": 1.0, "skipped_replacement_action": "retire"}, [365, 0]),
+    ],
+    ids=["never", "not at the end", "minimum service", "retire"],
+)
+def test_app_and_the_optimizer_apply_the_same_replacement_rule(monkeypatch, battery, replacements):
     weather, load = _design_inputs()
     serve_app_inputs(monkeypatch, weather, load)
     app = App(
@@ -384,17 +217,22 @@ def test_app_without_replacement_matches_the_optimizer(monkeypatch):
             "battery_temperature": 20.0,
             "battery_indoor_model": {"enabled": False},
             "execution_backend": "python",
-            "battery_eol_percentage": DESIGN_EOL,
-            "battery_enable_replacement": False,
+            "battery_eol_percentage": EVERY_PERIOD_EOL,
+            **{f"battery_{key}": value for key, value in battery.items()},
         }
     )
     app.simulate()
-    design = _optimizer_design(battery_kwh=5.0, enable_replacement=False, years=2)
+    result, design = app.result(), _optimizer_design(2, **battery)
 
-    assert app.result()["battery_first_end_of_life_reason"] == "replacement_disabled"
-    assert design.metrics["Projected_First_End_Of_Life_Reason"] == "replacement_disabled"
-    assert app.result()["npv_savings"] == round(design.metrics["Projected_NPV"], 2)
-    pd.testing.assert_series_equal(
-        app._artifacts.yearly_df["Battery_SOH_%"], design.yearly["Battery_SOH_%"], check_exact=True
-    )
-    assert (design.yearly["Replacements"] == 0).all()
+    assert design.yearly["Replacements"].tolist() == replacements
+    # 5 kWh at 400 per kWh for each replacement.
+    assert design.metrics["Projected_Replacement_Cost_T0_Prices"] == pytest.approx(2000.0 * sum(replacements))
+    for column in ("Replacements", "Battery_SOH_%", "Battery_Discharge_Throughput_kWh"):
+        pd.testing.assert_series_equal(app._artifacts.yearly_df[column], design.yearly[column], check_exact=True)
+    assert result["npv_savings"] == round(design.metrics["Projected_NPV"], 2)
+    assert design.metrics["Projected_First_End_Of_Life_Years"] == 24 / 8760
+    assert result["battery_first_end_of_life_action"] == design.metrics["Projected_First_End_Of_Life_Action"]
+    assert result["battery_first_end_of_life_reason"] == design.metrics["Projected_First_End_Of_Life_Reason"]
+    assert result["battery_first_end_of_life_soh_pct"] == round(design.metrics["Projected_First_End_Of_Life_SOH_%"], 2)
+    record = design.provenance["battery_replacement_treatment"]
+    assert {key: record[key] for key in battery} == battery

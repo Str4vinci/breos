@@ -30,6 +30,7 @@ from breos.app_config import (
     APP_CONFIG_FIELDS,
     NESTED_TABLE_SPECS,
     ResolvedAppConfig,
+    copy_config,
     normalize_config_keys,
     resolve_app_config,
     resolve_app_revaluation,
@@ -196,7 +197,7 @@ class App:
     """
 
     def __init__(self, config: dict, *, input_repairs: Any = None) -> None:
-        self._config = deepcopy(config)
+        self._config = copy_config(config)
         self._resolved = resolve_app_config(config)
         if self._resolved.period is not None and "projection_years" in normalize_config_keys(config):
             warnings.warn(
@@ -211,7 +212,11 @@ class App:
 
     def simulate(self) -> None:
         """Run the full simulation pipeline."""
-        artifacts = run_app_simulation(self._resolved, self._runtime_dependencies())
+        self._simulate()
+
+    def _simulate(self, **restart: Any) -> None:
+        """:meth:`simulate`, with the ``restart`` of :func:`run_app_simulation` for ``breos sweep``."""
+        artifacts = run_app_simulation(self._resolved, self._runtime_dependencies(), **restart)
         self._result = build_app_result(self._resolved, artifacts, input_repairs=self._input_repairs)
         self._artifacts = artifacts
 

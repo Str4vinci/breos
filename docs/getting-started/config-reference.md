@@ -22,12 +22,14 @@ is a `breos run` option that overrides the config file.
 | `axis_azimuth` | `None` | — | Tracker axis azimuth (degrees). `None` sets it from the latitude |
 | `axis_tilt` | `0.0` | — | Single-axis tracker axis tilt (degrees) |
 | `azimuth` | `None` | `--azimuth` | Surface azimuth (degrees). `None` faces the equator: 180 in the northern hemisphere |
-| `backtrack` | `True` | — | Whether single-axis trackers backtrack to avoid row shading |
+| `backtrack` | `True` | — | Whether single-axis trackers backtrack to avoid row shading. When false, the rows shade each other |
 | `battery_allow_terminal_replacement` | `True` | — | Whether a battery that reaches end of life in the horizon's final degradation period is replaced. That period ends on the last simulated step: the last whole day, a trailing partial day, or a span shorter than a day. `false` skips only that replacement and its cost; the period is still aged. See [Battery replacement at the end of the horizon](configuration.md#battery-replacement-at-the-end-of-the-horizon) |
 | `battery_coupling` | `"dc"` | `--battery-coupling` | `"dc"` for a hybrid inverter that PV and the battery share, `"ac"` for a battery with its own bidirectional inverter on the AC bus beside the PV inverter. With `"ac"` the `inverter_*` keys describe the PV inverter only. One of `"dc"`, `"ac"` |
 | `battery_enable_replacement` | `True` | — | Whether a battery that reaches end of life is replaced. `false` skips every replacement: the battery keeps ageing below its threshold, or is retired, as `battery_skipped_replacement_action` says. See [Running without replacement](configuration.md#running-without-replacement) |
 | `battery_eol_percentage` | `0.7` | — | SOH fraction at which the battery reaches end of life: it is replaced, or, when the replacement is skipped, kept or retired |
+| `battery_history` | `None` | — | What a used battery did before the project. `None` uses the reference day. Only with `battery_initial_soh` or `battery_replacement_soh` below 1. See [`[battery_history]`](#battery_history) |
 | `battery_indoor_model` | `None` | — | Indoor-temperature model settings. `None` applies the default indoor buffering; `{enabled = false}` uses `battery_temperature` without remapping. See [`[battery_indoor_model]`](#battery_indoor_model) |
+| `battery_initial_soh` | `1.0` | — | State of health at which the first battery starts, as a fraction: 0.8 is a used battery with 80 % of `battery_kwh` left. Must be above `battery_eol_percentage`. Its past is one repeated day, see [`[battery_history]`](#battery_history). `battery_replacement_soh` sets a used replacement. Has no effect with `battery_kwh = 0` |
 | `battery_inverter_ac_rating_kw` | `None` | `--battery-inverter-ac-rating-kw` | The AC-coupled battery inverter's AC rating in kW: its AC output discharging and AC input charging. With `battery_coupling = "ac"` and a battery, set this or `battery_inverter_kw_per_kwh` |
 | `battery_inverter_efficiency` | `None` | `--battery-inverter-efficiency` | The AC-coupled battery inverter's nominal efficiency, from a source for the product. It has no default and is required with `battery_coupling = "ac"` and a battery. Both directions use the PVWatts part-load curve; the charging direction is an assumption |
 | `battery_inverter_kw_per_kwh` | `None` | `--battery-inverter-kw-per-kwh` | The AC-coupled battery inverter's AC rating per kWh of nominal capacity, so a capacity sweep keeps one ratio. Instead of `battery_inverter_ac_rating_kw` |
@@ -38,9 +40,10 @@ is a `breos run` option that overrides the config file.
 | `battery_max_soc` | `0.9` | — | Battery SOC ceiling, on the same basis as `battery_min_soc` |
 | `battery_min_soc` | `0.1` | — | Battery SOC floor, as a fraction of nominal SOH-derated capacity |
 | `battery_power_limit_c_rate` | `None` | `--battery-power-limit-c-rate` | Charge and discharge limit on the stored energy, as a multiple of capacity (1.0 = 1 C). It scales with `battery_kwh`. Unset, a DC-coupled battery is limited to 0.5 C, the continuous rating of most home batteries, unless `battery_max_charge_power_w` or `battery_max_discharge_power_w` replaces it; an AC-coupled battery is limited by its inverter. `inf` removes the limit. A finite rate cannot be combined with the two absolute limits |
-| `battery_replacement_cost` | `None` | `--battery-replacement-cost` | The whole price of one battery replacement at t = 0. `None` prices the pack at `storage_cost_per_kwh` and, with `battery_coupling = "ac"`, adds the battery inverter at `battery_inverter_cost_per_kw`. The terminal credit stays the pack's |
+| `battery_replacement_cost` | `None` | `--battery-replacement-cost` | The whole price of one battery replacement at t = 0. `None` prices the pack at `storage_cost_per_kwh`, adds `battery_replacement_cost_fixed` and, with `battery_coupling = "ac"`, the battery inverter. The terminal credit stays the pack's |
 | `battery_replacement_decision` | `"threshold"` | — | How an end-of-life replacement is decided. `"threshold"` replaces the battery whenever its health crosses `battery_eol_percentage`, unless a guard skips it. `"economic"` also compares, at each crossing, replacing it with keeping or retiring it, over the rest of the horizon with perfect foresight, and takes the alternative with the highest NPV. It runs the projection about twice per threshold replacement more. See [Deciding replacement on economics](configuration.md#deciding-replacement-on-economics). One of `"threshold"`, `"economic"` |
 | `battery_replacement_min_remaining_years` | `0.0` | — | Fewest project years a replacement battery must have left to serve. A battery that reaches end of life with less than this left before the end of the horizon is not replaced; it keeps ageing below its end-of-life threshold. `0` replaces at every end of life. See [Battery replacement at the end of the horizon](configuration.md#battery-replacement-at-the-end-of-the-horizon) |
+| `battery_replacement_soh` | `1.0` | — | State of health of the battery that replaces a worn one, as a fraction: 1.0 is a new battery, 0.8 a used one of the same `battery_kwh`. Below 1 it must be above `battery_eol_percentage` and needs `battery_replacement_cost`. Its past is the same day as for `battery_initial_soh` |
 | `battery_rte` | `None` | — | Battery round-trip efficiency, split evenly across charge and discharge; `None` is 0.95 |
 | `battery_skipped_replacement_action` | `"keep"` | — | What happens to a battery whose end-of-life replacement is skipped. `"keep"` leaves it in service below its threshold until its state of health reaches 0, when it is retired; `"retire"` switches it off, and the project finishes PV-only. Applies only when `battery_enable_replacement`, `battery_replacement_min_remaining_years` or `battery_allow_terminal_replacement` skips a swap. See [Retiring the battery instead of keeping it](configuration.md#retiring-the-battery-instead-of-keeping-it). One of `"keep"`, `"retire"` |
 | `battery_temperature` | `"weather"` | — | Battery temperature used for degradation: `"weather"`, a fixed temperature in °C, or a timestamped CSV path. The indoor model then remaps it unless `battery_indoor_model` disables it |
@@ -54,15 +57,16 @@ is a `breos run` option that overrides the config file.
 | `degradation_engine` | `"native"` | `--degradation-engine` | `"native"` keeps Naumann/Lam; `"blast"` opts into a vendored BLAST cell model. One of `"native"`, `"blast"` |
 | `diffuse_iam` | `"marion"` | `--diffuse-iam` | Whether the incidence-angle modifier also applies to the diffuse POA components. `"marion"` weighs sky- and ground-diffuse with the view-factor-integrated selected IAM model (Marion 2017); `none` applies IAM to beam only, a known ~0.5-1% overestimate. One of `"none"`, `"marion"` |
 | `discount_rate` | `0.03` | `--discount-rate` | Nominal discount rate for NPV |
+| `dual_axis_layout` | `None` | — | Size and spacing of the dual-axis trackers, which then shade each other; see [`[dual_axis_layout]`](#dual_axis_layout). `None` is one tracker alone |
 | `dual_axis_max_tilt` | `90.0` | — | Maximum panel tilt for dual-axis tracking (degrees) |
 | `electrical_environment` | `None` | — | Design temperatures and mounting for the string check; see [`[electrical_environment]`](#electrical_environment). Set with `inverters` and `pv_strings` |
 | `electrical_fidelity` | `"aggregate"` | — | How energy depends on the string topology: `"aggregate"` ignores it; `"string"` applies each MPPT input's voltage, current and power limits, the inverter's power limit and its start-up voltage. `"string"` needs `inverters`, `pv_strings` and `electrical_environment`, a wiring without structural errors, and one inverter, or several with no battery or an AC-coupled one (`battery_coupling = "ac"`). One of `"aggregate"`, `"string"` |
 | `emissions_country` | `None` | `--emissions-country` | Country code for CO2 calculations (`"PT"`, `"DE"`, `"ES"`, ...); see [Packaged options](options.md#emissions-factors) |
 | `enable_resistance_fade` | `False` | — | Grow the battery's internal resistance as it ages (Naumann). The charge and discharge losses grow in proportion to the resistance, treating the whole loss as ohmic. Native engine only: it cannot be combined with `degradation_engine = "blast"` |
-| `execution_backend` | `"auto"` | `--execution-backend` | Within-day dispatch implementation. `"auto"` runs `"numba"` when Numba is installed and `"python"` otherwise; `"python"` is the numerical reference; `"numba"` is the optional compiled path that reproduces it bit for bit and needs `pip install "breos[fast]"`. Results do not depend on the choice. One of `"auto"`, `"python"`, `"numba"` |
+| `execution_backend` | `"auto"` | `--execution-backend` | How the time-step loops run. `"auto"` runs `"numba"` when Numba is installed and `"python"` otherwise; `"python"` is the numerical reference; `"numba"` is the optional compiled path and needs `pip install "breos[fast]"`. The compiled path reproduces the reference bit for bit, except with `module_shading`: see [Numba and module shading](../how-to/sky-model-and-horizon.md#numba-and-module-shading). One of `"auto"`, `"python"`, `"numba"` |
 | `export` | *unset* | — | Storage export prices (for the vehicle in `"v2g"` mode or the stationary battery) and site connection limits. `prices` needs a `[tariff]` and is required when a store names `export_periods`. PV exported directly keeps `tariff.export_prices`. The sizing optimizer supports stationary battery export and site connection limits. Energy community participants with PV support stationary battery export. Community sites support connection limits. Load-only community households can set an import limit and an optional power factor, which needs a limit. See [`[export]`](#export) |
 | `export_emissions_factor_gco2_kwh` | `None` | `--export-emissions-factor-gco2-kwh` | Displacement factor for exported PV, in gCO2/kWh. `None` uses the preset's avoided-grid factor and reports that fallback |
-| `gcr` | `0.35` | `--gcr` | Ground coverage ratio for single-axis tracking and infinite-sheds bifacial geometry |
+| `gcr` | `0.35` | `--gcr` | Ground coverage ratio, the row width over the row spacing, for single-axis tracking and infinite-sheds bifacial geometry |
 | `horizon_profile` | `None` | — | Far-horizon profile as `[[azimuth_deg, elevation_deg], ...]`. Points are circularly interpolated; direct beam is removed while the sun is on or below the terrain line. Needs weather explicitly marked as unshaded |
 | `iam_model` | `"ashrae"` | `--iam-model` | Beam incidence-angle modifier. `"physical"` uses pvlib's physical optics model and `"martin_ruiz"` its empirical model; the Ashrae default preserves historical results. One of `"ashrae"`, `"physical"`, `"martin_ruiz"` |
 | `import_price_escalation` | `None` | `--import-price-escalation` | Annual escalation of the import price and the fixed charge; `None` uses `inflation_rate` |
@@ -112,7 +116,9 @@ is a `breos run` option that overrides the config file.
 | `transposition_model` | `"perez"` | `--transposition-model`, `--sky-model` | Sky-diffusion model used to project GHI/DHI/DNI onto the plane of array; see [Sky-diffusion model](configuration.md#sky-diffusion-transposition-model). One of `"isotropic"`, `"klucher"`, `"haydavies"`, `"reindl"`, `"king"`, `"perez"`, `"perez-driesse"` |
 | `vehicle` | *unset* | — | Vehicle equipment, prices and schedule for App and paired Monte Carlo households. See [vehicle](#vehicle) |
 | `weather_file` | `None` | `--weather-file` | One-year weather CSV (or gzip-compressed `.csv.gz`) to simulate, in the layout of the cached `weather/` files, instead of the `weather/` cache or a PVGIS fetch. Any filename and any location work. A relative path is taken from the working directory. The file's path and SHA-256 digest are recorded under `provenance.weather`; see [Run offline with cached weather](../how-to/offline-weather.md#name-the-weather-file) |
+| `weather_provider` | `"pvgis"` | `--weather-provider` | `"pvgis"` uses a matching file in `weather/`, or else fetches a typical year from PVGIS. `"nasa-power"` reads no local file and fetches from NASA POWER, for use when PVGIS is not available. Its sunlight grid is coarser and it has no terrain shading; see [When PVGIS is not available](../how-to/offline-weather.md#when-pvgis-is-not-available). One of `"pvgis"`, `"nasa-power"` |
 | `weather_source` | `None` | `--weather-source` | Source part of the cached `weather/<location>_tmy_<years>_<source>.csv` (or gzip-compressed `.csv.gz`) file to load, e.g. `"pvgis-sarah3"`. Needed only when several TMY files exist for a location preset; see [Run offline with cached weather](../how-to/offline-weather.md) |
+| `weather_year` | `"typical"` | `--weather-year` | Year of NASA POWER weather. `"typical"` joins the most typical month of each kind from 2005 to 2023 (ISO 15927-4), `"nearest-average"` takes the one real year with sunlight nearest to their average, and a number such as `2019` takes that year. PVGIS supplies `"typical"` only |
 
 ## costs
 
@@ -120,14 +126,20 @@ Cost overrides, as `[costs]` in TOML. A key you omit comes from `cost_preset`, a
 
 | Key | Default | Description |
 |---|---|---|
+| `battery_inverter_cost_fixed` | `0.0` | The part of the price of an AC-coupled battery's own inverter that does not depend on its size, added to `battery_inverter_cost_per_kw`; refused with a DC-coupled battery |
 | `battery_inverter_cost_per_kw` | `None` | An AC-coupled battery inverter's price per kW of its AC rating, required with `battery_coupling = "ac"` and a battery; paid again at each battery replacement. It has no default; 0 states that another price, such as `storage_cost_per_kwh`, already includes it |
+| `battery_replacement_cost_fixed` | `0.0` | The part of the price of a battery replacement that does not depend on its size, such as labour, at t = 0 prices; added to the pack, and not lowered by `replacement_cost_learning`. Not read with `battery_replacement_cost`, which is the whole price |
 | `daily_power_cost` | `0.3` | Fixed grid-connection charge per day, at year-1 prices |
 | `electricity_cost` | `0.27` | Flat import price, per kWh at year-1 prices |
 | `electricity_sold_cost` | `0.06` | Flat export price, per kWh at year-1 prices |
-| `installation_cost_battery` | `350.0` | Fixed battery installation cost, for a system with a battery |
+| `installation_cost_battery` | `350.0` | Fixed battery installation cost, for a system with a battery. A battery replacement does not repeat it; see `battery_replacement_cost_fixed` |
+| `installation_cost_per_kwp` | `0.0` | Installation cost per kWp of modules, added to the cost per module. For a quote per installed kWp, set `module_cost_per_w` and the costs per module to 0 and leave out the inverter, which BREOS prices apart |
 | `installation_cost_per_module` | `350.0` | Installation cost per PV module |
-| `inverter_cost_per_kw_hybrid` | `102.58` | Hybrid inverter price per kW of AC rating, for a DC-coupled system with a battery (`battery_coupling = "dc"`) |
+| `installation_cost_pv` | `0.0` | Fixed PV installation cost, whatever the number of modules; not paid by a system without modules |
+| `inverter_cost_fixed` | `0.0` | The part of the price of each PV or hybrid inverter that does not depend on its size, added to the price per kW; paid for each of `[[inverters]]`, and again when that inverter is replaced |
+| `inverter_cost_per_kw_hybrid` | `102.48` | Hybrid inverter price per kW of AC rating, for a DC-coupled system with a battery (`battery_coupling = "dc"`) |
 | `inverter_cost_per_kw_simple` | `48.37` | PV inverter price per kW of AC rating, for a PV-only system and, with `battery_coupling = "ac"`, for the PV inverter whether or not there is a battery |
+| `inverter_replacement_labour` | `0.0` | Labour for each inverter replaced at the end of its own life, at t = 0 prices. Not paid at the first installation, nor for a battery inverter replaced with its battery |
 | `land_cost` | `0.0` | Land cost, part of the initial investment |
 | `maintenance_cost` | `0.0` | Fixed O&M cost per year, at year-1 prices |
 | `maintenance_cost_per_panel` | `10.0` | O&M cost per PV module per year, at year-1 prices |
@@ -149,6 +161,17 @@ The indoor-buffering model, as `[battery_indoor_model]` in TOML. It remaps the r
 | `floor_c` |  | Lowest indoor temperature in °C (default 15) |
 | `setpoint_c` |  | Indoor comfort midpoint in °C (default 22) |
 
+## battery_history
+
+What a used battery did before the project, as `[battery_history]` in TOML. BREOS repeats this day on a new battery until it reaches `battery_initial_soh`, and starts the project from that state. A key you omit comes from the reference day, the defaults shown. See [A used battery](configuration.md#a-used-battery).
+
+| Key | Required | Description |
+|---|---|---|
+| `cycles_per_day` |  | Cycles between `max_soc` and `min_soc` per day, from 0 to 4 (default 1). 0.5 is one cycle every second day; 0 is a battery that was only stored, at `max_soc` |
+| `max_soc` |  | State of charge at the top of each cycle, and between cycles (default 0.8) |
+| `min_soc` |  | State of charge at the bottom of each cycle (default 0.2) |
+| `temperature` |  | Battery temperature in °C (default 25) |
+
 ## pv_arrays
 
 One entry per array, as `[[pv_arrays]]` in TOML. `modules` is required; an array inherits each other key it omits from the top level. See [Multi-array PV systems](configuration.md#multi-array-pv-systems).
@@ -165,6 +188,7 @@ One entry per array, as `[[pv_arrays]]` in TOML. `modules` is required; an array
 | `bifacial_model` |  | `bifacial_model` for this array; inherits the top-level value |
 | `cold_operating_cell_temp_c` |  | Coldest cell temperature while producing (°C) for this array's strings, instead of any mounting rise |
 | `cross_axis_tilt` |  | `cross_axis_tilt` for this array; inherits the top-level value |
+| `dual_axis_layout` |  | `dual_axis_layout` for this array; inherits the top-level value |
 | `dual_axis_max_tilt` |  | `dual_axis_max_tilt` for this array; inherits the top-level value |
 | `gcr` |  | `gcr` for this array; inherits the top-level value |
 | `hot_cell_temp_c` |  | Hottest cell temperature (°C) for this array's strings, instead of any mounting rise |
@@ -181,6 +205,19 @@ One entry per array, as `[[pv_arrays]]` in TOML. `modules` is required; an array
 | `tracking` |  | `tracking` for this array; inherits the top-level value |
 | `transposition_model` |  | `transposition_model` for this array; inherits the top-level value |
 
+## dual_axis_layout
+
+The panel area and the grid of the dual-axis trackers, as `[dual_axis_layout]` in TOML, for the shade they cast on each other. An array can have its own, as `[pv_arrays.dual_axis_layout]`. See [Shading between trackers](configuration.md#shading-between-trackers).
+
+| Key | Required | Description |
+|---|---|---|
+| `height_m` | yes | Edge of the panel area that rises when the tracker tilts (m). Required |
+| `width_m` | yes | Horizontal edge of one tracker's panel area (m). Required |
+| `spacing_east_west_m` |  | Distance between tracker centres, east to west (m), at least the longer edge of a tracker. Required with more than one tracker in that direction |
+| `spacing_north_south_m` |  | Distance between tracker centres, north to south (m), at least the longer edge of a tracker. Required with more than one tracker in that direction |
+| `trackers_east_west` |  | Trackers in an east-west line, 1 to 10 (default 1) |
+| `trackers_north_south` |  | Trackers in a north-south line, 1 to 10 (default 1) |
+
 ## inverters
 
 One entry per specified inverter, as `[[inverters]]` in TOML. `None` or an omitted key means a datasheet value is unknown; the string check then reports it instead of assuming one. Set with `pv_strings` and `electrical_environment`. See [String topology checks](configuration.md#string-topology-checks).
@@ -194,7 +231,7 @@ One entry per specified inverter, as `[[inverters]]` in TOML. `None` or an omitt
 | `inverter_efficiency` |  | Efficiency fraction. When every inverter sets it, their nameplate-weighted mean replaces `inverter_efficiency` |
 | `is_hybrid` |  | Whether the inverter also connects a battery; metadata |
 | `isc_comparison_factor` |  | Multiplier the manufacturer applies to the array's STC Isc before comparing it with an input's short-circuit rating, at least 1; 1 where Isc is compared as it is. Unset is reported as missing |
-| `lifetime_years` |  | Whole years after which this inverter is replaced, or `"never"`, instead of `inverter_lifetime_years`. It pays its share of the inverter cost by AC nameplate |
+| `lifetime_years` |  | Whole years after which this inverter is replaced, or `"never"`, instead of `inverter_lifetime_years`. It pays its share of the price per kW by AC nameplate, and its own fixed price |
 | `max_dc_power_w` |  | Maximum PV generator power the manufacturer permits (W), or `inf` for none |
 | `max_dc_voltage_v` |  | Maximum DC input voltage (V), or `inf` for none |
 | `max_mppt_voltage_v` |  | Upper end of the MPPT voltage range (V), or `inf` for none |

@@ -49,9 +49,10 @@ Year 1 energy
   Grid export                   4875 kWh
 ...
 Economics, 20 years, EUR, 3 % discount rate
-  Investment                    7789 EUR
-  Net present value             4155 EUR
-  Discounted payback              10 years
+  Prices from               cost preset residential_pt
+  Investment                    7788 EUR
+  Net present value             1538 EUR
+  Discounted payback              18 years
 ```
 
 Add `--output result.json` to save every result field. The
@@ -81,8 +82,8 @@ print(f"NPV savings: {result['npv_savings']:.0f} EUR")
 ```
 
 `result()` returns a plain JSON-serializable dict. Money fields are in the
-currency recorded in `result["provenance"]["currency"]` (EUR for the bundled
-cost presets). The
+currency recorded in `result["provenance"]["currency"]` (each bundled cost
+preset uses its country's currency). The
 [configuration reference](https://breos.readthedocs.io/en/latest/getting-started/configuration.html)
 lists every option, and
 [interpreting results](https://breos.readthedocs.io/en/latest/getting-started/interpreting-results.html)
@@ -114,7 +115,7 @@ for the full list of extras and a source setup.
 
 ## Features
 
-- **Weather:** TMY from PVGIS, local weather files, and historical data from Open-Meteo at hourly or 15-minute resolution.
+- **Weather:** typical years from PVGIS or NASA POWER, local weather files, and historical data from Open-Meteo at hourly or 15-minute resolution.
 - **PV production:** pvlib CEC single-diode model, with a small example module catalog to get started.
 - **Multi-array systems:** combine multiple faces/orientations (e.g. an east-west roof) at the DC stage instead of one representative tilt.
 - **Battery:** energy balance with calendar + cycle aging (Naumann 2020, Lam 2025) and field-calibrated LFP parameters, or one of 14 vendored BLAST-Lite aging models.
@@ -179,7 +180,7 @@ BREOS stands on work done by others:
 - **[demandlib](https://demandlib.readthedocs.io/)** — basis for the bundled
   example H0 load profiles.
 - **[pymoo](https://pymoo.org/)** — NSGA-II multi-objective optimization.
-- **PVGIS (EU JRC)** and **Open-Meteo:** weather and solar
+- **PVGIS (EU JRC)**, **NASA POWER** and **Open-Meteo:** weather and solar
   resource data.
 
 Model choices, defaults, and any errors in how these are combined are BREOS's

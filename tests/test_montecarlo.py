@@ -320,13 +320,13 @@ def test_run_montecarlo_threads_sell_price_inflation(tmp_path, monkeypatch, writ
 
     weather = write_multiyear_weather(tmp_path / "multi.csv")
     seen = {}
-    original = projection_module.cost_analysis_projection
+    original = projection_module.projected_money
 
     def _capture(*args, **kwargs):
         seen["sell_price_inflation"] = kwargs.get("sell_price_inflation")
         return original(*args, **kwargs)
 
-    monkeypatch.setattr(projection_module, "cost_analysis_projection", _capture)
+    monkeypatch.setattr(projection_module, "projected_money", _capture)
     settings = MonteCarloSettings(weather_file=str(weather), n_runs=1, years_per_run=2, seed=0)
     run_montecarlo({**_base_config(), "sell_price_inflation": 0.04}, settings)
 
@@ -587,7 +587,7 @@ def test_montecarlo_cli_labels_conditional_payback_statistics(monkeypatch, tmp_p
         {"run": range(1, 11), "npv_savings": np.linspace(-900.0, 100.0, 10), "payback_year": [np.nan] * 9 + [5.0]}
     )
 
-    def fake_run(_config, settings):
+    def fake_run(_config, settings, **_files):
         return MonteCarloResult(
             runs=runs,
             summary=_summarize(runs),
@@ -612,6 +612,7 @@ def test_zero_yield_preserves_runs_without_exceedance(tmp_path, write_multiyear_
     result = run_montecarlo(cfg, MonteCarloSettings(str(weather), n_runs=1, years_per_run=1, seed=1))
     assert result.runs["mean_usable_ac_system_production_kwh"].tolist() == [0.0]
     assert result.yield_exceedance is None
+    assert result.runs["final_soh_pct"].isna().all()  # no battery
 
 
 def test_run_montecarlo_reports_yield_exceedance_and_keeps_its_draws(tmp_path, write_multiyear_weather):

@@ -7,8 +7,9 @@ import math
 import os
 import re
 import warnings
+from copy import deepcopy
 from dataclasses import dataclass, fields, replace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from functools import partial
 from numbers import Real
 from pathlib import Path
@@ -54,8 +55,9 @@ from breos.constants import (
     SKIPPED_REPLACEMENT_ACTIONS,
     default_power_limit_c_rate,
 )
+from breos.degradation.history import MAX_CYCLES_PER_DAY, BatteryHistory
 from breos.degradation.native import CALENDAR_PARAMETERS
-from breos.degradation.profiles import ENABLED_BLAST_MODEL_KEYS
+from breos.degradation.profiles import ENABLED_BLAST_MODEL_KEYS, SECOND_LIFE_BLAST_MODEL
 from breos.economics import (
     COST_CONFIG_KEY_TO_PARAM,
     DEFAULT_DISCOUNT_RATE,
@@ -89,12 +91,14 @@ from breos.execution import (
 from breos.holidays import NAMED_HOLIDAY_CALENDARS
 from breos.inverter import AcCable, InverterConversion, inverter_ac_capacity_w
 from breos.load_profiles import PROFILE_UNITS, resolve_profile_key, validate_profile_options
+from breos.nasa_power import WEATHER_PROVIDERS, check_weather_year
 from breos.pv.decomposition import DECOMPOSITION_MODELS
 from breos.pv.horizon import normalise_horizon_profile
 from breos.pv.mismatch import DEFAULT_BYPASS_DIODE_VOLTAGE_V
 from breos.pv.model_options import PER_ARRAY_MODEL_OPTION_KEYS, is_valid_albedo, normalise_model_name
 from breos.pv.shading import ShadingTable
 from breos.pv.temperature import validate_temperature_inputs
+from breos.pv.tracker_shading import MAX_TRACKERS_PER_DIRECTION, DualAxisLayout
 from breos.pv_modules import MODULES, PVModuleParams, catalogue_snapshot, get_module
 from breos.resources import load_config_json
 from breos.smart_charging import (
@@ -158,14 +162,30 @@ from breos.tariffs import (
     storage_export_margins,
     validate_season_prices,
 )
-from breos.utils import get_hours_per_step
+from breos.utils import get_hours_per_step, warn_caller
 from breos.vehicle.config import VEHICLE_TABLE, VehicleConfig, validate_vehicle
 from breos.vehicle.export import vehicle_export_warnings
 from breos.weather import IRRADIANCE_RESAMPLING_POLICIES, validate_irradiance_resampling
 
 _NO_DEFAULT = object()
+
+
+def _fraction(check: Checker) -> Checker:
+    """``check``, whose range error says a rate is a fraction when the value looks like a percentage."""
+
+    def checked(value: Any, where: str) -> Any:
+        try:
+            return check(value, where)
+        except ValueError as exc:
+            if isinstance(value, Real) and not isinstance(value, bool) and 1 <= abs(float(value)) < math.inf:
+                raise ValueError(f"{exc} (rates are fractions: 0.05 means 5 %)") from None
+            raise
+
+    return checked
+
+
 # Checks several keys share: a growth or discount rate, and an efficiency.
-_RATE = number(minimum=-1, min_exclusive=True)
+_RATE = _fraction(number(minimum=-1, maximum=1, min_exclusive=True, max_exclusive=True))
 
 
 def _inverter_lifetime(value: Any, where: str) -> int | str:
@@ -214,6 +234,10 @@ def _angle(low: float, high: float) -> Checker:
     return number(minimum=low, maximum=high, allow_none=True)
 
 
+def _dual_axis_layout(value: Any, where: str) -> dict[str, Any]:
+    return DUAL_AXIS_LAYOUT_TABLE.validate(value, where)
+
+
 # The PV keys an array may set as well as the top level, checked alike in
 # both places. None leaves a key unset, except where noted.
 _PV_CHECKS: dict[str, Checker] = {
@@ -228,6 +252,7 @@ _PV_CHECKS: dict[str, Checker] = {
     "backtrack": optional(boolean),
     "cross_axis_tilt": _angle(-90, 90),
     "dual_axis_max_tilt": _angle(0, 90),
+    "dual_axis_layout": optional(_dual_axis_layout),
     "temperature_model": choice(TEMPERATURE_MODELS),
     # gcr feeds the infinite_sheds view factors and the backtracking schedule;
     # pvlib takes any ratio and quietly computes a different rotation.
@@ -315,6 +340,10 @@ def _upper(value: Any) -> Any:
 
 def _underscored(value: Any) -> Any:
     return value.replace("-", "_") if isinstance(value, str) and value else value
+
+
+def _whole_number_text(value: Any) -> Any:
+    return int(value) if isinstance(value, str) and value.isdecimal() else value
 
 
 def _path_string(value: Any) -> str | None:
@@ -490,10 +519,10 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         check=number(minimum=0, allow_none=True),
         default=None,
         cli_type=float,
-        cli_help="Price of one battery replacement at t = 0 (default: the pack, plus an AC-coupled battery's inverter).",
+        cli_help="Whole price of one battery replacement at t = 0 (default: calculated from the costs).",
         doc=(
-            "The whole price of one battery replacement at t = 0. `None` prices the pack at `storage_cost_per_kwh` "
-            'and, with `battery_coupling = "ac"`, adds the battery inverter at `battery_inverter_cost_per_kw`. The '
+            "The whole price of one battery replacement at t = 0. `None` prices the pack at `storage_cost_per_kwh`, "
+            'adds `battery_replacement_cost_fixed` and, with `battery_coupling = "ac"`, the battery inverter. The '
             "terminal credit stays the pack's"
         ),
         # A price, so App.revalue may change it.
@@ -782,7 +811,10 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         default=0.35,
         cli_type=float,
         cli_help="PV row ground coverage ratio (default: 0.35).",
-        doc="Ground coverage ratio for single-axis tracking and infinite-sheds bifacial geometry",
+        doc=(
+            "Ground coverage ratio, the row width over the row spacing, for single-axis tracking and "
+            "infinite-sheds bifacial geometry"
+        ),
         summary="pv.gcr",
     ),
     "resolution": AppConfigField(
@@ -842,7 +874,7 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     "replacement_cost_learning": AppConfigField(
         revalue=True,
         affects_inputs=False,
-        check=number(minimum=0, maximum=1, max_exclusive=True),
+        check=_fraction(number(minimum=0, maximum=1, max_exclusive=True)),
         default=0.0,
         cli_type=float,
         cli_help="Annual fall in the battery replacement price, on top of inflation. Default 0.",
@@ -855,7 +887,7 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     "sell_price_inflation": AppConfigField(
         revalue=True,
         affects_inputs=False,
-        check=number(minimum=-1, maximum=1, min_exclusive=True, max_exclusive=True),
+        check=_RATE,
         default=0.0,
         cli_type=float,
         cli_help="Annual inflation of the grid export (sell) price. Default 0.",
@@ -886,7 +918,7 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     ),
     "pv_degradation_rate": AppConfigField(
         # An array with age_years starts degraded at this rate.
-        check=number(minimum=0, maximum=1, max_exclusive=True),
+        check=_fraction(number(minimum=0, maximum=1, max_exclusive=True)),
         default=0.005,
         cli_type=float,
         cli_help="Annual compound PV degradation rate; year 1 has none unless an array sets age_years.",
@@ -1141,6 +1173,31 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         ),
         summary="simulation.weather_source",
     ),
+    "weather_provider": AppConfigField(
+        default="pvgis",
+        normalizer=_lower,
+        check=choice(WEATHER_PROVIDERS),
+        cli_help="Service that supplies the weather when no local file is used.",
+        doc=(
+            '`"pvgis"` uses a matching file in `weather/`, or else fetches a typical year from PVGIS. `"nasa-power"` '
+            "reads no local file and fetches from NASA POWER, for use when PVGIS is not available. Its sunlight grid "
+            "is coarser and it has no terrain shading; see "
+            "[When PVGIS is not available](../how-to/offline-weather.md#when-pvgis-is-not-available)"
+        ),
+        summary="simulation.weather_provider",
+    ),
+    "weather_year": AppConfigField(
+        default="typical",
+        check=check_weather_year,
+        normalizer=_whole_number_text,
+        cli_help="Year of NASA POWER weather: 'typical', 'nearest-average' or a year such as 2019.",
+        doc=(
+            'Year of NASA POWER weather. `"typical"` joins the most typical month of each kind from 2005 to 2023 '
+            '(ISO 15927-4), `"nearest-average"` takes the one real year with sunlight nearest to their average, and a '
+            'number such as `2019` takes that year. PVGIS supplies `"typical"` only'
+        ),
+        summary="simulation.weather_year",
+    ),
     # Config-file/API-only fields.
     "costs": AppConfigField(
         revalue=True,
@@ -1185,7 +1242,7 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     "backtrack": AppConfigField(
         check=_PV_CHECKS["backtrack"],
         default=True,
-        doc="Whether single-axis trackers backtrack to avoid row shading",
+        doc="Whether single-axis trackers backtrack to avoid row shading. When false, the rows shade each other",
         summary="pv.backtrack",
     ),
     "cross_axis_tilt": AppConfigField(
@@ -1199,6 +1256,15 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         default=90.0,
         doc="Maximum panel tilt for dual-axis tracking (degrees)",
         summary="pv.dual_axis_max_tilt",
+    ),
+    "dual_axis_layout": AppConfigField(
+        check=_PV_CHECKS["dual_axis_layout"],
+        default=None,
+        doc=(
+            "Size and spacing of the dual-axis trackers, which then shade each other; see "
+            "[`[dual_axis_layout]`](#dual_axis_layout). `None` is one tracker alone"
+        ),
+        summary="pv.dual_axis_layout",
     ),
     # The BatteryConfig defaults, so the App and the optimizer, which leaves
     # unset battery settings to BatteryConfig, resolve the same window.
@@ -1223,6 +1289,38 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
             "skipped, kept or retired"
         ),
         summary="battery.eol_percentage",
+    ),
+    "battery_initial_soh": AppConfigField(
+        affects_inputs=False,
+        check=number(minimum=0, maximum=1, min_exclusive=True),
+        default=1.0,
+        doc=(
+            "State of health at which the first battery starts, as a fraction: 0.8 is a used battery with 80 % of "
+            "`battery_kwh` left. Must be above `battery_eol_percentage`. Its past is one repeated day, see "
+            "[`[battery_history]`](#battery_history). `battery_replacement_soh` sets a used replacement. Has no effect with "
+            "`battery_kwh = 0`"
+        ),
+        summary="battery.initial_soh",
+    ),
+    "battery_replacement_soh": AppConfigField(
+        affects_inputs=False,
+        check=number(minimum=0, maximum=1, min_exclusive=True),
+        default=1.0,
+        doc=(
+            "State of health of the battery that replaces a worn one, as a fraction: 1.0 is a new battery, 0.8 a used "
+            "one of the same `battery_kwh`. Below 1 it must be above `battery_eol_percentage` and needs "
+            "`battery_replacement_cost`. Its past is the same day as for `battery_initial_soh`"
+        ),
+        summary="battery.replacement_soh",
+    ),
+    "battery_history": AppConfigField(
+        affects_inputs=False,
+        default=None,
+        doc=(
+            "What a used battery did before the project. `None` uses the reference day. Only with "
+            "`battery_initial_soh` or `battery_replacement_soh` below 1. See [`[battery_history]`](#battery_history)"
+        ),
+        summary="battery.history",
     ),
     "battery_enable_replacement": AppConfigField(
         affects_inputs=False,
@@ -1341,18 +1439,20 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         summary="battery.indoor_model",
     ),
     "execution_backend": AppConfigField(
-        affects_inputs=False,
         default=DEFAULT_EXECUTION_BACKEND,
         cli_choices=EXECUTION_BACKENDS,
         cli_help=(
-            "Within-day dispatch implementation. 'auto' runs 'numba' when Numba is installed and "
+            "How the time-step loops run. 'auto' runs 'numba' when Numba is installed and "
             "'python' otherwise; 'python' is the numerical reference; 'numba' is the optional "
-            'compiled path that reproduces it bit for bit and needs the extra: pip install "breos[fast]".'
+            "compiled path that reproduces it bit for bit, except for strings with module shading, "
+            'and needs the extra: pip install "breos[fast]".'
         ),
         doc=(
-            'Within-day dispatch implementation. `"auto"` runs `"numba"` when Numba is installed and `"python"` '
-            'otherwise; `"python"` is the numerical reference; `"numba"` is the optional compiled path that '
-            'reproduces it bit for bit and needs `pip install "breos[fast]"`. Results do not depend on the choice'
+            'How the time-step loops run. `"auto"` runs `"numba"` when Numba is installed and `"python"` '
+            'otherwise; `"python"` is the numerical reference; `"numba"` is the optional compiled path and needs '
+            '`pip install "breos[fast]"`. The compiled path reproduces the reference bit for bit, '
+            "except with `module_shading`: see [Numba and module shading]"
+            "(../how-to/sky-model-and-horizon.md#numba-and-module-shading)"
         ),
         summary="simulation.execution_backend",
     ),
@@ -1409,8 +1509,35 @@ COSTS_TABLE = TableSpec(
             "and a battery; paid again at each battery replacement. It has no default; 0 states that another price, "
             "such as `storage_cost_per_kwh`, already includes it"
         ),
+        "inverter_cost_fixed": (
+            "The part of the price of each PV or hybrid inverter that does not depend on its size, added to the price "
+            "per kW; paid for each of `[[inverters]]`, and again when that inverter is replaced"
+        ),
+        "battery_inverter_cost_fixed": (
+            "The part of the price of an AC-coupled battery's own inverter that does not depend on its size, added to "
+            "`battery_inverter_cost_per_kw`; refused with a DC-coupled battery"
+        ),
+        "inverter_replacement_labour": (
+            "Labour for each inverter replaced at the end of its own life, at t = 0 prices. Not paid at the first "
+            "installation, nor for a battery inverter replaced with its battery"
+        ),
         "installation_cost_per_module": "Installation cost per PV module",
-        "installation_cost_battery": "Fixed battery installation cost, for a system with a battery",
+        "installation_cost_per_kwp": (
+            "Installation cost per kWp of modules, added to the cost per module. For a quote per installed kWp, set "
+            "`module_cost_per_w` and the costs per module to 0 and leave out the inverter, which BREOS prices apart"
+        ),
+        "installation_cost_pv": (
+            "Fixed PV installation cost, whatever the number of modules; not paid by a system without modules"
+        ),
+        "installation_cost_battery": (
+            "Fixed battery installation cost, for a system with a battery. A battery replacement does not repeat it; "
+            "see `battery_replacement_cost_fixed`"
+        ),
+        "battery_replacement_cost_fixed": (
+            "The part of the price of a battery replacement that does not depend on its size, such as labour, at t = 0 "
+            "prices; added to the pack, and not lowered by `replacement_cost_learning`. Not read with "
+            "`battery_replacement_cost`, which is the whole price"
+        ),
         "other_cost_per_module": "Other cost per PV module, such as cabling",
         "other_costs": "Fixed other initial cost",
         "land_cost": "Land cost, part of the initial investment",
@@ -1464,6 +1591,39 @@ INDOOR_MODEL_TABLE = TableSpec(
         ),
         "floor_c": f"Lowest indoor temperature in °C (default {DEFAULT_INDOOR_FLOOR_C:g})",
         "ceiling_c": f"Highest indoor temperature in °C (default {DEFAULT_INDOOR_CEILING_C:g}); not below `floor_c`",
+    },
+)
+
+
+def _check_history_soc(table: dict[str, Any], where: str) -> None:
+    history = BatteryHistory(**table)
+    if history.min_soc >= history.max_soc:
+        raise ValueError(
+            f"'{where}.min_soc' ({history.min_soc:g}) must be below '{where}.max_soc' ({history.max_soc:g}); "
+            "a battery that was only stored has cycles_per_day = 0 and rests at max_soc"
+        )
+
+
+BATTERY_HISTORY_TABLE = TableSpec(
+    "battery_history",
+    keys={
+        "temperature": number(),
+        "min_soc": number(minimum=0, maximum=1),
+        "max_soc": number(minimum=0, maximum=1),
+        "cycles_per_day": number(minimum=0, maximum=MAX_CYCLES_PER_DAY),
+    },
+    check=_check_history_soc,
+    docs={
+        "temperature": f"Battery temperature in °C (default {BatteryHistory.temperature:g})",
+        "min_soc": f"State of charge at the bottom of each cycle (default {BatteryHistory.min_soc:g})",
+        "max_soc": (
+            f"State of charge at the top of each cycle, and between cycles (default {BatteryHistory.max_soc:g})"
+        ),
+        "cycles_per_day": (
+            f"Cycles between `max_soc` and `min_soc` per day, from 0 to {MAX_CYCLES_PER_DAY} "
+            f"(default {BatteryHistory.cycles_per_day:g}). 0.5 is one cycle every second day; 0 is a battery that "
+            "was only stored, at `max_soc`"
+        ),
     },
 )
 
@@ -1681,6 +1841,26 @@ class ResolvedAppConfig:
     export: ExportSpec | None = None
 
 
+#: What a configuration holds beside tables and lists.
+_PLAIN_TYPES = frozenset({float, int, str, bool, type(None)})
+
+
+def is_plain_list(value: Any) -> bool:
+    """Whether ``value`` is a list or tuple of plain numbers and texts only: a shading table has thousands of them."""
+    return type(value) in (list, tuple) and _PLAIN_TYPES.issuperset(map(type, value))
+
+
+def copy_config(value: Any) -> Any:
+    """A deep copy of a configuration, much faster than :func:`copy.deepcopy` where it holds long lists of numbers."""
+    if is_plain_list(value):
+        return type(value)(value)
+    if type(value) is dict:
+        return {key: copy_config(child) for key, child in value.items()}
+    if type(value) is list:
+        return [copy_config(child) for child in value]
+    return deepcopy(value)
+
+
 def normalize_config_keys(config: dict[str, Any]) -> dict[str, Any]:
     """Return a copy with hyphens changed to underscores in every table key.
 
@@ -1705,6 +1885,8 @@ def normalize_config_keys(config: dict[str, Any]) -> dict[str, Any]:
                 child_path = f"{path}.{normalized_key}" if path else normalized_key
                 normalized[normalized_key] = normalize_value(child, child_path)
             return normalized
+        if is_plain_list(value):
+            return type(value)(value)
         if isinstance(value, list):
             return [normalize_value(child, f"{path}[{index}]") for index, child in enumerate(value)]
         if isinstance(value, tuple):
@@ -1738,6 +1920,45 @@ _TRACKER_GEOMETRY_KEYS = (
     "backtrack",
     "cross_axis_tilt",
     "dual_axis_max_tilt",
+    "dual_axis_layout",
+)
+
+
+def _check_dual_axis_layout(table: dict[str, Any], where: str) -> None:
+    try:
+        DualAxisLayout(**table)
+    except ValueError as error:
+        raise ValueError(f"'{where}': {error}") from None
+
+
+_TRACKERS_IN_LINE = integer(minimum=1)
+_POSITIVE_LENGTH = number(minimum=0, min_exclusive=True)
+DUAL_AXIS_LAYOUT_TABLE = TableSpec(
+    "dual_axis_layout",
+    keys={
+        "width_m": _POSITIVE_LENGTH,
+        "height_m": _POSITIVE_LENGTH,
+        "trackers_east_west": _TRACKERS_IN_LINE,
+        "trackers_north_south": _TRACKERS_IN_LINE,
+        "spacing_east_west_m": _POSITIVE_LENGTH,
+        "spacing_north_south_m": _POSITIVE_LENGTH,
+    },
+    required=frozenset({"width_m", "height_m"}),
+    check=_check_dual_axis_layout,
+    docs={
+        "width_m": "Horizontal edge of one tracker's panel area (m). Required",
+        "height_m": "Edge of the panel area that rises when the tracker tilts (m). Required",
+        "trackers_east_west": f"Trackers in an east-west line, 1 to {MAX_TRACKERS_PER_DIRECTION} (default 1)",
+        "trackers_north_south": f"Trackers in a north-south line, 1 to {MAX_TRACKERS_PER_DIRECTION} (default 1)",
+        "spacing_east_west_m": (
+            "Distance between tracker centres, east to west (m), at least the longer edge of a tracker. "
+            "Required with more than one tracker in that direction"
+        ),
+        "spacing_north_south_m": (
+            "Distance between tracker centres, north to south (m), at least the longer edge of a tracker. "
+            "Required with more than one tracker in that direction"
+        ),
+    },
 )
 # Per-array overrides of electrical_environment for the string check.
 _PV_ARRAY_MOUNTING_KEYS = tuple(f.name for f in fields(ArrayMounting))
@@ -1865,7 +2086,7 @@ INVERTER_TABLE = TableSpec(
         ),
         "lifetime_years": (
             'Whole years after which this inverter is replaced, or `"never"`, instead of '
-            "`inverter_lifetime_years`. It pays its share of the inverter cost by AC nameplate"
+            "`inverter_lifetime_years`. It pays its share of the price per kW by AC nameplate, and its own fixed price"
         ),
     },
 )
@@ -2099,6 +2320,18 @@ class ValidatedSpecs:
     currency: str
     vehicle: VehicleConfig | None = None
     export: ExportSpec | None = None
+
+
+def check_location_keys(location: Mapping[str, Any], where: str) -> None:
+    """Refuse a key that a coordinate table does not take."""
+    # A result's resolved_config records the location with its preset key, or None, and must replay.
+    extra = sorted(str(key) for key in location if key not in ("latitude", "longitude", "timezone", "preset"))
+    if extra:
+        names = ", ".join(f"'{where}.{key}'" for key in extra)
+        raise ValueError(
+            f"Unknown key{'s' if len(extra) > 1 else ''} {names}. A [{where}] table takes only latitude, longitude "
+            "and timezone; BREOS looks up the altitude itself"
+        )
 
 
 def validate_config(cfg: dict[str, Any]) -> ValidatedSpecs:
@@ -2665,7 +2898,7 @@ REFERENCE_TARIFF_TABLE = TableSpec(
         "fixed_charge_per_day": number(minimum=0),
         "boundary_policy": choice(tuple(sorted(BOUNDARY_POLICIES))),
         "study_date": _tariff_study_date,
-        "import_price_escalation": number(minimum=-1, min_exclusive=True),
+        "import_price_escalation": _RATE,
         "annual_network_credit": _annual_network_credit,
     },
     required=frozenset({"currency", "import_prices", "fixed_charge_per_day"}),
@@ -2892,6 +3125,7 @@ TERMINAL_VALUE_TABLE = TableSpec(
 NESTED_TABLE_SPECS: Mapping[str, TableSpec] = {
     "costs": COSTS_TABLE,
     "battery_indoor_model": INDOOR_MODEL_TABLE,
+    "battery_history": BATTERY_HISTORY_TABLE,
     "tariff": TARIFF_TABLE,
     "reference_tariff": REFERENCE_TARIFF_TABLE,
     "export": EXPORT_TABLE,
@@ -2899,6 +3133,7 @@ NESTED_TABLE_SPECS: Mapping[str, TableSpec] = {
     "smart_charging": SMART_CHARGING_TABLE,
     "vehicle": VEHICLE_TABLE,
     "period": PERIOD_TABLE,
+    "dual_axis_layout": DUAL_AXIS_LAYOUT_TABLE,
     "electrical_environment": ELECTRICAL_ENVIRONMENT_TABLE,
     "ac_cable": AC_CABLE_TABLE,
 }
@@ -3021,10 +3256,10 @@ def _validate_structure_and_location(cfg: dict[str, Any]) -> bool:
     if isinstance(loc, dict):
         for field in ("latitude", "longitude", "timezone"):
             if field not in loc:
-                # Other keys are ignored, so a misspelt field only shows here.
                 near = difflib.get_close_matches(field, [str(key) for key in loc], n=1, cutoff=0.6)
                 found = f" (found 'location.{near[0]}': a misspelling?)" if near else ""
                 raise ValueError(f"Custom location must include '{field}'{found}")
+        check_location_keys(loc, "location")
         number(minimum=-90, maximum=90)(loc["latitude"], "location.latitude")
         number(minimum=-180, maximum=180)(loc["longitude"], "location.longitude")
         if not isinstance(loc["timezone"], str):
@@ -3152,6 +3387,7 @@ def _validate_time_and_weather(cfg: dict[str, Any]) -> None:
     )
     _validate_weather_source(cfg)
     _validate_weather_file(cfg)
+    _validate_weather_provider(cfg)
     cfg["horizon_profile"] = normalise_horizon_profile(cfg["horizon_profile"])
     cfg["bifacial_model"] = normalise_model_name(cfg["bifacial_model"])
     overrides = cfg.get("pv_loss_overrides")
@@ -3206,6 +3442,17 @@ def _validate_weather_file(cfg: dict[str, Any]) -> None:
         raise FileNotFoundError(f"weather_file not found: {weather_file}")
 
 
+def _validate_weather_provider(cfg: dict[str, Any]) -> None:
+    """Refuse a provider next to a local file, and a ``weather_year`` PVGIS cannot supply."""
+    if cfg["weather_provider"] == "pvgis":
+        if cfg["weather_year"] != "typical":
+            raise ValueError("'weather_year' needs weather_provider = 'nasa-power'; PVGIS supplies a typical year only")
+        return
+    for key in ("weather_file", "weather_source"):
+        if cfg[key] is not None:
+            raise ValueError(f"'weather_provider' fetches weather, and '{key}' reads a local file; set one of them")
+
+
 def _validate_economics(cfg: dict[str, Any]) -> None:
     """Validate financial and optional export-emissions inputs."""
     if cfg["terminal_value"] is not None:
@@ -3243,6 +3490,30 @@ def _validate_battery_and_degradation(cfg: dict[str, Any]) -> None:
         raise FileNotFoundError(f"battery_temperature file not found: {battery_temperature}")
     if cfg["battery_indoor_model"] is not None:
         INDOOR_MODEL_TABLE.validate(cfg["battery_indoor_model"])
+    if cfg["battery_history"] is not None:
+        cfg["battery_history"] = BATTERY_HISTORY_TABLE.validate(cfg["battery_history"])
+    used = False
+    for key in ("battery_initial_soh", "battery_replacement_soh"):
+        # A plain float, since NumPy numbers of another precision compare equal to it.
+        soh = cfg[key] = float(cfg[key])
+        if soh == 1:
+            continue
+        used = True
+        if soh <= cfg["battery_eol_percentage"]:
+            raise ValueError(
+                f"'{key}' ({soh:g}) must be above 'battery_eol_percentage' ({cfg['battery_eol_percentage']:g})"
+            )
+        if cfg["blast_model"] == SECOND_LIFE_BLAST_MODEL:
+            raise ValueError(
+                f"blast_model = '{SECOND_LIFE_BLAST_MODEL}' already starts as a used battery; leave out "
+                f"'{key}' and give the capacity left today as 'battery_kwh'"
+            )
+    if cfg["battery_history"] is not None and not used:
+        raise ValueError(
+            "'battery_history' describes a used battery; it needs 'battery_initial_soh' or "
+            "'battery_replacement_soh' below 1"
+        )
+    _check_used_replacement_price(cfg)
     check_calendar_model(cfg["calendar_model"], "calendar_model")
     start_date = cfg["start_date"]
     # datetime subclasses date, so it is excluded before the date case.
@@ -3295,6 +3566,26 @@ BATTERY_INVERTER_KEYS: tuple[str, ...] = (
     "battery_inverter_efficiency",
     "battery_inverter_lifetime_years",
 )
+BATTERY_INVERTER_COST_KEYS: tuple[str, ...] = ("battery_inverter_cost_per_kw", "battery_inverter_cost_fixed")
+
+
+def _check_used_replacement_price(cfg: Mapping[str, Any]) -> None:
+    """A used replacement needs a price of its own, and with a residual value one without an inverter in it."""
+    if cfg["battery_replacement_soh"] == 1:
+        return
+    if cfg["battery_replacement_cost"] is None:
+        raise ValueError(
+            "'battery_replacement_soh' below 1 needs 'battery_replacement_cost', the price of that used battery"
+        )
+    if (
+        (cfg["terminal_value"] or {}).get("basis", "none") != "none"
+        and cfg["battery_coupling"] == "ac"
+        and cfg["battery_inverter_lifetime_years"] is None
+    ):
+        raise ValueError(
+            "a residual value with 'battery_replacement_soh' below 1 needs 'battery_inverter_lifetime_years' "
+            "for an AC-coupled battery, so that 'battery_replacement_cost' prices the battery alone"
+        )
 
 
 def _refuse_dc_battery_inverter_keys(cfg: Mapping[str, Any]) -> None:
@@ -3303,8 +3594,8 @@ def _refuse_dc_battery_inverter_keys(cfg: Mapping[str, Any]) -> None:
         return
     given = [key for key in BATTERY_INVERTER_KEYS if cfg[key] is not None]
     costs = cfg.get("costs")
-    if isinstance(costs, Mapping) and "battery_inverter_cost_per_kw" in costs:
-        given.append("costs.battery_inverter_cost_per_kw")
+    if isinstance(costs, Mapping):
+        given += [f"costs.{key}" for key in BATTERY_INVERTER_COST_KEYS if key in costs]
     if given:
         raise ValueError(
             f"{', '.join(repr(key) for key in given)} describe an AC-coupled battery's own inverter; "
@@ -3431,7 +3722,9 @@ def normalise_pv_arrays(
         if entry["tracking"] != "fixed":
             for key in _TRACKER_GEOMETRY_KEYS:
                 value = arr.get(key)
-                entry[key] = tracker_defaults[key] if value is None else value
+                value = tracker_defaults[key] if value is None else value
+                if key != "dual_axis_layout" or value is not None:
+                    entry[key] = value
         # A key set to None inherits the top-level value, as tilt does.
         for key in (*PER_ARRAY_MODEL_OPTION_KEYS, *_PV_ARRAY_MOUNTING_KEYS):
             if arr.get(key) is not None:
@@ -3664,6 +3957,7 @@ def build_costs_dict(cfg: dict[str, Any], resolved: ResolvedAppConfig) -> dict[s
         battery_coupling=cfg.get("battery_coupling", "dc"),
         battery_inverter_ac_capacity_w=resolved.battery_inverter_ac_capacity_w,
         battery_inverter_own_life=cfg.get("battery_inverter_lifetime_years") is not None,
+        n_inverters=1 if resolved.electrical is None else len(resolved.electrical.inverters),
     )
 
     if resolved.vehicle is not None:
@@ -3705,8 +3999,16 @@ def override_config(base: Mapping[str, Any], overrides: Mapping[str, Any]) -> di
     Setting ``inverter_ac_rating_kw`` over a file that sets
     ``inverter_loading_ratio`` replaces the ratio, as any flag replaces the
     file's value. Both set in one layer still raise when the config resolves.
+    The weather keys work the same way: a local file replaces a provider and
+    its year, NASA POWER replaces a local file, and PVGIS a NASA POWER year.
     """
     dropped = {EXCLUSIVE_ALTERNATIVES[key] for key in overrides if key in EXCLUSIVE_ALTERNATIVES}
+    if overrides.get("weather_file") is not None or overrides.get("weather_source") is not None:
+        dropped |= {"weather_provider", "weather_year"}
+    if overrides.get("weather_provider") == "nasa-power":
+        dropped |= {"weather_file", "weather_source"}
+    elif overrides.get("weather_provider") == "pvgis":
+        dropped.add("weather_year")
     return {key: value for key, value in base.items() if key not in dropped or key in overrides}
 
 
@@ -3735,6 +4037,29 @@ def _resolve_power_limit_c_rate(cfg: dict[str, Any]) -> None:
         )
 
 
+# Real timezones sit up to about 3 hours from the solar time of their
+# longitude (western China); past this margin the zone or the longitude is
+# likely wrong.
+_TIMEZONE_SOLAR_MARGIN_HOURS = 3.5
+
+
+def warn_timezone_far_from_longitude(longitude: float, timezone: str) -> None:
+    """Warn when ``timezone``'s UTC offset is far from the solar time at ``longitude``."""
+    zone = ZoneInfo(timezone)
+    solar = longitude / 15.0
+    # Winter and summer offsets, so daylight saving time never counts as a gap.
+    offsets = [
+        (datetime(2025, month, 1, 12, tzinfo=zone).utcoffset() or timedelta()).total_seconds() / 3600
+        for month in (1, 7)
+    ]
+    gap, offset = min((abs((offset - solar + 12.0) % 24.0 - 12.0), offset) for offset in offsets)
+    if gap > _TIMEZONE_SOLAR_MARGIN_HOURS:
+        warn_caller(
+            f"Timezone '{timezone}' (UTC{offset:+g}) is {gap:.1f} hours from the solar time at longitude "
+            f"{longitude:g} (UTC{solar:+.1f}). Check location.timezone and the sign of location.longitude.",
+        )
+
+
 def resolve_app_config(config: dict[str, Any]) -> ResolvedAppConfig:
     """Merge, validate, and resolve App configuration."""
     module_catalogue = catalogue_snapshot()
@@ -3760,6 +4085,7 @@ def resolve_app_config(config: dict[str, Any]) -> ResolvedAppConfig:
         ]
 
     lat, lon, timezone, loc_key = resolve_location(cfg)
+    warn_timezone_far_from_longitude(lon, timezone)
     tilt, azimuth, axis_azimuth = resolve_orientation(cfg, lat)
     pv_arrays, array_modules, pv_module_key, pv_params, n_modules, avg_module_power_w, system_kwp = resolve_pv_system(
         cfg, tilt=tilt, azimuth=azimuth, axis_azimuth=axis_azimuth
@@ -3814,6 +4140,7 @@ def resolve_app_config(config: dict[str, Any]) -> ResolvedAppConfig:
     ac_cable = (
         None if cfg["ac_cable"] is None else _built(AcCable, AC_CABLE_TABLE.validate(cfg["ac_cable"]), "ac_cable")
     )
+    cable_key = "ac_cable"
     if electrical is not None and any(inverter.ac_cable is not None for inverter in electrical.inverters):
         if len(electrical.inverters) == 1:
             # One inverter has one cable to the meter, given in either place.
@@ -3821,12 +4148,21 @@ def resolve_app_config(config: dict[str, Any]) -> ResolvedAppConfig:
                 raise ValueError("Give the inverter's AC cable as '[ac_cable]' or 'inverters[0].ac_cable', not both")
             own = electrical.inverters[0].ac_cable
             assert own is not None
-            ac_cable = _built(AcCable, dict(own), "inverters[0].ac_cable")
+            cable_key = "inverters[0].ac_cable"
+            ac_cable = _built(AcCable, dict(own), cable_key)
         elif electrical.fidelity != "string":
             raise ValueError(
                 "An inverter's own 'ac_cable' with several inverters needs electrical_fidelity = 'string', which "
                 "converts each inverter on its own"
             )
+        else:
+            for i, inverter in enumerate(electrical.inverters):
+                if inverter.ac_cable is not None:
+                    _check_ac_cable_loss(
+                        AcCable(**dict(inverter.ac_cable)), float(inverter.nominal_power_w), f"inverters[{i}].ac_cable"
+                    )
+    if ac_cable is not None:
+        _check_ac_cable_loss(ac_cable, ac_capacity_w, cable_key)
     return ResolvedAppConfig(
         cfg=cfg,
         lat=lat,
@@ -3892,6 +4228,7 @@ def resolve_app_revaluation(
         if check is not None and key in config:
             check(cfg[key], key)
     tariff, reference_tariff, currency = _validate_pricing(cfg, original.timezone)
+    _check_used_replacement_price(cfg)
     smart_charging, vehicle, export = resolve_tariff_controls(cfg, tariff)
     cost_params = replace(resolve_costs(cfg), dc_ac_ratio=original.cost_params.dc_ac_ratio)
     _check_battery_inverter_cost(cost_params, original.battery_inverter_ac_capacity_w)
@@ -3906,6 +4243,19 @@ def resolve_app_revaluation(
         export=export,
         cost_params=cost_params,
     )
+
+
+def _check_ac_cable_loss(cable: AcCable, rated_w: float | None, where: str) -> None:
+    """Refuse a cable that loses more than half of the inverters' rated AC power.
+
+    Past that point more power into the cable delivers less, so one delivered
+    power has two possible losses.
+    """
+    if cable.loss_pct_at(rated_w or 0.0) > 50.0:
+        raise ValueError(
+            f"'{where}' would lose more than half of the {(rated_w or 0.0) / 1000:g} kW rated AC power. "
+            "Check its length_m, cross_section_mm2, phases and voltage_v"
+        )
 
 
 def _inverter_conversion(

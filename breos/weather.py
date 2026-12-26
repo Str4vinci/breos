@@ -18,6 +18,7 @@ from collections.abc import Hashable, Iterable
 from copy import deepcopy
 from datetime import timedelta
 from datetime import timezone as fixed_offset_zone
+from importlib import import_module
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple, cast
 
@@ -25,11 +26,10 @@ import numpy as np
 import pandas as pd
 import pvlib
 from pvlib.location import Location
-from scipy.interpolate import Akima1DInterpolator, interp1d
 
 from breos._sun_cache import sun_frame
 from breos._timestamps import TimestampFormatError, iso_timestamp_text
-from breos._weather_cache import cached_tmy
+from breos._weather_cache import cached_weather
 from breos.constants import (
     DEFAULT_INDOOR_CEILING_C,
     DEFAULT_INDOOR_COUPLING_ALPHA,
@@ -39,6 +39,7 @@ from breos.constants import (
 )
 from breos.utils import (
     _datetime_index_seconds,
+    dominant_year,
     find_irradiance_column,
     find_met_column,
     get_hours_per_step,
@@ -343,15 +344,28 @@ def _relabel_right_labeled(weather: pd.DataFrame, *, check_steps: bool) -> pd.Da
     return relabeled
 
 
-try:
-    import openmeteo_requests
-    import requests_cache
-    from requests.adapters import HTTPAdapter
-    from urllib3.util.retry import Retry
+def __getattr__(name: str) -> Any:
+    """The optional Open-Meteo client packages, imported on first use: they take longer to load than BREOS."""
+    if name in ("openmeteo_requests", "requests_cache"):
+        return import_module(name)
+    if name == "HAS_OPENMETEO":
+        try:
+            _openmeteo_packages()
+        except ImportError:
+            return False
+        return True
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
-    HAS_OPENMETEO = True
-except ImportError:
-    HAS_OPENMETEO = False
+
+def _openmeteo_packages() -> tuple[Any, ...]:
+    """Return the client packages of :func:`_openmeteo_hourly`, or say how to install them."""
+    try:
+        from requests.adapters import HTTPAdapter
+        from urllib3.util.retry import Retry
+
+        return import_module("openmeteo_requests"), import_module("requests_cache"), HTTPAdapter, Retry
+    except ImportError as exc:
+        raise ImportError(_OPENMETEO_IMPORT_HINT) from exc
 
 
 def parse_weather_filename(filename: str) -> Optional[Dict[str, str]]:
@@ -663,9 +677,11 @@ def fill_leap_day(weather: pd.DataFrame) -> pd.DataFrame:
     index = weather.index
     if not isinstance(index, pd.DatetimeIndex) or index.empty:
         return weather
-    year = int(cast(int, index.year.value_counts().idxmax()))
+    year = dominant_year(index)
+    if not is_leap_year(year):
+        return weather
     february = index.month == 2
-    if not is_leap_year(year) or (february & (index.day == 29)).any():
+    if (february & (index.day == 29)).any():
         return weather
     source = weather[february & (index.day == 28) & (index.year == year)]
     if source.empty:
@@ -679,6 +695,21 @@ def fill_leap_day(weather: pd.DataFrame) -> pd.DataFrame:
     if isinstance(metadata, dict):
         metadata["leap_day"] = {"year": year, "filled_from": f"{year}-02-28"}
     return filled
+
+
+def _timezone_at(latitude: float, longitude: float) -> Optional[str]:
+    from timezonefinder import TimezoneFinder
+
+    return TimezoneFinder().timezone_at(lat=latitude, lng=longitude)
+
+
+def standard_utc_offset(latitude: float, longitude: float, timezone: Optional[str], year: int) -> timedelta:
+    """The UTC offset on 1 January of ``year`` in ``timezone``, which is looked up from the coordinates if None."""
+    # Use the year's first real instant when local New Year midnight is skipped or repeated.
+    start = pd.Timestamp(f"{year}-01-01").tz_localize(
+        timezone or _timezone_at(latitude, longitude), nonexistent="shift_forward", ambiguous=True
+    )
+    return cast(timedelta, start.utcoffset())
 
 
 def fetch_tmy_weather_data(
@@ -732,19 +763,8 @@ def fetch_tmy_weather_data(
         if is_leap_year(sample_year):
             coerce_year = sample_year - 1
 
-        if timezone is None:
-            from timezonefinder import TimezoneFinder
-
-            tf = TimezoneFinder()
-            timezone = tf.timezone_at(lat=latitude, lng=longitude)
-
-        # Use the year's first real instant when local New Year midnight is skipped or repeated.
-        utc_offset = (
-            pd.Timestamp(f"{sample_year}-01-01")
-            .tz_localize(timezone, nonexistent="shift_forward", ambiguous=True)
-            .utcoffset()
-        )
-        offset_hours = cast(timedelta, utc_offset).total_seconds() / 3600
+        timezone = timezone or _timezone_at(latitude, longitude)
+        offset_hours = standard_utc_offset(latitude, longitude, timezone, sample_year).total_seconds() / 3600
         if not float(offset_hours).is_integer():
             raise ValueError(
                 "PVGIS TMY coercion cannot safely roll a fractional-hour timezone "
@@ -766,10 +786,19 @@ def fetch_tmy_weather_data(
         "roll_utc_offset": roll_utc_offset,
         "coerce_year": None if coerce_year is None else int(coerce_year),
     }
-    tmy_data, metadata, retrieval = cached_tmy(
+
+    def download() -> Tuple[pd.DataFrame, dict]:
+        import requests
+
+        try:
+            return pvlib.iotools.get_pvgis_tmy(latitude, longitude, timeout=120, **request)
+        except KeyError as exc:  # pvlib expects a "message" in every error, and PVGIS does not always send one
+            raise requests.HTTPError(f"PVGIS sent an answer without {exc}") from exc
+
+    tmy_data, metadata, retrieval = cached_weather(
         # pvlib parses the response, so another version of it downloads again.
         {**request, "latitude": float(latitude), "longitude": float(longitude), "pvlib": pvlib.__version__},
-        lambda: pvlib.iotools.get_pvgis_tmy(latitude, longitude, timeout=120, **request),
+        download,
     )
 
     irradiance_offset = float(metadata.get("inputs", {}).get("location", {}).get("irradiance_time_offset", 0.0))
@@ -848,8 +877,7 @@ def _openmeteo_hourly(url: str, request: dict[str, Any], names: Sequence[str]) -
     errors. A request that stalls for ``_OPENMETEO_TIMEOUT_S`` seconds fails
     instead of waiting forever.
     """
-    if not HAS_OPENMETEO:
-        raise ImportError(_OPENMETEO_IMPORT_HINT)
+    openmeteo_requests, requests_cache, HTTPAdapter, Retry = _openmeteo_packages()
     cache_session = requests_cache.CachedSession(".cache", expire_after=timedelta(days=30))
     retries = Retry(total=5, backoff_factor=0.2, status_forcelist=[500, 502, 503, 504])
     cache_session.mount("https://", HTTPAdapter(max_retries=retries))
@@ -914,8 +942,7 @@ def fetch_weather_data(
         fresh API responses.
     """
     freq = normalise_frequency(freq)
-    if not HAS_OPENMETEO:
-        raise ImportError(_OPENMETEO_IMPORT_HINT)
+    _openmeteo_packages()
 
     if radiation_time_basis not in {"interval_mean", "instant"}:
         raise ValueError("radiation_time_basis must be 'interval_mean' or 'instant'")
@@ -1153,6 +1180,8 @@ def _interpolate(x_original: np.ndarray, y_original: np.ndarray, x_target: np.nd
     the last source point hold the edge value; the scipy ``interp1d`` kinds
     extrapolate.
     """
+    from scipy.interpolate import Akima1DInterpolator, interp1d
+
     if method != "makima":
         return interp1d(x_original, y_original, kind=method, fill_value="extrapolate")(x_target)
     values = Akima1DInterpolator(x_original, y_original, method="makima")(x_target)
@@ -1884,6 +1913,9 @@ def _align_temperature_to_index(
     if not finite.all():
         first = source.index[int(np.argmin(finite))]
         raise ValueError(f"{label} has {int((~finite).sum())} readings that are not finite numbers (first at {first})")
+    if len(index) and index.is_monotonic_increasing and index.is_unique and source.index.equals(index):
+        # Each step has its own reading, so the search below would find it.
+        return pd.Series(values.to_numpy(), index=index, name=source.name)
     if align_calendar_year:
         # A representative year is restamped on its own clock, by its dominant
         # year, as the App restamps a TMY: converting it first can split it

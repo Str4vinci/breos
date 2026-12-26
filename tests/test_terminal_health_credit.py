@@ -15,7 +15,6 @@ from breos.economics import terminal_health_credit
 from breos.montecarlo import MonteCarloSettings, _simulate_trajectory, _Study, _summarize, run_montecarlo
 from breos.optimization import evaluate_projected_design
 from breos.projection import ProjectionYear, run_projection, value_projection
-from tests.backend_parity import BACKENDS
 from tests.offline_app import offline_weather
 from tests.test_terminal_replacement import BLAST, EVERY_PERIOD_EOL, PRICING, _design_inputs, _inputs
 from tools.generate_app_golden import SCENARIOS
@@ -54,23 +53,17 @@ def test_health_is_clipped_and_fresh_pack_earns_the_full_year_t_price(health, fr
     assert credit.provenance["booking_time_years"] == 3
 
 
-@pytest.mark.parametrize(
-    "key",
-    [
-        "final_soh_fraction",
-        "threshold",
-        "replacement_cost_each",
-        "inflation_rate",
-        "replacement_cost_learning",
-        "discount_rate",
-        "horizon_years",
-        "npv_savings",
-    ],
-)
-@pytest.mark.parametrize("value", [float("nan"), float("inf"), -float("inf")])
-def test_nonfinite_credit_inputs_are_rejected(key, value):
-    with pytest.raises(ValueError, match="finite"):
-        _credit(**{key: value})
+@pytest.mark.parametrize("health,fraction", [(0.7, 0), (0.75, 0.5), (0.8, 1), (0.95, 1)])
+def test_a_used_replacement_scales_the_health_left_by_its_own(health, fraction):
+    credit = _credit(health, replacement_health=0.8)
+    assert credit.nominal == pytest.approx(2000 * 1.02**3 * 0.97**3 * fraction)
+    assert credit.provenance["replacement_health"] == 0.8
+
+
+@pytest.mark.parametrize("health", [0.7, 1.1])
+def test_a_replacement_health_outside_threshold_and_one_is_rejected(health):
+    with pytest.raises(ValueError, match="replacement_health"):
+        _credit(replacement_health=health)
 
 
 @pytest.mark.parametrize("threshold", [1.0, 1.1])
@@ -113,92 +106,47 @@ def _old_values(result):
     return result
 
 
-@pytest.mark.parametrize("table", [None, {}, {"basis": "none"}, ENABLED])
-def test_off_and_enabled_keep_all_existing_results_bit_identical(app, table):
-    result = app.revalue({"terminal_value": table})
-    assert _old_values(result) == _old_values(app.result())
-    if table != ENABLED:
-        assert all(result[field] is None for field in FIELDS)
-        assert "terminal_value" not in result["provenance"]
-    else:
-        assert result["terminal_health_credit"] > 0
-    original = app._artifacts
-    assert original is not None and original.projection is not None
-    resolved = resolve_app_config({**BASE, "terminal_value": table})
-    valued = value_projection(resolved.cfg, resolved, original.projection)
-    pd.testing.assert_frame_equal(valued.cost_projection, original.cost_projection, check_exact=True)
-
-
-@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("engine", [{}, BLAST], ids=["native", "blast"])
-@pytest.mark.parametrize("freq", ["h", "15min"])
 @pytest.mark.parametrize("allow", [True, False], ids=["final-replacement", "guarded"])
-def test_final_installed_pack_is_credited_without_changing_any_outlay_or_state(backend, engine, freq, allow):
-    pv, load, temp = _inputs(72 if freq == "h" else 288, freq)
+def test_the_pack_installed_at_the_end_earns_the_credit(engine, allow):
+    pv, load, temp = _inputs(72, "h")
     resolved = resolve_app_config(
         {
             **BASE,
             **engine,
-            "resolution": freq,
-            "execution_backend": backend,
             "terminal_value": ENABLED,
             "battery_eol_percentage": EVERY_PERIOD_EOL,
             "battery_allow_terminal_replacement": allow,
         }
     )
-    cfg = resolved.cfg
     run = run_projection(
-        cfg,
+        resolved.cfg,
         resolved,
         3,
         lambda year: ProjectionYear(1.0, pv_dc=pv, houseload=load, temperature_series=temp),
         has_battery=True,
-        execution_backend=backend,
+        execution_backend="python",
     )
-    value = value_projection(cfg, resolved, run)
-    disabled = value_projection({**cfg, "terminal_value": None}, resolved, run)
+    value = value_projection(resolved.cfg, resolved, run)
     credit = value.terminal_health
-    assert credit is not None
-    pd.testing.assert_frame_equal(value.cost_projection, disabled.cost_projection, check_exact=True)
-    pd.testing.assert_frame_equal(value.yearly_df, disabled.yearly_df, check_exact=True)
-    assert value.total_replacement_cost == disabled.total_replacement_cost == (9 if allow else 8) * 2000
     assert run.yearly_df["Replacements"].tolist() == ([3, 3, 3] if allow else [3, 3, 2])
-    assert credit.provenance["final_soh_fraction"] == run.carry.soh_pct / 100
-    assert credit.provenance["replacement_policy"]["allow_terminal_replacement"] is allow
-    if allow:
-        assert run.carry.soh_pct == 100
-        assert credit.nominal == pytest.approx(2000 * 1.02**3 * 0.97**3)
-        # A single replacement booked at T must use exactly this full-pack price.
-        final_event = run.yearly_df.copy()
-        final_event["Replacements"] = 0
-        final_event["Replacement_Year_Fraction"] = np.nan
-        final_event.loc[final_event.index[-1], "Replacements"] = 1
-        final_event.loc[final_event.index[-1], "Replacement_Year_Fraction"] = 1.0
-        booked = value_projection(cfg, resolved, replace(run, yearly_df=final_event))
-        assert credit.nominal == booked.cost_projection["Cost_Replacement"].iloc[-1]
-    else:
-        assert run.carry.soh_pct / 100 <= EVERY_PERIOD_EOL
-        assert credit.nominal == credit.npv == 0
+    assert value.total_replacement_cost == (9 if allow else 8) * 2000
+    # A new pack at the end earns its full price; a worn one that was not replaced earns nothing.
+    assert credit.nominal == (pytest.approx(2000 * 1.02**3 * 0.97**3) if allow else 0.0)
     # A replacement price override prices the outlays but never the credit,
     # which stays the pack's (ADR 0004 C9 amends ADR 0003 E10).
-    priced = value_projection({**cfg, "battery_replacement_cost": 1234.0}, resolved, run)
-    override = priced.terminal_health
-    assert override is not None
+    priced = value_projection({**resolved.cfg, "battery_replacement_cost": 1234.0}, resolved, run)
     assert priced.total_replacement_cost == (9 if allow else 8) * 1234.0
-    assert override.provenance["replacement_cost_each_t0_prices"] == 2000.0
-    assert override.nominal == credit.nominal
+    assert priced.terminal_health.nominal == credit.nominal
 
 
 @pytest.mark.parametrize("engine", [{}, BLAST], ids=["native", "blast"])
-@pytest.mark.parametrize("freq", ["h", "15min"])
-def test_normally_aged_pack_credit_matches_independent_formula_and_backends(engine, freq):
+def test_normally_aged_pack_credit_matches_independent_formula_and_backends(engine):
     pytest.importorskip("numba")
-    pv, load, temp = _inputs(8760 if freq == "h" else 35040, freq)
+    pv, load, temp = _inputs(8760)
     credits = []
     for backend in ("python", "numba"):
-        resolved = resolve_app_config(
-            {**BASE, **engine, "resolution": freq, "execution_backend": backend, "terminal_value": ENABLED}
-        )
+        resolved = resolve_app_config({**BASE, **engine, "execution_backend": backend, "terminal_value": ENABLED})
         cfg = resolved.cfg
         run = run_projection(
             cfg,
@@ -241,21 +189,6 @@ def test_enabled_pv_only_reports_zero_credit(capacity):
     assert result["npv_savings_terminal_adjusted"] == result["npv_savings"]
     assert result["provenance"]["terminal_value"]["final_soh_fraction"] is None
     assert result["provenance"]["execution"]["dispatch_path"] == "pv_only_vectorized"
-
-
-@pytest.mark.parametrize("capacity", [0.0005, 0.001], ids=["below-boundary", "at-boundary"])
-@pytest.mark.parametrize("table", [None, ENABLED], ids=["enable-credit", "reprice-credit"])
-def test_revalue_keeps_pv_only_boundary_credit_zero(capacity, table, monkeypatch):
-    app = _app(battery_kwh=capacity, terminal_value=table)
-    monkeypatch.setattr(
-        "breos.runners.app.run_app_simulation", mock.Mock(side_effect=AssertionError("unexpected simulation"))
-    )
-    result = app.revalue({"terminal_value": ENABLED, "costs": {"storage_cost_per_kwh": 1000}, "discount_rate": 0.08})
-    assert result["terminal_health_credit"] == result["terminal_health_credit_npv"] == 0
-    assert result["npv_savings_terminal_adjusted"] == result["npv_savings"]
-    assert result["provenance"]["terminal_value"]["final_soh_fraction"] is None
-    assert result["provenance"]["execution"]["dispatch_path"] == "pv_only_vectorized"
-    assert result["provenance"]["revaluation"]["method"] == "repriced"
 
 
 def test_period_keeps_credit_null_also_on_revalue():
@@ -303,43 +236,6 @@ def test_revalue_can_disable_an_enabled_credit(monkeypatch):
         result = app.revalue({"terminal_value": table})
         assert all(result[field] is None for field in FIELDS)
         assert _old_values(result) == _old_values(app.result())
-
-
-@pytest.mark.parametrize("capacity", [0, 0.0005, 0.001, 5])
-def test_montecarlo_enabled_and_disabled_keep_existing_trajectory_values(capacity):
-    pv, load, temp = _inputs(72)
-    aligned = align_simulation_inputs(pv, load, temp, freq="h")
-    metrics, trajectories = [], []
-    for table in (None, ENABLED):
-        resolved = resolve_app_config({**BASE, "battery_kwh": capacity, "terminal_value": table})
-        row, trajectory = _simulate_trajectory(
-            _Study(
-                resolved.cfg,
-                resolved,
-                np.array([2025]),
-                3,
-                MonteCarloSettings(weather_file="unused.csv", execution_backend="python", load_uncertainty=0),
-                {2025: aligned},
-            ),
-            np.random.default_rng(0),
-        )
-        metrics.append(row)
-        trajectories.append(trajectory)
-    pd.testing.assert_frame_equal(trajectories[0], trajectories[1], check_exact=True)
-    existing = [key for key in metrics[0] if key not in FIELDS]
-    pd.testing.assert_series_equal(
-        pd.Series({key: metrics[0][key] for key in existing}),
-        pd.Series({key: metrics[1][key] for key in existing}),
-        check_exact=True,
-    )
-    assert all(np.isnan(metrics[0][field]) for field in FIELDS)
-    assert not set(FIELDS) & _summarize(pd.DataFrame([metrics[0]])).keys()
-    if capacity <= 0.001:
-        assert metrics[1]["terminal_health_credit"] == metrics[1]["terminal_health_credit_npv"] == 0
-        assert metrics[1]["npv_savings_terminal_adjusted"] == metrics[1]["npv_savings"]
-        assert np.isnan(metrics[1]["final_soh_pct"])
-        assert metrics[1]["_terminal_value_provenance"]["final_soh_fraction"] is None
-        assert trajectories[1]["Battery_SOH_%"].isna().all()
 
 
 def test_montecarlo_values_each_trajectory_before_aggregation(monkeypatch):

@@ -55,7 +55,7 @@ at once. `breos validate-config` checks every combination too.
 Runs that differ only in settings the input stage never reads share one
 preparation of weather, PV, load and battery temperature. Those settings are
 the battery and inverter settings, degradation, the projection length, prices,
-`[tariff]`, `[smart_charging]`, emissions and the execution backend. A tariff
+`[tariff]`, `[smart_charging]` and emissions. A tariff
 or battery-size comparison therefore fetches PVGIS weather and runs the PV
 model once per PV design, not once per run, and writes the same CSV as
 preparing each run afresh. To do so it runs the grid grouped by PV design,
@@ -73,6 +73,97 @@ simulates. A run simulates on its own when `revalue` cannot reach its
 config, for example a `[terminal_value]` table that leaves out a key the
 first run set, and when it has `battery_replacement_decision = "economic"`,
 because the prices decide its replacements.
+
+## Continue an interrupted sweep
+
+A long sweep can stop before it ends, for example when the computer restarts.
+`breos sweep` writes the CSV at the end, so an interrupted sweep leaves none.
+Name a restart file to save each run as soon as it is simulated:
+
+```bash
+breos sweep --config config.toml --output sweep_results.csv --restart-file sweep.breos
+```
+
+If the sweep is interrupted, give the same command again. It simulates the
+missing runs in full. Of each saved run it simulates only the first and the
+last project year, and takes the other years from the file. With
+`battery_replacement_min_remaining_years` above 1, that many years at the end
+run again, rounded up. The CSV is the same as that of a sweep that was never
+interrupted. An interruption loses only the run that was being simulated.
+
+Runs that share one simulation also share one saved run, and all rows are
+priced again. With `--json`, `from_restart_file` is the number of simulated runs
+that were already in that file.
+
+| What changed since the file was made | What happens |
+|---|---|
+| `--output`, `--json` | The sweep continues. |
+| The machine, or the version of Python, NumPy, pandas, SciPy, pvlib, Numba, llvmlite or pymoo | The sweep continues with a warning, because the last digits can differ. |
+| A value in the config file, the order of the keys in `[sweep]`, or the execution backend that ran (`"auto"` can choose another one) | The sweep stops before the first run and names the first difference. |
+| The values of the weather, the load profile or a battery temperature file | The sweep stops at the first saved run that reads it. |
+| The BREOS version | The sweep stops before the first run. |
+
+On another machine or with other library versions, a sweep that downloads its
+weather from PVGIS can also stop at a saved run if it has
+`resolution = "15min"` or a `horizon_profile`, because BREOS computes part of
+that weather. With a weather file it continues.
+
+To start a new sweep, use another file name. The file is an SQLite database, of
+about 20 kB for each simulated run of 30 years. It holds the config, file paths
+included. Use a file in one sweep at a time.
+
+A sweep cannot be saved if any of its runs has
+`battery_replacement_decision = "economic"`, a `[vehicle]` table or
+`smart_charging.mode = "daily_persistence"`. It stops before the first run. A
+`[period]` sweep can be saved, but when it continues, each saved run is simulated
+in full again, because it has only one year.
+
+## Extend a sweep to a longer horizon
+
+To see the same sweep over more years, raise `projection_years` in the config
+file, name a new file in `--restart-file` and the first file in `--extend-from`:
+
+```bash
+breos sweep --config config.toml --output sweep_30y.csv --restart-file sweep_30y.breos --extend-from sweep.breos
+```
+
+The CSV is the same as that of a new sweep over the longer horizon. From 20 to
+30 years, each run simulates 12 years instead of 30: the first year, the old
+last year and the 10 new ones, or more with
+`battery_replacement_min_remaining_years` above 1. The old last year can change,
+because it closes the battery's open cycles and a replacement in it can depend
+on the end of the project. All years are priced again.
+
+The file of `--extend-from` is only read. A run that is not in it, because that
+sweep was interrupted, is simulated in full. The new file of `--restart-file`
+holds the new sweep: the same command given again continues an interrupted
+extension, and the new file can be extended in turn. Every value in the config
+file but `projection_years` and the battery's end-of-life rule, and every input,
+must be the same as in the first sweep. A `[period]` sweep, or one that varies
+`projection_years`, can be saved, but not extended.
+
+## Change the battery's end-of-life rule in a sweep
+
+The same options start a sweep with another end-of-life rule from the saved runs,
+over the same `projection_years` or more. These settings of the config file make
+up the rule, and any of them can change: `battery_eol_percentage`, `battery_enable_replacement`,
+`battery_allow_terminal_replacement`, `battery_replacement_min_remaining_years`
+and `battery_skipped_replacement_action`.
+The file of `--extend-from` is only read, and `--restart-file` names a new one:
+
+```bash
+breos sweep --config config.toml --output sweep_rule.csv --restart-file sweep_rule.breos --extend-from sweep.breos
+```
+
+The CSV is the same as that of a new sweep with the new rule. Each saved run
+simulates the first year, and every year from the first one in which its battery
+reaches the old or the new `battery_eol_percentage`. If that is later
+than its restart for a longer horizon, or if the battery reaches neither, the run
+restarts as for a longer horizon.
+
+The values in `[sweep]` must stay the same, even if one of these settings is
+varied there. A sweep that varies `projection_years` cannot start from saved runs
+over the same horizon either.
 
 ## Sweep one price inside a table
 

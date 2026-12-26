@@ -10,7 +10,7 @@ reporting an issue.
 
 | Version | Security fixes |
 |---|---|
-| Latest 0.9.x release | Supported |
+| Latest 0.10.x release | Supported |
 | Earlier releases | Not supported |
 
 ## Reporting a vulnerability

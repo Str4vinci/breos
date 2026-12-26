@@ -1,10 +1,10 @@
 {
  "case": "site_connection",
  "title": "Site import and export ratings in Porto",
- "breos_version": "0.9.1",
- "git_describe": "v0.9.0-26-g8dd39ffe",
- "generated_utc": "2026-12-22T01:32:04+00:00",
- "runtime_s": 14.1,
+ "breos_version": "0.10.0",
+ "git_describe": "v0.9.1-380-g1e0e1902",
+ "generated_utc": "2026-12-26T15:39:50+00:00",
+ "runtime_s": 7.5,
  "cheap": true,
  "configs": {
   "configs/examples/vehicle-to-grid-portugal.toml": "22e069aa55d7e3a51952c95bbde0994117ae39f3ebd6176b9b30a67f37cefdd8"

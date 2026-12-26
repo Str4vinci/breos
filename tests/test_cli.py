@@ -3,7 +3,10 @@
 import csv
 import json
 import logging
+import os
 import re
+import subprocess
+import sys
 import tomllib
 import weakref
 from pathlib import Path
@@ -11,6 +14,8 @@ from pathlib import Path
 import pytest
 
 from breos import cli
+from breos._run_summary import _price_source
+from breos._version import package_version
 from breos.app import _revalued_config
 from breos.app_config import APP_CONFIG_FIELDS
 from breos.result_schema import RESULT_SCHEMA_VERSION
@@ -233,7 +238,7 @@ def test_montecarlo_flags_beat_the_checked_table(tmp_path, monkeypatch):
     config_path.write_text(config_path.read_text(encoding="utf-8") + table, encoding="utf-8")
     seen = {}
 
-    def stop(config, settings):
+    def stop(config, settings, **_files):
         seen["settings"] = settings
         raise _BackendChosen
 
@@ -945,7 +950,7 @@ def test_sweep_resolves_a_season_price_that_the_season_never_uses(tmp_path, caps
         ("tariff.export_prices.all.x.y", r"as in 'tariff\.export_prices\.all'"),
         (
             "costs",
-            r"Unknown sweep key 'costs'\. Available: costs\.battery_inverter_cost_per_kw, costs\.daily_power_cost",
+            r"Unknown sweep key 'costs'\. Available: costs\.battery_inverter_cost_fixed, costs\.battery_inverter_cost_per_kw",
         ),
         ("battery_indoor_model.setpoint", r"Available: battery_indoor_model\.ceiling_c"),
         ("costs.electricty_cost", r"Unknown sweep key 'costs\.electricty_cost'.*costs\.electricity_cost"),
@@ -954,7 +959,8 @@ def test_sweep_resolves_a_season_price_that_the_season_never_uses(tmp_path, caps
         (
             "location.foo",
             r"Unknown sweep key 'location\.foo'.*Dotted keys are supported only under 'ac_cable', "
-            r"'battery_indoor_model', 'costs', 'electrical_environment', 'export', 'period', "
+            r"'battery_history', 'battery_indoor_model', 'costs', 'dual_axis_layout', 'electrical_environment', 'export', "
+            r"'period', "
             r"'reference_tariff', "
             r"'smart_charging', 'tariff'",
         ),
@@ -966,6 +972,82 @@ def test_sweep_rejects_dotted_keys_the_registry_does_not_have(tmp_path, capsys, 
 
     assert cli.main(["validate-config", str(config_path)]) == 1
     assert re.search(message, capsys.readouterr().err)
+
+
+@pytest.mark.parametrize(
+    "output",
+    ["sweep.toml", "weather.csv", "weather.csv.metadata.json", "load.csv", "house.csv", "car.csv", "trips.csv"],
+)
+def test_sweep_never_writes_over_a_file_it_reads(monkeypatch, tmp_path, capsys, output):
+    seen_configs = _fake_sweep_app(monkeypatch, lambda config: {"npv_savings": 1.0})
+    monkeypatch.chdir(tmp_path)
+    for name in ("weather.csv", "load.csv", "house.csv", "car.csv", "trips.csv"):
+        (tmp_path / name).write_text("user data", encoding="utf-8")
+    (tmp_path / "sweep.toml").write_text(
+        """
+location = "porto"
+start_date = "2026-01-01"
+n_modules = 8
+annual_consumption_kwh = 3500
+load_profile = "custom"
+load_profile_file = "load.csv"
+load_profile_unit = "kWh"
+battery_kwh = 5.0
+battery_temperature = "house.csv"
+
+[vehicle]
+mode = "v1g"
+battery_kwh = 40
+departure_soc = 0.8
+charger_ac_rating_kw = 7.4
+charger_efficiency = 0.94
+battery_cost_per_kwh = 120
+battery_temperature = "car.csv"
+schedule = { file = "trips.csv" }
+
+[sweep]
+weather_file = ["weather.csv"]
+""".strip(),
+        encoding="utf-8",
+    )
+    before = {path.name: path.read_bytes() for path in tmp_path.iterdir()}
+
+    assert cli.main(["sweep", "--config", "sweep.toml", "--output", output]) == 1
+    assert "conflicts with an input" in capsys.readouterr().err
+    assert {path.name: path.read_bytes() for path in tmp_path.iterdir()} == before and not seen_configs
+
+
+def test_a_sweep_knows_the_weather_and_load_files_that_the_config_does_not_name(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    saved = tmp_path / "weather" / "porto_tmy_2005_2023_pvgis-sarah3.csv"
+    saved.parent.mkdir()
+    for path in (saved, saved.with_name("lisbon_tmy_2014_nsrdb.csv"), tmp_path / "lead1.csv"):
+        path.write_text("user data", encoding="utf-8")
+    config = {
+        "location": "porto",
+        "n_modules": 8,
+        "annual_consumption_kwh": 3500,
+        "battery_kwh": 5.0,
+        "start_date": "2026-01-01",
+        "tariff": {
+            "schedule": "pt_mainland_2026_daily_bi",
+            "currency": "EUR",
+            "import_prices": {"peak": 0.3, "off_peak": 0.1},
+            "export_prices": {"all": 0.05},
+        },
+        "smart_charging": {
+            "mode": "daily_persistence",
+            "charge_periods": ["off_peak"],
+            "discharge_periods": ["peak"],
+            "grid_charge_efficiency": 0.95,
+            "forecast": "weather",
+            "forecast_horizon_days": 1,
+            "forecast_weather_files": ["lead1.csv"],
+        },
+    }
+    files = {path.name for path in cli._run_input_files(cli.resolve_app_config(config))}
+    assert {saved.name, f"{saved.name}.metadata.json", "lead1.csv", "h0SLP_demandlib_1000kwh_hourly.csv"} <= files
+    assert "lisbon_tmy_2014_nsrdb.csv" not in files
 
 
 def test_sweep_resolves_every_grid_point_before_the_first_run(monkeypatch, tmp_path, capsys):
@@ -1109,3 +1191,139 @@ def test_a_flag_is_its_key_with_hyphens_unless_the_field_spells_its_own():
         flag = "--" + key.replace("_", "-")
         own = {"model_perez": ("--perez-model",), "transposition_model": (flag, "--sky-model")}
         assert field.cli_flags == (own.get(key, (flag,)) if field.cli_help else ())
+
+
+def test_one_command_prints_a_repeated_breos_warning_once():
+    from breos import cli
+
+    shown: set[str] = set()
+
+    def text(message, filename=cli.__file__):
+        return cli._format_breos_warning(lambda *args: "default", shown, message, UserWarning, filename, 1)
+
+    assert [text("first"), text("first"), text("second")] == ["breos: warning: first\n", "", "breos: warning: second\n"]
+    assert [text("first", "/elsewhere.py") for _ in range(2)] == ["default", "default"]
+
+
+def test_version_is_answered_without_loading_the_simulator():
+    code = (
+        "import sys; sys.argv = ['breos', '--version']; from breos.__main__ import main; main(); "
+        "assert 'pandas' not in sys.modules"
+    )
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout
+    assert out == f"breos {package_version()}\n"
+
+
+def test_an_output_that_cannot_be_written_stops_the_run_first(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(cli, "App", FakeApp)
+    monkeypatch.setattr(FakeApp, "simulated", False)
+    flags = ["run", "--location", "porto", "--n-modules", "10", "--annual-consumption-kwh", "4000", "--output"]
+    for output, reason in ((tmp_path, "is a folder"), (tmp_path / "missing" / "r.json", "not an existing folder")):
+        assert cli.main([*flags, str(output)]) == 1
+        assert reason in capsys.readouterr().err
+    assert FakeApp.simulated is False
+
+
+def test_a_study_output_may_name_new_folders_but_not_a_file_as_one(tmp_path):
+    cli._check_writable([tmp_path / "new" / "deeper" / "runs.csv"])
+    kept = tmp_path / "kept.csv"
+    kept.write_text("user data", encoding="utf-8")
+    cli._check_writable([kept])
+    assert kept.read_text(encoding="utf-8") == "user data"
+    with pytest.raises(ValueError, match="not an existing folder"):
+        cli._check_writable([kept / "runs.csv"])
+
+
+@pytest.mark.parametrize(
+    ("requested", "available", "hint"),
+    [("auto", False, True), (None, False, True), ("auto", True, False), ("python", False, False)],
+)
+def test_a_long_study_names_the_numba_extra(monkeypatch, capsys, requested, available, hint):
+    monkeypatch.setattr("breos._numba_dispatch.numba_available", lambda: available)
+    cli._suggest_numba(requested)
+    assert ("breos[fast]" in capsys.readouterr().err) is hint
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs POSIX permissions and links")
+def test_a_link_to_a_missing_file_is_checked_where_the_file_goes(tmp_path):
+    for name, mode in (("open", 0o755), ("closed", 0o555)):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "link.csv").symlink_to(tmp_path / ("closed" if name == "open" else "open") / "runs.csv")
+    (tmp_path / "closed").chmod(0o555)
+    try:
+        if os.access(tmp_path / "closed", os.W_OK):
+            pytest.skip("this user may write everywhere")
+        cli._check_writable([tmp_path / "closed" / "link.csv"])
+        with pytest.raises(ValueError, match="no permission"):
+            cli._check_writable([tmp_path / "open" / "link.csv"])
+    finally:
+        (tmp_path / "closed").chmod(0o755)
+
+
+def test_a_device_is_a_valid_output_whatever_its_permissions(monkeypatch):
+    monkeypatch.setattr(os, "access", lambda *args: False)
+    cli._check_writable([Path(os.devnull)], make_parents=False)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs links")
+def test_a_link_into_a_missing_folder_is_refused(tmp_path):
+    link = tmp_path / "runs.csv"
+    link.symlink_to(tmp_path / "missing" / "runs.csv")
+    with pytest.raises(ValueError, match="not an existing folder"):
+        cli._check_writable([link])
+
+
+def test_a_restart_file_needs_an_existing_folder(monkeypatch, tmp_path, capsys):
+    simulated = _fake_sweep_app(monkeypatch, lambda config: {"npv_savings": 1.0})
+    config = tmp_path / "sweep.toml"
+    config.write_text(
+        'location = "porto"\nn_modules = 8\nannual_consumption_kwh = 3500\n\n[sweep]\nbattery_kwh = [2.0, 4.0]\n',
+        encoding="utf-8",
+    )
+    restart = tmp_path / "missing" / "study.sqlite"
+    flags = ["--output", str(tmp_path / "runs.csv"), "--restart-file", str(restart)]
+    assert cli.main(["sweep", "--config", str(config), *flags]) == 1
+    assert "not an existing folder" in capsys.readouterr().err
+    assert not simulated
+
+
+@pytest.mark.parametrize("backends", [["auto", "python"], ["python", "auto"]])
+def test_a_sweep_suggests_numba_for_any_auto_run(monkeypatch, tmp_path, capsys, backends):
+    _fake_sweep_app(monkeypatch, lambda config: {"npv_savings": 1.0})
+    monkeypatch.setattr("breos._numba_dispatch.numba_available", lambda: False)
+    config = tmp_path / "sweep.toml"
+    config.write_text(
+        'location = "porto"\nn_modules = 8\nannual_consumption_kwh = 3500\n\n[sweep]\n'
+        f"execution_backend = {json.dumps(backends)}\n",
+        encoding="utf-8",
+    )
+    assert cli.main(["sweep", "--config", str(config), "--output", str(tmp_path / "runs.csv")]) == 0
+    assert "breos[fast]" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("config", "currency", "text"),
+    [
+        ({}, "EUR", "BREOS defaults (no cost preset)"),
+        ({"cost_preset": "residential_pt"}, "EUR", "cost preset residential_pt"),
+        (
+            {
+                "cost_preset": "residential_pt",
+                "costs": {"electricity_cost": 0.3},
+                "reference_tariff": {"import_prices": {"all": 0.2}},
+                "vehicle": {"battery_cost_per_kwh": 120},
+                "export": {"site_export_limit_kva": 5},
+            },
+            "EUR",
+            "cost preset residential_pt and your own [costs], [reference_tariff], [vehicle]",
+        ),
+        (
+            {"export": {"prices": {"all": 0.1}}, "battery_replacement_cost": 900.0},
+            "EUR",
+            "BREOS defaults (no cost preset) and your own [export], battery_replacement_cost",
+        ),
+        ({"costs": {"electricity_cost": 0.3}}, "USD", "your own config"),
+    ],
+)
+def test_the_summary_says_where_the_prices_come_from(config, currency, text):
+    assert _price_source(config, currency) == text

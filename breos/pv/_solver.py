@@ -108,14 +108,8 @@ def _problem(message, stage, bad, diode, steps, location):
     return ValueError(f"{message} at {stage}, step {label}{equipment}: {details}")
 
 
-def _solve(kind, params, value=0.0, *, stage, steps=None, feasible=True, location=None):
-    """Keep valid primary values; retry only failed lit points with Brent's method.
-
-    IV curves may carry negative current or voltage. Their caller supplies
-    ``feasible`` where a bypass clamp replaces the diode's forward curve.
-    Dark parts retain their IV curve, including reverse current. Their roots
-    may also need bracketing, but never count as numerical recoveries.
-    """
+def check_inputs(params, stage, steps=None, location=None):
+    """Refuse non-finite diode parameters of a lit part."""
     photo = np.asarray(params[0])
     nonfinite = ~np.isfinite(photo)
     for parameter in params[1:]:
@@ -124,6 +118,18 @@ def _solve(kind, params, value=0.0, *, stage, steps=None, feasible=True, locatio
     if bad_inputs.any():
         diode = np.broadcast_arrays(*params)
         raise _problem("Electrical input has non-finite diode parameters", stage, bad_inputs, diode, steps, location)
+
+
+def _solve(kind, params, value=0.0, *, stage, steps=None, feasible=True, location=None):
+    """Keep valid primary values; retry only failed lit points with Brent's method.
+
+    IV curves may carry negative current or voltage. Their caller supplies
+    ``feasible`` where a bypass clamp replaces the diode's forward curve.
+    Dark parts retain their IV curve, including reverse current. Their roots
+    may also need bracketing, but never count as numerical recoveries.
+    """
+    check_inputs(params, stage, steps, location)
+    photo = np.asarray(params[0])
 
     function = {
         "mpp": pvlib.pvsystem.max_power_point,

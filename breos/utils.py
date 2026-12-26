@@ -3,24 +3,16 @@ Utility functions for breos library.
 """
 
 import re
-from importlib.metadata import PackageNotFoundError, version
+import sys
+import warnings
+from typing import cast
 
 import numpy as np
 import pandas as pd
 
+from breos._version import package_version as package_version
+
 _SAFE_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
-
-
-def package_version() -> str:
-    """Return the installed BREOS version, or ``"0.0.0+unknown"`` from a source tree.
-
-    ``breos.__version__``, the CLI and every result's provenance read it here,
-    so they cannot report different versions for one run.
-    """
-    try:
-        return version("breos")
-    except PackageNotFoundError:
-        return "0.0.0+unknown"
 
 
 def safe_path_slug(name: str) -> str:
@@ -100,6 +92,13 @@ def _remap_years_vectorized(index: "pd.DatetimeIndex", year_offset: int):
 
     kept = index if keep.all() else index[keep]
     return keep, kept + pd.DateOffset(years=year_offset)
+
+
+def dominant_year(index: pd.DatetimeIndex) -> int:
+    """The calendar year most of ``index``'s labels fall in, read on its own clock."""
+    if len(index) and index.is_monotonic_increasing and index[0].year == index[-1].year:
+        return int(index[0].year)
+    return int(cast(int, index.year.value_counts().idxmax()))
 
 
 def remap_datetime_index_years(obj, year_offset: int):
@@ -310,3 +309,22 @@ MET_COLUMN_ALIASES = {
 def find_met_column(columns, quantity: str) -> str | None:
     """Return the column holding ``quantity`` (``"temp_air"`` or ``"wind_speed"``), preferring the earlier aliases."""
     return next((alias for alias in MET_COLUMN_ALIASES[quantity] if alias in columns), None)
+
+
+def warn_caller(message: str) -> None:
+    """A ``UserWarning`` at the first caller outside BREOS.
+
+    One mistake found on several paths of a run then has one origin, and
+    Python's default filter shows it once. The command line counts as outside.
+    """
+    level = 1
+    frame = sys._getframe(1)
+
+    def inside(name: str) -> bool:
+        # Decorated BREOS functions run through the two standard modules.
+        return name.split(".")[0] in ("breos", "contextlib", "functools") and name != "breos.cli"
+
+    while frame.f_back is not None and inside(str(frame.f_globals.get("__name__", ""))):
+        frame = frame.f_back
+        level += 1
+    warnings.warn(message, UserWarning, stacklevel=level + 1)

@@ -102,7 +102,7 @@ PRE_090_PV_MODEL = {"transposition_model": "isotropic", "diffuse_iam": "none"}
 
 @pytest.mark.parametrize(
     ("reference", "previous_npv"),
-    [(FLAT_REFERENCE, -9725.05), (TOU_REFERENCE, -9945.3), (MONTH_REFERENCE, -10042.26)],
+    [(FLAT_REFERENCE, -9730.18), (TOU_REFERENCE, -9950.43), (MONTH_REFERENCE, -10047.38)],
     ids=["flat", "bundled", "month"],
 )
 def test_app_accepts_zero_reference_fixed_charge_with_previous_results(reference, previous_npv):

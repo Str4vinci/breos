@@ -52,7 +52,11 @@ def test_every_default_is_filled_in_by_name():
         "irradiance_resampling": "auto",
         "irradiance_decomposition": None,
     }
-    assert resolved["pv"] == {"module": default_module_key(), "degradation_rate": DEFAULTS["pv_degradation_rate"]}
+    assert resolved["pv"] == {
+        "module": default_module_key(),
+        "degradation_rate": DEFAULTS["pv_degradation_rate"],
+        "tracking": "fixed",
+    }
     assert resolved["inverter_efficiency"] == DEFAULTS["inverter_efficiency"]
     assert resolved["battery"]["temperature"] == DEFAULTS["battery_temperature"]
     assert resolved["location"] == {**MINIMAL["location"], "timezone": "UTC", "altitude": None, "name": ""}
@@ -238,6 +242,39 @@ def test_whole_numbers_may_be_written_as_floats():
         ),
         ({"constraints": {"min_tilt_deg": 50.0, "max_tilt_deg": 40.0}}, "min_tilt_deg"),
         ({"constraints": {"min_tilt_deg": 80.0, "max_tilt_deg": "adjust"}}, "above the maximum tilt \\(60\\)"),
+        ({"battery": {"initial_soh": 80}}, "'battery.initial_soh' is a fraction, so 80 % is 0.8"),
+        ({"battery": {"initial_soh": 0.7}}, "battery.initial_soh .0.7. must be above battery.eol_percentage .0.7."),
+        (
+            {"battery": {"history": {"temperature": 30.0}}},
+            "needs battery.initial_soh or battery.replacement_soh below 1",
+        ),
+        ({"battery": {"replacement_soh": 0.7, "replacement_cost": 9.0}}, "battery.replacement_soh .0.7. must be above"),
+        ({"battery": {"replacement_soh": 0.8}}, "needs battery.replacement_cost_per_kwh"),
+        (
+            {
+                "battery": {
+                    "degradation_engine": "blast",
+                    "blast_model": "nmc111_gr_sanyo_2ah",
+                    "enable_resistance_fade": True,
+                }
+            },
+            "cannot be combined with battery.enable_resistance_fade",
+        ),
+        (
+            {"battery": {"replacement_soh": 0.8, "replacement_cost": "calculate"}},
+            "needs battery.replacement_cost_per_kwh",
+        ),
+        ({"battery": {"replacement_cost": 900.0, "replacement_cost_per_kwh": 150.0}}, "not both"),
+        (
+            {
+                "battery": {
+                    "initial_soh": 0.8,
+                    "degradation_engine": "blast",
+                    "blast_model": "lmo_gr_nissanleaf_66ah_2nd",
+                }
+            },
+            "already starts as a used battery",
+        ),
         ({"optimization": {"objective_basis": "projected"}}, r"objective_basis was removed in 0\.9\.0"),
         ({"optimization": {"objective_basis": "steady_state"}}, r"objective_basis was removed in 0\.9\.0"),
     ],
@@ -402,3 +439,9 @@ def test_a_typo_is_not_steered_to_the_removed_objective_basis():
             {"location": {"latitude": 41.15, "longitude": -8.61}, "optimization": {"objective_basi": "projected"}}
         )
     assert "objective_basis" not in str(error.value).replace("objective_basi'", "")
+
+
+@pytest.mark.parametrize("gcr", [0.0, float("nan"), 1.5, True])
+def test_the_row_spacing_of_a_study_has_the_limits_of_the_app(gcr):
+    with pytest.raises((TypeError, ValueError), match="gcr"):
+        resolve_optimization_config({**MINIMAL, "pv": {"tracking": "single_axis"}, "gcr": gcr})

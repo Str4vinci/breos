@@ -99,7 +99,8 @@ print(pareto[["Modules", "Battery_kWh", "Tilt", "Azimuth", "Layout"]])
 `pareto` is a DataFrame with one row per non-dominated design, holding the
 sizing columns above, the objective values, ZEB diagnostics, and the
 `Projected_*` fields. `Layout` is `"single"` unless the search also tries
-East–West roofs (see below). There is no single best row. Pick the design
+East–West roofs (see below) or sizes a tracker. A tracker has the layout
+`"tracker"`, and its `Tilt` and `Azimuth` are `NaN`. There is no single best row. Pick the design
 whose balance of independence and cost matches the project.
 
 {py:func}`~breos.plotting.plot_pareto_front` draws the front, two objectives
@@ -141,6 +142,97 @@ same search and the same front. `details["evaluation_counts"]` gives
 `evaluations`, the designs the search asked for, `simulations`, the
 simulations it ran, and `distinct_designs`. Within one search every
 distinct design is simulated once, so the last two are equal.
+
+### Continue an interrupted search
+
+A long search can stop before it ends, for example when the computer restarts.
+Pass `restart_file` to save every design the search scores:
+
+```python
+result = optimize_system_multi_objective(weather, load, config, restart_file="search.breos")
+```
+
+If the search is interrupted, make the same call again. It reads the saved
+designs from the file, simulates only the last project year of each (more with
+`battery.replacement_min_remaining_years` above 1), and simulates the missing
+designs in full. The result is the same, to the last digit, as that of a search
+that was never interrupted. An interruption loses at most the generation or
+polish round that was running.
+
+The settings, the weather, the load and the BREOS version must be the same.
+Otherwise the call raises an error that names the first difference. `n_procs`
+and `verbose` can change, and so can `n_gen`, as below. On another machine, or
+with other library versions, the search continues with a warning, because the
+last digits can differ. To start a new search, use another file name. See
+[Saving a search](../api/optimization.md#saving-a-search).
+
+### Add generations to a saved search
+
+If the front still improves at the end of a saved search, make the same call
+with a larger `n_gen`:
+
+```python
+config["optimization"]["n_gen"] = 200   # the saved search used 40
+
+result = optimize_system_multi_objective(weather, load, config, restart_file="search.breos")
+```
+
+This continues the search over the same project years. `n_gen` counts from the
+start, so 200 after 40 adds 160 generations. The result is the same, to the last
+digit, as that of a new search with 200 generations, and the saved designs are
+not simulated in full again. A smaller `n_gen` works in the same way: the result
+is that of the shorter search, and the file keeps the other designs.
+
+### Score a saved search's designs over a longer horizon
+
+`extend_search_horizon` scores the designs of a saved search over more years,
+without simulating the first years again:
+
+```python
+from breos.optimization import extend_search_horizon
+
+config["simulation"]["years_projection"] = 30   # the saved search used 20
+
+longer = extend_search_horizon(
+    weather, load, config, saved_search="search.breos", restart_file="search_30y.breos"
+)
+```
+
+`saved_search` is only read. The extension saves its designs in `restart_file`,
+so the same call made again continues it after an interruption.
+
+From 20 to 30 years, each design simulates 11 years instead of 30, or more with
+`battery.replacement_min_remaining_years` above 1. The values of each design are
+the same, to the last digit, as those of a new projection over 30 years.
+
+This is not a new search. The designs are the ones that the 20-year search
+chose, and the front holds the best of them over 30 years. A new search over
+30 years can find other designs. To get one, call
+`optimize_system_multi_objective` with the longer horizon. See
+[Extending the horizon](../api/optimization.md#extending-the-horizon).
+
+### Score a saved search's designs with another end-of-life rule
+
+`extend_search_horizon` also scores the saved designs with another end-of-life
+rule for the battery, over the same horizon or a longer one:
+
+```python
+config["battery"]["eol_percentage"] = 0.8   # the saved search used 0.7
+
+changed = extend_search_horizon(
+    weather, load, config, saved_search="search.breos", restart_file="search_eol80.breos"
+)
+```
+
+These settings in `[battery]` make up the rule, and any of them can change:
+`eol_percentage`, `enable_replacement`, `allow_terminal_replacement`,
+`replacement_min_remaining_years` and `skipped_replacement_action`. Each design
+restarts at the first year in which its battery reaches the old or the new
+`eol_percentage`, or as for a longer horizon if that is earlier.
+
+This is not a new search either: the designs are the ones that the search chose
+under its own rule, and a new search with the new rule can find others. See
+[Changing the end-of-life rule](../api/optimization.md#changing-the-end-of-life-rule).
 
 ### A front from every evaluated design
 
@@ -206,6 +298,68 @@ and does not accept `mode.fixed_azimuth`.
 If no candidate satisfies the constraints, the call raises `RuntimeError`.
 Loosen `budget`, `max_area_m2`, `max_modules`, or `max_battery_kwh` in
 `[constraints]` and run it again.
+
+## Score a list of designs
+
+To score designs of your own instead of searching, pass a DataFrame to
+`evaluate_design_list`. Like a search, it needs `breos[optimization]`. For the
+yearly tables of one design, use `evaluate_projected_design`, below. This example
+scores a whole grid:
+
+```python
+from itertools import product
+
+import pandas as pd
+
+from breos.optimization import evaluate_design_list
+
+grid = product(range(4, 13), [0, 5.12, 10.24], [20, 35], [180])
+designs = pd.DataFrame(grid, columns=["Modules", "Battery_kWh", "Tilt", "Azimuth"])
+
+config["simulation"]["years_projection"] = 20
+result = evaluate_design_list(weather, load, config, designs, n_procs=4, restart_file="grid.breos")
+
+evaluated = result.details["evaluated"]   # one row per distinct design, in the order first listed
+pareto = result.details["pareto"]         # the exact front of this grid
+```
+
+Battery sizes, tilts and azimuths do not have to be on the search's grid. For
+East–West roofs, add a `Layout` column with `"single"` or `"east_west"` in every
+row, and set `Azimuth` to `None` in the East–West rows. `budget`, `max_area_m2` and `enforce_zeb` in
+`[constraints]` decide which designs are `Feasible`; a design that is not
+feasible still gets its values.
+
+`restart_file` works as for a search: the same call made again continues an
+interrupted list. To add designs later, add rows to `designs` and use the same
+file:
+
+```python
+more = pd.DataFrame([(14, 10.24, 35, 180)], columns=designs.columns)
+designs = pd.concat([designs, more], ignore_index=True)
+
+result = evaluate_design_list(weather, load, config, designs, n_procs=4, restart_file="grid.breos")
+```
+
+Only the new design is simulated in full, and the front is that of the whole
+list. To see the same list over a longer horizon, raise
+`years_projection`, name a new file in `restart_file` and the first file, which
+is only read, in `extend_from`:
+
+```python
+config["simulation"]["years_projection"] = 30   # the first list used 20
+
+longer = evaluate_design_list(
+    weather, load, config, designs, n_procs=4, restart_file="grid_30y.breos", extend_from="grid.breos"
+)
+```
+
+The result is the same, to the last digit, as that of a new 30-year list. Each
+saved design simulates 11 years instead of 30, or more with
+`battery.replacement_min_remaining_years` above 1. `extend_from` also starts the
+same list with
+[another end-of-life rule](../api/optimization.md#changing-the-end-of-life-rule)
+for the battery, over the same horizon or a longer one. See
+[Scoring a list of designs](../api/optimization.md#scoring-a-list-of-designs).
 
 ## Score designs over their projected lifetime
 

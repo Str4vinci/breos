@@ -174,19 +174,50 @@ def _cap_jump(curve: ShadedStringCurve) -> tuple[float, float, float]:
     return cap, float(below), float(above)
 
 
-def test_a_window_inside_the_voltage_jump_at_a_cap_has_no_operating_point():
+def test_a_window_inside_the_voltage_jump_at_a_cap_runs_at_the_cap():
     curve = _curve([_one_cell(0.5)] * 8)
-    _, below, above = _cap_jump(curve)
+    cap, below, above = _cap_jump(curve)
     assert below - above > 50.0
     first = np.array([True, False, False])
-    # No point of the curve lies between the jump's two voltages.
-    gap = (above + 0.25 * (below - above), above + 0.75 * (below - above))
-    power, voltage = curve.constrained_mpp(first, gap[0], gap[1], 50.0)
-    assert power[0] == 0.0 and voltage[0] == 0.0
-    # A window that ends inside the jump keeps the bypassed peak below it.
-    power, voltage = curve.constrained_mpp(first, 0.0, gap[1], 50.0)
-    assert voltage[0] <= gap[1]
-    assert power[0] == pytest.approx(_brute_force(curve, 0.0, gap[1]), rel=1e-5)
+    at_cap = cap * curve.scale[0]
+    # While a bypass diode takes over, the current stays at the cap and the voltage can be anything on the way.
+    low, high = above + 0.25 * (below - above), above + 0.75 * (below - above)
+    for v_min in (low, high):
+        power, voltage = curve.constrained_mpp(first, v_min, high, 50.0)
+        assert voltage[0] == pytest.approx(high, rel=1e-12)
+        assert power[0] == pytest.approx(at_cap * high, rel=1e-9)
+        assert curve.constrained_mpp(first, v_min, high, at_cap * (1 + 1e-9))[0][0] == pytest.approx(power[0], rel=1e-9)
+    # An empty range has no point, and a lower current limit leaves only voltages above the drop.
+    assert curve.constrained_mpp(first, high, low, 50.0)[0][0] == 0.0
+    assert curve.constrained_mpp(first, low, high, at_cap * 0.999)[0][0] == 0.0
+    # Without a minimum voltage the bypassed peak below the drop is better.
+    power, voltage = curve.constrained_mpp(first, 0.0, high, 50.0)
+    assert voltage[0] < above
+    assert power[0] == pytest.approx(_brute_force(curve, 0.0, high), rel=1e-5)
+
+
+def test_a_maximum_voltage_that_binds_keeps_the_current_limit_and_the_other_steps():
+    # Three steps with ever less light: the maximum voltage binds on the brighter ones only.
+    beam = np.array([1000.0, 600.0, 150.0])
+    parts = replace(_parts(), beam=beam, temp_cell=np.array([20.0, 40.0, 70.0]))
+    curve = ShadedStringCurve(_shading([_one_cell(0.5)] * 8), parts, np.ones(STEPS), 8)
+    every = np.ones(STEPS, dtype=bool)
+    v_max = 0.5 * (curve.v_oc[1] + curve.v_oc[2])
+    power, voltage = curve.constrained_mpp(every, 0.0, v_max, 50.0)
+    for step in range(STEPS):
+        alone, at = curve.constrained_mpp(np.arange(STEPS) == step, 0.0, v_max, 50.0)
+        assert (alone[0], at[0]) == (power[step], voltage[step])
+    np.testing.assert_array_less(power, curve.mpp * (1 + 1e-9))
+    # Near open circuit the maximum voltage is the best point; a limit just below its current leaves none.
+    v_max = 0.999 * curve.v_oc
+    for step in range(STEPS):
+        alone = np.arange(STEPS) == step
+        power, voltage = curve.constrained_mpp(alone, v_max[step] - 1e-3, v_max[step], 50.0)
+        current = power[0] / voltage[0]
+        table = curve._table_i[step]
+        between = 0.5 * (table[table < current].max() + current)
+        for limit in (0.5 * current, between):
+            assert curve.constrained_mpp(alone, v_max[step] - 1e-3, v_max[step], limit)[0][0] == 0.0
 
 
 def test_the_tabled_current_holds_the_cap_across_its_jump():
@@ -307,6 +338,26 @@ def test_app_reports_the_mismatch_stage_and_each_string(trina, _patch_weather):
     echoed = result["provenance"]["resolved_config"]["pv_strings"][0]["module_shading"]
     assert echoed["modules"][0]["beam_shaded_fraction"] == CHIMNEY
     json.dumps(result)
+
+
+def test_tracker_rows_shade_modules_that_have_their_own_shading(trina, _patch_weather):
+    from breos import App
+
+    def dc(gcr: float, module_shading: bool) -> float:
+        config = _module_shaded_config(trina, CLEAR)
+        config["pv_arrays"][0].update(tracking="single_axis", backtrack=False, gcr=gcr)
+        config["pv_loss_overrides"] = {"shading": 0}
+        if not module_shading:
+            for string in config["pv_strings"]:
+                del string["module_shading"]
+        app = App(config)
+        app.simulate()
+        return app.result()["pv_dc_generation_kwh"]
+
+    # Modules without shade of their own lose what an array without module shading loses to the rows.
+    dense = dc(0.6, True)
+    assert dense < 0.99 * dc(0.2, True)
+    assert dense == pytest.approx(dc(0.6, False), rel=1e-4)
 
 
 def test_all_clear_modules_match_the_unshaded_string_run(trina, _patch_weather):

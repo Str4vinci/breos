@@ -118,7 +118,9 @@ auditable later. Both names follow the `--output` path unless
 `--json` output carry `result_schema_version` and `currency`, the currency of
 every money column (see
 [Interpreting results](interpreting-results.md#currency-and-result-format)),
-and each CSV has a `currency` column. Each output must have its own path.
+and each CSV has a `currency` column. For [used batteries](configuration.md#a-used-battery),
+the provenance also records `battery_initial_soh_pct`, the health the first one
+starts with, and their past as `battery_history` and `battery_replacement`. Each output must have its own path.
 The CLI refuses to overwrite a study input, including through a file link.
 
 `--collect-yearly` adds `monte_carlo_results_yearly.csv`, with one row per run
@@ -215,6 +217,102 @@ Each run draws from its own stream, spawned from the seed with NumPy's
 and 43, share no trajectory, so they can be compared or pooled as independent
 samples. The results do not depend on `n_procs`.
 
+## Continue an interrupted study
+
+A long study can stop before it ends, for example when the computer restarts.
+`breos montecarlo` writes its outputs at the end, so an interrupted study leaves
+none. Name a restart file to save the runs during the study:
+
+```bash
+breos montecarlo --config study.toml --output mc_20y.csv --restart-file mc_20y.breos
+```
+
+If the study is interrupted, give the same command again. It simulates the
+missing runs in full. Of each saved run it simulates only the last project year,
+and takes the other years from the file. With
+`battery_replacement_min_remaining_years` above 1, that many years at the end run
+again, rounded up. With a `seed`, the runs, their yearly table and the summary are
+the same as those of a study that was never interrupted. An interruption loses at most 8 runs
+for each worker process.
+
+| What changed since the file was made | What happens |
+|---|---|
+| `--n-procs`, `--collect-yearly`, `--plots`, `--json` and the output paths | The study continues. |
+| The machine, or the version of Python, NumPy, pandas, SciPy, pvlib, Numba, llvmlite or pymoo | The study continues with a warning, because the last digits can differ. |
+| Another setting, the execution backend that ran (`"auto"` can choose another one), the content of the weather, load or battery temperature file, or the BREOS version | The study stops before the first run and names the first difference. |
+
+To start a new study, use another file name. The number of runs and the seed are
+settings too, so a saved study does not take more runs. Without a `seed`, the
+saved runs keep what they drew, and the missing ones draw afresh.
+
+The file is an SQLite database, of about 20 kB for each run of 30 years. It holds
+the settings, file paths included. Use a file in one study at a time. A study with
+`battery_replacement_decision = "economic"` or a `[vehicle]` table cannot be
+saved, and stops before the first run.
+
+In Python, `restart_file` is an argument of
+{py:func}`~breos.montecarlo.run_montecarlo`.
+
+## Extend a study to a longer horizon
+
+To see the same study over more years, raise `--years` (or `years_per_run`),
+name a new file in `--restart-file` and the first file in `--extend-from`:
+
+```bash
+breos montecarlo --config study.toml --years 30 --output mc_30y.csv --restart-file mc_30y.breos --extend-from mc_20y.breos
+```
+
+Each run keeps the weather years and load scales of its first 20 years and draws
+only the new ones. With a `seed`, the result is the same, to the last digit, as
+that of a new study over the longer horizon. From 20 to 30 years, each run
+simulates 11 years instead of 30: the old last year and the 10 new ones, or more
+with `battery_replacement_min_remaining_years` above 1. The old last year can
+change, because it closes the battery's open cycles and a replacement in it can
+depend on the end of the project. All years are priced again.
+
+The file of `--extend-from` is only read. A run that is not in it, because that
+study was interrupted, is simulated in full. The new file of `--restart-file`
+holds the new study: the same command given again continues an interrupted
+extension, and the new file can be extended in turn. The options in the first row
+of the table above can change, and so can the battery's end-of-life rule, as
+below. Every other setting and input must be the same as in the first study.
+
+## Change the battery's end-of-life rule
+
+The same options start a study with another end-of-life rule from the saved runs,
+over the same number of years or more. These settings of the config file make up
+the rule, and any of them can change: `battery_eol_percentage`, `battery_enable_replacement`,
+`battery_allow_terminal_replacement`, `battery_replacement_min_remaining_years`
+and `battery_skipped_replacement_action`.
+The file of `--extend-from` is only read, and `--restart-file` names a new one:
+
+```bash
+breos montecarlo --config study.toml --output mc_rule.csv --restart-file mc_rule.breos --extend-from mc_20y.breos
+```
+
+Each run keeps its draws. It simulates again from the first year in which its
+battery reaches the old or the new `battery_eol_percentage`. If that is
+later than its restart for a longer horizon, or if the battery reaches neither,
+the run restarts as for a longer horizon. With a `seed`, the
+result is the same, to the last digit, as that of a new study with the new rule.
+
+## Extend or change a study in Python
+
+The two files are arguments of
+{py:func}`~breos.montecarlo.run_montecarlo`, for a longer horizon and for another
+end-of-life rule. With `settings` those of the 20-year study:
+
+```python
+from dataclasses import replace
+
+longer = replace(settings, years_per_run=30)
+result = run_montecarlo(config, longer, restart_file="mc_30y.breos", extend_from="mc_20y.breos")
+```
+
+With a restart file, `provenance["restart"]`, also in the provenance file and the
+`--json` output, counts the runs that started from each file: `from_restart_file`
+from `restart_file` and `from_earlier_study` from `extend_from`.
+
 ## The optional Numba backend
 
 Monte Carlo repeats the daily dispatch loop millions of times, which is where
@@ -243,7 +341,9 @@ API of its own: select it with `execution_backend`, as a config key, with
 
 BREOS works fully without Numba. The Python path remains the numerical
 reference that the backend is checked against, and the results do not depend
-on which one ran. The same compiled
+on which one ran, except for
+[strings with module shading](../how-to/sky-model-and-horizon.md#numba-and-module-shading).
+The same compiled
 dispatch backend is also available to `breos.App` and multi-objective
 optimization through their `execution_backend` option.
 
@@ -288,8 +388,8 @@ cache has two layers:
   reach PV production or battery temperature: battery sizing and dispatch,
   inverter, degradation, cost, tariff, emissions, and demand settings
   (`breos.montecarlo.YEAR_CACHE_INDEPENDENT_KEYS`). Any other change, such as
-  `n_modules`, `tilt`, `battery_temperature`, `battery_indoor_model`, or new
-  contents in a `battery_temperature` CSV, rebuilds the PV layer from the
+  `n_modules`, `tilt`, `battery_temperature`, `battery_indoor_model`, the
+  execution backend, or new contents in a `battery_temperature` CSV, rebuilds the PV layer from the
   cached weather and replaces the old one. Run designs grouped by PV
   configuration to get the most reuse.
 

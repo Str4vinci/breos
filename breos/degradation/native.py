@@ -79,9 +79,9 @@ CALENDAR_PARAMETERS: Mapping[str, Tuple[float, float, float, float]] = {
     ),
 }
 
-# Naumann's cycle coefficients (A, B, C_DOC, D_DOC, Z) for capacity and for resistance.
-_CAPACITY_CYCLE_COEFFICIENTS = (A_Q, B_Q, C_DOC_Q, D_DOC_Q, Z_Q)
-_RESISTANCE_CYCLE_COEFFICIENTS = (A_R, B_R, C_DOC_R, D_DOC_R, Z_R)
+# Naumann's cycle coefficients (A, B, C_DOC, D_DOC, Z, and the cube's exponent) for capacity and for resistance.
+_CAPACITY_CYCLE_COEFFICIENTS = (A_Q, B_Q, C_DOC_Q, D_DOC_Q, Z_Q, 3.0)
+_RESISTANCE_CYCLE_COEFFICIENTS = (A_R, B_R, C_DOC_R, D_DOC_R, Z_R, 3.0)
 # The resistance calendar parameters, in CALENDAR_PARAMETERS' order.
 _RESISTANCE_CALENDAR_PARAMETERS = (
     NAUMANN_K0_R_PERCENT / 100.0,
@@ -118,29 +118,51 @@ def check_carried_calendar_model(state: Mapping[str, Any], calendar_model: str, 
         )
 
 
+def _one_cycle_fade(
+    doc: float,
+    count: float,
+    mean_c_rate: float,
+    fec_cum: float,
+    min_doc_fraction: float,
+    coefficients: Tuple[float, float, float, float, float, float],
+) -> Tuple[float, float]:
+    """One cycle's fade (fraction) from ``fec_cum`` FEC, and the FEC after it; see :func:`_cycle_fade`.
+
+    The last coefficient is the cube's exponent, 3.0. It is passed, so that
+    compiled code calls the same C function as Python instead of multiplying
+    the cube out, which rounds differently.
+    """
+    a, b, c_doc, d_doc, z, cube = coefficients
+    doc = max(0.0, min(1.0, doc))
+    if doc < min_doc_fraction:
+        return 0.0, fec_cum
+    # Energy throughput in FEC; a rainflow count is 1.0 for a full cycle and 0.5 for a half.
+    fec_new = fec_cum + doc * count
+    k_c = max(0.0, a * mean_c_rate + b)
+    k_doc = max(0.0, c_doc * (doc - 0.6) ** cube + d_doc)
+    return k_c * k_doc * (fec_new**z - fec_cum**z) / 100.0, fec_new
+
+
 def _cycle_fade(
     cycles: Sequence[Mapping[str, Any]],
     fec_cum: float,
     min_doc_fraction: float,
-    coefficients: Tuple[float, float, float, float, float],
+    coefficients: Tuple[float, float, float, float, float, float],
 ) -> Tuple[float, float]:
     """Naumann's cycle aging over ``cycles`` from ``fec_cum`` FEC: the fade (fraction) and the FEC after them.
 
     The differential form of Eq. 5-6: each cycle adds
     ``kC * kDOC * (FEC_new^Z - FEC_old^Z)`` percent.
     """
-    a, b, c_doc, d_doc, z = coefficients
     fade = 0.0
     for cyc in cycles:
-        doc = max(0.0, min(1.0, cyc["doc"]))
-        if doc < min_doc_fraction:
+        # A cycle this shallow needs no other field.
+        if max(0.0, min(1.0, cyc["doc"])) < min_doc_fraction:
             continue
-        # Energy throughput in FEC; a rainflow count is 1.0 for a full cycle and 0.5 for a half.
-        fec_new = fec_cum + doc * cyc["count"]
-        k_c = max(0.0, a * cyc["mean_c_rate"] + b)
-        k_doc = max(0.0, c_doc * ((doc - 0.6) ** 3) + d_doc)
-        fade += k_c * k_doc * (fec_new**z - fec_cum**z) / 100.0
-        fec_cum = fec_new
+        step, fec_cum = _one_cycle_fade(
+            cyc["doc"], cyc["count"], cyc["mean_c_rate"], fec_cum, min_doc_fraction, coefficients
+        )
+        fade += step
     return fade, fec_cum
 
 
@@ -216,7 +238,7 @@ def update_battery_resistance_cyclewise(
     Calculate cycle-induced resistance growth using Naumann's model.
 
     Uses the same differential form as capacity fade but with resistance
-    parameters (A_R, B_R, C_DOC_R, D_DOC_R, Z_R).
+    parameters (A_R, B_R, C_DOC_R, D_DOC_R, Z_R, 3.0).
 
     Args:
         resistance_growth: Current cumulative resistance growth (fraction, e.g. 0.05 = 5%)

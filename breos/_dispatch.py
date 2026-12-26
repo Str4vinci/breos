@@ -21,7 +21,7 @@ This module must not import Numba. ``import breos`` reaches it through
 from __future__ import annotations
 
 import math
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Tuple, cast
+from typing import TYPE_CHECKING, Any, Dict, NamedTuple, Optional, Sequence, Tuple, cast
 
 import numpy as np
 
@@ -45,7 +45,7 @@ PVWATTS_CURVE_CONSTANT = -0.0059
 SITE_LIMIT_TOLERANCE_W = 1e-6
 
 # Empty schedules use the resolved schedule's readonly array types too, so
-# toggling a vehicle does not introduce another Numba signature.
+# a vehicle without one of them does not introduce another Numba signature.
 _EMPTY_EXPORT_FLOORS = np.empty(0, dtype=np.float64)
 _EMPTY_EXPORT_FLOORS.setflags(write=False)
 _EMPTY_VEHICLE_MASK: np.ndarray = np.empty(0, dtype=np.bool_)
@@ -1977,89 +1977,139 @@ def _apply_site_limits(
         matrix[R_GRID_IMPORT, step] = import_cap_w
 
 
+# What one day of dispatch reads, in groups. The functions below pass each group as a plain
+# tuple: Numba needs 2.5 us more per call for a named one, and a day's call takes about 7 us.
+
+
+class DayState(NamedTuple):
+    """The stationary battery at the start of a day; the only group that changes on every day of a plain span."""
+
+    battery_energy: float
+    pv_origin: float
+    grid_origin: float
+    soh_fraction: float
+    eff_charge: float
+    eff_discharge: float
+
+
+class DayInstructions(NamedTuple):
+    """The dispatch instructions (ADR 0002): per-step arrays over the whole run, and their two scalars."""
+
+    discharge_allowed: np.ndarray
+    reserve_fraction: np.ndarray
+    grid_target_fraction: np.ndarray
+    export_soc_floor: np.ndarray
+    grid_eff: float
+    grid_import_cap_wh: float
+
+
+class StepSeries(NamedTuple):
+    """The inputs of every step of the run."""
+
+    pv_dc_vals: np.ndarray
+    load_vals: np.ndarray
+    temp_vals: np.ndarray
+    curve_rows: np.ndarray
+    ac_derate: np.ndarray
+
+
+class BatteryLimits(NamedTuple):
+    """The stationary battery's rating and limits; energies are per step."""
+
+    stationary_active: bool
+    nominal_energy_wh: float
+    max_soc: float
+    min_soc: float
+    standby_loss_per_step_wh: float
+    cap_charge_in_wh: float
+    cap_discharge_ac_wh: float
+    cap_stored_wh: float
+    thermal_resistance_k_per_w: float
+
+
+class InverterModel(NamedTuple):
+    """The PV inverter's conversion (:func:`_dc_ac`), and its night draw per step."""
+
+    inv_eff: float
+    inv_cap_ac_wh: float
+    ac_output_scale: float
+    curve_ac: np.ndarray
+    curve_eff: np.ndarray
+    cable_k: float
+    night_wh: float
+    pow_two: float
+
+
+class AcCoupling(NamedTuple):
+    """An AC-coupled battery's own inverter, and the PV inverters' conversion over the run (ADR 0004)."""
+
+    battery_inverter_wh: float
+    battery_inverter_eff: float
+    pv_chain_ac: np.ndarray
+    pv_chain_loss: np.ndarray
+    pv_chain_clip: np.ndarray
+    pv_chain_night: np.ndarray
+    pv_charge_ac: np.ndarray
+    pv_charge_dc: np.ndarray
+
+
+class SiteLimits(NamedTuple):
+    """The step length and the site's import and export limits."""
+
+    hours_per_step: float
+    site_import_cap_w: float
+    site_export_cap_w: float
+
+
+class VehicleDay(NamedTuple):
+    """The vehicle: its state at the start of a day, its settings at its present health, and its schedule."""
+
+    vehicle_energy: float
+    vehicle_pv_origin: float
+    vehicle_grid_origin: float
+    vehicle_away_origin: float
+    vehicle_was_plugged: bool
+    vehicle_soh_fraction: float
+    vehicle_retired: bool
+    vehicle_mode: int
+    vehicle_capacity: float
+    vehicle_target: float
+    vehicle_ceiling: float
+    vehicle_floor: float
+    vehicle_export_floor: float
+    vehicle_minimum: float
+    vehicle_rating_wh: float
+    vehicle_charger_eff: float
+    vehicle_eff_c: float
+    vehicle_eff_d: float
+    vehicle_import_cap_wh: float
+    vehicle_away_target: float
+    vehicle_away_power_w: float
+    vehicle_away_efficiency: float
+    vehicle_plugged: np.ndarray
+    vehicle_countdown: np.ndarray
+    vehicle_charge_period: np.ndarray
+    vehicle_discharge_period: np.ndarray
+    vehicle_charge_ahead: np.ndarray
+    vehicle_export_period: np.ndarray
+    vehicle_charge_steps: np.ndarray
+    vehicle_drive_first: np.ndarray
+    vehicle_park_hours: np.ndarray
+    vehicle_drive_second: np.ndarray
+
+
 def _dispatch_day(
     matrix: np.ndarray,
-    pv_dc_vals: np.ndarray,
-    load_vals: np.ndarray,
-    temp_vals: np.ndarray,
     lo: int,
     hi: int,
-    battery_energy: float,
-    pv_origin: float,
-    grid_origin: float,
-    nominal_energy_wh: float,
-    soh_fraction: float,
-    max_soc: float,
-    min_soc: float,
-    standby_loss_per_step_wh: float,
-    eff_charge: float,
-    eff_discharge: float,
-    inv_eff: float,
-    cap_charge_in_wh: float,
-    cap_discharge_ac_wh: float,
-    inv_cap_ac_wh: float,
-    cap_stored_wh: float,
-    thermal_resistance_k_per_w: float,
-    hours_per_step: float,
-    ac_output_scale: float,
-    pow_two: float,
-    discharge_allowed: np.ndarray,
-    reserve_fraction: np.ndarray,
-    grid_target_fraction: np.ndarray,
-    export_soc_floor: np.ndarray,
-    grid_eff: float,
-    grid_import_cap_wh: float,
-    site_import_cap_w: float,
-    site_export_cap_w: float,
-    curve_ac: np.ndarray,
-    curve_eff: np.ndarray,
-    curve_rows: np.ndarray,
-    ac_derate: np.ndarray,
-    cable_k: float,
-    night_wh: float,
-    ac_coupled: bool,
-    battery_inverter_wh: float,
-    battery_inverter_eff: float,
-    pv_chain_ac: np.ndarray,
-    pv_chain_loss: np.ndarray,
-    pv_chain_clip: np.ndarray,
-    pv_chain_night: np.ndarray,
-    pv_charge_ac: np.ndarray,
-    pv_charge_dc: np.ndarray,
-    stationary_active: bool,
-    vehicle_enabled: bool,
-    vehicle_energy: float,
-    vehicle_pv_origin: float,
-    vehicle_grid_origin: float,
-    vehicle_away_origin: float,
-    vehicle_mode: int,
-    vehicle_capacity: float,
-    vehicle_target: float,
-    vehicle_ceiling: float,
-    vehicle_floor: float,
-    vehicle_export_floor: float,
-    vehicle_rating_wh: float,
-    vehicle_charger_eff: float,
-    vehicle_eff_c: float,
-    vehicle_eff_d: float,
-    vehicle_import_cap_wh: float,
-    vehicle_plugged: np.ndarray,
-    vehicle_countdown: np.ndarray,
-    vehicle_charge_period: np.ndarray,
-    vehicle_discharge_period: np.ndarray,
-    vehicle_charge_ahead: np.ndarray,
-    vehicle_export_period: np.ndarray,
-    vehicle_charge_steps: np.ndarray,
-    vehicle_was_plugged: bool,
-    vehicle_minimum: float,
-    vehicle_drive_first: np.ndarray,
-    vehicle_park_hours: np.ndarray,
-    vehicle_drive_second: np.ndarray,
-    vehicle_away_target: float,
-    vehicle_away_power_w: float,
-    vehicle_away_efficiency: float,
-    vehicle_soh_fraction: float,
-    vehicle_retired: bool,
+    state: Tuple[float, float, float, float, float, float],  # DayState's fields
+    instructions: DayInstructions,
+    series: StepSeries,
+    battery: BatteryLimits,
+    inverter: InverterModel,
+    coupling: Optional[AcCoupling],
+    site: SiteLimits,
+    vehicle: Optional[VehicleDay],
 ) -> None:
     """Dispatch timesteps ``[lo, hi)`` at fixed health, writing rows of *matrix*.
 
@@ -2081,45 +2131,115 @@ def _dispatch_day(
     ``night_wh`` is what the inverter draws from the grid in a step in which
     it converts nothing: no PV DC and no battery charge or discharge.
 
-    ``ac_coupled`` selects :func:`_dispatch_ac_step` for every step (ADR
-    0004). The PV inverter's conversion then comes from the ``pv_chain_*``
+    ``coupling`` is None for a DC-coupled battery. Otherwise it selects
+    :func:`_dispatch_ac_step` for every step (ADR 0004). The PV inverter's
+    conversion then comes from the ``pv_chain_*``
     arrays, the PV-only run's AC output, conversion loss, clipped DC and
     night draw in Wh per step, indexed like the inputs; the inverter
     arguments above are not read. ``battery_inverter_wh`` is the battery
     inverter's AC rating per step, infinite for none, at nominal efficiency
-    ``battery_inverter_eff``. A DC-coupled run passes empty chain arrays.
+    ``battery_inverter_eff``.
     ``pv_charge_ac`` and ``pv_charge_dc`` are the delivered AC and the DC into
     the inverters, Wh per step, of the PV inverters that may charge the
     battery (ADR 0004 C15); both are empty when every inverter may.
 
     Nothing is returned: the state the next window and the day-close
     replacement path need is the final step's row of *matrix*. When
-    ``vehicle_enabled`` is false, the vehicle rows of *matrix* must already
-    be zero, as :class:`breos.battery._ResultBuffers` allocates them.
+    ``vehicle`` is None, the vehicle rows of *matrix* must already be zero, as
+    :class:`breos.battery._ResultBuffers` allocates them.
+
+    ``coupling`` and ``vehicle`` are tested as ``is not None`` on the argument
+    itself, never through a flag or another name: Numba then leaves the unused
+    branch out before it compiles, which takes a third off a first run.
     """
+    (battery_energy, pv_origin, grid_origin, soh_fraction, eff_charge, eff_discharge) = state
+    (discharge_allowed, reserve_fraction, grid_target_fraction, export_soc_floor, grid_eff, grid_import_cap_wh) = (
+        instructions
+    )
+    (pv_dc_vals, load_vals, temp_vals, curve_rows, ac_derate) = series
+    (
+        stationary_active,
+        nominal_energy_wh,
+        max_soc,
+        min_soc,
+        standby_loss_per_step_wh,
+        cap_charge_in_wh,
+        cap_discharge_ac_wh,
+        cap_stored_wh,
+        thermal_resistance_k_per_w,
+    ) = battery
+    (inv_eff, inv_cap_ac_wh, ac_output_scale, curve_ac, curve_eff, cable_k, night_wh, pow_two) = inverter
+    if coupling is not None:
+        (
+            battery_inverter_wh,
+            battery_inverter_eff,
+            pv_chain_ac,
+            pv_chain_loss,
+            pv_chain_clip,
+            pv_chain_night,
+            pv_charge_ac,
+            pv_charge_dc,
+        ) = coupling
+    (hours_per_step, site_import_cap_w, site_export_cap_w) = site
+    # From Wh in a step to W. Steps are an hour or a quarter, so this product is exactly the quotient, and faster.
+    steps_per_hour = 1.0 / hours_per_step
+    if vehicle is not None:
+        (
+            vehicle_energy,
+            vehicle_pv_origin,
+            vehicle_grid_origin,
+            vehicle_away_origin,
+            vehicle_was_plugged,
+            vehicle_soh_fraction,
+            vehicle_retired,
+            vehicle_mode,
+            vehicle_capacity,
+            vehicle_target,
+            vehicle_ceiling,
+            vehicle_floor,
+            vehicle_export_floor,
+            vehicle_minimum,
+            vehicle_rating_wh,
+            vehicle_charger_eff,
+            vehicle_eff_c,
+            vehicle_eff_d,
+            vehicle_import_cap_wh,
+            vehicle_away_target,
+            vehicle_away_power_w,
+            vehicle_away_efficiency,
+            vehicle_plugged,
+            vehicle_countdown,
+            vehicle_charge_period,
+            vehicle_discharge_period,
+            vehicle_charge_ahead,
+            vehicle_export_period,
+            vehicle_charge_steps,
+            vehicle_drive_first,
+            vehicle_park_hours,
+            vehicle_drive_second,
+        ) = vehicle
     # The stationary ledger rows after the vehicle ones are cleared every day.
     # Without a vehicle, the vehicle rows stay as allocated: zero.
     matrix[L_BATTERY_AC_EXPORT:, lo:hi] = 0.0
-    if vehicle_enabled:
+    if vehicle is not None:
         matrix[R_VEHICLE_PLUGGED : R_VEHICLE_AWAY_ORIGIN_ENERGY_END + 1, lo:hi] = 0.0
         matrix[L_PV_AC_TO_VEHICLE:L_BATTERY_AC_EXPORT, lo:hi] = 0.0
     soh_percent = soh_fraction * 100.0
     # Empty curve arrays of the right types: the battery inverter's PVWatts curve.
     flat_ac = curve_ac[:0]
     flat_eff = curve_eff[:0]
-    vehicle_s_max = (
-        _battery_inverter_charge(
-            min(vehicle_rating_wh, vehicle_import_cap_wh),
-            vehicle_rating_wh,
-            vehicle_charger_eff,
-            pow_two,
-            flat_ac,
-            flat_eff,
+    if vehicle is not None:
+        vehicle_s_max = (
+            _battery_inverter_charge(
+                min(vehicle_rating_wh, vehicle_import_cap_wh),
+                vehicle_rating_wh,
+                vehicle_charger_eff,
+                pow_two,
+                flat_ac,
+                flat_eff,
+            )
+            * vehicle_eff_c
         )
-        * vehicle_eff_c
-        if vehicle_enabled
-        else 0.0
-    )
     for i in range(lo, hi):
         if stationary_active:
             # Treat negative model/data artefacts as zero generation, matching the
@@ -2188,7 +2308,7 @@ def _dispatch_day(
             export_floor = math.nan
             if len(export_soc_floor) and not math.isnan(export_soc_floor[i]):
                 export_floor = max(discharge_floor, min(emax, emax * (export_soc_floor[i] / max_soc)))
-            if ac_coupled:
+            if coupling is not None:
                 (
                     battery_energy,
                     pv_dc_to_battery,
@@ -2290,7 +2410,7 @@ def _dispatch_day(
             if battery_charge_input > 0.0 and battery_discharge_dc > 0.0:
                 raise ValueError("a dispatch step both charged and discharged the battery")
             night_consumption = 0.0
-            if ac_coupled:
+            if coupling is not None:
                 # Keep the whole draw; the AC step nets PV surplus against it
                 # before charging and imports only the remainder (ADR 0004 M9).
                 night_consumption = pv_chain_night[i]
@@ -2320,8 +2440,8 @@ def _dispatch_day(
             # Compute cell temperature via lumped thermal model
             if thermal_resistance_k_per_w > 0:
                 # The ledger is in Wh; convert to W for the thermal calculation
-                charge_power_w = battery_charge_input / hours_per_step if hours_per_step > 0 else 0.0
-                discharge_power_w = battery_discharge_dc / hours_per_step if hours_per_step > 0 else 0.0
+                charge_power_w = battery_charge_input * steps_per_hour
+                discharge_power_w = battery_discharge_dc * steps_per_hour
                 t_cell = compute_cell_temperature(
                     t_ambient,
                     charge_power_w,
@@ -2336,81 +2456,81 @@ def _dispatch_day(
             soc_absolute = battery_energy / (nominal_energy_wh * soh_fraction) if soh_fraction > 0 else 0.0
             soc_absolute = max(0.0, min(1.0, soc_absolute))
 
-            matrix[R_PV_DC, i] = pv_dc_power / hours_per_step
-            matrix[R_PV_PRODUCTION, i] = pv_production / hours_per_step
-            matrix[R_LOAD, i] = load / hours_per_step
-            matrix[R_PV_DELTA, i] = (pv_production - load) / hours_per_step
-            matrix[R_GRID_IMPORT, i] = grid_import / hours_per_step
+            matrix[R_PV_DC, i] = pv_dc_power * steps_per_hour
+            matrix[R_PV_PRODUCTION, i] = pv_production * steps_per_hour
+            matrix[R_LOAD, i] = load * steps_per_hour
+            matrix[R_PV_DELTA, i] = (pv_production - load) * steps_per_hour
+            matrix[R_GRID_IMPORT, i] = grid_import * steps_per_hour
             matrix[R_BATTERY_ENERGY, i] = battery_energy
             matrix[R_SOC_NORMALIZED, i] = soc_normalized
             matrix[R_SOC_ABSOLUTE, i] = soc_absolute
             matrix[R_SOH, i] = soh_percent
             matrix[R_T_CELL, i] = t_cell
-            matrix[R_CHARGE_LOSS, i] = battery_charge_loss / hours_per_step
-            matrix[R_DISCHARGE_LOSS, i] = battery_discharge_loss / hours_per_step
+            matrix[R_CHARGE_LOSS, i] = battery_charge_loss * steps_per_hour
+            matrix[R_DISCHARGE_LOSS, i] = battery_discharge_loss * steps_per_hour
             matrix[R_BATTERY_ENERGY_BEGIN, i] = battery_energy_beginning
             matrix[R_PV_ORIGIN_BEGIN, i] = pv_origin_beginning
             matrix[R_PV_ORIGIN_END, i] = pv_origin
             matrix[R_GRID_ORIGIN_BEGIN, i] = grid_origin_beginning
             matrix[R_GRID_ORIGIN_END, i] = grid_origin
 
-            matrix[L_PV_DC_TO_BATTERY, i] = pv_dc_to_battery / hours_per_step
-            matrix[L_PV_DC_TO_INVERTER, i] = pv_dc_to_inverter / hours_per_step
-            matrix[L_PV_DC_CURTAILED, i] = pv_dc_curtailed / hours_per_step
-            matrix[L_PV_AC_TO_LOAD, i] = pv_ac_to_load / hours_per_step
-            matrix[L_PV_AC_EXPORT, i] = pv_ac_export / hours_per_step
-            matrix[L_BATTERY_CHARGE_INPUT, i] = battery_charge_input / hours_per_step
-            matrix[L_BATTERY_CHARGE_STORED, i] = charge_stored / hours_per_step
-            matrix[L_GRID_AC_TO_BATTERY, i] = grid_ac / hours_per_step
-            matrix[L_GRID_DC_TO_BATTERY, i] = grid_dc / hours_per_step
-            matrix[L_GRID_CHARGE_CONVERSION_LOSS, i] = (grid_ac - grid_dc) / hours_per_step
-            matrix[L_PV_AC_TO_BATTERY, i] = pv_ac_to_battery / hours_per_step
-            matrix[L_PV_CHARGE_CONVERSION_LOSS, i] = pv_charge_conversion_loss / hours_per_step
-            matrix[L_BATTERY_DISCHARGE_DC, i] = battery_discharge_dc / hours_per_step
-            matrix[L_BATTERY_AC_TO_LOAD, i] = battery_ac_to_load / hours_per_step
-            matrix[L_BATTERY_AC_EXPORT, i] = battery_ac_export / hours_per_step
-            matrix[L_PV_ORIGIN_BATTERY_AC_EXPORT, i] = battery_ac_export * origin_fraction / hours_per_step
-            matrix[L_GRID_ORIGIN_BATTERY_AC_EXPORT, i] = battery_ac_export * grid_fraction / hours_per_step
-            matrix[L_PV_DIRECT_INVERTER_LOSS, i] = pv_direct_inverter_loss / hours_per_step
-            matrix[L_BATTERY_INVERTER_LOSS, i] = battery_inverter_loss / hours_per_step
-            matrix[L_INVERTER_LOSS, i] = (pv_direct_inverter_loss + battery_inverter_loss) / hours_per_step
-            matrix[L_INVERTER_NIGHT_CONSUMPTION, i] = night_consumption / hours_per_step
-            matrix[L_STANDBY_LOSS, i] = battery_standby_loss / hours_per_step
-            matrix[L_CAPACITY_WINDOW_LOSS, i] = capacity_window_loss / hours_per_step
+            matrix[L_PV_DC_TO_BATTERY, i] = pv_dc_to_battery * steps_per_hour
+            matrix[L_PV_DC_TO_INVERTER, i] = pv_dc_to_inverter * steps_per_hour
+            matrix[L_PV_DC_CURTAILED, i] = pv_dc_curtailed * steps_per_hour
+            matrix[L_PV_AC_TO_LOAD, i] = pv_ac_to_load * steps_per_hour
+            matrix[L_PV_AC_EXPORT, i] = pv_ac_export * steps_per_hour
+            matrix[L_BATTERY_CHARGE_INPUT, i] = battery_charge_input * steps_per_hour
+            matrix[L_BATTERY_CHARGE_STORED, i] = charge_stored * steps_per_hour
+            matrix[L_GRID_AC_TO_BATTERY, i] = grid_ac * steps_per_hour
+            matrix[L_GRID_DC_TO_BATTERY, i] = grid_dc * steps_per_hour
+            matrix[L_GRID_CHARGE_CONVERSION_LOSS, i] = (grid_ac - grid_dc) * steps_per_hour
+            matrix[L_PV_AC_TO_BATTERY, i] = pv_ac_to_battery * steps_per_hour
+            matrix[L_PV_CHARGE_CONVERSION_LOSS, i] = pv_charge_conversion_loss * steps_per_hour
+            matrix[L_BATTERY_DISCHARGE_DC, i] = battery_discharge_dc * steps_per_hour
+            matrix[L_BATTERY_AC_TO_LOAD, i] = battery_ac_to_load * steps_per_hour
+            matrix[L_BATTERY_AC_EXPORT, i] = battery_ac_export * steps_per_hour
+            matrix[L_PV_ORIGIN_BATTERY_AC_EXPORT, i] = battery_ac_export * origin_fraction * steps_per_hour
+            matrix[L_GRID_ORIGIN_BATTERY_AC_EXPORT, i] = battery_ac_export * grid_fraction * steps_per_hour
+            matrix[L_PV_DIRECT_INVERTER_LOSS, i] = pv_direct_inverter_loss * steps_per_hour
+            matrix[L_BATTERY_INVERTER_LOSS, i] = battery_inverter_loss * steps_per_hour
+            matrix[L_INVERTER_LOSS, i] = (pv_direct_inverter_loss + battery_inverter_loss) * steps_per_hour
+            matrix[L_INVERTER_NIGHT_CONSUMPTION, i] = night_consumption * steps_per_hour
+            matrix[L_STANDBY_LOSS, i] = battery_standby_loss * steps_per_hour
+            matrix[L_CAPACITY_WINDOW_LOSS, i] = capacity_window_loss * steps_per_hour
             matrix[L_REPLACEMENT_ENERGY_REMOVED, i] = 0.0
             matrix[L_REPLACEMENT_ENERGY_ADDED, i] = 0.0
-            matrix[L_BATTERY_ENERGY_DELTA, i] = battery_energy_delta / hours_per_step
-            matrix[L_PV_ORIGIN_CHARGE_STORED, i] = pv_charge_stored / hours_per_step
-            matrix[L_PV_ORIGIN_DISCHARGE_DC, i] = pv_origin_discharge_dc / hours_per_step
-            matrix[L_PV_ORIGIN_BATTERY_AC_TO_LOAD, i] = pv_origin_battery_ac / hours_per_step
-            matrix[L_PV_ORIGIN_STANDBY_LOSS, i] = pv_standby_loss / hours_per_step
-            matrix[L_PV_ORIGIN_CAPACITY_WINDOW_LOSS, i] = pv_window_loss / hours_per_step
+            matrix[L_BATTERY_ENERGY_DELTA, i] = battery_energy_delta * steps_per_hour
+            matrix[L_PV_ORIGIN_CHARGE_STORED, i] = pv_charge_stored * steps_per_hour
+            matrix[L_PV_ORIGIN_DISCHARGE_DC, i] = pv_origin_discharge_dc * steps_per_hour
+            matrix[L_PV_ORIGIN_BATTERY_AC_TO_LOAD, i] = pv_origin_battery_ac * steps_per_hour
+            matrix[L_PV_ORIGIN_STANDBY_LOSS, i] = pv_standby_loss * steps_per_hour
+            matrix[L_PV_ORIGIN_CAPACITY_WINDOW_LOSS, i] = pv_window_loss * steps_per_hour
             matrix[L_PV_ORIGIN_REPLACEMENT_REMOVED, i] = 0.0
-            matrix[L_GRID_ORIGIN_CHARGE_STORED, i] = grid_charge_stored / hours_per_step
-            matrix[L_GRID_ORIGIN_DISCHARGE_DC, i] = grid_origin_discharge_dc / hours_per_step
-            matrix[L_GRID_ORIGIN_BATTERY_AC_TO_LOAD, i] = grid_origin_battery_ac / hours_per_step
-            matrix[L_GRID_ORIGIN_STANDBY_LOSS, i] = grid_standby_loss / hours_per_step
-            matrix[L_GRID_ORIGIN_CAPACITY_WINDOW_LOSS, i] = grid_window_loss / hours_per_step
+            matrix[L_GRID_ORIGIN_CHARGE_STORED, i] = grid_charge_stored * steps_per_hour
+            matrix[L_GRID_ORIGIN_DISCHARGE_DC, i] = grid_origin_discharge_dc * steps_per_hour
+            matrix[L_GRID_ORIGIN_BATTERY_AC_TO_LOAD, i] = grid_origin_battery_ac * steps_per_hour
+            matrix[L_GRID_ORIGIN_STANDBY_LOSS, i] = grid_standby_loss * steps_per_hour
+            matrix[L_GRID_ORIGIN_CAPACITY_WINDOW_LOSS, i] = grid_window_loss * steps_per_hour
             matrix[L_GRID_ORIGIN_REPLACEMENT_REMOVED, i] = 0.0
 
-        if vehicle_enabled:
+        if vehicle is not None:
             plugged = vehicle_plugged[i]
             # Boundaries are booked before any home or away operation. The
             # previous plug state is carried across windows and project years.
             if vehicle_was_plugged and not plugged:
-                matrix[L_VEHICLE_DEPARTURE_ENERGY, i] = vehicle_energy / hours_per_step
+                matrix[L_VEHICLE_DEPARTURE_ENERGY, i] = vehicle_energy * steps_per_hour
                 shortfall = max(0.0, vehicle_target - vehicle_energy)
                 if shortfall > 1e-9 * vehicle_capacity:
-                    matrix[L_VEHICLE_DEPARTURE_SHORTFALL, i] = shortfall / hours_per_step
+                    matrix[L_VEHICLE_DEPARTURE_SHORTFALL, i] = shortfall * steps_per_hour
             elif not vehicle_was_plugged and plugged:
-                matrix[L_VEHICLE_ARRIVAL_ENERGY, i] = vehicle_energy / hours_per_step
+                matrix[L_VEHICLE_ARRIVAL_ENERGY, i] = vehicle_energy * steps_per_hour
             if vehicle_retired:
                 # A retired pack serves no trips and accepts no energy at
                 # home or away. Availability still books site boundaries.
                 if not plugged:
                     matrix[L_VEHICLE_DRIVE_UNSERVED, i] = (
                         vehicle_drive_first[i] + vehicle_drive_second[i]
-                    ) / hours_per_step
+                    ) * steps_per_hour
             elif plugged:
                 before = vehicle_energy
                 pv_fraction = vehicle_pv_origin / before if before > 0.0 else 0.0
@@ -2480,30 +2600,30 @@ def _dispatch_day(
                 vehicle_away_origin = min(vehicle_grid_origin, max(0.0, vehicle_away_origin - away_draw))
                 # No arithmetic on an unchanged residual: Q3 also pins signed zeros.
                 if pv_ac > 0.0:
-                    matrix[L_PV_AC_EXPORT, i] = (surplus - pv_ac) / hours_per_step
+                    matrix[L_PV_AC_EXPORT, i] = (surplus - pv_ac) * steps_per_hour
                 if grid_ac_v > 0.0 or ac_out > 0.0:
-                    matrix[R_GRID_IMPORT, i] = (imported + grid_ac_v - ac_out) / hours_per_step
-                matrix[L_PV_AC_TO_VEHICLE, i] = pv_ac / hours_per_step
-                matrix[L_GRID_AC_TO_VEHICLE, i] = grid_ac_v / hours_per_step
-                matrix[L_VEHICLE_CHARGE_CONVERSION_LOSS, i] = (pv_ac + grid_ac_v - dc_in) / hours_per_step
-                matrix[L_VEHICLE_CHARGE_INPUT, i] = dc_in / hours_per_step
-                matrix[L_VEHICLE_CHARGE_LOSS, i] = charge_loss_v / hours_per_step
-                matrix[L_VEHICLE_DISCHARGE_DC, i] = draw / hours_per_step
-                matrix[L_VEHICLE_DISCHARGE_LOSS, i] = discharge_loss_v / hours_per_step
-                matrix[L_VEHICLE_CHARGER_LOSS, i] = charger_loss_v / hours_per_step
-                matrix[L_VEHICLE_AC_TO_LOAD, i] = ac_out / hours_per_step
-                matrix[L_PV_ORIGIN_VEHICLE_AC_TO_LOAD, i] = (ac_out * pv_fraction) / hours_per_step
-                matrix[L_GRID_ORIGIN_VEHICLE_AC_TO_LOAD, i] = (ac_out * grid_fraction) / hours_per_step
-                matrix[L_PV_ORIGIN_VEHICLE_CHARGE_STORED, i] = pv_stored / hours_per_step
-                matrix[L_GRID_ORIGIN_VEHICLE_CHARGE_STORED, i] = grid_stored / hours_per_step
-                matrix[L_PV_ORIGIN_VEHICLE_DISCHARGE_DC, i] = pv_draw / hours_per_step
-                matrix[L_GRID_ORIGIN_VEHICLE_DISCHARGE_DC, i] = grid_draw / hours_per_step
-                matrix[L_AWAY_ORIGIN_VEHICLE_DISCHARGE_DC, i] = away_draw / hours_per_step
-                matrix[L_AWAY_ORIGIN_VEHICLE_AC_TO_LOAD, i] = (ac_out * away_fraction) / hours_per_step
-                matrix[L_VEHICLE_AC_EXPORT, i] = ac_export / hours_per_step
-                matrix[L_PV_ORIGIN_VEHICLE_AC_EXPORT, i] = (ac_export * pv_fraction) / hours_per_step
-                matrix[L_GRID_ORIGIN_VEHICLE_AC_EXPORT, i] = (ac_export * grid_fraction) / hours_per_step
-                matrix[L_AWAY_ORIGIN_VEHICLE_AC_EXPORT, i] = (ac_export * away_fraction) / hours_per_step
+                    matrix[R_GRID_IMPORT, i] = (imported + grid_ac_v - ac_out) * steps_per_hour
+                matrix[L_PV_AC_TO_VEHICLE, i] = pv_ac * steps_per_hour
+                matrix[L_GRID_AC_TO_VEHICLE, i] = grid_ac_v * steps_per_hour
+                matrix[L_VEHICLE_CHARGE_CONVERSION_LOSS, i] = (pv_ac + grid_ac_v - dc_in) * steps_per_hour
+                matrix[L_VEHICLE_CHARGE_INPUT, i] = dc_in * steps_per_hour
+                matrix[L_VEHICLE_CHARGE_LOSS, i] = charge_loss_v * steps_per_hour
+                matrix[L_VEHICLE_DISCHARGE_DC, i] = draw * steps_per_hour
+                matrix[L_VEHICLE_DISCHARGE_LOSS, i] = discharge_loss_v * steps_per_hour
+                matrix[L_VEHICLE_CHARGER_LOSS, i] = charger_loss_v * steps_per_hour
+                matrix[L_VEHICLE_AC_TO_LOAD, i] = ac_out * steps_per_hour
+                matrix[L_PV_ORIGIN_VEHICLE_AC_TO_LOAD, i] = (ac_out * pv_fraction) * steps_per_hour
+                matrix[L_GRID_ORIGIN_VEHICLE_AC_TO_LOAD, i] = (ac_out * grid_fraction) * steps_per_hour
+                matrix[L_PV_ORIGIN_VEHICLE_CHARGE_STORED, i] = pv_stored * steps_per_hour
+                matrix[L_GRID_ORIGIN_VEHICLE_CHARGE_STORED, i] = grid_stored * steps_per_hour
+                matrix[L_PV_ORIGIN_VEHICLE_DISCHARGE_DC, i] = pv_draw * steps_per_hour
+                matrix[L_GRID_ORIGIN_VEHICLE_DISCHARGE_DC, i] = grid_draw * steps_per_hour
+                matrix[L_AWAY_ORIGIN_VEHICLE_DISCHARGE_DC, i] = away_draw * steps_per_hour
+                matrix[L_AWAY_ORIGIN_VEHICLE_AC_TO_LOAD, i] = (ac_out * away_fraction) * steps_per_hour
+                matrix[L_VEHICLE_AC_EXPORT, i] = ac_export * steps_per_hour
+                matrix[L_PV_ORIGIN_VEHICLE_AC_EXPORT, i] = (ac_export * pv_fraction) * steps_per_hour
+                matrix[L_GRID_ORIGIN_VEHICLE_AC_EXPORT, i] = (ac_export * grid_fraction) * steps_per_hour
+                matrix[L_AWAY_ORIGIN_VEHICLE_AC_EXPORT, i] = (ac_export * away_fraction) * steps_per_hour
             else:
                 (
                     vehicle_energy,
@@ -2530,13 +2650,13 @@ def _dispatch_day(
                     vehicle_away_power_w,
                     vehicle_away_efficiency,
                 )
-                matrix[L_VEHICLE_DRIVE_ENERGY, i] = drive_served / hours_per_step
-                matrix[L_VEHICLE_DRIVE_UNSERVED, i] = drive_unserved / hours_per_step
-                matrix[L_VEHICLE_AWAY_CHARGE_PURCHASED, i] = away_purchased / hours_per_step
-                matrix[L_VEHICLE_AWAY_CHARGE_LOSS, i] = away_loss / hours_per_step
-                matrix[L_PV_ORIGIN_VEHICLE_DRIVE_ENERGY, i] = pv_drive / hours_per_step
-                matrix[L_GRID_ORIGIN_VEHICLE_DRIVE_ENERGY, i] = grid_drive / hours_per_step
-                matrix[L_AWAY_ORIGIN_VEHICLE_DRIVE_ENERGY, i] = away_drive / hours_per_step
+                matrix[L_VEHICLE_DRIVE_ENERGY, i] = drive_served * steps_per_hour
+                matrix[L_VEHICLE_DRIVE_UNSERVED, i] = drive_unserved * steps_per_hour
+                matrix[L_VEHICLE_AWAY_CHARGE_PURCHASED, i] = away_purchased * steps_per_hour
+                matrix[L_VEHICLE_AWAY_CHARGE_LOSS, i] = away_loss * steps_per_hour
+                matrix[L_PV_ORIGIN_VEHICLE_DRIVE_ENERGY, i] = pv_drive * steps_per_hour
+                matrix[L_GRID_ORIGIN_VEHICLE_DRIVE_ENERGY, i] = grid_drive * steps_per_hour
+                matrix[L_AWAY_ORIGIN_VEHICLE_DRIVE_ENERGY, i] = away_drive * steps_per_hour
             vehicle_was_plugged = plugged
             matrix[R_VEHICLE_PLUGGED, i] = 1.0 if plugged else 0.0
             matrix[R_VEHICLE_ENERGY, i] = vehicle_energy if plugged else 0.0
@@ -2548,15 +2668,15 @@ def _dispatch_day(
             matrix[R_VEHICLE_AWAY_ORIGIN_ENERGY_END, i] = vehicle_away_origin
 
         if math.isfinite(site_import_cap_w) or math.isfinite(site_export_cap_w):
-            if pv_charge_dc.size > 0:
+            if coupling is not None and pv_charge_dc.size > 0:
                 _apply_site_limits(
                     matrix,
                     i,
                     site_import_cap_w,
                     site_export_cap_w,
-                    pv_charge_ac[i] / hours_per_step,
-                    pv_charge_dc[i] / hours_per_step,
-                    pv_chain_ac[i] / hours_per_step,
+                    pv_charge_ac[i] * steps_per_hour,
+                    pv_charge_dc[i] * steps_per_hour,
+                    pv_chain_ac[i] * steps_per_hour,
                 )
             else:
                 _apply_site_limits(matrix, i, site_import_cap_w, site_export_cap_w)
@@ -2569,89 +2689,31 @@ def _dispatch_day(
         )
 
 
+def _shared_dispatch_day(*arguments: Any) -> None:
+    """:func:`_dispatch_day`, for :func:`_dispatch_day_candidates`.
+
+    Numba reuses a compiled helper only between callers with the same options.
+    Called through here, the day loop has the options of a planner's pass over
+    many days, and the two compile it once.
+    """
+    _dispatch_day(*arguments)
+
+
 def _dispatch_day_candidates(
     matrix: np.ndarray,
-    pv_dc_vals: np.ndarray,
-    load_vals: np.ndarray,
-    temp_vals: np.ndarray,
     lo: int,
     hi: int,
+    state: DayState,
+    instructions: DayInstructions,
+    series: StepSeries,
+    battery: BatteryLimits,
+    inverter: InverterModel,
+    coupling: Optional[AcCoupling],
+    site: SiteLimits,
+    vehicle: Optional[VehicleDay],
     start_energies: np.ndarray,
-    pv_origin: float,
-    grid_origin: float,
-    nominal_energy_wh: float,
-    soh_fraction: float,
-    max_soc: float,
-    min_soc: float,
-    standby_loss_per_step_wh: float,
-    eff_charge: float,
-    eff_discharge: float,
-    inv_eff: float,
-    cap_charge_in_wh: float,
-    cap_discharge_ac_wh: float,
-    inv_cap_ac_wh: float,
-    cap_stored_wh: float,
-    thermal_resistance_k_per_w: float,
-    hours_per_step: float,
-    ac_output_scale: float,
-    pow_two: float,
-    discharge_allowed: np.ndarray,
     reserve_levels: np.ndarray,
     target_levels: np.ndarray,
-    export_soc_floor: np.ndarray,
-    grid_eff: float,
-    grid_import_cap_wh: float,
-    site_import_cap_w: float,
-    site_export_cap_w: float,
-    curve_ac: np.ndarray,
-    curve_eff: np.ndarray,
-    curve_rows: np.ndarray,
-    ac_derate: np.ndarray,
-    cable_k: float,
-    night_wh: float,
-    ac_coupled: bool,
-    battery_inverter_wh: float,
-    battery_inverter_eff: float,
-    pv_chain_ac: np.ndarray,
-    pv_chain_loss: np.ndarray,
-    pv_chain_clip: np.ndarray,
-    pv_chain_night: np.ndarray,
-    pv_charge_ac: np.ndarray,
-    pv_charge_dc: np.ndarray,
-    stationary_active: bool,
-    vehicle_enabled: bool,
-    vehicle_energy: float,
-    vehicle_pv_origin: float,
-    vehicle_grid_origin: float,
-    vehicle_away_origin: float,
-    vehicle_mode: int,
-    vehicle_capacity: float,
-    vehicle_target: float,
-    vehicle_ceiling: float,
-    vehicle_floor: float,
-    vehicle_export_floor: float,
-    vehicle_rating_wh: float,
-    vehicle_charger_eff: float,
-    vehicle_eff_c: float,
-    vehicle_eff_d: float,
-    vehicle_import_cap_wh: float,
-    vehicle_plugged: np.ndarray,
-    vehicle_countdown: np.ndarray,
-    vehicle_charge_period: np.ndarray,
-    vehicle_discharge_period: np.ndarray,
-    vehicle_charge_ahead: np.ndarray,
-    vehicle_export_period: np.ndarray,
-    vehicle_charge_steps: np.ndarray,
-    vehicle_was_plugged: bool,
-    vehicle_minimum: float,
-    vehicle_drive_first: np.ndarray,
-    vehicle_park_hours: np.ndarray,
-    vehicle_drive_second: np.ndarray,
-    vehicle_away_target: float,
-    vehicle_away_power_w: float,
-    vehicle_away_efficiency: float,
-    vehicle_soh_fraction: float,
-    vehicle_retired: bool,
     candidate_levels: np.ndarray,
     out_import: np.ndarray,
     out_export: np.ndarray,
@@ -2661,11 +2723,11 @@ def _dispatch_day_candidates(
 ) -> None:
     """Run :func:`_dispatch_day` once per candidate of one planner day.
 
-    The arguments are :func:`_dispatch_day`'s, as :func:`_day_arguments`
-    packs them, except three: ``start_energies`` is each candidate's start
-    energy, and ``reserve_levels`` and ``target_levels`` hold one row of
-    instructions per target level, ``candidate_levels`` naming each
-    candidate's row. Every candidate dispatches steps ``[lo, hi)`` of
+    The first arguments are :func:`_dispatch_day`'s, as :func:`_day_arguments`
+    packs them. Three of their values are not read: ``start_energies`` is each
+    candidate's start energy, and ``reserve_levels`` and ``target_levels``
+    hold one row of instructions per target level, ``candidate_levels`` naming
+    each candidate's row. Every candidate dispatches steps ``[lo, hi)`` of
     *matrix* from scratch, as one call of :func:`_dispatch_day` would, and
     leaves its grid import, PV export, battery DC discharge and unserved load
     rows in row ``c`` of ``out_import``, ``out_export``, ``out_discharge`` and
@@ -2677,100 +2739,143 @@ def _dispatch_day_candidates(
     function, so a candidate costs what it did, bit for bit.
     """
     n = hi - lo
+    _, pv_origin, grid_origin, soh_fraction, eff_charge, eff_discharge = state
+    discharge_allowed, _, _, export_soc_floor, grid_eff, grid_import_cap_wh = instructions
     for c in range(len(start_energies)):
         level = candidate_levels[c]
         # Written only on a step the site import limit leaves short, so the
         # last candidate's entries would stay.
         matrix[L_SITE_LOAD_UNSERVED, lo:hi] = 0.0
-        _dispatch_day(
+        _shared_dispatch_day(
             matrix,
-            pv_dc_vals,
-            load_vals,
-            temp_vals,
             lo,
             hi,
-            start_energies[c],
-            pv_origin,
-            grid_origin,
-            nominal_energy_wh,
-            soh_fraction,
-            max_soc,
-            min_soc,
-            standby_loss_per_step_wh,
-            eff_charge,
-            eff_discharge,
-            inv_eff,
-            cap_charge_in_wh,
-            cap_discharge_ac_wh,
-            inv_cap_ac_wh,
-            cap_stored_wh,
-            thermal_resistance_k_per_w,
-            hours_per_step,
-            ac_output_scale,
-            pow_two,
-            discharge_allowed,
-            reserve_levels[level],
-            target_levels[level],
-            export_soc_floor,
-            grid_eff,
-            grid_import_cap_wh,
-            site_import_cap_w,
-            site_export_cap_w,
-            curve_ac,
-            curve_eff,
-            curve_rows,
-            ac_derate,
-            cable_k,
-            night_wh,
-            ac_coupled,
-            battery_inverter_wh,
-            battery_inverter_eff,
-            pv_chain_ac,
-            pv_chain_loss,
-            pv_chain_clip,
-            pv_chain_night,
-            pv_charge_ac,
-            pv_charge_dc,
-            stationary_active,
-            vehicle_enabled,
-            vehicle_energy,
-            vehicle_pv_origin,
-            vehicle_grid_origin,
-            vehicle_away_origin,
-            vehicle_mode,
-            vehicle_capacity,
-            vehicle_target,
-            vehicle_ceiling,
-            vehicle_floor,
-            vehicle_export_floor,
-            vehicle_rating_wh,
-            vehicle_charger_eff,
-            vehicle_eff_c,
-            vehicle_eff_d,
-            vehicle_import_cap_wh,
-            vehicle_plugged,
-            vehicle_countdown,
-            vehicle_charge_period,
-            vehicle_discharge_period,
-            vehicle_charge_ahead,
-            vehicle_export_period,
-            vehicle_charge_steps,
-            vehicle_was_plugged,
-            vehicle_minimum,
-            vehicle_drive_first,
-            vehicle_park_hours,
-            vehicle_drive_second,
-            vehicle_away_target,
-            vehicle_away_power_w,
-            vehicle_away_efficiency,
-            vehicle_soh_fraction,
-            vehicle_retired,
+            # Plain tuples, as _day_arguments packs them: Numba compiles the day anew for a named one.
+            (start_energies[c], pv_origin, grid_origin, soh_fraction, eff_charge, eff_discharge),
+            (
+                discharge_allowed,
+                reserve_levels[level],
+                target_levels[level],
+                export_soc_floor,
+                grid_eff,
+                grid_import_cap_wh,
+            ),
+            series,
+            battery,
+            inverter,
+            coupling,
+            site,
+            vehicle,
         )
-        out_import[c, :n] = matrix[R_GRID_IMPORT, lo:hi]
-        out_export[c, :n] = matrix[L_PV_AC_EXPORT, lo:hi]
-        out_discharge[c, :n] = matrix[L_BATTERY_DISCHARGE_DC, lo:hi]
-        out_unserved[c, :n] = matrix[L_SITE_LOAD_UNSERVED, lo:hi]
+        # Step by step: Numba takes seconds to compile the assignment of a slice.
+        for k in range(n):
+            out_import[c, k] = matrix[R_GRID_IMPORT, lo + k]
+            out_export[c, k] = matrix[L_PV_AC_EXPORT, lo + k]
+            out_discharge[c, k] = matrix[L_BATTERY_DISCHARGE_DC, lo + k]
+            out_unserved[c, k] = matrix[L_SITE_LOAD_UNSERVED, lo + k]
         out_end[c] = matrix[R_BATTERY_ENERGY, hi - 1]
+
+
+def _day_state(
+    battery_energy_wh: float,
+    pv_origin_wh: float,
+    grid_origin_wh: float,
+    soh_fraction: float,
+    eff_charge: float,
+    eff_discharge: float,
+) -> Tuple[Any, ...]:
+    """The :class:`DayState` a day starts from.
+
+    Over a span with no vehicle and no daily controller, this and the day's
+    bounds are the only arguments that change from one day to the next, so
+    the span packs :func:`_day_arguments` once and replaces them.
+    """
+    # Built as a plain tuple in DayState's order: this runs once per simulated day.
+    return (
+        float(battery_energy_wh),
+        float(pv_origin_wh),
+        float(grid_origin_wh),
+        float(soh_fraction),
+        float(eff_charge),
+        float(eff_discharge),
+    )
+
+
+def _contiguous(values: Optional[np.ndarray]) -> np.ndarray:
+    return np.empty(0) if values is None else np.ascontiguousarray(values, dtype=np.float64)
+
+
+def _vehicle_day(
+    vehicle_config: Optional["VehicleConfig"],
+    hours_per_step: float,
+    import_limit_w: float,
+    *,
+    vehicle_schedule: Optional["VehicleSchedule"] = None,
+    vehicle_energy_wh: float = 0.0,
+    vehicle_pv_origin_wh: float = 0.0,
+    vehicle_grid_origin_wh: float = 0.0,
+    vehicle_away_origin_wh: float = 0.0,
+    vehicle_charge_period: Optional[np.ndarray] = None,
+    vehicle_discharge_period: Optional[np.ndarray] = None,
+    vehicle_charge_ahead: Optional[np.ndarray] = None,
+    vehicle_export_period: Optional[np.ndarray] = None,
+    vehicle_charge_steps: Optional[np.ndarray] = None,
+    grid_import_limit_w: float = math.inf,
+    vehicle_was_plugged: bool = True,
+    vehicle_soh_fraction: float = 1.0,
+    vehicle_retired: bool = False,
+) -> Optional[Tuple[Any, ...]]:
+    """The :class:`VehicleDay` of a day, or None without a ``vehicle_config``.
+
+    ``import_limit_w`` is the site's and the instructions' import limit;
+    ``grid_import_limit_w`` is the charging schedule's own.
+    """
+    config = vehicle_config
+    if config is None:
+        return None
+    away = cast("Optional[AwayChargingConfig]", config.away_charging)
+    capacity_wh = float(config.battery_kwh * 1000.0 * vehicle_soh_fraction)
+    return tuple(
+        VehicleDay(
+            vehicle_energy=float(vehicle_energy_wh),
+            vehicle_pv_origin=float(vehicle_pv_origin_wh),
+            vehicle_grid_origin=float(vehicle_grid_origin_wh),
+            vehicle_away_origin=float(vehicle_away_origin_wh),
+            vehicle_was_plugged=bool(vehicle_was_plugged),
+            vehicle_soh_fraction=float(vehicle_soh_fraction),
+            vehicle_retired=bool(vehicle_retired),
+            vehicle_mode={"uncontrolled": 0, "v1g": 1, "v2h": 2, "v2g": 3}[config.mode],
+            vehicle_capacity=float(capacity_wh),
+            vehicle_target=float(config.departure_soc * capacity_wh),
+            vehicle_ceiling=float(config.max_soc * capacity_wh),
+            vehicle_floor=float(max(config.min_soc, config.v2h_min_soc or 0.0) * capacity_wh),
+            # F_g = v2g_min_soc x capacity (ADR 0010 G2); read only on export steps.
+            vehicle_export_floor=float((config.v2g_min_soc or 0.0) * capacity_wh),
+            vehicle_minimum=float(config.min_soc * capacity_wh),
+            vehicle_rating_wh=float(config.charger_ac_rating_kw * 1000.0 * hours_per_step),
+            vehicle_charger_eff=float(config.charger_efficiency),
+            vehicle_eff_c=float(config.charge_efficiency),
+            vehicle_eff_d=float(config.discharge_efficiency),
+            vehicle_import_cap_wh=float(min(grid_import_limit_w, import_limit_w) * hours_per_step),
+            vehicle_away_target=0.0 if away is None else float(away.target_soc * capacity_wh),
+            vehicle_away_power_w=0.0 if away is None else float(away.power_kw * 1000.0),
+            vehicle_away_efficiency=1.0 if away is None else float(away.efficiency),
+            vehicle_plugged=_EMPTY_VEHICLE_MASK if vehicle_schedule is None else vehicle_schedule.plugged,
+            vehicle_countdown=(
+                _EMPTY_VEHICLE_COUNTDOWN if vehicle_schedule is None else vehicle_schedule.steps_to_departure
+            ),
+            vehicle_charge_period=_EMPTY_VEHICLE_MASK if vehicle_charge_period is None else vehicle_charge_period,
+            vehicle_discharge_period=(
+                _EMPTY_VEHICLE_MASK if vehicle_discharge_period is None else vehicle_discharge_period
+            ),
+            vehicle_charge_ahead=_EMPTY_VEHICLE_MASK if vehicle_charge_ahead is None else vehicle_charge_ahead,
+            vehicle_export_period=_EMPTY_VEHICLE_MASK if vehicle_export_period is None else vehicle_export_period,
+            vehicle_charge_steps=_EMPTY_VEHICLE_COUNTDOWN if vehicle_charge_steps is None else vehicle_charge_steps,
+            vehicle_drive_first=_EMPTY_VEHICLE_FLOAT if vehicle_schedule is None else vehicle_schedule.drive_first_wh,
+            vehicle_park_hours=_EMPTY_VEHICLE_FLOAT if vehicle_schedule is None else vehicle_schedule.park_hours,
+            vehicle_drive_second=_EMPTY_VEHICLE_FLOAT if vehicle_schedule is None else vehicle_schedule.drive_second_wh,
+        )
+    )
 
 
 def _day_arguments(
@@ -2802,27 +2907,15 @@ def _day_arguments(
     pv_charge_dc: Optional[np.ndarray] = None,
     stationary_active: bool = True,
     vehicle_config: Optional["VehicleConfig"] = None,
-    vehicle_schedule: Optional["VehicleSchedule"] = None,
-    vehicle_energy_wh: float = 0.0,
-    vehicle_pv_origin_wh: float = 0.0,
-    vehicle_grid_origin_wh: float = 0.0,
-    vehicle_away_origin_wh: float = 0.0,
-    vehicle_charge_period: Optional[np.ndarray] = None,
-    vehicle_discharge_period: Optional[np.ndarray] = None,
-    vehicle_charge_ahead: Optional[np.ndarray] = None,
-    vehicle_export_period: Optional[np.ndarray] = None,
-    vehicle_charge_steps: Optional[np.ndarray] = None,
-    grid_import_limit_w: float = math.inf,
-    vehicle_was_plugged: bool = True,
-    vehicle_soh_fraction: float = 1.0,
-    vehicle_retired: bool = False,
+    **vehicle: Any,
 ) -> Tuple[Any, ...]:
-    """Pack one day's state into the positional arguments of :func:`_dispatch_day`.
+    """Pack one day into the arguments of :func:`_dispatch_day`: the matrix, the day's bounds and its groups.
 
     Both backends pack through here, so they cannot be handed different
     inputs. Scalars are coerced to ``float`` so the compiled backend always
-    sees one signature. The 2.0 after the scalars is ``pow_two``; see
-    :func:`_dc_ac` for why it is passed rather than written.
+    sees one signature. ``pow_two`` is 2.0; see :func:`_dc_ac` for why it is
+    passed rather than written. ``vehicle`` holds the keywords of
+    :func:`_vehicle_day`.
 
     ``instructions`` covers the whole run, not just this day, since the day
     loop indexes it like the inputs. None means greedy dispatch; a caller
@@ -2860,20 +2953,28 @@ def _day_arguments(
             raise ValueError("an AC-coupled battery needs the PV inverter's conversion, pv_chain")
         if any(len(array) != len(pv_dc_vals) for array in pv_chain):
             raise ValueError("pv_chain must cover the same steps as pv_dc_vals")
-        chain = pv_chain
         battery_inverter_wh = (
             math.inf
             if battery_config.battery_inverter_ac_capacity_w is None
             else battery_config.battery_inverter_ac_capacity_w * hours_per_step
         )
         assert battery_config.battery_inverter_efficiency is not None
-        battery_inverter_eff = battery_config.battery_inverter_efficiency
+        coupling = tuple(
+            AcCoupling(
+                battery_inverter_wh=float(battery_inverter_wh),
+                battery_inverter_eff=float(battery_config.battery_inverter_efficiency),
+                pv_chain_ac=pv_chain[0],
+                pv_chain_loss=pv_chain[1],
+                pv_chain_clip=pv_chain[2],
+                pv_chain_night=pv_chain[3],
+                pv_charge_ac=_contiguous(pv_charge_ac),
+                pv_charge_dc=_contiguous(pv_charge_dc),
+            )
+        )
     else:
+        coupling = None
         if stationary_active and pv_chain is not None:
             raise ValueError("pv_chain is for an AC-coupled battery; a hybrid inverter converts PV in the step")
-        chain = (np.empty(0), np.empty(0), np.empty(0), np.empty(0))
-        battery_inverter_wh = math.inf
-        battery_inverter_eff = 1.0
     if instructions is None:
         instructions = DispatchInstructions.noop(len(pv_dc_vals))
     if ac_derate is None:
@@ -2882,161 +2983,79 @@ def _day_arguments(
     curve_ac, curve_eff, curve_row, cable_k = conversion.kernel_arguments(hours_per_step)
     if curve_rows is None:
         curve_rows = np.full(len(pv_dc_vals), curve_row)
-    away = cast("Optional[AwayChargingConfig]", None if vehicle_config is None else vehicle_config.away_charging)
-    vehicle_capacity_wh = (
-        1.0 if vehicle_config is None else float(vehicle_config.battery_kwh * 1000.0 * vehicle_soh_fraction)
-    )
+    grid_import_limit_w = min(instructions.grid_import_limit_w, battery_config.site_import_limit_w)
     return (
         out.matrix,
-        pv_dc_vals,
-        load_vals,
-        temp_vals,
         lo,
         hi,
-        float(Battery_Energy_Wh),
-        float(Battery_PV_Origin_Energy_Wh),
-        float(Battery_Grid_Origin_Energy_Wh),
-        float(battery_config.nominal_energy_wh),
-        float(battery_soh_decimal),
-        float(battery_config.max_soc),
-        float(battery_config.min_soc),
-        float(standby_loss_per_step_wh),
-        float(eff_charge),
-        float(eff_discharge),
-        float(battery_config.inverter_efficiency),
-        float(cap_charge_wh),
-        float(cap_discharge_wh),
-        float(cap_wh),
-        float(cap_stored_wh),
-        float(battery_config.thermal_resistance_k_per_w or 0.0),
-        float(hours_per_step),
-        float(battery_config.ac_output_scale),
-        2.0,
-        instructions.discharge_allowed,
-        instructions.reserve_fraction,
-        instructions.grid_target_fraction,
-        _EMPTY_EXPORT_FLOORS if instructions.export_soc_floor is None else instructions.export_soc_floor,
-        math.nan if instructions.grid_charge_efficiency is None else float(instructions.grid_charge_efficiency),
-        float(min(instructions.grid_import_limit_w, battery_config.site_import_limit_w) * hours_per_step),
-        battery_config.site_import_limit_w,
-        battery_config.site_export_limit_w,
-        curve_ac,
-        curve_eff,
-        curve_rows,
-        ac_derate,
-        float(cable_k),
-        float(conversion.night_consumption_w * hours_per_step),
-        ac_coupled,
-        float(battery_inverter_wh),
-        float(battery_inverter_eff),
-        *chain,
-        np.empty(0) if pv_charge_ac is None else np.ascontiguousarray(pv_charge_ac, dtype=np.float64),
-        np.empty(0) if pv_charge_dc is None else np.ascontiguousarray(pv_charge_dc, dtype=np.float64),
-        stationary_active,
-        vehicle_config is not None,
-        float(vehicle_energy_wh),
-        float(vehicle_pv_origin_wh),
-        float(vehicle_grid_origin_wh),
-        float(vehicle_away_origin_wh),
-        0 if vehicle_config is None else {"uncontrolled": 0, "v1g": 1, "v2h": 2, "v2g": 3}[vehicle_config.mode],
-        float(vehicle_capacity_wh),
-        0.0 if vehicle_config is None else float(vehicle_config.departure_soc * vehicle_capacity_wh),
-        0.0 if vehicle_config is None else float(vehicle_config.max_soc * vehicle_capacity_wh),
-        0.0
-        if vehicle_config is None
-        else float(max(vehicle_config.min_soc, vehicle_config.v2h_min_soc or 0.0) * vehicle_capacity_wh),
-        # F_g = v2g_min_soc x capacity (ADR 0010 G2); read only on export steps.
-        0.0 if vehicle_config is None else float((vehicle_config.v2g_min_soc or 0.0) * vehicle_capacity_wh),
-        1.0 if vehicle_config is None else float(vehicle_config.charger_ac_rating_kw * 1000.0 * hours_per_step),
-        1.0 if vehicle_config is None else float(vehicle_config.charger_efficiency),
-        1.0 if vehicle_config is None else float(vehicle_config.charge_efficiency),
-        1.0 if vehicle_config is None else float(vehicle_config.discharge_efficiency),
-        float(
-            min(grid_import_limit_w, instructions.grid_import_limit_w, battery_config.site_import_limit_w)
-            * hours_per_step
+        _day_state(
+            Battery_Energy_Wh,
+            Battery_PV_Origin_Energy_Wh,
+            Battery_Grid_Origin_Energy_Wh,
+            battery_soh_decimal,
+            eff_charge,
+            eff_discharge,
         ),
-        _EMPTY_VEHICLE_MASK if vehicle_schedule is None else vehicle_schedule.plugged,
-        _EMPTY_VEHICLE_COUNTDOWN if vehicle_schedule is None else vehicle_schedule.steps_to_departure,
-        _EMPTY_VEHICLE_MASK if vehicle_charge_period is None else vehicle_charge_period,
-        _EMPTY_VEHICLE_MASK if vehicle_discharge_period is None else vehicle_discharge_period,
-        _EMPTY_VEHICLE_MASK if vehicle_charge_ahead is None else vehicle_charge_ahead,
-        _EMPTY_VEHICLE_MASK if vehicle_export_period is None else vehicle_export_period,
-        _EMPTY_VEHICLE_COUNTDOWN if vehicle_charge_steps is None else vehicle_charge_steps,
-        bool(vehicle_was_plugged),
-        0.0 if vehicle_config is None else float(vehicle_config.min_soc * vehicle_capacity_wh),
-        _EMPTY_VEHICLE_FLOAT if vehicle_schedule is None else vehicle_schedule.drive_first_wh,
-        _EMPTY_VEHICLE_FLOAT if vehicle_schedule is None else vehicle_schedule.park_hours,
-        _EMPTY_VEHICLE_FLOAT if vehicle_schedule is None else vehicle_schedule.drive_second_wh,
-        0.0 if away is None else float(away.target_soc * vehicle_capacity_wh),
-        0.0 if away is None else float(away.power_kw * 1000.0),
-        1.0 if away is None else float(away.efficiency),
-        float(vehicle_soh_fraction),
-        bool(vehicle_retired),
+        tuple(
+            DayInstructions(
+                discharge_allowed=instructions.discharge_allowed,
+                reserve_fraction=instructions.reserve_fraction,
+                grid_target_fraction=instructions.grid_target_fraction,
+                export_soc_floor=(
+                    _EMPTY_EXPORT_FLOORS if instructions.export_soc_floor is None else instructions.export_soc_floor
+                ),
+                grid_eff=(
+                    math.nan
+                    if instructions.grid_charge_efficiency is None
+                    else float(instructions.grid_charge_efficiency)
+                ),
+                grid_import_cap_wh=float(grid_import_limit_w * hours_per_step),
+            )
+        ),
+        tuple(
+            StepSeries(
+                pv_dc_vals=pv_dc_vals,
+                load_vals=load_vals,
+                temp_vals=temp_vals,
+                curve_rows=curve_rows,
+                ac_derate=ac_derate,
+            )
+        ),
+        tuple(
+            BatteryLimits(
+                stationary_active=stationary_active,
+                nominal_energy_wh=float(battery_config.nominal_energy_wh),
+                max_soc=float(battery_config.max_soc),
+                min_soc=float(battery_config.min_soc),
+                standby_loss_per_step_wh=float(standby_loss_per_step_wh),
+                cap_charge_in_wh=float(cap_charge_wh),
+                cap_discharge_ac_wh=float(cap_discharge_wh),
+                cap_stored_wh=float(cap_stored_wh),
+                thermal_resistance_k_per_w=float(battery_config.thermal_resistance_k_per_w or 0.0),
+            )
+        ),
+        tuple(
+            InverterModel(
+                inv_eff=float(battery_config.inverter_efficiency),
+                inv_cap_ac_wh=float(cap_wh),
+                ac_output_scale=float(battery_config.ac_output_scale),
+                curve_ac=curve_ac,
+                curve_eff=curve_eff,
+                cable_k=float(cable_k),
+                night_wh=float(conversion.night_consumption_w * hours_per_step),
+                pow_two=2.0,
+            )
+        ),
+        coupling,
+        tuple(
+            SiteLimits(
+                hours_per_step=float(hours_per_step),
+                site_import_cap_w=battery_config.site_import_limit_w,
+                site_export_cap_w=battery_config.site_export_limit_w,
+            )
+        ),
+        _vehicle_day(vehicle_config, hours_per_step, grid_import_limit_w, **vehicle),
     )
-
-
-# Where _day_arguments puts the arguments a planner candidate changes.
-_ARG_LO, _ARG_HI, _ARG_ENERGY, _ARG_RESERVE, _ARG_TARGET = 4, 5, 6, 26, 27
-
-
-def _candidate_arguments(
-    day_arguments: Tuple[Any, ...],
-    lo: int,
-    hi: int,
-    start_energies: np.ndarray,
-    reserve_levels: np.ndarray,
-    target_levels: np.ndarray,
-    candidate_levels: np.ndarray,
-    outputs: Tuple[np.ndarray, ...],
-) -> Tuple[Any, ...]:
-    """The arguments of :func:`_dispatch_day_candidates`, from one packing of :func:`_day_arguments`.
-
-    ``day_arguments`` is packed once for the planner's whole window; only the
-    day's bounds, the start energies and the per-level instructions differ
-    from one call to the next.
-    """
-    args = list(day_arguments)
-    args[_ARG_LO] = lo
-    args[_ARG_HI] = hi
-    args[_ARG_ENERGY] = start_energies
-    args[_ARG_RESERVE] = reserve_levels
-    args[_ARG_TARGET] = target_levels
-    return (*args, candidate_levels, *outputs)
-
-
-# Where _day_arguments puts the state a day of a plain span starts from.
-_ARG_PV_ORIGIN, _ARG_GRID_ORIGIN, _ARG_SOH, _ARG_EFF_CHARGE, _ARG_EFF_DISCHARGE = 7, 8, 10, 14, 15
-
-
-def _restate_day(
-    arguments: List[Any],
-    lo: int,
-    hi: int,
-    battery_energy_wh: float,
-    pv_origin_wh: float,
-    grid_origin_wh: float,
-    soh_fraction: float,
-    eff_charge: float,
-    eff_discharge: float,
-) -> None:
-    """Put a day's bounds and starting state into a span's packing of :func:`_day_arguments`, in place.
-
-    Over a span with no vehicle and no daily controller, these are the only
-    arguments that change from one day to the next: health and efficiency
-    after each day's aging, stored energy and its origins after each day's
-    dispatch. Everything else is the span's, so the span packs once and
-    restates the day here. The coercions are :func:`_day_arguments`' own,
-    and ``tests/test_numba_dispatch_parity.py`` holds the restated packing
-    to a fresh one.
-    """
-    arguments[_ARG_LO] = lo
-    arguments[_ARG_HI] = hi
-    arguments[_ARG_ENERGY] = float(battery_energy_wh)
-    arguments[_ARG_PV_ORIGIN] = float(pv_origin_wh)
-    arguments[_ARG_GRID_ORIGIN] = float(grid_origin_wh)
-    arguments[_ARG_SOH] = float(soh_fraction)
-    arguments[_ARG_EFF_CHARGE] = float(eff_charge)
-    arguments[_ARG_EFF_DISCHARGE] = float(eff_discharge)
 
 
 def _run_packed_python(arguments: Sequence[Any]) -> None:

@@ -10,14 +10,18 @@ import functools
 import hashlib
 import itertools
 import json
+import os
 import shlex
+import sqlite3
 import sys
 import tomllib
 import warnings
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any, Sequence
 
 from breos._run_summary import format_run_summary
+from breos._sweep_restart import open_sweep_records, refuse_unsaved_run
 from breos._weather_cache import CACHE_DIR_VARIABLE, cache_directory, clear_cache
 from breos.app import App, _revalued_config
 from breos.app_config import (
@@ -38,6 +42,7 @@ from breos.degradation import get_battery_model_profile, list_battery_models
 from breos.execution import EXECUTION_BACKENDS
 from breos.io import nonfinite_to_none
 from breos.load_profiles import PROFILES, resolve_profile_file
+from breos.meter_files import METER_SOURCES
 from breos.pv_modules import MODULES
 from breos.resources import load_config_json, rlp_resource
 from breos.solar import resolve_pvwatts_losses
@@ -115,6 +120,8 @@ def _run(args: argparse.Namespace) -> int:
     if args.dry_run:
         return _write_payload(_resolved_config_summary(config), args, "the resolved config")
 
+    if args.output:
+        _check_writable([args.output], make_parents=False)
     app = App(config)
     app.simulate()
     # An undefined metric (an LCOE with no production) is reported as null.
@@ -251,6 +258,9 @@ def _load_options(category: str) -> list[dict[str, Any]]:
                 "electricity_cost_per_kwh": value.get("electricity_cost"),
                 "export_price_per_kwh": value.get("electricity_sold_cost"),
                 "storage_cost_per_kwh": value.get("storage_cost_per_kwh"),
+                "sources": value["sources"],
+                # The price groups without a survey or official source behind them.
+                "provisional": value["provisional"],
             }
             for key, value in sorted(presets.items())
         ]
@@ -302,9 +312,10 @@ def _format_options(category: str, rows: list[dict[str, Any]]) -> str:
         return "\n".join(lines)
     if category == "cost-presets":
         return "\n".join(
-            f"{row['key']}: buy {row['electricity_cost_per_kwh']} {row['currency']}/kWh, "
+            f"{row['key']}{'*' if row['provisional'] else ''}: buy {row['electricity_cost_per_kwh']} {row['currency']}/kWh, "
             f"sell {row['export_price_per_kwh']} {row['currency']}/kWh, "
             f"battery {row['storage_cost_per_kwh']} {row['currency']}/kWh"
+            + (f" (* provisional: {', '.join(row['provisional'])})" if row["provisional"] else "")
             for row in rows
         )
     if category == "emissions":
@@ -638,6 +649,9 @@ def _sweep(args: argparse.Namespace) -> int:
     raw_grid = config.pop("sweep", None)
     if raw_grid is None:
         raise ValueError("Sweep config must include a [sweep] section.")
+    restart_file, extend_from = args.restart_file, args.extend_from
+    if extend_from is not None and restart_file is None:
+        raise ValueError("--extend-from also needs --restart-file, a new file for the new sweep")
 
     grid = _normalise_sweep_grid(raw_grid)
     # Every grid point is resolved before the first one runs, so a bad
@@ -650,10 +664,29 @@ def _sweep(args: argparse.Namespace) -> int:
     # They run grouped by input configuration, so the one-entry cache serves
     # each group; the CSV keeps the grid order.
     input_keys: list[str | None] = []
+    backends: set[str] = set()
+    requested_backends: set[str] = set()
+    years = 0
+    # A dict keeps each file once, in the order the runs name them.
+    inputs = dict.fromkeys([args.config] if extend_from is None else [args.config, extend_from])
     for varied, run_config in _sweep_run_configs(config, grid):
         resolved = resolve_app_config(run_config)
+        inputs.update(dict.fromkeys(_run_input_files(resolved)))
+        if restart_file is not None:
+            refuse_unsaved_run(len(runs) + 1, resolved)
+        if extend_from is not None and resolved.period is not None:
+            raise ValueError("--extend-from cannot extend a [period] sweep, because it has no project horizon")
+        backends.add(resolved.cfg["execution_backend"])
+        requested_backends.add(resolved.requested_execution_backend)
+        years = years or resolved.cfg["projection_years"]
         runs.append((varied, run_config, _config_summary(resolved)))
         input_keys.append(_input_cache_key(resolved.cfg, resolved))
+    outputs = [args.output] if restart_file is None else [restart_file, args.output]
+    _check_output_paths(list(inputs), outputs, "sweep output")
+    if restart_file is not None:
+        _check_writable([restart_file], make_parents=False)
+    if len(runs) > 1 and "auto" in requested_backends:
+        _suggest_numba("auto")
     # Runs that differ only in money keys whose re-pricing gives the same
     # floats as a new simulation share one simulation: the first run of the
     # group simulates, and App.revalue prices the others.
@@ -680,7 +713,12 @@ def _sweep(args: argparse.Namespace) -> int:
     )
     by_index: dict[int, dict[str, Any]] = {}
     base: tuple[int, App] | None = None
-    with reuse_prepared_inputs():
+    opened: Any = nullcontext()
+    if restart_file is not None:
+        # What ran, not "auto" or a default that the file leaves out.
+        ran = _dates_as_text({**config, "execution_backend": ", ".join(sorted(backends))})
+        opened = open_sweep_records(restart_file, extend_from, ran, _dates_as_text(grid), years)
+    with reuse_prepared_inputs(), opened as records:
         for index in order:
             varied, run_config, summary = runs[index]
             if index in changes_for:
@@ -690,7 +728,10 @@ def _sweep(args: argparse.Namespace) -> int:
                 # One finished run is kept at a time; the order keeps each group together.
                 base = None
                 app = App(run_config)
-                app.simulate()
+                if records is None:
+                    app.simulate()
+                else:
+                    records.simulate(app, index + 1)
                 result = app.result()
                 base = (index, app)
             by_index[index] = _sweep_row(index + 1, varied, summary, result)
@@ -700,21 +741,100 @@ def _sweep(args: argparse.Namespace) -> int:
 
     if args.json:
         payload = {"runs": len(rows), "results_csv": str(args.output), "rows": nonfinite_to_none(rows)}
+        if records is not None:
+            payload["from_restart_file"] = records.n_restarted
         print(_json_text(payload, "the sweep summary", indent=2))
     else:
         print(f"Sweep: {len(rows)} runs written to {args.output}")
+        if records is not None:
+            started = f"{records.n_restarted} continued from {restart_file}"
+            if extend_from is not None:
+                started += f" and {records.n_extended} extended from {extend_from}"
+            print(f"Simulated runs: {len(runs) - len(changes_for)}, of which {started}")
     return 0
 
 
-def _check_montecarlo_paths(inputs: list[Path], outputs: list[Path]) -> None:
+def _run_input_files(resolved: ResolvedAppConfig) -> list[Path]:
+    """The weather, load, battery temperature and car trip files that a run reads."""
+    from breos.vehicle.config import VehicleScheduleSpec
+    from breos.weather import _weather_metadata_sidecar_path, parse_weather_filename
+
+    cfg = resolved.cfg
+    cache = Path("weather")
+    if cfg["weather_file"] is not None:
+        weather = [Path(cfg["weather_file"])]
+    elif cfg["weather_provider"] != "pvgis":
+        weather = []
+    elif resolved.loc_key and cache.is_dir():
+        # Every saved typical year of the site: the run picks one of them.
+        parsed = [(path, parse_weather_filename(path.name)) for path in cache.iterdir()]
+        weather = [p for p, name in parsed if name and (name["location"], name["type"]) == (resolved.loc_key, "tmy")]
+    else:
+        weather = []
+    if resolved.smart_charging is not None:
+        weather += [Path(path) for path in resolved.smart_charging.forecast_weather_files]
+    files = [*weather, *map(_weather_metadata_sidecar_path, weather)]
+    try:
+        load = resolve_profile_file(
+            cfg["load_profile"], cfg["resolution"], cfg["rlp_directory"], cfg["load_profile_file"]
+        )
+        if isinstance(load.source, (str, Path)):
+            files.append(Path(load.source))
+    except FileNotFoundError:
+        pass  # The run reports it.
+    temperatures = [cfg["battery_temperature"]]
+    if resolved.vehicle is not None:
+        temperatures.append(resolved.vehicle.battery_temperature)
+        schedule = resolved.vehicle.schedule
+        if isinstance(schedule, VehicleScheduleSpec) and schedule.file is not None:
+            files.append(Path(schedule.file))
+    files += [Path(value) for value in temperatures if isinstance(value, str) and value.lower() != "weather"]
+    return files
+
+
+def _check_output_paths(inputs: list[Path], outputs: list[Path], what: str = "Monte Carlo output") -> None:
     """Check all destinations before writing any file, including links to existing files."""
     protected = [path.resolve() for path in inputs]
     for output in outputs:
         path = output.resolve()
         for other in protected:
             if path == other or (path.exists() and other.exists() and path.samefile(other)):
-                raise ValueError(f"Monte Carlo output {output} conflicts with an input or another output ({other})")
+                raise ValueError(f"{what} {output} conflicts with an input or another output ({other})")
         protected.append(path)
+    _check_writable(outputs)
+
+
+def _check_writable(outputs: list[Path], make_parents: bool = True) -> None:
+    """Refuse a destination that cannot be written, before a long run and without touching the file."""
+    for output in outputs:
+        if output.is_dir():
+            raise ValueError(f"cannot write {output}: it is a folder")
+        if output.exists():
+            # Only a regular file: a terminal or a pipe can be open for writing whatever its permissions say.
+            if output.is_file() and not os.access(output, os.W_OK):
+                raise ValueError(f"cannot write {output}: no permission")
+            continue
+        # A new file needs its folder. A link to a missing file creates that file, so follow it.
+        # The studies make the folders of the path as written, never those a link points into.
+        folder = output.resolve().parent
+        while make_parents and not output.is_symlink() and not folder.exists() and folder != folder.parent:
+            folder = folder.parent
+        if not folder.is_dir():
+            raise ValueError(f"cannot write {output}: {folder} is not an existing folder")
+        if not os.access(folder, os.W_OK):
+            raise ValueError(f"cannot write {output}: no permission in {folder}")
+
+
+def _suggest_numba(requested: str | None) -> None:
+    """Suggest Numba on stderr for a study of many runs, when ``auto`` does not find it."""
+    from breos._numba_dispatch import numba_available
+
+    if requested in (None, "auto") and not numba_available():
+        print(
+            "breos: Numba is not available, and most studies are much faster with it. "
+            'Install it with: pip install "breos[fast]"',
+            file=sys.stderr,
+        )
 
 
 def _montecarlo(args: argparse.Namespace) -> int:
@@ -764,23 +884,28 @@ def _montecarlo(args: argparse.Namespace) -> int:
 
     out_path = args.output or Path("monte_carlo_results.csv")
     provenance_path = args.provenance_output or out_path.with_name(f"{out_path.stem}.provenance.json")
-    outputs = [out_path, provenance_path]
+    if args.extend_from is not None and args.restart_file is None:
+        raise ValueError("--extend-from also needs --restart-file, a new file for the new study")
+    outputs = [out_path, provenance_path, *([] if args.restart_file is None else [args.restart_file])]
     yearly_path = None
     if settings.collect_yearly:
         yearly_path = args.yearly_output or out_path.with_name(f"{out_path.stem}_yearly.csv")
         outputs.append(yearly_path)
 
     weather_path = Path(settings.weather_file)
-    inputs = [args.config, weather_path]
+    inputs = [args.config, weather_path, *([] if args.extend_from is None else [args.extend_from])]
     sidecar = _weather_metadata_sidecar_path(weather_path)
     if sidecar.exists():
         inputs.append(sidecar)
-    _check_montecarlo_paths(inputs, outputs)
+    _check_output_paths(inputs, outputs)
     if args.plots:
         # Fail before the run, not after it, when the plots extra is missing.
         import breos.plotting  # noqa: F401
 
-    result = run_montecarlo(config, settings)
+    if args.restart_file is not None:
+        _check_writable([args.restart_file], make_parents=False)
+    _suggest_numba(settings.execution_backend or config.get("execution_backend"))
+    result = run_montecarlo(config, settings, restart_file=args.restart_file, extend_from=args.extend_from)
     # The weather loader records the digest when it reads the source, which
     # may have changed by the time a long simulation finishes.
     metadata = result.provenance.get("runtime_weather", {}).get("metadata", {})
@@ -795,7 +920,10 @@ def _montecarlo(args: argparse.Namespace) -> int:
         temperature = section.get("battery_temperature")
         if isinstance(temperature, str) and temperature.lower() != "weather":
             inputs.append(Path(temperature))
-    _check_montecarlo_paths(inputs, outputs)
+    trips = ((resolved.get("vehicle") or {}).get("schedule") or {}).get("file")
+    if trips is not None:
+        inputs.append(Path(trips))
+    _check_output_paths(inputs, outputs)
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     # A CSV keeps no attrs, so each row names the currency of its money.
@@ -845,7 +973,7 @@ def _montecarlo(args: argparse.Namespace) -> int:
         with ExitStack() as stack:
             for figure in figures.values():
                 stack.callback(plt.close, figure)
-            _check_montecarlo_paths(inputs + outputs, [plots_dir / f"{name}.png" for name in figures])
+            _check_output_paths(inputs + outputs, [plots_dir / f"{name}.png" for name in figures])
             for name, figure in figures.items():
                 _finish(figure, str(plots_dir), f"{name}.png")
         if not args.json:
@@ -864,6 +992,8 @@ def _montecarlo(args: argparse.Namespace) -> int:
             "yearly_csv": str(yearly_path) if yearly_path is not None else None,
             "provenance_json": str(provenance_path),
         }
+        if args.restart_file is not None:
+            payload["restart"] = result.provenance["restart"]
         if plots_dir is not None:
             payload["plots_directory"] = str(plots_dir)
         print(_json_text(payload, "the Monte Carlo summary", indent=2))
@@ -875,6 +1005,12 @@ def _montecarlo(args: argparse.Namespace) -> int:
         f"weather years {min(result.available_years)}-{max(result.available_years)} "
         f"({len(result.available_years)} available)"
     )
+    if args.restart_file is not None:
+        counts = result.provenance["restart"]
+        started = f"{counts['from_restart_file']} continued from {args.restart_file}"
+        if args.extend_from is not None:
+            started += f" and {counts['from_earlier_study']} extended from {args.extend_from}"
+        print(f"Runs: {settings.n_runs}, of which {started}")
     print(f"Per-run results written to: {out_path}")
     if yearly_path is not None:
         print(f"Per-year trajectory results written to: {yearly_path}")
@@ -963,7 +1099,18 @@ def _cache_command(args: argparse.Namespace) -> int:
     elif args.action == "path":
         print(folder)
     else:
-        print(f"Deleted {clear_cache()} stored PVGIS download(s) from {folder}")
+        print(f"Deleted {clear_cache()} stored weather download(s) from {folder}")
+    return 0
+
+
+def _convert_meter(args: argparse.Namespace) -> int:
+    year = METER_SOURCES[args.source](args.file)
+    year.write_csv(args.output)
+    print(year.summary())
+    print(f"\nWrote {args.output}. In a community configuration:\n")
+    print("[participants.metered]")
+    print(f"file = {json.dumps(str(args.output), ensure_ascii=False)}")
+    print('import_column = "import_kw"\nexport_column = "export_kw"\nunit = "kW"')
     return 0
 
 
@@ -1008,13 +1155,38 @@ def build_parser() -> argparse.ArgumentParser:
     validate.add_argument("--json", action="store_true", help="Write machine-readable JSON.")
     validate.set_defaults(func=_validate_config)
 
-    cache = subparsers.add_parser("cache", help="Find or clear the PVGIS weather kept between runs.")
+    cache = subparsers.add_parser("cache", help="Find or clear the PVGIS and NASA POWER weather kept between runs.")
     cache.add_argument("action", choices=("path", "clear"), help="Print the cache folder, or delete what it holds.")
     cache.set_defaults(func=_cache_command)
+
+    meter = subparsers.add_parser(
+        "convert-meter",
+        help="Turn a grid operator's meter file into the CSV of a metered community household.",
+        description="Turn a grid operator's meter file into the CSV of a metered community household, and print its\n"
+        "period, totals, and estimated and filled readings. Supply point and meter numbers are not copied.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    meter.add_argument("--source", choices=tuple(METER_SOURCES), required=True, help="Where the file comes from.")
+    meter.add_argument("file", type=Path, help="The file as downloaded.")
+    meter.add_argument("output", type=Path, help="The CSV file to write; it must not exist yet.")
+    meter.set_defaults(func=_convert_meter)
 
     sweep = subparsers.add_parser("sweep", help="Run a parameter-grid sweep from a config [sweep] section.")
     sweep.add_argument("--config", type=Path, required=True, help="TOML or JSON config file with a [sweep] section.")
     sweep.add_argument("--output", type=Path, default=Path("sweep_results.csv"), help="Combined results CSV path.")
+    sweep.add_argument(
+        "--restart-file",
+        type=Path,
+        metavar="FILE",
+        help="Save every simulated run to this file. Give the same command again to continue an interrupted sweep.",
+    )
+    sweep.add_argument(
+        "--extend-from",
+        type=Path,
+        metavar="FILE",
+        help="Start from the saved runs of the same sweep over fewer projection_years, or with another end-of-life "
+        "rule for the battery. This file is only read; --restart-file must name another one for the new sweep.",
+    )
     sweep.add_argument("--json", action="store_true", help="Print machine-readable summary to stdout.")
     sweep.set_defaults(func=_sweep)
 
@@ -1078,6 +1250,19 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Write one row per run and project year for cost-envelope analysis.",
     )
+    mc.add_argument(
+        "--restart-file",
+        type=Path,
+        metavar="FILE",
+        help="Save every run to this file. Give the same command again to continue an interrupted study.",
+    )
+    mc.add_argument(
+        "--extend-from",
+        type=Path,
+        metavar="FILE",
+        help="Start from the saved runs of the same study over fewer years, or with another end-of-life rule for "
+        "the battery. This file is only read; --restart-file must name another one for the new study.",
+    )
     mc.add_argument("--plots", action="store_true", help="Generate Monte Carlo distribution plots next to the CSV.")
     mc.add_argument("--json", action="store_true", help="Write machine-readable JSON summary to stdout.")
     mc.set_defaults(func=_montecarlo)
@@ -1086,16 +1271,27 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _format_breos_warning(
-    default: Any, message: Warning | str, category: type[Warning], filename: str, lineno: int, line: str | None = None
+    default: Any,
+    shown: set[str],
+    message: Warning | str,
+    category: type[Warning],
+    filename: str,
+    lineno: int,
+    line: str | None = None,
 ) -> str:
     """Print BREOS's own warnings as one plain line, like its errors.
 
     A warning raised inside the breos package is meant for the user, so the
-    source path and code line add nothing. Other libraries keep the default
+    source path and code line add nothing, and one command prints each text
+    once: a sweep would repeat it for every point. Other libraries keep the default
     format, which names where the warning came from.
     """
     if Path(filename).resolve().is_relative_to(_PACKAGE_DIR):
-        return f"breos: warning: {message}\n"
+        text = f"breos: warning: {message}\n"
+        if text in shown:
+            return ""
+        shown.add(text)
+        return text
     return str(default(message, category, filename, lineno, line))
 
 
@@ -1108,7 +1304,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     # Only the format changes: filters and recorders such as pytest.warns still
     # apply. catch_warnings does not restore formatwarning, so restore it here.
     default_format = warnings.formatwarning
-    warnings.formatwarning = functools.partial(_format_breos_warning, default_format)
+    warnings.formatwarning = functools.partial(_format_breos_warning, default_format, set())
     try:
         return _dispatch(args)
     finally:
@@ -1120,7 +1316,7 @@ def _dispatch(args: argparse.Namespace) -> int:
         return args.func(args)
     # ImportError covers a missing optional extra, such as numba for
     # execution_backend="numba".
-    except (ImportError, OSError, TypeError, ValueError, RuntimeError) as exc:
+    except (ImportError, OSError, TypeError, ValueError, RuntimeError, sqlite3.Error) as exc:
         print(f"breos: error: {exc}", file=sys.stderr)
         return 1
 

@@ -62,7 +62,7 @@ Money is in the currency named in the economics line (`provenance.currency`).
 | `yearly` | Per-year breakdown of production, load, imports, exports |
 | `pv_loss_waterfall` | Year 1 PV loss waterfall from the irradiance reference through the static PVWatts losses, with inverter and dispatch blocks beside it (see [PV loss waterfall](#pv-loss-waterfall)) |
 | `electrical` | How energy was modelled and the result of the string topology check (see [Electrical check](#electrical-check)) |
-| `degradation` | Battery degradation engine, model, initial and final state of health and replacement events |
+| `degradation` | Battery degradation engine, model, initial and final state of health and replacement events. With `battery_initial_soh` below 1 also `battery_history`: the past of the [used battery](configuration.md#a-used-battery), with the `years` and `full_cycles` it implies. With `battery_replacement_soh` below 1 also `battery_replacement`: the health and past of the used replacement |
 | `smart_charging` | Present with [smart charging](configuration.md#smart-charging): grid charging, delivery by origin and stored energy by origin |
 | `pv_arrays` | Present with `pv_arrays` (see [Multi-array systems](#multi-array-systems)) |
 | `period` | Present on a [period run](#period-runs) |
@@ -138,7 +138,8 @@ level and in the monthly and annual rows.
 If import and export occur in the same step, the ledger column
 `Netted_At_Meter` records their offset for billing. The bill uses only the
 remaining direction. Each export source receives its proportional share of
-the billed export. A result whose year 1 has such an offset reports it as
+the billed export. Avoided emissions use the same net import and export. A
+result whose year 1 has such an offset reports it as
 `netted_at_meter_kwh`, and annual rows report `netted_at_meter_kwh` when
 present.
 
@@ -395,10 +396,10 @@ every pack that served in it.
 | `charge_throughput_kwh` | Energy stored in the cells in the year, after charging losses |
 | `discharge_throughput_kwh` | Energy drawn from the cells in the year, before inverter losses |
 | `fec` | Full equivalent cycles in the year, over every pack, as the degradation model counts them (below) |
-| `cumulative_fec` | Full equivalent cycles of the installed pack since it was installed |
+| `cumulative_fec` | Full equivalent cycles of the installed pack since it was new, so with the past of a [used battery](configuration.md#a-used-battery) |
 | `mean_soc_pct` | Mean state of charge over the steps the pack served in the year, as a share of the pack's aged capacity; the SOC the ageing model sees. None for a year the pack never served |
 | `mean_cell_temperature_c` | Mean cell temperature over the steps the pack served in the year, the temperature the ageing model sees. None for a year the pack never served |
-| `cycle_loss_pct` | State of health the installed pack has lost to cycling, in percentage points. Native engine only; None with BLAST |
+| `cycle_loss_pct` | State of health the installed pack has lost to cycling since it was new, in percentage points. Native engine only; None with BLAST |
 | `calendar_loss_pct` | The same for calendar ageing. Native engine only; None with BLAST |
 | `resistance_growth_pct` | Growth of the installed pack's internal resistance, in percent. Only with `enable_resistance_fade` (native engine); None otherwise |
 | `round_trip_efficiency` | Cell round-trip efficiency at that resistance, as the dispatch applies it. Only with `enable_resistance_fade`; None otherwise |
@@ -407,7 +408,7 @@ A field is None when the degradation model does not supply it, never 0. The
 BLAST models report a state of health but no split into cycle and calendar
 loss, and only the native engine has a resistance model. For the native
 engine `cycle_loss_pct + calendar_loss_pct` is the state of health lost
-since the pack was installed, to rounding. The year rows behind the history
+since the pack was new, to rounding. The year rows behind the history
 also carry `Battery_Cell_Temperature_Mean_C` and `Battery_In_Service_Hours`,
 both None without a battery. In a year that starts with the pack retired,
 `Battery_In_Service_Hours` is 0 and `Battery_Cell_Temperature_Mean_C` is
@@ -696,10 +697,9 @@ module's efficiency at low irradiance) and `_Static_Losses`. Each one is mean
 power over the step, as `PV_DC` is. `PV_DC_Stage_Module` minus the PVWatts
 losses is `PV_DC_Stage_Static_Losses`, and that minus the initial age loss
 and the four electrical losses is `PV_DC`. Summed over the year, each stage is its waterfall stage's
-energy. Without a near-shading table, `PV_DC_Stage_Shaded` equals
-`PV_DC_Stage_POA`. When only some of several arrays have a table, the
-waterfall has no near-shading stage, and their shading is part of
-`PV_DC_Stage_Effective`. Year 1 has no ageing from the projection, so the
+energy. Without near shading, `PV_DC_Stage_Shaded` equals
+`PV_DC_Stage_POA`. Near shading comes from a shading table, from tracker rows
+that do not backtrack, or from a `dual_axis_layout`. Year 1 has no ageing from the projection, so the
 only ageing column is `PV_DC_Loss_Initial_Age`.
 
 ## Economic conventions
@@ -772,11 +772,11 @@ A list of dicts with one row per year (year 0 is the investment row). From
 the quickstart run:
 
 ```python
-{"year": 0, "balance": -7788.85, "reference": 0.0}
-{"year": 1, "balance": -6899.8, "reference": 0.0, "cost_with_system": 8008.83,
- "cost_without_system": 1109.03, "no_system_cost_import": 1032.8,
- "no_system_cost_fixed_charge": 109.5, "cost_import": 216.91,
- "revenue_export": 199.84, "cost_operation": 100.0, "cost_fixed_charge": 109.5,
+{"year": 0, "balance": -7788.41, "reference": 0.0}
+{"year": 1, "balance": -7048.55, "reference": 0.0, "cost_with_system": 8046.82,
+ "cost_without_system": 998.28, "no_system_cost_import": 861.2,
+ "no_system_cost_fixed_charge": 167.02, "cost_import": 180.24,
+ "revenue_export": 181.1, "cost_operation": 100.0, "cost_fixed_charge": 167.02,
  "cost_replacement": 0.0, "replacement_time_years": None,
  "cost_inverter_replacement": 0.0}
 # ...
@@ -872,7 +872,7 @@ reason; the example is a PV-only run without emissions.
 Money keys carry no currency. Every money value in a result is in the run's
 currency, which `provenance.currency` records: the `currency` key, else the
 tariff's `currency` when the run has a `[tariff]` table, otherwise `EUR`, the
-currency of the bundled cost catalogue (see
+currency of the built-in cost defaults (see
 [Currency](configuration.md#currency)). BREOS does not convert currencies.
 The CSVs BREOS writes (sweep, Monte Carlo, cost projection) have a `currency`
 column. Summary and plot labels read the recorded currency.

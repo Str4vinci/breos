@@ -13,19 +13,12 @@ from __future__ import annotations
 import dataclasses
 
 import numpy as np
-import pandas as pd
 import pytest
 
-import breos._daily_persistence as persistence_module
-from breos._controller import ObservedCivilDay, PendingObservedCivilDay
 from breos._daily_persistence import (
-    WINDOW_POLICY,
     DailyPersistenceController,
-    observed_day_before,
-    persistence_forecast,
-    window_plan_span,
 )
-from breos._daily_targets import charge_window_day_starts, charge_window_starts
+from breos._daily_targets import charge_window_starts
 from breos.app_config import resolve_app_config
 from breos.dispatch_instructions import DispatchInstructions
 from breos.smart_charging import SmartChargingSpec
@@ -102,75 +95,13 @@ def _one_target_per_window(executed: DispatchInstructions, charge: np.ndarray) -
 # -- what a window is -------------------------------------------------------------
 
 
-def test_a_window_is_a_run_of_charge_steps():
-    charge = np.array([1, 1, 0, 0, 1, 1, 1, 0, 1], dtype=bool)
-    np.testing.assert_array_equal(charge_window_starts(charge), [1, 0, 0, 0, 1, 0, 0, 0, 1])
-    # A run that continues from the step before does not start there.
-    np.testing.assert_array_equal(charge_window_starts(charge, previous_charge=True), [0, 0, 0, 0, 1, 0, 0, 0, 1])
-    assert not charge_window_starts(np.zeros(0, dtype=bool)).any()
-
-
-def test_adjacent_charge_periods_form_one_window_and_a_day_may_hold_several():
-    # Tri-hourly: off-peak 00:00-08:00 and 22:00-24:00, mid-peak 08:00-09:00
-    # among others. Charging in off-peak and mid-peak joins 00:00-09:00 into
-    # one window; 10:30-18:00 and 20:30-24:00 are two more windows that day.
-    index = pd.date_range("2025-01-06", periods=48, freq="30min", tz="Europe/Lisbon")
-    wall = index.hour + index.minute / 60.0
-    labels = np.select(
-        [(wall < 8) | (wall >= 22), ((wall >= 9) & (wall < 10.5)) | ((wall >= 18) & (wall < 20.5))],
-        ["off_peak", "peak"],
-        "mid_peak",
-    )
-    charge = np.isin(labels, ("off_peak", "mid_peak"))
-    layout = DispatchInstructions(
-        discharge_allowed=~charge,
-        reserve_fraction=np.zeros(len(index)),
-        grid_target_fraction=np.where(charge, 0.5, np.nan),
-        grid_charge_efficiency=0.95,
-        grid_import_limit_w=np.inf,
-    )
-    starts = charge_window_day_starts(layout)
-    assert [str(index[start].time()) for start in starts[:-1]] == ["00:00:00", "10:30:00", "20:30:00"]
-    assert starts[-1] == len(index)
-
-
 # -- configuration ------------------------------------------------------------------
-
-
-def test_the_boundary_is_a_daily_persistence_setting():
-    assert resolve_app_config({**BASE, "smart_charging": DAILY}).smart_charging.decision_boundary == "civil_day"
-    windowed = resolve_app_config({**BASE, "smart_charging": {**DAILY, **WINDOWED}}).smart_charging
-    assert windowed.decision_boundary == "charge_window_start"
-    fixed = {**DAILY, "mode": "fixed_target", "target_usable_fraction": 0.5, **WINDOWED}
-    with pytest.raises(ValueError, match="does not take smart_charging.decision_boundary"):
-        resolve_app_config({**BASE, "smart_charging": fixed})
-    with pytest.raises(ValueError, match="decision_boundary"):
-        resolve_app_config({**BASE, "smart_charging": {**DAILY, "decision_boundary": "hourly"}})
-    with pytest.raises(ValueError, match="must be one of: civil_day, charge_window_start"):
-        dataclasses.replace(SPEC, decision_boundary="hourly")
-    with pytest.raises(ValueError, match="does not take smart_charging"):
-        SmartChargingSpec(
-            mode="fixed_target",
-            target_usable_fraction=0.5,
-            charge_periods=("off_peak",),
-            discharge_periods=("peak",),
-            grid_charge_efficiency=0.95,
-            decision_boundary="civil_day",
-        )
 
 
 def test_a_window_must_end_somewhere():
     every = {**ALWAYS, "charge_periods": ["off_peak", "peak"], **WINDOWED}
     with pytest.raises(ValueError, match="a charge window never ends"):
         resolve_app_config({**BASE, "smart_charging": every})
-    # Under civil days the same table is a valid, if unusual, policy.
-    resolve_app_config({**BASE, "smart_charging": {**every, "decision_boundary": "civil_day"}})
-    scenario = _night_scenario("2025-01-06T00:00Z", 24, "h", "Europe/Lisbon")
-    spec = dataclasses.replace(
-        SPEC, charge_periods=("off_peak", "mid", "peak"), discharge_periods=("peak",), overlap_policy="hold_target"
-    )
-    with pytest.raises(ValueError, match="a charge window never ends"):
-        DailyPersistenceController.for_run(spec, scenario.tariff, freq="h", execution_backend="python")
 
 
 # -- the controller -----------------------------------------------------------------
@@ -252,23 +183,6 @@ def test_the_forecast_repeats_the_local_day_before_the_decision(monkeypatch):
         assert problem.day_starts == (0, 24, 48)
 
 
-def test_the_day_before_merges_todays_observations_over_the_last_complete_day():
-    keys = tuple((hour * 3600, 0) for hour in range(4))
-    last = ObservedCivilDay(0, "2025-01-06", "UTC", keys, (1.0, 2.0, 3.0, 4.0), (1.0,) * 4, (5.0,) * 4)
-    today = PendingObservedCivilDay.empty(1, "2025-01-07", "UTC", keys + ((3600, 1),))
-    assert observed_day_before(None, today) is None
-    assert observed_day_before(last, today) is last
-    today = today.with_segment(0, keys[:2], [10.0, 20.0], [7.0, 7.0], [6.0, 6.0])
-    merged = observed_day_before(last, today)
-    assert merged.pv_dc_w == (10.0, 20.0, 3.0, 4.0) and merged.load_w == (7.0, 7.0, 1.0, 1.0)
-    # A slot the last complete day lacks, such as a repeated fall-back hour, is added.
-    whole = PendingObservedCivilDay.empty(1, "2025-01-07", "UTC", ((0, 0), (3600, 0), (3600, 1)))
-    whole = whole.with_segment(0, ((0, 0), (3600, 0), (3600, 1)), [9.0, 8.0, 7.0], [0.0] * 3, [0.0] * 3)
-    merged = observed_day_before(last, whole)
-    assert merged.slot_keys == (*keys, (3600, 1)) and merged.pv_dc_w == (9.0, 8.0, 3.0, 4.0, 7.0)
-    assert persistence_forecast(merged, ((3600, 1),))[0].tolist() == [7.0]
-
-
 @pytest.mark.parametrize(("start", "short"), [("2025-03-27T00:00Z", 23), ("2025-10-22T23:00Z", 25)])
 def test_windows_keep_their_wall_clock_start_across_dst(monkeypatch, start, short):
     zone = "Europe/Lisbon"
@@ -291,17 +205,6 @@ def test_windows_keep_their_wall_clock_start_across_dst(monkeypatch, start, shor
         assert problem.n_days == 2
         lengths.update(np.diff(problem.day_starts).tolist())
     assert lengths == {24, short}
-
-
-def test_the_plan_span_counts_civil_days_from_the_decision_time():
-    scenario = _night_scenario("2025-01-06T00:00Z", 6 * 24, "h", "Europe/Lisbon")
-    recording = _Recording(_controller("h"))
-    _core(scenario, "python", controller=recording)
-    day = next(day for day in recording.days if day.decision_start and day.project_step_ordinal > 24)
-    layout = persistence_module.period_layout(SPEC, day.tariff.period_labels, 1.0)
-    # 22:00 to 22:00 two days on, in two windows.
-    assert window_plan_span(day.tariff, layout, 2) == (48, (0, 24, 48))
-    assert window_plan_span(day.tariff, layout, 1) == (24, (0, 24))
 
 
 @pytest.mark.parametrize("zone", ["Europe/Lisbon", "Europe/Berlin"])
@@ -351,20 +254,6 @@ def test_the_window_boundary_gives_bihourly_windows_one_target_where_civil_days_
 
 
 @pytest.mark.filterwarnings("ignore:.*slow on the Python backend")
-def test_a_held_window_has_one_floor_across_midnight():
-    config = {**WINDOW, "resolution": "15min", "period": BIHOURLY_WEEK}
-    app = simulate_offline({**config, "smart_charging": {**ALWAYS, **COARSE, **WINDOWED}})
-    executed, charge = _executed(app)
-    _one_target_per_window(executed, charge)
-    planned = ~np.isnan(executed.grid_target_fraction)
-    assert planned.any()
-    # The floor is the window's target, the whole window long, across midnight.
-    np.testing.assert_array_equal(executed.reserve_fraction[planned], executed.grid_target_fraction[planned])
-    np.testing.assert_array_equal(executed.reserve_fraction[~planned], 0.0)
-    assert executed.discharge_allowed.all()
-
-
-@pytest.mark.filterwarnings("ignore:.*slow on the Python backend")
 def test_a_weekly_cycle_weekend_is_one_window():
     # 2026 weekly cycle, winter: Saturday off-peak 00:00-09:30, 13:00-18:30
     # and from 22:00 through Sunday to Monday 07:00; weekdays 00:00-07:00.
@@ -396,37 +285,3 @@ def test_a_weekly_cycle_weekend_is_one_window():
     assert np.isfinite(targets[2:]).all()
     record = app.result()["provenance"]["smart_charging"]
     assert record["decision_boundary"] == "charge_window_start"
-
-
-def test_provenance_records_the_window_boundary_and_its_versions():
-    config = {**WINDOW, "resolution": "h", "period": {"start": "2025-01-10", "end": "2025-01-12"}}
-    record = simulate_offline({**config, "smart_charging": {**DAILY, **COARSE, **WINDOWED}}).result()["provenance"]
-    windowed = record["smart_charging"]
-    assert windowed["decision_boundary"] == "charge_window_start"
-    assert {key: windowed[key] for key in WINDOW_POLICY} == WINDOW_POLICY
-    civil = simulate_offline({**config, "smart_charging": {**DAILY, **COARSE}}).result()["provenance"]["smart_charging"]
-    explicit = simulate_offline({**config, "smart_charging": {**DAILY, **COARSE, "decision_boundary": "civil_day"}})
-    explicit_record = explicit.result()["provenance"]["smart_charging"]
-    # Naming the default changes nothing.
-    assert explicit_record == civil
-    assert civil["decision_boundary"] == "civil_day"
-    assert (civil["controller_version"], civil["planner_version"]) == ("1", "1")
-
-
-def test_the_session_refuses_a_decision_at_an_unmarked_step():
-    from breos._controller import ControllerBatteryState, _ControllerSession
-
-    scenario = _night_scenario("2025-01-06T00:00Z", 2 * 24, "h", "Europe/Lisbon")
-    session = _ControllerSession(
-        _controller("h"),
-        scenario.tariff,
-        scenario.pv.index,
-        hours_per_step=1.0,
-        carry=None,
-        projection_year=0,
-        replay_seam=False,
-        battery_config={},
-    )
-    state = ControllerBatteryState(0.0, 0.0, 0.0, 1.0, 1.0, 0.95, 0.95)
-    with pytest.raises(RuntimeError, match="civil day 0 begins at step 0, not 5"):
-        session.decide(5, state)

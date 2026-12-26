@@ -174,15 +174,37 @@ power_w = roof.evaluate(shading=[panel_1, panel_2])  # one row per panel, one co
 [`pv_arrays[i].shading`](../how-to/sky-model-and-horizon.md#apply-near-shading-from-a-layout-tool).
 Each row is the DC power of one module in W, after losses, and equals
 `dc_after_losses` from {py:func}`breos.solar.calculate_array_breakdowns` for
-that panel alone, bit for bit. With 100 panels this is about 4.5 times faster.
+that panel alone. With Numba installed the panels are solved in compiled code
+and agree to rounding, within 1e-12 W; `execution_backend="python"` gives the
+same bits.
+
+Tables that share their axes can also come as one mapping, with arrays. The
+values are then checked together, which saves time with fine tables:
+
+```python
+power_w = roof.evaluate(
+    shading={
+        "azimuth_deg": azimuth,
+        "elevation_deg": elevation,
+        "beam_shaded_fraction": fractions,  # array: panel, elevation, azimuth
+        "sky_view_factor": sky_view,  # one value, or one for each panel
+    }
+)
+```
+
 
 - A panel is one new module at its own maximum power point. Power lost because
   the modules of a string share one current is not included.
 - Every panel needs a table. A panel without shade takes a table of zeros. The
   tables replace the flat `shading` loss unless `loss_overrides` states that
   loss.
-- Only fixed panels are supported. A tracker or `module_shading` raises an
-  error.
+- For panels on a tracker, leave out `tilt` and `azimuth` and give `tracking`
+  with the tracker's settings, for example
+  `site.orientation(tracking="single_axis", gcr=0.4)`. The other trackers' shade
+  is included as in an array; see
+  [Shading between trackers](../getting-started/configuration.md#shading-between-trackers).
+  A panel's table then holds only the shade of other objects.
+- `module_shading` raises an error.
 - Prepared objects cannot be changed and can be pickled. To use several cores,
   send the orientation to worker processes. Threads give the same values but
   are not faster.

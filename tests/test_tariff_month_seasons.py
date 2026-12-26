@@ -652,7 +652,9 @@ def test_daily_persistence_plans_on_the_seasonal_prices(monkeypatch):
     # A window across the Q1/Q2 boundary keeps the planner run short.
     window = {"start": "2023-03-27", "end": "2023-04-04"}
     config = {key: value for key, value in BASE.items() if key != "projection_years"}
-    app = App({**config, "tariff": SEASONAL_TARIFF, "smart_charging": smart, "period": window})
+    config = {**config, "tariff": SEASONAL_TARIFF, "smart_charging": smart, "period": window}
+    # The compiled planner does not call the function watched here.
+    app = App({**config, "execution_backend": "python"})
     app.simulate()
     result = app.result()
     assert result["provenance"]["smart_charging"]["mode"] == "daily_persistence"

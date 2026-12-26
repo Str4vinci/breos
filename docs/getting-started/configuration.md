@@ -241,6 +241,81 @@ and a stable `blast_model` key. See the
 [degradation model reference](../api/degradation-models.md) for discovery,
 precedence, provenance, and engine selection.
 
+## A used battery
+
+`battery_initial_soh` starts the project with a used battery. `battery_kwh`
+stays the capacity it had when it was new:
+
+```toml
+battery_kwh = 10.0
+battery_initial_soh = 0.80   # 8 kWh left
+
+[battery_history]            # optional; these are the defaults
+temperature = 25.0           # °C
+min_soc = 0.20
+max_soc = 0.80
+cycles_per_day = 1.0
+```
+
+The health alone does not say how a battery ages from here: two batteries at
+80 % can be 4 or 11 years old, and ageing is fast at first and slower later.
+BREOS therefore repeats one day on a new battery until it reaches the starting
+health, and starts the project from that state. Without `[battery_history]`
+this is the reference day above. The method is the same for the native and the
+BLAST models.
+
+`degradation.battery_history` in the result reports the day used and the
+`years` and `full_cycles` it implies. Compare them with what the seller says,
+and change the day if they are far apart. One cycle between 80 % and 20 % is
+0.6 full cycles, so with the native model
+`cycles_per_day = full cycles / (days × (max_soc − min_soc))`. For a battery
+that was mostly stored, set `cycles_per_day = 0`; it then rests at `max_soc`.
+
+The past matters. We compared five others with the reference day, with the native
+model, starts at 75 to 90 % and four future uses. After 5 years, the batteries
+cycled at 15 to 25 °C differed by up to 2 percentage points of health. One
+stored hot and full had lost 2 to 5 points more. A hot past between 90 and
+100 % can also differ by about 4 points, so describe such a past.
+
+- The starting health must be above `battery_eol_percentage`. The project starts
+  on the last day of the past on which the battery is still at or above it.
+- A past that does not reach the starting health within 40 years is refused.
+- The state of charge refers to the capacity left. The default 0.5 C power limit
+  refers to the capacity when new.
+- `full_cycles` of the past stay out of the yearly use. `cumulative_fec` in
+  `battery_degradation_history` belongs to the battery and includes them.
+- A worn battery is replaced by a new one, priced at `storage_cost_per_kwh`. If
+  that is the price of the used one, set `battery_replacement_cost` too. To
+  replace it with another used battery, see below.
+- The native model has no sudden late loss of capacity, so it can be too
+  optimistic for a battery below about 80 %.
+- Most BLAST models were not tested over the reference day. Their warnings say
+  "In the battery's past" when they come from it.
+- The BLAST model `lmo_gr_nissanleaf_66ah_2nd` was fitted to used cells. Leave
+  `battery_initial_soh` out, and give the capacity left today as `battery_kwh`.
+
+### A used battery as the replacement
+
+`battery_replacement_soh` sets the health of the battery that replaces a worn
+one. The first battery can be new or used:
+
+```toml
+battery_kwh = 10.0
+battery_replacement_soh = 0.80
+battery_replacement_cost = 1800.0  # the price of the used battery
+```
+
+The replacement has the same `battery_kwh` when new and the same past as
+`[battery_history]` describes, so it brings its own age, cycles and resistance.
+It arrives charged to `battery_max_soc` of the capacity left, and that energy
+counts as neither solar nor grid energy. `degradation.battery_replacement` in
+the result reports its health and past.
+
+- The health must be above `battery_eol_percentage`.
+- `battery_replacement_cost` is required, because `storage_cost_per_kwh` is the
+  price of the first battery.
+- Every replacement in the project has this health and price.
+
 ## Battery replacement at the end of the horizon
 
 BREOS replaces the battery when its state of health falls to
@@ -684,7 +759,8 @@ this permits mixed front-only and bifacial systems.
 BREOS keeps its existing unshaded front-side transposition chain and uses
 pvlib's infinite-sheds row geometry for the rear side only. This hybrid is a
 good approximation in the low-GCR limit, but it is front-optimistic for dense
-ground-mount rows because front-side row shading is not modeled. The rear
+ground-mount rows because front-side row shading is modeled only for
+[tracker rows that do not backtrack](#shading-between-trackers). The rear
 estimate uses Hay-Davies when the front selects it and isotropic transposition
 for every other front-side model. Rear irradiance is included in the thermal
 balance as well as in DC power, so the cell-temperature model sees the
@@ -736,12 +812,65 @@ Each array may also set its own `transposition_model`, overriding the
 top-level default for that array only.
 
 Arrays inherit `tracking` and the tracker geometry (`axis_tilt`,
-`axis_azimuth`, `max_angle`, `backtrack`, `cross_axis_tilt`, and
-`dual_axis_max_tilt`) from the top level, and an array may override any of
+`axis_azimuth`, `max_angle`, `backtrack`, `cross_axis_tilt`,
+`dual_axis_max_tilt`, and `dual_axis_layout`) from the top level, and an array may override any of
 them. So a top-level `tracking = "single_axis"` makes every array a tracker
 unless the array sets `tracking = "fixed"`. An array entry accepts only the
 keys named in this section and the sky, ground, and bifacial keys; any other
 key, such as a misspelled `tlt`, is rejected.
+
+### Shading between trackers
+
+**Single-axis trackers.** `gcr` is the row width divided by the row spacing. How
+a tracker uses it depends on `backtrack`:
+
+| `backtrack` | With the sun low | Result |
+| --- | --- | --- |
+| `true` (default) | The rows turn back towards flat, so that they do not shade each other. | The panels face the sun less directly. |
+| `false` | The rows keep facing the sun. | Each row loses the share of the direct and circumsolar light that the next row blocks. |
+
+**Dual-axis trackers.** Without more information, BREOS models one tracker with
+nothing near it. If several trackers stand together, describe them in
+`dual_axis_layout`. This example has two trackers, 12 m apart from east to west:
+
+```toml
+tracking = "dual_axis"
+n_modules = 30
+
+[dual_axis_layout]
+width_m = 8.0
+height_m = 5.0
+trackers_east_west = 2
+spacing_east_west_m = 12.0
+```
+
+The modules of the array are spread evenly over the trackers. Each tracker loses
+the direct and circumsolar light that the others block, and the array gets the
+mean. `gcr` has no effect on the shade between dual-axis trackers.
+
+The loss appears in the `near_shading` stage of `pv_loss_waterfall`. If the
+array also has its own shading, that shading reduces the light that the other
+trackers let through.
+
+The flat 3 % shading loss stands for the surroundings, so it stays beside the
+shade between trackers. For an open site, set
+`pv_loss_overrides = { shading = 0 }`. An array with a `shading` table has no
+flat shading loss, unless `pv_loss_overrides` states one.
+
+The model has these limits:
+
+- Every single-axis row counts as one inside a field of long rows. The outer
+  rows, which get less shade, are not treated apart.
+- Dual-axis trackers stand on flat ground, in a grid along east-west and
+  north-south.
+- The shade is even over a module. The extra loss from bypass diodes is not
+  modeled.
+- The sky light that trackers hide from each other is not modeled.
+- On a cross slope (`cross_axis_tilt`), some shade can remain with
+  backtracking. It is not modeled.
+- The ground of a sloping field does not hide the sun. Use a
+  [terrain horizon](../how-to/sky-model-and-horizon.md#apply-a-custom-terrain-horizon)
+  for that.
 
 ## String topology checks
 
@@ -1134,7 +1263,8 @@ voltage_v = 400
 `phases = 1`, `voltage_v` is line to neutral and two conductors carry the
 current; with 3, it is line to line and three do. `conductor` is copper by
 default, `power_factor` 1, and `conductor_temp_c` 50 °C when unstated, which
-the result reports as assumed. Grid charging through the same cable is not
+the result reports as assumed. A cable that would lose more than 50 % at the
+rated AC power is refused. Grid charging through the same cable is not
 charged. Without `[ac_cable]` the AC side has no cable loss beyond any
 `wiring` loss you keep (see [DC cables](#dc-cables)). With several inverters
 it is the run they share; see [Several inverters](#several-inverters).
@@ -1254,6 +1384,32 @@ yourself, for example the pack alone when you expect to keep the inverter.
 `replacement_cost_learning` lowers the pack's price, not the inverter's. The
 terminal health credit always values the pack alone.
 
+A battery's price has a fixed part too. `installation_cost_battery` is paid
+once, at the start. A replacement does not repeat it; its own fixed part, such
+as labour, is `battery_replacement_cost_fixed`, 0 by default:
+
+| Price | Paid at the start | Paid at each replacement |
+| --- | --- | --- |
+| `storage_cost_per_kwh` × capacity | yes | yes, lowered by `replacement_cost_learning` |
+| `installation_cost_battery` | yes | no |
+| `battery_replacement_cost_fixed` | no | yes |
+
+`battery_replacement_cost` replaces the whole last column.
+
+Part of an inverter's price does not depend on its size. `inverter_cost_fixed`
+adds an amount for each PV or hybrid inverter, and `battery_inverter_cost_fixed`
+for an AC-coupled battery's own inverter. Both are 0 by default:
+
+```toml
+[costs]
+inverter_cost_per_kw_simple = 48.37
+inverter_cost_fixed = 250.0
+inverter_replacement_labour = 180.0  # see Inverter replacement
+```
+
+A system has one inverter, or one for each entry of `[[inverters]]`. Each
+microinverter is an entry, so give the price of one unit.
+
 ### Inverter replacement
 
 The PV or hybrid inverter is bought again every `inverter_lifetime_years`,
@@ -1270,20 +1426,24 @@ inverter_lifetime_years = 12        # whole years
   for one.
 - BREOS gives no credit for the life an inverter has left at the end. A
   20-year study pays in full for an inverter that serves 5 of its 15 years.
-- The price is the inverter price above times the AC rating. Each of
-  several `[[inverters]]` pays its share by AC rating, and can set its own
-  `lifetime_years`.
+- The price is the inverter price per kW times the AC rating, plus
+  `inverter_cost_fixed`. Each of several `[[inverters]]` pays for its own
+  rating and its own fixed price, and can set its own `lifetime_years`.
+- `inverter_replacement_labour` adds the work of each replacement, 0 by
+  default. Every inverter pays it, also when two are replaced in one year, and
+  it rises with `inflation_rate`. The first installation does not pay it.
 - An AC-coupled battery's inverter is replaced with the battery. Set
   `battery_inverter_lifetime_years`, whole years or `"never"`, to replace it
   on its own instead: a battery replacement then pays for the pack alone, and
-  a battery that has been retired gets no new inverter.
+  a battery that has been retired gets no new inverter. Only an inverter
+  replaced on its own pays the labour.
 - Vehicle chargers are not replaced.
 - `replacement_cost_learning` is for batteries and does not lower it.
 
 The result reports `inverter_replacements`, counting each inverter, and
 `inverter_replacement_cost_t0_prices`, and each `financial` row has its
-`cost_inverter_replacement`. An inverter with a price of 0 costs nothing to
-replace and is not counted. `App.revalue` can change the two top-level lifetimes
+`cost_inverter_replacement`; both include the labour. An inverter with a price
+and labour of 0 costs nothing to replace and is not counted. `App.revalue` can change the two top-level lifetimes
 without a new simulation, except in a run with
 `battery_replacement_decision = "economic"`, where new prices can change the
 decisions. The optimizer takes `[financials] inverter_lifetime_years` and
@@ -1293,6 +1453,23 @@ For full control, build a {py:class}`~breos.economics.CostParams` and
 {py:class}`~breos.emissions.EmissionsParams` yourself and call the lower-level
 functions documented in the [Cost and emissions API](../api/cost-analysis.md).
 
+### A PV price per installed kWp
+
+Offers and surveys usually price a whole installed PV system. To enter such a
+price, set the costs per module to 0 and use two keys. BREOS prices the
+inverter apart, because it is replaced during the project, so leave it out of
+the price per kWp. A system quoted at 5706 plus 1760 per kWp, of which 40 per
+kWp is the inverter:
+
+```toml
+[costs]
+installation_cost_pv = 5706         # once, if there are modules
+installation_cost_per_kwp = 1720    # 1760 less the inverter
+module_cost_per_w = 0
+installation_cost_per_module = 0
+other_cost_per_module = 0
+```
+
 ## Currency
 
 A run has one currency, an ISO 4217 code such as `EUR`, `USD` or `GBP`. Every
@@ -1301,9 +1478,10 @@ does not convert between currencies and does not check whether prices are
 realistic; it checks that every amount is labelled with the run's currency.
 
 The run's currency is the top-level `currency` key, else the `[tariff]`
-`currency`, else `EUR`. The bundled cost presets and the
+`currency`, else `EUR`. Each bundled cost preset is in the currency of its
+country: `cost_preset = "residential_ch"` needs `currency = "CHF"`. The
 {py:class}`~breos.economics.CostParams` defaults are in EUR, so a run in
-another currency gives its own costs:
+another currency without a preset gives its own costs:
 
 ```toml
 currency = "USD"
@@ -1323,7 +1501,7 @@ maintenance_cost_per_panel = 12
 ```
 
 - A cost preset in another currency than the run's is an error. BREOS never
-  relabels a EUR preset as another currency.
+  relabels a preset as another currency.
 - In a run whose currency is not EUR, every cost the run prices with whose
   default is not zero must be set under `[costs]`. The error names the keys
   that are missing. A PV-only run does not need the battery costs, and a run
@@ -1433,7 +1611,7 @@ basis = "battery_health_fraction"
 
 The default `basis = "none"`, also used when the table or key is omitted,
 leaves the residual value out. No other keys are accepted. It inherits
-`battery_eol_percentage` and the resolved full replacement-pack price,
+`battery_eol_percentage` and the resolved full price of a new pack,
 including cost overrides; there is no separate threshold or price.
 
 With final SOH fraction `h` and replacement threshold `h*`, the fraction is
@@ -1445,6 +1623,13 @@ with an 80 % threshold is valued at half the replacement price. That is half
 of the capacity-health margin, not necessarily half of the pack's remaining
 service life or market value: degradation can be nonlinear, and capacity
 health omits resistance-related limits.
+
+With a [used replacement](#a-used-battery-as-the-replacement) of health `h_r`,
+the price is `battery_replacement_cost` and the fraction is
+`clip((h - h*) / (h_r - h*), 0, 1)`: a battery as healthy as the used one is
+worth its price, and a healthier one no more than that. An AC-coupled battery
+then needs `battery_inverter_lifetime_years`, so that the price is the battery
+alone.
 
 The nominal residual value at exactly project time `T` is the fraction times the
 replacement price `C0 × (1 + inflation_rate)^T ×

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import functools
 import json
+import math
 from contextlib import contextmanager
 from contextvars import ContextVar
 from copy import deepcopy
@@ -10,10 +12,11 @@ from dataclasses import asdict, dataclass, replace
 from datetime import timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterator, Mapping, NamedTuple, TypeVar, cast
+from urllib.parse import parse_qs
 
 import numpy as np
 import pandas as pd
-from pvlib.location import Location
+from pvlib.location import Location, lookup_altitude
 
 from breos.app_config import (
     APP_CONFIG_FIELDS,
@@ -24,11 +27,13 @@ from breos.app_config import (
 )
 from breos.electrical import string_cable_loss, string_limited_dc
 from breos.inverter import AcCable, InverterConversion, InverterUnits, ac_derate
+from breos.nasa_power import fetch_nasa_power_weather
 from breos.pv import _solver
 from breos.pv.decomposition import decompose_ghi, needs_decomposition, weather_step
 from breos.pv.horizon import apply_terrain_horizon_profile
 from breos.pv.model_options import DEFAULT_SOLAR_POSITION, configured_pv_model_kwargs, solar_position_warning_scope
 from breos.pv.shading import ModuleMeanShading
+from breos.pv.tracker_shading import DualAxisLayout
 from breos.pv_modules import get_module
 from breos.solar import (
     PVProductionBreakdown,
@@ -38,7 +43,13 @@ from breos.solar import (
     _PVArray,
     _sum_pv_breakdowns,
 )
-from breos.utils import _has_fixed_utc_offset, get_hours_per_step, remap_datetime_index_years
+from breos.utils import (
+    _has_fixed_utc_offset,
+    dominant_year,
+    get_hours_per_step,
+    remap_datetime_index_years,
+    warn_caller,
+)
 from breos.weather import (
     WEATHER_METADATA_KEY,
     AmbiguousWeatherError,
@@ -169,7 +180,7 @@ def remap_tmy_year(df: pd.DataFrame, target_year: int) -> pd.DataFrame:
         return df
     was_tz = idx.tz
     own_clock = was_tz is not None and _has_fixed_utc_offset(was_tz)
-    dominant_year: int | None = None
+    source_year: int | None = None
     if own_clock:
         idx_shift = idx
     elif was_tz is not None:
@@ -177,13 +188,13 @@ def remap_tmy_year(df: pd.DataFrame, target_year: int) -> pd.DataFrame:
         # day, and the shift moves every other instant as a UTC shift would.
         # The year is the zone's own: rows at local New Year can read as the
         # year before on a February offset that differs from January's.
-        dominant_year = cast(int, idx.year.value_counts().idxmax())
-        idx_shift = idx.tz_convert(_leap_day_clock(was_tz, dominant_year))
+        source_year = dominant_year(idx)
+        idx_shift = idx.tz_convert(_leap_day_clock(was_tz, source_year))
     else:
         idx_shift = idx.tz_localize("UTC")
-    if dominant_year is None:
-        dominant_year = cast(int, idx_shift.year.value_counts().idxmax())
-    offset = target_year - dominant_year
+    if source_year is None:
+        source_year = dominant_year(idx_shift)
+    offset = target_year - source_year
     if offset == 0:
         return fill_leap_day(df)
     weather_metadata = deepcopy(df.attrs.get(WEATHER_METADATA_KEY))
@@ -317,6 +328,13 @@ def _format_utc_offset(seconds: int) -> str:
     return f"UTC{'-' if seconds < 0 else '+'}{hours}:{minutes:02d}"
 
 
+def _whole_hour_offsets(index: pd.DatetimeIndex, timezone: str) -> bool:
+    """Whether ``timezone`` is a whole number of hours from UTC at every one of ``index``'s instants."""
+    ticks_per_hour = {"s": 3600, "ms": 3_600_000, "us": 3_600_000_000, "ns": 3_600_000_000_000}[index.unit]
+    clock = index.tz_convert(timezone).tz_localize(None)
+    return not ((clock.asi8 - index.asi8) % ticks_per_hour).any()  # type: ignore[attr-defined]  # pandas-stubs omits asi8
+
+
 def require_hourly_weather_on_local_hours(weather: pd.DataFrame, freq: str, timezone: str) -> None:
     """Raise when hourly weather cannot share an instant with the location's local hours.
 
@@ -331,6 +349,8 @@ def require_hourly_weather_on_local_hours(weather: pd.DataFrame, freq: str, time
     if get_hours_per_step(freq) != 1.0:
         return
     index = cast(pd.DatetimeIndex, weather.index)
+    if _whole_hour_offsets(index, timezone):
+        return
     utc = index.tz_convert("UTC").tz_localize(None)
     offsets = np.asarray((index.tz_convert(timezone).tz_localize(None) - utc) // pd.Timedelta(seconds=1), np.int64)
     utc_seconds = np.asarray((utc - pd.Timestamp(0)) // pd.Timedelta(seconds=1), np.int64)
@@ -440,6 +460,10 @@ def resample_hourly_weather(
     if not weather.index.is_monotonic_increasing:
         weather = weather.sort_index()
     index = weather.index
+    ticks = np.diff(index.asi8)  # type: ignore[attr-defined]  # pandas-stubs omits asi8
+    if freq != "15min" and ticks[0] > 0 and (ticks == ticks[0]).all() and index[1] - index[0] <= pd.Timedelta(hours=1):
+        # Evenly stepped weather for an hourly study, which the checks below return as it is.
+        return weather
     gaps = index.to_series().diff().iloc[1:].reset_index(drop=True)
     # The most common interval is the step, so neither a missing row nor one
     # stray extra row changes it.
@@ -476,6 +500,67 @@ def resample_hourly_weather(
     return weather
 
 
+@functools.lru_cache(maxsize=8)
+def _altitude(latitude: float, longitude: float) -> float:
+    """pvlib's altitude of a site, which it reads from its terrain file each time a ``Location`` has none."""
+    return lookup_altitude(latitude, longitude)
+
+
+def _site_location(resolved: ResolvedAppConfig) -> Location:
+    """``Location(lat, lon, tz=timezone)`` of the run's site, at the altitude pvlib gives it."""
+    return Location(resolved.lat, resolved.lon, tz=resolved.timezone, altitude=_altitude(resolved.lat, resolved.lon))
+
+
+# Weather grids are tens of km wide; a file stating coordinates farther than
+# this from the configured location is likely for another site.
+_WEATHER_DISTANCE_WARN_KM = 50.0
+
+
+def _weather_coordinates(metadata: Mapping[str, Any]) -> tuple[float, float] | None:
+    """The site coordinates a weather file's metadata states, or None.
+
+    Open-Meteo files state ``latitude`` and ``longitude``; a PVGIS fetch states
+    them in its API response, and older PVGIS sidecars only in the request URL.
+    """
+    api = metadata.get("api_metadata")
+    inputs = api.get("inputs") if isinstance(api, Mapping) else None
+    places = [metadata, inputs.get("location") if isinstance(inputs, Mapping) else None]
+    pairs = [(place.get("latitude"), place.get("longitude")) for place in places if isinstance(place, Mapping)]
+    request = metadata.get("provider_api_request")
+    if isinstance(request, str):
+        query = parse_qs(request.partition("?")[2])
+        pairs.append((query.get("lat", [None])[0], query.get("lon", [None])[0]))
+    for pair in pairs:
+        if any(isinstance(value, bool) for value in pair):
+            continue
+        try:
+            latitude, longitude = map(float, pair)  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            continue
+        if abs(latitude) <= 90.0 and abs(longitude) <= 360.0:  # also refuses a value that is not finite
+            return latitude, longitude
+    return None
+
+
+def warn_if_weather_far_away(weather: pd.DataFrame, latitude: float, longitude: float) -> None:
+    """Warn when the weather file states coordinates far from the configured location."""
+    stated = _weather_coordinates(weather.attrs.get(WEATHER_METADATA_KEY) or {})
+    if stated is None:
+        return
+    lat1, lon1, lat2, lon2 = map(math.radians, (*stated, latitude, longitude))
+    # Great-circle distance by the haversine formula, on a 6371 km sphere.
+    h = math.sin((lat2 - lat1) / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin((lon2 - lon1) / 2) ** 2
+    distance = 2 * 6371.0 * math.asin(min(1.0, math.sqrt(h)))
+    if distance > _WEATHER_DISTANCE_WARN_KM:
+        # 5000 and 12 345, as the documentation writes numbers.
+        km = f"{distance:.0f}" if distance < 10000 else f"{distance:,.0f}".replace(",", " ")
+        warn_caller(
+            f"The weather file's coordinates ({stated[0]:g}, {stated[1]:g}) are {km} km from the configured "
+            f"location ({latitude:g}, {longitude:g}). Check location.latitude and location.longitude, or use "
+            "weather for this site.",
+        )
+
+
 def load_weather_for_simulation(
     resolved: ResolvedAppConfig,
     freq: str,
@@ -487,6 +572,8 @@ def load_weather_for_simulation(
     solar_position: str = DEFAULT_SOLAR_POSITION,
     irradiance_resampling: str = "auto",
     weather_source: str | None = None,
+    weather_provider: str = "pvgis",
+    weather_year: str | int = "typical",
     period: SimulationPeriod | None = None,
     weather_file: str | None = None,
     irradiance_decomposition: str | None = None,
@@ -510,6 +597,9 @@ def load_weather_for_simulation(
     filename's source part. A requested source with no matching file is also
     an error, so it never silently becomes a PVGIS fetch.
 
+    ``weather_provider = "nasa-power"`` skips the scan and fetches
+    ``weather_year`` from NASA POWER.
+
     ``irradiance_decomposition`` names the pvlib model that estimates DNI and
     DHI for weather with GHI only (see :func:`breos.pv.decomposition.decompose_ghi`).
     It runs on the restamped weather at its own resolution, before the
@@ -522,6 +612,10 @@ def load_weather_for_simulation(
     if weather_file is not None:
         weather = read_weather_csv(weather_file)
         _require_one_year_weather(weather)
+    elif weather_provider == "nasa-power":
+        weather, _ = fetch_nasa_power_weather(
+            resolved.lat, resolved.lon, weather_year, sample_year=start_year, timezone=resolved.timezone
+        )
     elif resolved.loc_key and weather_path.is_dir():
         try:
             weather = deps.load_weather(
@@ -537,6 +631,9 @@ def load_weather_for_simulation(
                 f"to one of: {', '.join(exc.sources)}; or leave one matching file in the directory."
             ) from exc
 
+    if weather is not None:
+        warn_if_weather_far_away(weather, resolved.lat, resolved.lon)
+
     if weather is None and weather_source is not None:
         raise FileNotFoundError(
             f"'weather_source' is {weather_source!r}, but no cached TMY weather file "
@@ -545,13 +642,19 @@ def load_weather_for_simulation(
         )
 
     if weather is None:
-        weather, _ = deps.fetch_tmy_weather_data(
-            latitude=resolved.lat,
-            longitude=resolved.lon,
-            sample_year=start_year,
-            timezone=resolved.timezone,
-            use_horizon=horizon_profile is None,
-        )
+        try:
+            weather, _ = deps.fetch_tmy_weather_data(
+                latitude=resolved.lat,
+                longitude=resolved.lon,
+                sample_year=start_year,
+                timezone=resolved.timezone,
+                use_horizon=horizon_profile is None,
+            )
+        except OSError as exc:  # every error of requests is one
+            raise ConnectionError(
+                f"PVGIS did not supply weather ({type(exc).__name__}: {exc}). Try again later, set 'weather_file' to "
+                "a weather file, or set 'weather_provider' to 'nasa-power' (CLI: --weather-provider nasa-power)."
+            ) from exc
 
     _ensure_weather_horizon_metadata(weather)
     # Both weather loaders return a DatetimeIndex.
@@ -568,7 +671,7 @@ def load_weather_for_simulation(
     if irradiance_decomposition is not None:
         weather = decompose_ghi(
             weather,
-            Location(resolved.lat, resolved.lon, tz=resolved.timezone),
+            _site_location(resolved),
             irradiance_decomposition,
             solar_position=solar_position,
         )
@@ -590,7 +693,7 @@ def load_weather_for_simulation(
     if horizon_profile is not None:
         weather = apply_terrain_horizon_profile(
             weather,
-            Location(resolved.lat, resolved.lon, tz=resolved.timezone),
+            _site_location(resolved),
             horizon_profile,
             freq=freq,
             solar_position=solar_position,
@@ -652,7 +755,7 @@ def _build_pv_production_breakdown(
 
     Only an array that sets ``age_years`` starts degraded; later years scale this production.
     """
-    location = Location(resolved.lat, resolved.lon, tz=resolved.timezone)
+    location = _site_location(resolved)
     options = configured_pv_model_kwargs(cfg)
     grid = _prepare_solarpos_and_weather(weather, location, cfg["resolution"], options.pop("solar_position"))
     if resolved.pv_arrays:
@@ -677,6 +780,7 @@ def _build_pv_production_breakdown(
                 backtrack=cfg["backtrack"],
                 cross_axis_tilt=cfg["cross_axis_tilt"],
                 dual_axis_max_tilt=cfg["dual_axis_max_tilt"],
+                dual_axis_layout=DualAxisLayout.from_mapping(cfg["dual_axis_layout"]),
             )
         ]
     ages = [arr.get("age_years", 0.0) for arr in resolved.pv_arrays or [{}]]
@@ -700,7 +804,7 @@ def _build_pv_production_breakdown(
     cabled = electrical is not None and any(string.has_cable for string in electrical.strings)
     if string_level:
         assert electrical is not None
-        energy = string_limited_dc(electrical, arrays)
+        energy = string_limited_dc(electrical, arrays, compiled=cfg["execution_backend"] == "numba")
         parallel, shading = energy.parallel_mismatch, energy.shading
         return replace(
             total,
@@ -768,6 +872,8 @@ def prepare_simulation_inputs(
         irradiance_resampling=cfg["irradiance_resampling"],
         irradiance_decomposition=cfg["irradiance_decomposition"],
         weather_source=cfg["weather_source"],
+        weather_provider=cfg["weather_provider"],
+        weather_year=cfg["weather_year"],
         period=period,
         weather_file=cfg["weather_file"],
     )
@@ -1138,6 +1244,8 @@ def _weather_files_fingerprint(cfg: dict[str, Any], resolved: ResolvedAppConfig)
     """
     if cfg["weather_file"] is not None:
         paths = [Path(cfg["weather_file"])]
+    elif cfg["weather_provider"] == "nasa-power":
+        paths = []
     else:
         directory = Path.cwd() / "weather"
         paths = []

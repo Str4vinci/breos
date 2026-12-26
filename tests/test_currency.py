@@ -29,7 +29,7 @@ EUR_COSTS = {
     "electricity_sold_cost": 0.04,
     "daily_power_cost": 0.3,
     "module_cost_per_w": 0.125,
-    "inverter_cost_per_kw_hybrid": 102.58,
+    "inverter_cost_per_kw_hybrid": 102.48,
     "inverter_cost_per_kw_simple": 48.37,
     "storage_cost_per_kwh": 500.0,
     "installation_cost_per_module": 350.0,

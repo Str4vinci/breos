@@ -138,6 +138,11 @@ The terminal credit (E10) still values the pack alone. The economic decision
 (E14) compares alternatives at the new price, so it can keep or retire a
 pack that it replaced before.)*
 
+*(Amended 2026-12-24: a calculated replacement price also has a fixed part,
+`battery_replacement_cost_fixed`, 0 by default, for labour and whatever else
+does not depend on the pack's size. Learning does not lower it, a configured
+whole price does not get it, and the terminal credit does not value it.)*
+
 ### E5. Fixed charge by simulated duration — Accepted 2026-09-27
 
 The daily charge is `fixed_charge_per_day × simulated hours / 24`. A whole
@@ -314,7 +319,11 @@ routine (E3/E4): `C0 × (1 + inflation_rate)^T ×
 price at t = 0, including cost overrides. *(Amended by ADR 0004 C9 in 0.8.0:
 `C0` is the pack price that `replacement_event_cost` computes from
 `battery_cost_per_kwh`, never `battery_replacement_cost`, so a bundled
-replacement price does not credit an inverter.)* The nominal credit is this price
+replacement price does not credit an inverter.)* *(Amended in 0.10: a used
+replacement of health `h_r`, `battery_replacement_soh`, has no price per kWh,
+so `C0` is `battery_replacement_cost` and `f = clip((h - h*) / (h_r - h*), 0,
+1)`. For an AC-coupled battery it needs `battery_inverter_lifetime_years`, so
+that the price holds no inverter.)* The nominal credit is this price
 times `f`, and its present value is discounted by `(1 + discount_rate)^T`,
 the same convention as other year-T flows. This uses exponent T, not T − 1
 (the annual energy-flow exponent), and no mid-year fallback.
@@ -692,13 +701,21 @@ again every `inverter_lifetime_years`, 15 by default.
   In a community each site has its own lifetime, and an asset's swaps pass to
   its owners with its other yearly costs. The key only prices, so
   `App.revalue` changes it without a simulation.
-- **Several inverters.** Each of `[[inverters]]` pays its share of
-  `inverter_cost` by AC rating and can set its own `lifetime_years`.
+- **Several inverters.** Each of `[[inverters]]` pays its share of the
+  price per kW by AC rating, and can set its own `lifetime_years`.
 - **AC-coupled battery.** Its inverter is replaced with the battery (E4).
   With `battery_inverter_lifetime_years` it follows its own schedule instead,
   a battery replacement prices the pack alone, and the swaps stop when the
   battery is retired (E12), since a new inverter would serve nothing.
 - **Not included.** Vehicle chargers are not replaced. A swap causes no downtime.
+- **Amended 2026-12-24: fixed price and labour.** Each inverter costs its
+  price per kW times its rating plus a fixed price (`inverter_cost_fixed`, and
+  `battery_inverter_cost_fixed` for an AC-coupled battery's own), at the start
+  and at every swap. A swap on the inverter's own schedule also pays
+  `inverter_replacement_labour`, once per inverter. A battery inverter replaced
+  with its battery pays no labour, because BREOS prices none for the battery.
+  All three are 0 by default. `calculate_costs` reports how many inverters are
+  installed, so that a site without one pays neither.
 
 With a 20-year horizon the Porto quickstart pays 451 EUR × (1.02 / 1.03)^15 =
 390 EUR, and its NPV falls from 5035 to 4646 EUR.
