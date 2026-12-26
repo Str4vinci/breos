@@ -2,6 +2,14 @@
 
 All notable changes to BREOS are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased]
+
+### Added
+
+- `breos.pick_designs` names a few designs of a sizing search: the one with the
+  best NPV, and the one with the best NPV at each level of grid independence you
+  give, with the NPV each gives up. It simulates nothing.
+
 ## [0.10.0] - 2026-12-26
 
 BREOS 0.10.0 sizes and prepares systems on trackers, models used batteries, has

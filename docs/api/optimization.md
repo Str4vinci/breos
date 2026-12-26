@@ -506,6 +506,7 @@ settings. `extend_search_horizon` does not accept the file of a list, and
    breos.optimization.extend_search_horizon
    breos.optimization.evaluate_design_list
    breos.optimization.evaluate_projected_design
+   breos.optimization.pick_designs
    breos.optimization_config.resolve_optimization_config
 ```
 
