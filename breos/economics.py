@@ -1194,8 +1194,9 @@ def add_co2_projection(proj: pd.DataFrame, year_rows: pd.DataFrame, emissions_pa
             column = f"PV_Origin_{source}_AC_Export_kWh"
             if column in year_rows:
                 pv_export += year_rows[column].to_numpy()
-        # Netted energy was used on site, so it is not PV that left.
-        pv_export = pv_export - netted
+        # Each export source loses its proportional share of the offset, as on the bill.
+        export = year_rows["Export_kWh"].to_numpy()
+        pv_export *= np.divide(export - netted, export, out=np.ones(len(export)), where=export > 0.0)
     co2_proj = calculate_co2_projection(
         proj["PV_Production_kWh"].to_numpy(),
         proj["Export_kWh"].to_numpy() - netted,

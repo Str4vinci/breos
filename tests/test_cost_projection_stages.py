@@ -104,7 +104,10 @@ def test_valuation_does_not_discount():
     assert flows.attrs["total_replacement_cost"] == 2100.0
 
 
-@pytest.mark.parametrize("ledger", ["full", "vehicle without its reference household", "generation only"])
+@pytest.mark.parametrize(
+    "ledger",
+    ["full", "vehicle without its reference household", "vehicle exporting only grid energy", "generation only"],
+)
 def test_avoided_emissions_leave_out_what_is_netted_at_the_meter(ledger):
     """100 kWh that import and export share in a step count as if neither had happened."""
     rows = _rows().assign(PV_Export_kWh=lambda frame: frame["Export_kWh"])
@@ -114,8 +117,12 @@ def test_avoided_emissions_leave_out_what_is_netted_at_the_meter(ledger):
         )
     if ledger.startswith("vehicle"):
         rows["Grid_AC_To_Vehicle_kWh"] = 100.0
+    exports = ["Export_kWh", "PV_Export_kWh"]
+    if ledger == "vehicle exporting only grid energy":
+        rows["PV_Export_kWh"] = 0.0
+        exports.remove("PV_Export_kWh")
     gross = rows.assign(Netted_At_Meter_kWh=100.0)
-    for column in ("Import_kWh", "Export_kWh", "PV_Export_kWh"):
+    for column in ("Import_kWh", *exports):
         gross[column] = rows[column] + 100.0
     results = []
     for year_rows in (rows, gross):
