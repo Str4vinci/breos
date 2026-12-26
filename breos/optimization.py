@@ -2171,15 +2171,17 @@ def _no_feasible_message(evaluated: pd.DataFrame, opening: str | None = None) ->
     return f"{opening} Constraints broken: {named or 'none'}."
 
 
-def _grid_neighbours(problem: Any, x: Sequence[float], genes: Sequence[int]) -> list[np.ndarray]:
-    """The designs one grid step from ``x`` in one of ``genes``, inside the bounds."""
+def _grid_neighbours(
+    problem: Any, x: Sequence[float], genes: Sequence[int], directions: Sequence[int] = (-1, 1)
+) -> list[np.ndarray]:
+    """The designs one grid step down (-1) or up (1) from ``x`` in one of ``genes``, inside the bounds."""
     neighbours = []
     for gene in genes:
         step = problem.gene_steps[gene]
         lowest = np.ceil(problem.xl[gene] / step) * step
         highest = np.floor(problem.xu[gene] / step) * step
-        for delta in (-step, step):
-            value = x[gene] + delta
+        for direction in directions:
+            value = x[gene] + direction * step
             if lowest - 1e-9 <= value <= highest + 1e-9:
                 neighbour = np.array(x, dtype=float)
                 neighbour[gene] = value
@@ -2286,14 +2288,16 @@ def _spread_order(n: int) -> list[int]:
     return list(order)
 
 
-def _nearest_to_feasible(problem: Any) -> Tuple[float, ...]:
-    """The design scored that breaks its constraints by the least, each as a share of its limit."""
+def _nearest_to_feasible(problem: Any) -> list[Tuple[float, ...]]:
+    """The designs scored that break its constraints by the least, each as a share of its limit."""
     limits = problem.config["constraints"]
     scales = [float(limits["budget"]) or 1.0, float(limits["max_area_m2"]) or 1.0, 1.0]
-    return min(
-        problem.scored,
-        key=lambda x: sum(max(float(g), 0.0) / scale for g, scale in zip(problem.scored[x]["G"], scales, strict=False)),
-    )
+    excess = {
+        x: sum(max(float(g), 0.0) / scale for g, scale in zip(score["G"], scales, strict=False))
+        for x, score in problem.scored.items()
+    }
+    least = min(excess.values())
+    return [x for x, value in excess.items() if value == least]
 
 
 def _step_from_front(problem: Any, genes: Sequence[int], max_designs: int, n_procs: int) -> tuple[int, bool]:
@@ -2302,14 +2306,20 @@ def _step_from_front(problem: Any, genes: Sequence[int], max_designs: int, n_pro
     A round goes over the front once for each step, so a round that
     ``max_designs`` cuts still covers the whole front. The order does not
     depend on ``max_designs``: a longer search first scores the designs of a
-    shorter one. Without a feasible design, it steps from the nearest one.
+    shorter one. Without a feasible design, it steps from the nearest ones.
     """
     rounds = 0
     while True:
-        front = _scored_front(problem) or [_nearest_to_feasible(problem)]
+        front = _scored_front(problem) or _nearest_to_feasible(problem)
         front.sort(key=lambda x: (problem.scored[x]["F"][0], x))
-        spread = [_grid_neighbours(problem, front[i], genes) for i in _spread_order(len(front))]
-        candidates = [near[step] for step in range(2 * len(genes)) for near in spread if step < len(near)]
+        spread = [front[i] for i in _spread_order(len(front))]
+        candidates = [
+            y
+            for gene in genes
+            for direction in (-1, 1)
+            for x in spread
+            for y in _grid_neighbours(problem, x, (gene,), (direction,))
+        ]
         unscored: dict[Tuple[float, ...], None] = {}
         if candidates:
             for y in DiscreteGridRepair()._do(problem, np.array(candidates)):
@@ -2323,11 +2333,8 @@ def _step_from_front(problem: Any, genes: Sequence[int], max_designs: int, n_pro
         rounds += 1
 
 
-def _search_from_size_grid(problem: Any, max_designs: int, n_procs: int) -> dict[str, Any]:
-    """Score a coarse grid of sizes, then step from its front: in size first, then also in tilt and azimuth."""
-    grid = _size_grid(problem)
-    if len(grid) > max_designs:
-        raise ValueError(f"optimization.max_designs = {max_designs} is less than the {len(grid)} designs of the grid")
+def _search_from_size_grid(problem: Any, grid: np.ndarray, max_designs: int, n_procs: int) -> dict[str, Any]:
+    """Score the coarse ``grid`` of sizes, then step from its front: in size first, then also in tilt and azimuth."""
     _score_in_batches(problem, grid, n_procs)
     # The layout is no step: each layout has its own grid, and an East-West design holds no single-array orientation.
     turns = problem.single_orientation_genes
@@ -2342,11 +2349,16 @@ def _restart_header(
     problem: Any, settings: Mapping[str, Any], tmy_data: pd.DataFrame, houseload: Union[pd.DataFrame, pd.Series]
 ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """The settings and the inputs that a search's restart file is compared by."""
+    # An argument and its [optimization] key are the same setting.
+    optimization = {**problem.config["optimization"], **settings}
+    from_grid = optimization["method"] == "size_grid"
+    if not from_grid:
+        # A file from before there were two methods has no such setting.
+        del optimization["method"]
     config = {
         **problem.config,
-        "study": "NSGA-II search" if problem.config["optimization"]["method"] == "nsga2" else "size-grid search",
-        # An argument and its [optimization] key are the same setting.
-        "optimization": {**problem.config["optimization"], **settings},
+        "study": "size-grid search" if from_grid else "NSGA-II search",
+        "optimization": optimization,
         # A module can be registered under any name, so its values are compared too.
         "pv_module_values": asdict(problem.study.pv_params),
         "execution_backend": problem.study.execution_backend,
@@ -2384,7 +2396,7 @@ def _open_restart_file(
 
 def _open_search_file(path: str | Path, config: Mapping[str, Any], inputs: Mapping[str, Any]) -> RestartFile:
     """As :func:`_open_restart_file`, for a search that may be longer or shorter than the file's."""
-    length = "max_designs" if config["optimization"]["method"] == "size_grid" else "n_gen"
+    length = "max_designs" if "method" in config["optimization"] else "n_gen"
     # An argument is not checked as the config's key is, and the file must not record a value that no search can have.
     value = positive_integer(config["optimization"][length], length)
     config = {**config, "optimization": {**config["optimization"], length: value}}
@@ -2572,6 +2584,11 @@ def optimize_system_multi_objective(
         config,
         execution_backend=execution_backend,
     )
+    if from_grid:
+        # Before the restart file opens, which would record the limit.
+        grid, limit = _size_grid(problem), settings["max_designs"]
+        if len(grid) > limit:
+            raise ValueError(f"optimization.max_designs = {limit} is less than the {len(grid)} designs of the grid")
     pareto_front, polish = config["optimization"]["pareto_front"], config["optimization"]["polish"]
     polish_record = None
     saved_designs = None
@@ -2585,7 +2602,7 @@ def optimize_system_multi_objective(
         if file is not None:
             problem.elementwise_runner = saved_designs = _RestartFileRunner(file, pool)
         if from_grid:
-            grid_record = _search_from_size_grid(problem, settings["max_designs"], n_procs)
+            grid_record = _search_from_size_grid(problem, grid, limit, n_procs)
         else:
             result, early_stop_metadata = _run_nsga2(problem, settings, config["optimization"]["early_stop"], verbose)
         # Polish while the worker pool still exists: its simulations run there.

@@ -277,8 +277,9 @@ the front until it stops improving; see
 ### A search without a random seed
 
 A household has few sizes to choose from. A search that starts from a grid of
-sizes and then takes small steps from the best designs needs no random seed, and
-usually fewer simulations than NSGA-II:
+sizes and then takes small steps from the best designs needs no random seed.
+In tests with households in Porto and Berlin, up to 80 % grid independence, it
+needed fewer simulations than NSGA-II for similar designs:
 
 ```toml
 [optimization]

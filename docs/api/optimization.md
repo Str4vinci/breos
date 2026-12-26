@@ -222,7 +222,7 @@ random seed:
 
 1. It scores a coarse grid: up to 7 module counts by 10 battery sizes, inside
    the budget and the area limit. The tilt starts at
-   0.76 × latitude + 3° and the panels face the equator, or the
+   0.76 × latitude + 3°, north or south, and the panels face the equator, or the
    `mode.fixed_azimuth`. Each layout of `mode.layouts` has its own grid.
 2. It takes the front of everything scored and scores the designs one module or
    one kWh away, until none is left.
@@ -239,8 +239,9 @@ with the same designs, so a `restart_file` can continue it.
 - As in a [list of designs](#scoring-a-list-of-designs), the result has no
   `pymoo_result` and no `Evaluations` column. pymoo is still needed.
 - With `enforce_zeb`, only a simulation shows whether a design meets the limit.
-  When no design of the grid does, the search steps from the one nearest to it.
-- A step is one kWh, so a range of 100 kWh or more needs a larger `max_designs`.
+  When no design of the grid does, the search steps from the nearest ones.
+- A step is one kWh, so a wide range of battery sizes can need a larger
+  `max_designs`. `stopped` shows whether the search reached the limit.
 - A converged search can still miss a better design that no single step reaches.
 
 ### Which designs the front holds
@@ -365,7 +366,8 @@ design the search scores, so that an interrupted search can continue. If the
 file does not exist, the search creates it. If it exists, the search continues
 from it.
 
-A continued search runs again from its seed and asks for the same designs. For
+A continued search runs again from its seed, or from its grid of sizes, and asks
+for the same designs. For
 a saved design it simulates the last project year only, and takes the years
 before it from the file. With `battery.replacement_min_remaining_years` above 1,
 that many years run again, rounded up: 1.5 runs the last two. The front
@@ -378,7 +380,8 @@ the number of designs that started from the file; it exists only with
 |---|---|
 | `n_procs`, `verbose` | The search continues. |
 | The machine, or the version of Python, NumPy, pandas, SciPy, pvlib, Numba, llvmlite or pymoo | The search continues with a warning, because the last digits can differ. |
-| `n_gen` | The search continues, up to the new `n_gen`. |
+| `n_gen`, or `max_designs` with `"size_grid"` | The search continues, up to the new value. |
+| `method` | `ValueError`. |
 | A configuration value, another run setting such as `seed`, the module's values, or the execution backend that ran | `ValueError`, with the first difference. |
 | The values of the weather, the load or a battery temperature file | `ValueError`, with the name of the input. |
 | The BREOS version | `ValueError`, with both versions. |
@@ -397,6 +400,7 @@ file, but they are not in the result, and
 [an extension](#extending-the-horizon) leaves them out. The file records the new
 value as soon as the search starts. Early stopping can end a
 longer search before it reaches the new `n_gen`, as it can in a new search.
+`max_designs` works in the same way.
 
 A search with `battery.replacement_decision = "economic"` cannot be saved and
 raises `ValueError`.
