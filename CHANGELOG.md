@@ -2,6 +2,16 @@
 
 All notable changes to BREOS are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased]
+
+### Added
+
+- `breos.financing.financed_projection` adds support and a loan to a cost
+  projection: a grant now or later, a tax credit over several years, and a loan
+  with yearly payments. It gives the NPV, the payback, the yearly return (IRR),
+  the owner's money on day one and the lowest cash balance.
+- `cost_analysis_projection` records its discount rate in `attrs["discount_rate"]`.
+
 ## [0.10.0] - 2026-12-26
 
 BREOS 0.10.0 sizes and prepares systems on trackers, models used batteries, has
