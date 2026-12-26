@@ -49,9 +49,10 @@ Year 1 energy
   Grid export                   4875 kWh
 ...
 Economics, 20 years, EUR, 3 % discount rate
-  Investment                    7789 EUR
-  Net present value             4155 EUR
-  Discounted payback              10 years
+  Prices from                 cost preset residential_pt
+  Investment                    7788 EUR
+  Net present value             1538 EUR
+  Discounted payback              18 years
 ```
 
 Add `--output result.json` to save every result field. The

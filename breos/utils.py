@@ -5,32 +5,14 @@ Utility functions for breos library.
 import re
 import sys
 import warnings
-from functools import lru_cache
-from importlib.metadata import PackageNotFoundError, version
-from typing import Callable, cast
+from typing import cast
 
 import numpy as np
 import pandas as pd
 
+from breos._version import package_version as package_version
+
 _SAFE_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
-
-
-def package_version() -> str:
-    """Return the installed BREOS version, or ``"0.0.0+unknown"`` from a source tree.
-
-    ``breos.__version__``, the CLI and every result's provenance read it here,
-    so they cannot report different versions for one run.
-    """
-    try:
-        return _read_version(version)
-    except PackageNotFoundError:
-        return "0.0.0+unknown"
-
-
-@lru_cache(maxsize=1)
-def _read_version(read: Callable[[str], str]) -> str:
-    """``read("breos")``, once: it opens and parses the package's metadata file at each call."""
-    return read("breos")
 
 
 def safe_path_slug(name: str) -> str:

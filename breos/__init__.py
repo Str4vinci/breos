@@ -334,7 +334,7 @@ def __getattr__(name: str) -> _typing.Any:
         # From the installed package metadata, so it always matches the version
         # declared in pyproject.toml. The CLI and result provenance read the
         # same helper, and docs/conf.py the same metadata.
-        from breos.utils import package_version
+        from breos._version import package_version
 
         value = package_version()
     else:

@@ -4,6 +4,8 @@ import csv
 import json
 import logging
 import re
+import subprocess
+import sys
 import tomllib
 import weakref
 from pathlib import Path
@@ -11,6 +13,8 @@ from pathlib import Path
 import pytest
 
 from breos import cli
+from breos._run_summary import _price_source
+from breos._version import package_version
 from breos.app import _revalued_config
 from breos.app_config import APP_CONFIG_FIELDS
 from breos.result_schema import RESULT_SCHEMA_VERSION
@@ -1198,3 +1202,57 @@ def test_one_command_prints_a_repeated_breos_warning_once():
 
     assert [text("first"), text("first"), text("second")] == ["breos: warning: first\n", "", "breos: warning: second\n"]
     assert [text("first", "/elsewhere.py") for _ in range(2)] == ["default", "default"]
+
+
+def test_version_is_answered_without_loading_the_simulator():
+    code = (
+        "import sys; sys.argv = ['breos', '--version']; from breos.__main__ import main; main(); "
+        "assert 'pandas' not in sys.modules"
+    )
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout
+    assert out == f"breos {package_version()}\n"
+
+
+def test_an_output_that_cannot_be_written_stops_the_run_first(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(cli, "App", FakeApp)
+    monkeypatch.setattr(FakeApp, "simulated", False)
+    flags = ["run", "--location", "porto", "--n-modules", "10", "--annual-consumption-kwh", "4000", "--output"]
+    for output, reason in ((tmp_path, "is a folder"), (tmp_path / "missing" / "r.json", "not an existing folder")):
+        assert cli.main([*flags, str(output)]) == 1
+        assert reason in capsys.readouterr().err
+    assert FakeApp.simulated is False
+
+
+def test_a_study_output_may_name_new_folders_but_not_a_file_as_one(tmp_path):
+    cli._check_writable([tmp_path / "new" / "deeper" / "runs.csv"])
+    kept = tmp_path / "kept.csv"
+    kept.write_text("user data", encoding="utf-8")
+    cli._check_writable([kept])
+    assert kept.read_text(encoding="utf-8") == "user data"
+    with pytest.raises(ValueError, match="not an existing folder"):
+        cli._check_writable([kept / "runs.csv"])
+
+
+@pytest.mark.parametrize(
+    ("requested", "available", "hint"),
+    [("auto", False, True), (None, False, True), ("auto", True, False), ("python", False, False)],
+)
+def test_a_long_study_names_the_numba_extra(monkeypatch, capsys, requested, available, hint):
+    monkeypatch.setattr("breos._numba_dispatch.numba_available", lambda: available)
+    cli._suggest_numba(requested)
+    assert ("breos[fast]" in capsys.readouterr().err) is hint
+
+
+@pytest.mark.parametrize(
+    ("config", "text"),
+    [
+        ({}, "BREOS defaults (no cost preset)"),
+        ({"cost_preset": "residential_pt"}, "cost preset residential_pt"),
+        (
+            {"cost_preset": "residential_pt", "costs": {"electricity_cost": 0.3}, "tariff": {"name": "x"}},
+            "cost preset residential_pt, with own [costs] and [tariff]",
+        ),
+    ],
+)
+def test_the_summary_says_where_the_prices_come_from(config, text):
+    assert _price_source(config) == text
