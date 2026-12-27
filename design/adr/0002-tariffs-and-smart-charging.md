@@ -1000,6 +1000,24 @@ oracle.
 - **Unchanged.** The dispatch kernel, the planner's solve, and every
   configuration accepted before; App goldens are bit-identical.
 
+## Amendment 22 (2026-12-27, proposed): one planned target per hour
+
+A12 gives a civil day one target. `target_interval = "hour"` gives each hour its
+own, planned together at the same midnight.
+
+- **The same planner.** Its stages are hours instead of days; the transition is
+  still the production dispatch step. There is no second planner.
+- **One number covers every action.** With every period in both lists and
+  `hold_target` (A14, A18), a target above the stored energy charges, one near it
+  holds, and one below it discharges to it.
+- **The horizon** keeps its unit, civil days. Day 1 is executed, the rest is
+  planned again.
+- **Refused** with `charge_window_start`, whose stage is a window, and with a site
+  import limit, where the planner compares unserved load exactly over two stages
+  only.
+- **Provenance:** `target_interval` and planner version `"3"`, only on such runs.
+- **Unchanged:** every configuration accepted before.
+
 ## Note of 2026-12-18
 
 A6 is unchanged by ADR 0004 C15: with an inverter that does not charge the

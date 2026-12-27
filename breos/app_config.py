@@ -114,6 +114,8 @@ from breos.smart_charging import (
     PLANNER_SETTINGS,
     PUBLICATION_DELAY_KEY,
     SMART_CHARGING_MODES,
+    TARGET_INTERVAL_KEY,
+    TARGET_INTERVALS,
     WEAR_COST_KEY,
     SmartChargingSpec,
     check_charge_windows,
@@ -121,6 +123,7 @@ from breos.smart_charging import (
     check_mode_settings,
     check_overlap_policy,
     check_period_overlap,
+    check_target_interval,
 )
 from breos.solar import (
     BIFACIAL_MODELS,
@@ -2399,6 +2402,10 @@ def resolve_tariff_controls(
             raise ValueError("'smart_charging.mode' = 'daily_persistence' is not supported with [vehicle]")
     smart_charging = resolve_smart_charging_spec(cfg, tariff_spec, battery_key)
     export = _validate_export(cfg, tariff_spec, vehicle, smart_charging)
+    if smart_charging is not None and smart_charging.target_interval == "hour":
+        if export is not None and export.site_import_limit_kva is not None:
+            # The planner weighs unserved load exactly over two stages only.
+            raise ValueError("'smart_charging.target_interval' = 'hour' is not supported with a site import limit")
     if smart_charging is not None and smart_charging.charge_periods and smart_charging.export_periods:
         assert tariff_spec is not None and export is not None
         battery_rte = cfg["battery_rte"]
@@ -3008,6 +3015,7 @@ SMART_CHARGING_TABLE = TableSpec(
         **{name: integer(minimum=minimum) for name, (_default, minimum) in PLANNER_SETTINGS.items()},
         WEAR_COST_KEY: number(minimum=0),
         DECISION_BOUNDARY_KEY: choice(DECISION_BOUNDARIES),
+        TARGET_INTERVAL_KEY: choice(TARGET_INTERVALS),
         FORECAST_KEY: choice(FORECASTS),
         FORECAST_FILES_KEY: list_of(text, min_length=1),
         PUBLICATION_DELAY_KEY: number(minimum=0),
@@ -3055,6 +3063,12 @@ SMART_CHARGING_TABLE = TableSpec(
             "civil day at local midnight; `charge_window_start` decides one per charge window at its start, held "
             "until the next window starts. A window is a run of consecutive steps in `charge_periods`; it may "
             "cross midnight or span a weekend. Needs a tariff period outside `charge_periods`"
+        ),
+        TARGET_INTERVAL_KEY: (
+            "`daily_persistence` only: how long one target holds. `day` (default) plans one per civil day or charge "
+            "window; `hour` plans one per hour of the day, all at local midnight. Use it with every period in both "
+            'period lists and `overlap_policy = "hold_target"`, so that each hour can charge, hold or discharge. '
+            "Not with `charge_window_start` or a site import limit"
         ),
         FORECAST_KEY: (
             "`daily_persistence` only (experimental): what the planner forecasts PV with. `persistence` (default) "
@@ -3170,6 +3184,7 @@ def _checked_smart_charging(
                 f"'smart_charging.{name}' has period(s) {', '.join(unknown)} that schedule {schedule.identifier!r} "
                 f"does not have. Its periods: {', '.join(sorted(periods))}."
             )
+    check_target_interval(table.get(TARGET_INTERVAL_KEY), table.get(DECISION_BOUNDARY_KEY))
     check_charge_windows(table.get(DECISION_BOUNDARY_KEY), table.get("charge_periods", ()), periods)
     for index, path in enumerate(table.get(FORECAST_FILES_KEY, ())):
         if not Path(path).is_file():

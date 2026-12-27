@@ -2315,6 +2315,36 @@ the run, several hundred times a day, so the mode is much slower than
 `fixed_target`. Use `execution_backend = "numba"` (the `breos[fast]` extra); the Python
 backend at 15 minutes gives a warning.
 
+#### One target for each hour
+
+`target_interval = "hour"` plans a target for each hour of the day instead of one
+for the whole day. The planner still decides at local midnight, on the same
+forecast. List every period in both lists, so that each hour can charge, hold or
+discharge:
+
+```toml
+[smart_charging]
+mode = "daily_persistence"
+target_interval = "hour"
+charge_periods = ["off_peak", "peak"]
+discharge_periods = ["off_peak", "peak"]
+overlap_policy = "hold_target"
+grid_charge_efficiency = 0.95
+```
+
+In each hour the grid charges the battery up to the target when it holds less, and
+the battery serves the load down to the target when it holds more. A target of 0
+is self-consumption.
+
+- It can buy in the cheapest hours only, and keep energy for the dearest ones.
+- A run takes longer than with one target per day: use
+  `execution_backend = "numba"`.
+- At 15-minute resolution the four steps of an hour share its target.
+- It does not work with `decision_boundary = "charge_window_start"` or with
+  `[export].site_import_limit_kva`.
+- `provenance.smart_charging` records `target_interval` and planner version
+  `"3"`. Runs with one target per day keep their record.
+
 #### Wear cost in the planner
 
 Without a wear cost the planner charges from the grid whenever the price

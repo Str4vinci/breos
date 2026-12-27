@@ -2,6 +2,14 @@
 
 All notable changes to BREOS are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased]
+
+### Added
+
+- `smart_charging.target_interval = "hour"` lets the experimental
+  `daily_persistence` planner choose a target for each hour of the day, so the
+  battery can charge in the cheapest hours and hold energy for the dearest ones.
+
 ## [0.10.0] - 2026-12-26
 
 BREOS 0.10.0 sizes and prepares systems on trackers, models used batteries, has

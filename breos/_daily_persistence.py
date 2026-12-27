@@ -44,6 +44,13 @@ Until a complete local day has been observed a window starts with no grid
 target when the forecast uses persistence, and holds none until the next window.
 A perfect forecast plans at the first decision because its inputs are already available.
 
+With ``target_interval = "hour"`` (ADR 0002 A22) the plan of each midnight
+holds one target per hour instead of one per day, and its first day is
+executed. The planner is the same: its stages are hours. With every period in
+both period lists and ``hold_target``, an hour's target covers all that the
+battery can do: below it the grid charges, above it the battery serves the
+load down to it.
+
 The controller runs through the private civil-day seam in
 :mod:`breos._controller`: it sees no current or future PV, load or
 temperature, and the canonical dispatch step, run by the App's projection,
@@ -258,6 +265,11 @@ class DailyPersistenceController:
         return self.spec.decision_boundary == "charge_window_start"
 
     @property
+    def hourly(self) -> bool:
+        """Whether each hour has its own target (ADR 0002 A22)."""
+        return self.spec.target_interval == "hour"
+
+    @property
     def tariff_horizon_days(self) -> int:
         horizon = self.spec.forecast_horizon_days
         assert horizon is not None
@@ -273,7 +285,12 @@ class DailyPersistenceController:
         """
         if type(self) is not DailyPersistenceController:
             return None
-        if self.windowed or self.forecast is not None or len(target_grid(self._setting("target_levels"))) < 2:
+        if (
+            self.windowed
+            or self.hourly
+            or self.forecast is not None
+            or len(target_grid(self._setting("target_levels"))) < 2
+        ):
             return None
         layout = period_layout(self.spec, tariff.period_labels, _CHARGE_STEP)
         return None if layout.export_soc_floor is not None else (self.spec, layout)
@@ -307,9 +324,13 @@ class DailyPersistenceController:
             today = daily_target_instructions(layout.take(slice(count)), (0, count), [np.nan])
             return ControllerDayDecision(today, policy_state)
 
-        plan = self._solve(day, observed, layout, len(horizon.slot_keys), horizon.civil_day_offsets)
-        # Only today's target is executed; tomorrow is planned again.
-        today = daily_target_instructions(layout.take(slice(count)), (0, count), plan.targets[:1])
+        stages = horizon.civil_day_offsets
+        if self.hourly:
+            stages = hour_starts(stages, self.hours_per_step)
+        plan = self._solve(day, observed, layout, len(horizon.slot_keys), stages)
+        # Only today's targets are executed; tomorrow is planned again.
+        executed = [start for start in stages[:-1] if start < count]
+        today = daily_target_instructions(layout.take(slice(count)), (*executed, count), plan.targets[: len(executed)])
         return ControllerDayDecision(today, policy_state)
 
     def _decide_window(self, day: ControllerDayInput, policy_state: object | None) -> ControllerDayDecision:
@@ -449,6 +470,13 @@ def window_plan_span(
     return end, tuple(start for start in starts if start < end) + (end,)
 
 
+def hour_starts(day_starts: Sequence[int], hours_per_step: float) -> tuple[int, ...]:
+    """The first step of each hour of each day in ``day_starts``, followed by the step count."""
+    width = round(1.0 / hours_per_step)
+    days = zip(day_starts, day_starts[1:], strict=False)
+    return (*(start for lo, hi in days for start in range(lo, hi, width)), day_starts[-1])
+
+
 def preserve_start_energy(
     battery: BatteryConfig, energy_wh: float, soh_fraction: float, temperature_c: Sequence[float] | np.ndarray
 ) -> float:
@@ -511,6 +539,10 @@ def daily_persistence_provenance(
         "initial_stored_energy": dict(initial_stored_energy),
         "final_stored_energy": dict(final_stored_energy),
     }
+    if spec.target_interval == "hour":
+        # Only these runs carry it, so the others' records are unchanged.
+        record["target_interval"] = "hour"
+        record["planner_version"] = "3"
     if forecast is not None:
         record["forecast_policy"] = FORECAST_POLICIES[forecast.kind]
         record["planner_forecast"] = forecast.record()
