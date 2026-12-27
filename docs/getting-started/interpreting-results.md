@@ -131,7 +131,7 @@ Import and export are net at the meter.
 |---|---|
 | `load_peak_kw` | Highest house load, without a vehicle's charging |
 | `load_factor` | Mean house load divided by its peak |
-| `grid_import_peak_kw`, `grid_import_peak_time` | Highest import and the start of its first step; the time is `None` without import |
+| `grid_import_peak_kw`, `grid_import_peak_time` | Highest import and the start of the first step that reaches it; the time is `None` without import |
 | `grid_export_peak_kw`, `grid_export_peak_time` | The same for the export |
 | `grid_ramp_peak_kw` | Largest change of the exchange with the grid from one step to the next |
 | `hours_at_import_limit` | With site limits: hours in which the import reaches its limit |

@@ -44,6 +44,13 @@ def test_peaks_are_net_at_the_meter():
     }
 
 
+def test_rounding_residue_neither_moves_nor_makes_a_peak():
+    fields = peak_power_fields(_steps(Import_From_Grid=[0.0, 1350.0, 1e-12, 1350.0 + 1e-11]), "15min", "Europe/Lisbon")
+    assert fields["grid_import_peak_time"] == "2025-01-01T00:15:00+00:00"
+    fields = peak_power_fields(_steps(PV_AC_Export=[0.0, 1e-12, 0.0, 0.0]), "15min", "Europe/Lisbon")
+    assert (fields["grid_export_peak_kw"], fields["grid_export_peak_time"]) == (0.0, None)
+
+
 def test_a_house_without_load_or_grid_flow_has_no_peak():
     fields = peak_power_fields(_steps(Houseload=0.0), "15min", "Europe/Lisbon")
     assert (fields["load_peak_kw"], fields["load_factor"]) == (0.0, None)
