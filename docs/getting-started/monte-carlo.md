@@ -219,7 +219,8 @@ support and the loan; the savings differ. The runs CSV and the summary then have
 | `financed_irr` | Yearly return on the owner's own money |
 | `lowest_cash_balance` | Lowest running total of the owner's money at day one or a year end |
 
-`irr`, the yearly return without them, is always there. A run in which no single
+`irr`, the yearly return without them, is always there. Both returns are fractions:
+0.08 is 8 % a year. A run in which no single
 return fits has none, and `count` in the summary says how many runs have one: the
 statistics cover those only. `provenance["financing"]` holds what is the same in every
 run: `own_money`, `support_total`, `loan_payment_per_year` and `debt_at_end`.

@@ -99,6 +99,7 @@ def test_the_years_of_the_study_limit_the_support(study, cached):
 
 
 def test_a_study_in_which_no_run_has_a_return_says_so(study):
-    # Paid in full by others: no own money, so no return on it.
-    summary = study({**BASE, "support": [{"share": 1.0}]}).summary["financed_irr"]
-    assert summary == {"count": 0, "n_runs": 3}
+    # Paid in full by others: no own money, so no return on it. 0.29 and 0.71 of it add up to slightly less than all.
+    result = study({**BASE, "support": [{"share": 0.29}], "loan": {"share": 0.71, "rate": 0.04, "years": 5}})
+    assert result.summary["financed_irr"] == {"count": 0, "n_runs": 3}
+    assert result.provenance["financing"]["own_money"] == 0.0
