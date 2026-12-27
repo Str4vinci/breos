@@ -26,6 +26,7 @@ NATIVE = {**BASE, "battery_eol_percentage": 0.98, "battery_replacement_min_remai
 # Charges from the grid, sells from storage and has a site limit.
 TARIFF = {
     **BASE,
+    "battery_replacement_min_remaining_years": 1.0,
     "tariff": {
         "schedule": "pt_mainland_2026_daily_bi",
         "currency": "EUR",
@@ -45,12 +46,13 @@ TARIFF = {
 # Starts used and is replaced by a used battery within the shorter study.
 USED = {
     **BASE,
+    "battery_replacement_min_remaining_years": 1.0,
     "battery_initial_soh": 0.71,
     "battery_replacement_soh": 0.8,
     "battery_replacement_cost": 900.0,
     "battery_history": {"cycles_per_day": 0.5},
 }
-PV_ONLY = {**BASE, "battery_kwh": 0.0}
+PV_ONLY = {**BASE, "battery_kwh": 0.0, "battery_replacement_min_remaining_years": 1.0}
 VEHICLE = {
     "mode": "v1g",
     "battery_kwh": 40,

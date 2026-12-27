@@ -7,8 +7,8 @@ replacement_min_remaining_years``, the App and Monte Carlo key
 replacement_min_remaining_years`` skip a swap that would leave the new pack
 less than that many project years to serve. Time is counted as
 ``Replacement_Time_Years`` books a swap, to the end of the project, so each
-projection year knows how many years follow it. A study's default is one
-year; ``BatteryConfig`` alone skips none.
+projection year knows how many years follow it. A study's default is three
+years; ``BatteryConfig`` alone skips none.
 """
 
 from __future__ import annotations
@@ -137,11 +137,11 @@ def test_frames_summaries_and_numba_agree():
 # -- App, Monte Carlo and the optimizer ------------------------------------------------
 
 
-def test_a_study_buys_no_pack_in_its_last_year_by_default():
+def test_a_study_buys_no_pack_in_its_last_three_years_by_default():
     app = resolve_app_config({"location": "porto", "n_modules": 8, "annual_consumption_kwh": 4000}).cfg
-    assert app["battery_replacement_min_remaining_years"] == 1.0
+    assert app["battery_replacement_min_remaining_years"] == 3.0
     study = resolve_optimization_config({"location": {"latitude": 41.15, "longitude": -8.61}})
-    assert study["battery"]["replacement_min_remaining_years"] == 1.0
+    assert study["battery"]["replacement_min_remaining_years"] == 3.0
     assert BatteryConfig(nominal_energy_wh=5000.0).replacement_min_remaining_years == 0.0
 
 

@@ -228,10 +228,9 @@ breos montecarlo --config study.toml --output mc_20y.csv --restart-file mc_20y.b
 ```
 
 If the study is interrupted, give the same command again. It simulates the
-missing runs in full. Of each saved run it simulates only the last project year,
-and takes the other years from the file. With
-`battery_replacement_min_remaining_years` above 1, that many years at the end run
-again, rounded up. With a `seed`, the runs, their yearly table and the summary are
+missing runs in full. Of each saved run it simulates only the last project years,
+and takes the other years from the file. `battery_replacement_min_remaining_years`
+sets how many run again, rounded up and at least one: 3 by default. With a `seed`, the runs, their yearly table and the summary are
 the same as those of a study that was never interrupted. An interruption loses at most 8 runs
 for each worker process.
 
@@ -265,10 +264,10 @@ breos montecarlo --config study.toml --years 30 --output mc_30y.csv --restart-fi
 Each run keeps the weather years and load scales of its first 20 years and draws
 only the new ones. With a `seed`, the result is the same, to the last digit, as
 that of a new study over the longer horizon. From 20 to 30 years, each run
-simulates 11 years instead of 30: the old last year and the 10 new ones, or more
-with `battery_replacement_min_remaining_years` above 1. The old last year can
-change, because it closes the battery's open cycles and a replacement in it can
-depend on the end of the project. All years are priced again.
+simulates 13 years instead of 30: the last 3 old years and the 10 new ones. The
+old ones can change, because the last one closes the battery's open cycles and a
+replacement in them can depend on the end of the project.
+`battery_replacement_min_remaining_years` sets how many they are. All years are priced again.
 
 The file of `--extend-from` is only read. A run that is not in it, because that
 study was interrupted, is simulated in full. The new file of `--restart-file`

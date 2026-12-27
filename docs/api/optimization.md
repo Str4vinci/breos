@@ -39,7 +39,7 @@ engine, and adds the actual event cost to that year's financial ledger.
 final degradation period of the last project year.
 `battery.replacement_min_remaining_years` skips any replacement that leaves
 the new pack less than that many project years before the end of the
-projection (default 1), and `battery.skipped_replacement_action = "retire"` switches off a
+projection (default 3), and `battery.skipped_replacement_action = "retire"` switches off a
 battery whose swap either skips; see
 [Battery replacement at the end of the horizon](../getting-started/configuration.md#battery-replacement-at-the-end-of-the-horizon).
 `battery.replacement_decision = "economic"` decides each replacement on the
@@ -81,7 +81,7 @@ call takes them as DataFrames.
 | --- | --- |
 | `location` | `latitude`, `longitude` (required); `timezone` (`"UTC"`); `altitude` (looked up from the coordinates); `name` (`""`) |
 | `pv` | `module` (the App's default module); `params` (an inline module: `Mpp`, `Vmp`, `Imp`, `Voc`, `Isc` required; temperature coefficients `T_Pmax_pct`, `T_Voc_pct` and `T_Isc_pct`, `N_Cells` and `celltype` optional); `dimensions` or `module_width_m` and `module_length_m` (1.134 × 2.278 m); `degradation_rate` (0.005, or `financials.pv_degradation_rate`); `tracking` (`"fixed"`) and the App's tracker keys, see [Panels on trackers](#panels-on-trackers) |
-| `battery` | the `BatteryConfig` keys `min_soc`, `max_soc`, `charge_efficiency`, `discharge_efficiency`, `standby_loss_wh`, `eol_percentage`, `max_charge_power_w`, `max_discharge_power_w`, `power_limit_c_rate`, `calendar_model`, `enable_resistance_fade` (the App's defaults); `temperature` (`"weather"`); `indoor_model` (the App's `battery_indoor_model` table); `degradation_engine` (`"native"`); `blast_model`; `replacement_cost` (storage cost per kWh times capacity, plus the battery inverter of an AC-coupled battery); `replacement_cost_per_kwh` (the storage cost per kWh; see below); `enable_replacement` (`true`); `allow_terminal_replacement` (`true`); `replacement_min_remaining_years` (1); `skipped_replacement_action` (`"keep"`); `replacement_decision` (`"threshold"`; `"economic"` decides each replacement on the candidate's projected NPV); `initial_soh` (1.0, a fraction; 0.8 starts every candidate with a [used battery](../getting-started/configuration.md#a-used-battery)); `replacement_soh` (1.0; 0.8 replaces a worn battery with a used one); `history` (the App's `battery_history` table); `coupling` (`"dc"`), and for `"ac"` the battery inverter's `inverter_ac_rating_kw` or `inverter_kw_per_kwh` and `inverter_efficiency` (no defaults), with `[costs] battery_inverter_cost_per_kw`; see [AC-coupled batteries](../getting-started/configuration.md#ac-coupled-batteries) |
+| `battery` | the `BatteryConfig` keys `min_soc`, `max_soc`, `charge_efficiency`, `discharge_efficiency`, `standby_loss_wh`, `eol_percentage`, `max_charge_power_w`, `max_discharge_power_w`, `power_limit_c_rate`, `calendar_model`, `enable_resistance_fade` (the App's defaults); `temperature` (`"weather"`); `indoor_model` (the App's `battery_indoor_model` table); `degradation_engine` (`"native"`); `blast_model`; `replacement_cost` (storage cost per kWh times capacity, plus the battery inverter of an AC-coupled battery); `replacement_cost_per_kwh` (the storage cost per kWh; see below); `enable_replacement` (`true`); `allow_terminal_replacement` (`true`); `replacement_min_remaining_years` (3); `skipped_replacement_action` (`"keep"`); `replacement_decision` (`"threshold"`; `"economic"` decides each replacement on the candidate's projected NPV); `initial_soh` (1.0, a fraction; 0.8 starts every candidate with a [used battery](../getting-started/configuration.md#a-used-battery)); `replacement_soh` (1.0; 0.8 replaces a worn battery with a used one); `history` (the App's `battery_history` table); `coupling` (`"dc"`), and for `"ac"` the battery inverter's `inverter_ac_rating_kw` or `inverter_kw_per_kwh` and `inverter_efficiency` (no defaults), with `[costs] battery_inverter_cost_per_kw`; see [AC-coupled batteries](../getting-started/configuration.md#ac-coupled-batteries) |
 | `costs` | the App's `costs` keys, plus `dc_ac_ratio` (1.25), the DC peak over the inverter AC rating |
 | `financials` | `inflation_rate` (0.02), `sell_price_inflation` (0), `import_price_escalation`, `om_escalation`, `replacement_cost_learning`, `discount_rate` (0.03), `inverter_lifetime_years` (15, or `"never"`), `project_lifespan`, `pv_degradation_rate`, and the flat-price fallbacks `electricity_cost` and `electricity_sold_cost` |
 | `constraints` | see below |
@@ -338,9 +338,9 @@ file does not exist, the search creates it. If it exists, the search continues
 from it.
 
 A continued search runs again from its seed and asks for the same designs. For
-a saved design it simulates the last project year only, and takes the years
-before it from the file. With `battery.replacement_min_remaining_years` above 1,
-that many years run again, rounded up: 1.5 runs the last two. The front
+a saved design it simulates only the last project years, and takes the years
+before them from the file. `battery.replacement_min_remaining_years` sets how
+many run again, rounded up and at least one: 3 by default. The front
 and every value in `details["evaluated"]` are bit for bit those of an
 uninterrupted search. `details["evaluation_counts"]["from_restart_file"]` is
 the number of designs that started from the file; it exists only with
@@ -386,10 +386,10 @@ scores every design of a saved search over a longer horizon.
 | Front | As `optimization.pareto_front` says | The feasible non-dominated ones of these designs |
 | Generations, early stopping and polish | As configured | None |
 
-A design restarts at the last year of the old horizon, because that year can
-change: it closes the battery's open cycles, and a replacement in it can depend
-on the end of the project. With `battery.replacement_min_remaining_years` above
-1, that many of the last years run again, rounded up. All years are priced
+A design restarts in the last years of the old horizon, because they can
+change: the last one closes the battery's open cycles, and a replacement in them
+can depend on the end of the project. `battery.replacement_min_remaining_years`
+sets how many run again, rounded up and at least one: 3 by default. All years are priced
 again over the new horizon, inverter replacements included, and every
 constraint is checked again. If no design meets the constraints, the call
 raises `NoFeasibleDesignError`.
@@ -436,7 +436,7 @@ The rule has no effect until the battery's health reaches the threshold,
 `eol_percentage`. A design therefore restarts at the first year in which its
 battery reaches the old or the new threshold, or as for a
 [longer horizon](#extending-the-horizon) if that is earlier or if it has no
-battery: at the last saved year, or earlier with `replacement_min_remaining_years` above 1. An
+battery. An
 early end of life leaves little to save: a battery that is replaced in year 3
 runs again from year 3.
 

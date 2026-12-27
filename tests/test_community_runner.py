@@ -226,7 +226,12 @@ def test_q3_single_site_no_sharing_is_exactly_alone(kind, offline_deps):
     if kind != "load":
         participant.update(n_modules=8, battery_kwh=3)
     if kind == "used":
-        participant.update(battery_initial_soh=0.71, battery_replacement_soh=0.8, battery_replacement_cost=600.0)
+        participant.update(
+            battery_initial_soh=0.71,
+            battery_replacement_soh=0.8,
+            battery_replacement_cost=600.0,
+            battery_replacement_min_remaining_years=1.0,
+        )
     raw = {
         "community": {
             "location": "porto",

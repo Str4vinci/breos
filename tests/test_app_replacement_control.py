@@ -190,10 +190,10 @@ def _optimizer_design(years, **battery):
     [
         ({"enable_replacement": False}, [0, 0]),
         ({"replacement_min_remaining_years": 0, "allow_terminal_replacement": False}, [365, 364]),
-        ({}, [365, 0]),
+        ({"replacement_min_remaining_years": 1.0}, [365, 0]),
         ({"replacement_min_remaining_years": 1.0, "skipped_replacement_action": "retire"}, [365, 0]),
     ],
-    ids=["never", "not at the end", "default", "retire"],
+    ids=["never", "not at the end", "minimum service", "retire"],
 )
 def test_app_and_the_optimizer_apply_the_same_replacement_rule(monkeypatch, battery, replacements):
     weather, load = _design_inputs()

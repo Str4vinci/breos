@@ -369,12 +369,14 @@ one project year remains for it.
   `BatteryConfig.replacement_min_remaining_years`: a finite number of at
   least 0, default 0 when this was written (see below). A swap is skipped when the project time left after
   it is less than this. A minimum above the horizon skips every swap.
-- **Default, amended 2026-12-27.** 1 in the App, Monte Carlo and the
-  optimizer, from 0.11. With 0, a pack that wears out in the last year is
-  bought at full price for less than a year of use, and the result depends on
-  a few months of ageing. `BatteryConfig` keeps 0, because one call does not
-  know the project, and so does the vehicle's battery. A longer minimum, of 2
-  or 3 years, stays a user's choice.
+- **Default, amended 2026-12-27.** 3 in the App, Monte Carlo and the
+  optimizer, from 0.11. With 0, a pack that wears out near the end is bought
+  at full price for a short use, and the result depends on a few months of
+  ageing. In a check of household systems in Berlin and Porto, a new pack with
+  up to 3 years left never paid for itself, even when the old pack was counted
+  as worthless below 70 % health and the new one cost 200 EUR/kWh.
+  `BatteryConfig` keeps 0, because one call does not know the project, and so
+  does the vehicle's battery.
 - **Time basis.** The time left is the horizon less the swap's
   `Replacement_Time_Years`: each project year is one simulated span, and a
   swap at the end of step `k` (1-based) of an `n`-step year `y` is booked at
