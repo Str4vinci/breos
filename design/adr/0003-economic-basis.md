@@ -367,8 +367,14 @@ one project year remains for it.
 - **Key.** `battery_replacement_min_remaining_years` (App and Monte Carlo),
   `[battery] replacement_min_remaining_years` (optimizer) and
   `BatteryConfig.replacement_min_remaining_years`: a finite number of at
-  least 0, default 0. A swap is skipped when the project time left after
+  least 0, default 0 when this was written (see below). A swap is skipped when the project time left after
   it is less than this. A minimum above the horizon skips every swap.
+- **Default, amended 2026-12-27.** 1 in the App, Monte Carlo and the
+  optimizer, from 0.11. With 0, a pack that wears out in the last year is
+  bought at full price for less than a year of use, and the result depends on
+  a few months of ageing. `BatteryConfig` keeps 0, because one call does not
+  know the project, and so does the vehicle's battery. A longer minimum, of 2
+  or 3 years, stays a user's choice.
 - **Time basis.** The time left is the horizon less the swap's
   `Replacement_Time_Years`: each project year is one simulated span, and a
   swap at the end of step `k` (1-based) of an `n`-step year `y` is booked at
@@ -455,8 +461,8 @@ end-of-life policies for the final project year: replace, keep and retire.
   minimum as well, so the three values would not be independent. Never
   replacing is `battery_enable_replacement = false` with either action; a
   minimum above the horizon gives the same run with the reason
-  `"min_remaining_years"`. With replacement on and the default minimum and
-  terminal guard no swap is skipped, so the key has no effect unless one of
+  `"min_remaining_years"`. With replacement on, a minimum of 0 and the
+  default terminal guard, no swap is skipped, so the key has no effect unless one of
   them is set.
 - **Retirement instant.** The crossing: the close of the degradation period
   whose health reached the threshold, the instant a replacement would have

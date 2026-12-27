@@ -2,6 +2,20 @@
 
 All notable changes to BREOS are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased]
+
+### Changed
+
+- BREOS no longer buys a replacement battery in the last year of the project. The
+  old battery stays in service below its end-of-life threshold. Before, a battery
+  that wore out a few months before the end was replaced at full price.
+  `App`, Monte Carlo and the optimizer now use
+  `battery_replacement_min_remaining_years = 1` (`[battery]
+  replacement_min_remaining_years` in the optimizer); set `0` for the results of
+  0.10. Only projects with a replacement in the last year change, and a project
+  of one year replaces no battery. `BatteryConfig`, `simulate_energy_balance` and
+  the battery of a vehicle keep the default `0`.
+
 ## [0.10.0] - 2026-12-26
 
 BREOS 0.10.0 sizes and prepares systems on trackers, models used batteries, has

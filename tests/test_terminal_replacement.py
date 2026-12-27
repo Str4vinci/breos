@@ -265,6 +265,7 @@ def _app(**overrides) -> App:
         "cost_preset": "residential_pt",
         "resolution": "h",
         "battery_eol_percentage": EVERY_PERIOD_EOL,
+        "battery_replacement_min_remaining_years": 0,
         **PRICING,
         **overrides,
     }

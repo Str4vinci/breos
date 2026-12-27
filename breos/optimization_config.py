@@ -53,6 +53,7 @@ from breos.config_schema import (
 from breos.constants import (
     BATTERY_COUPLINGS,
     DEFAULT_EOL_PERCENTAGE,
+    DEFAULT_REPLACEMENT_MIN_REMAINING_YEARS,
     DEGRADATION_ENGINES,
     REPLACEMENT_DECISIONS,
     RESOLUTIONS,
@@ -727,7 +728,7 @@ def resolve_optimization_config(config: Mapping[str, Any], *, battery_kwh: float
     battery.setdefault("replacement_cost_per_kwh", None)
     battery.setdefault("enable_replacement", True)
     battery.setdefault("allow_terminal_replacement", True)
-    battery.setdefault("replacement_min_remaining_years", 0.0)
+    battery.setdefault("replacement_min_remaining_years", DEFAULT_REPLACEMENT_MIN_REMAINING_YEARS)
     battery.setdefault("skipped_replacement_action", "keep")
     battery.setdefault("initial_soh", 1.0)
     battery.setdefault("replacement_soh", 1.0)

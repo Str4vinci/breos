@@ -323,13 +323,14 @@ BREOS replaces the battery when its state of health falls to
 A degradation period is a fixed window of one day of simulation steps (24
 hourly or 96 fifteen-minute steps), counted from the start of the simulated
 span; it is not a civil or tariff day. By default the check also runs when
-the horizon's final period closes. A pack that reaches end of life there is
-bought and priced, but it serves no step inside the horizon, so the result
-depends on whether the crossing falls just before or just after the horizon
-ends.
+the horizon's final period closes, but no battery is bought when less than one
+year of the project is left: it would cost its full price and serve for months
+or days. The old battery then stays in service below the threshold.
 
-`battery_allow_terminal_replacement = false` skips only that final
-replacement:
+With `battery_replacement_min_remaining_years = 0` (see below), a pack that
+reaches end of life in the final period is bought and priced but serves no
+step inside the horizon. `battery_allow_terminal_replacement = false` skips
+only that final replacement:
 
 - The final period is the one that ends on the last simulated step of the
   last project year. When the span is whole days, it is the last whole day.
@@ -359,14 +360,15 @@ caller that splits one horizon across several calls must keep
 ### Minimum service time of a replacement
 
 `battery_allow_terminal_replacement` covers only the last day. A pack that
-reaches end of life on day 100 of the last project year is still bought at
-full price and serves only the rest of that year.
+reaches end of life on day 100 of the last project year would be bought at
+full price and serve only the rest of that year.
 `battery_replacement_min_remaining_years` sets the fewest project years a
-replacement must have left to serve:
+replacement must have left to serve. The default is one year, so no pack is
+bought in the last project year:
 
 ```toml
 projection_years = 20
-battery_replacement_min_remaining_years = 1.0  # no pack bought in the last year
+battery_replacement_min_remaining_years = 1.0  # the default
 ```
 
 - A replacement is skipped when less than this time is left from the swap
@@ -385,19 +387,20 @@ battery_replacement_min_remaining_years = 1.0  # no pack bought in the last year
   threshold until the end of the project, and the result reports its state
   of health, cycles, resistance and stored energy. No replacement, replaced
   capacity or replacement cost is recorded for it.
-- The default `0` replaces at every end of life, as before. Any positive
-  value also skips the final period's replacement, so
+- `0` replaces at every end of life, as BREOS 0.10 and earlier did by default.
+  Any positive value also skips the final period's replacement, so
   `battery_allow_terminal_replacement` matters only when this key is `0`.
 - A `[period]` window is one project year, so the minimum is a fraction of
-  the window.
+  the window. With the default, a window or a project of one year replaces no
+  battery.
 
 Monte Carlo applies the key to each trajectory, measured to the end of that
 trajectory's years. The optimizer takes it as `[battery]
 replacement_min_remaining_years` and records it in
 `battery_replacement_treatment`. The resolved value is in
 `provenance.resolved_config`. A direct
-{py:class}`~breos.battery.BatteryConfig` call treats its own span as the
-last project year; set `replacement_years_after_span` to the number of
+{py:class}`~breos.battery.BatteryConfig` call has the default `0`, and treats
+its own span as the last project year; set `replacement_years_after_span` to the number of
 project years that follow it.
 
 Every end-of-life crossing is reported with what was done and why: a skipped
@@ -445,11 +448,8 @@ battery_skipped_replacement_action = "retire"  # "keep" is the default
   with no cycles; at zero charge both engines give little or no further
   fade. Like a kept pack, it is at or below
   its threshold, so an enabled `[terminal_value]` credits it nothing.
-- The key acts only on a crossing whose replacement is skipped, so with the
-  defaults (`battery_enable_replacement = true`,
-  `battery_replacement_min_remaining_years = 0`,
-  `battery_allow_terminal_replacement = true`) it changes nothing. To retire
-  at the first end of life and never replace, set
+- The key acts only on a crossing whose replacement is skipped. With the
+  defaults that is one in the last project year. To retire at the first end of life and never replace, set
   `battery_enable_replacement = false` (below).
 
 Monte Carlo applies the key to each trajectory and the optimizer takes it as

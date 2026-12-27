@@ -39,7 +39,7 @@ engine, and adds the actual event cost to that year's financial ledger.
 final degradation period of the last project year.
 `battery.replacement_min_remaining_years` skips any replacement that leaves
 the new pack less than that many project years before the end of the
-projection, and `battery.skipped_replacement_action = "retire"` switches off a
+projection (default 1), and `battery.skipped_replacement_action = "retire"` switches off a
 battery whose swap either skips; see
 [Battery replacement at the end of the horizon](../getting-started/configuration.md#battery-replacement-at-the-end-of-the-horizon).
 `battery.replacement_decision = "economic"` decides each replacement on the

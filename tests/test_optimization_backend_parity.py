@@ -17,7 +17,7 @@ _CONFIG = {
     "constraints": {"budget": 100000.0, "max_area_m2": 100.0},
     "simulation": {"resolution": "h", "years_projection": 3},
     "mode": {"fixed_azimuth": 180},
-    "battery": {"eol_percentage": 0.93, "temperature": "weather"},
+    "battery": {"eol_percentage": 0.93, "temperature": "weather", "replacement_min_remaining_years": 0},
 }
 # (modules, battery kWh, tilt): PV only, a pack that is replaced, and a large pack.
 _DESIGNS = [(6, 0.0, 30.0), (8, 5.0, 35.0), (12, 10.0, 25.0)]
@@ -218,7 +218,7 @@ def test_summary_years_equal_per_step_years_bit_for_bit(_lisbon_inputs, monkeypa
         del config["smart_charging"]
     if case == "flat" or case == "fixed_target":
         # Early end of life, so every battery case crosses several replacements.
-        config["battery"].update(eol_percentage=0.98, enable_resistance_fade=True)
+        config["battery"].update(eol_percentage=0.98, enable_resistance_fade=True, replacement_min_remaining_years=0)
     n_modules, _, tilt = _FIXED_TARGET_DESIGN
     kwargs = dict(n_modules=n_modules, battery_kwh=battery_kwh, tilt=tilt, azimuth=180.0)
 

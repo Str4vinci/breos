@@ -69,6 +69,8 @@ _COMMON = {
     "projection_years": 3,
     "cost_preset": "residential_pt",
     "emissions_country": "PT",
+    # A pack that wears out in the last of the three years is replaced too.
+    "battery_replacement_min_remaining_years": 0,
 }
 
 # Native and BLAST aging, hourly and 15-minute, with and without a pack

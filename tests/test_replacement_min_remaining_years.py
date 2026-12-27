@@ -1,4 +1,4 @@
-"""The opt-in minimum service time of a replacement battery (#400).
+"""The minimum service time of a replacement battery (#400).
 
 A pack that reaches end of life a few months before the project ends is
 replaced at full price and serves only those months. ``BatteryConfig.
@@ -7,8 +7,8 @@ replacement_min_remaining_years``, the App and Monte Carlo key
 replacement_min_remaining_years`` skip a swap that would leave the new pack
 less than that many project years to serve. Time is counted as
 ``Replacement_Time_Years`` books a swap, to the end of the project, so each
-projection year knows how many years follow it. The default 0 changes
-nothing.
+projection year knows how many years follow it. A study's default is one
+year; ``BatteryConfig`` alone skips none.
 """
 
 from __future__ import annotations
@@ -16,8 +16,10 @@ from __future__ import annotations
 import pandas as pd
 import pytest
 
+from breos.app_config import resolve_app_config
 from breos.battery import BatteryConfig, align_simulation_inputs, simulate_energy_balance
 from breos.economics import replacement_booking_time
+from breos.optimization_config import resolve_optimization_config
 from breos.projection import CarryState, ProjectionYear, project_years
 from tests.test_terminal_replacement import (
     EVERY_PERIOD_EOL,
@@ -133,6 +135,14 @@ def test_frames_summaries_and_numba_agree():
 
 
 # -- App, Monte Carlo and the optimizer ------------------------------------------------
+
+
+def test_a_study_buys_no_pack_in_its_last_year_by_default():
+    app = resolve_app_config({"location": "porto", "n_modules": 8, "annual_consumption_kwh": 4000}).cfg
+    assert app["battery_replacement_min_remaining_years"] == 1.0
+    study = resolve_optimization_config({"location": {"latitude": 41.15, "longitude": -8.61}})
+    assert study["battery"]["replacement_min_remaining_years"] == 1.0
+    assert BatteryConfig(nominal_energy_wh=5000.0).replacement_min_remaining_years == 0.0
 
 
 def test_app_skips_the_last_years_swaps_and_records_the_setting():

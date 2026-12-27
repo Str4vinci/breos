@@ -61,6 +61,7 @@ def test_app_montecarlo_and_projected_optimization_age_the_battery_identically(m
             "projection_years": PROJECTION_YEARS,
             "pv_degradation_rate": 0.005,
             "battery_eol_percentage": eol_percentage,
+            "battery_replacement_min_remaining_years": 0,
         }
     )
     cfg = resolved.cfg

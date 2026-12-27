@@ -116,6 +116,7 @@ def test_the_pack_installed_at_the_end_earns_the_credit(engine, allow):
             **engine,
             "terminal_value": ENABLED,
             "battery_eol_percentage": EVERY_PERIOD_EOL,
+            "battery_replacement_min_remaining_years": 0,
             "battery_allow_terminal_replacement": allow,
         }
     )
