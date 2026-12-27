@@ -4,6 +4,12 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 
 ## [Unreleased]
 
+### Added
+
+- `breos.pick_designs` names a few designs of a sizing search: the one with the
+  best NPV, and the one with the best NPV at each level of grid independence you
+  give, with the NPV each gives up. It simulates nothing.
+
 ### Changed
 
 - BREOS no longer buys a replacement battery in the last year of the project. The
