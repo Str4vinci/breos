@@ -2,6 +2,13 @@
 
 All notable changes to BREOS are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased]
+
+### Added
+
+- `smart_charging.target_usable_fraction` also takes a list of twelve targets,
+  January to December, for `mode = "fixed_target"`.
+
 ## [0.10.0] - 2026-12-26
 
 BREOS 0.10.0 sizes and prepares systems on trackers, models used batteries, has

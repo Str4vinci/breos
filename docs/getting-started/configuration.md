@@ -2087,6 +2087,14 @@ overlap_policy = "reject"           # default; "hold_target" permits overlap
 - `target_usable_fraction` is a fraction of the usable window between
   `battery_min_soc` and `battery_max_soc`, not of nominal capacity. The window
   shrinks with temperature and state of health, and the target moves with it.
+- `target_usable_fraction` also takes a list of twelve numbers, January to
+  December. In summer PV fills most batteries, so a winter target can buy
+  energy that is not needed. The month is the local month of each step.
+
+  ```toml
+  target_usable_fraction = [0.9, 0.8, 0.5, 0.2, 0, 0, 0, 0, 0.1, 0.4, 0.8, 0.9]
+  ```
+
 - The default native degradation model may overstate the ageing from a medium
   target. Check a choice of target with a BLAST model too; see
   [comparing charging targets and SOC windows](../api/degradation-models.md#comparing-charging-targets-and-soc-windows).
