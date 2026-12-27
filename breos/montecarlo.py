@@ -629,8 +629,8 @@ def _reject_period(cfg: dict[str, Any]) -> None:
 
 
 def _reject_financing(cfg: dict[str, Any]) -> None:
-    """Refuse support and a loan, which a study would leave out of every trajectory."""
-    given = [key for key in ("support", "loan") if cfg.get(key)]
+    """Refuse support, a loan and tariff changes, which a study would leave out of every trajectory."""
+    given = [key for key in ("support", "loan", "tariff_change") if cfg.get(key)]
     if given:
         raise ValueError(
             f"{' and '.join(repr(key) for key in given)} {'is' if len(given) == 1 else 'are'} not supported with "

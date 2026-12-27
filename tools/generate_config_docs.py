@@ -44,6 +44,7 @@ from breos.app_config import (  # noqa: E402
     REFERENCE_TARIFF_TABLE,
     SMART_CHARGING_TABLE,
     SUPPORT_TABLE,
+    TARIFF_CHANGE_TABLE,
     TARIFF_TABLE,
     TERMINAL_VALUE_TABLE,
 )
@@ -189,6 +190,12 @@ TABLES: tuple[tuple[str, TableSpec, str], ...] = (
         "loan",
         LOAN_TABLE,
         "A loan for the system, as `[loan]` in TOML; see [Support and loans](configuration.md#support-and-loans).",
+    ),
+    (
+        "tariff_change",
+        TARIFF_CHANGE_TABLE,
+        "A later tariff of the system, as one `[[tariff_change]]` table each in TOML; see "
+        "[Change the tariff in a later year](configuration.md#change-the-tariff-in-a-later-year).",
     ),
     (
         "smart_charging",

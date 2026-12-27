@@ -19,6 +19,9 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 - Every `App` result has `irr`, the yearly return of the investment, and
   `minimum_grant`, the smallest grant that brings its NPV to zero, with its share
   of the investment.
+- `[[tariff_change]]` moves the system to another tariff, flat or time-of-use, and
+  to other smart charging from a given project year. The household without the
+  system keeps its tariff. `provenance.tariff_changes` records each change (#402).
 - `cost_analysis_projection` records its discount rate in `attrs["discount_rate"]`.
 
 ## [0.10.0] - 2026-12-26

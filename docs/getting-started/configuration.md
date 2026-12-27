@@ -1594,6 +1594,43 @@ optimization accepts the same tariff table in its nested config; see
 [Optimization](optimization.md#price-a-design-with-a-time-of-use-tariff).
 To compare several offers, see {doc}`Simple, bi-hourly and tri-hourly tariffs <../gallery/tariffs/plot_09_which_tariff>`.
 
+## Change the tariff in a later year
+
+`[[tariff_change]]` moves the system to another tariff from a project year on.
+For example, a home can leave a time-of-use tariff when its battery is old:
+
+```toml
+[[tariff_change]]          # one table for each change
+from_year = 11             # the first year on the new tariff
+smart_charging = { mode = "disabled" }
+
+[tariff_change.tariff]
+currency = "EUR"
+import_prices = { all = 0.16 }
+export_prices = { all = 0.05 }
+fixed_charge_per_day = 0.30
+```
+
+- The table `tariff` takes the keys of `[tariff]`. Without a schedule it is one
+  flat price. The run needs a `[tariff]` for the years before.
+- State the prices at year-1 prices, as in `[tariff]`. BREOS raises them with
+  the same yearly rates up to the year in which they are paid.
+- The import and export prices, the fixed charge and the annual network credit
+  all change.
+- Smart charging names the periods of a tariff. When the battery used it until
+  then, the change must say what happens next: another `smart_charging` table,
+  or `mode = "disabled"` for self-consumption only.
+- The household without the system does not change its tariff. It pays
+  `[reference_tariff]`, or else `[tariff]`, in every year. Runs with different
+  changes are therefore compared with the same household.
+- The year is yours to choose. It does not follow the replacement or the
+  retirement of the battery.
+- {py:meth}`App.revalue <breos.App.revalue>` simulates the run again. The result
+  lists the changes in `provenance.tariff_changes`.
+- `daily_persistence`, export from storage, a vehicle, a `[period]` window,
+  Monte Carlo, the optimizer, energy communities and `--restart-file` do not
+  support it yet.
+
 ## Support and loans
 
 BREOS assumes that the owner pays the whole system on day one and gets no

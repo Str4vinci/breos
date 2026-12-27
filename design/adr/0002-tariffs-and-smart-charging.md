@@ -1,6 +1,6 @@
 # 0002 — Tariffs are resolved values; smart charging is an instruction layer
 
-- **Status:** Accepted; amendments A1–A20 Accepted.
+- **Status:** Accepted; amendments A1–A20 Accepted; A21 Proposed.
   Implemented in 0.7.0, A15–A20 in 0.7.1,
   with two additions that no amendment accepted: discharge-only mode and
   calendar-month seasons (see
@@ -999,6 +999,31 @@ oracle.
   layout of `fetch_weather_data`, and refuse a year with missing hours.
 - **Unchanged.** The dispatch kernel, the planner's solve, and every
   configuration accepted before; App goldens are bit-identical.
+
+## Amendment 21 (2026-12-27): the tariff can change in a later year
+
+A2 prices every project year on one tariff. `[[tariff_change]]` (#402) gives a
+later tariff and the project year it starts in.
+
+- **Calendar and prices.** The new tariff is resolved on the same replayed
+  calendar. Its prices are at year-1 prices and escalate from year 1 with the
+  run's rates, so all prices of a run are stated in one way.
+- **What changes.** Import, export, fixed charge and annual network credit of
+  the system. In a year without a credit, beside years with one, it is zero.
+- **The no-system household keeps one tariff**: the reference tariff, or else the
+  first tariff. If it followed the change, two strategies would be compared with
+  two different households, and a change would alter the savings through the
+  baseline.
+- **Smart charging is stated again.** Its periods belong to a tariff. A run with
+  smart charging must give the new control or disable it; BREOS does not choose.
+  Each year dispatches on one static set, or on none.
+- **Not tied to the battery.** The year does not follow replacement or
+  retirement.
+- **Revaluation simulates again**, since the stored energy by period belongs to
+  one tariff.
+- **Refused for now:** `daily_persistence`, `[export].prices`, `[vehicle]`,
+  `[period]`, Monte Carlo, the optimizer, communities and sweep restart files.
+- **Unchanged:** every run without the key.
 
 ## Note of 2026-12-18
 

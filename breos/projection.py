@@ -934,7 +934,7 @@ class YearStart:
 # Returns one project year's instructions, on the replayed calendar.
 YearPlanner: TypeAlias = Callable[[YearStart], DispatchInstructions]
 # One set for every year, one set per year, or a planner asked at each year start.
-YearInstructions: TypeAlias = DispatchInstructions | Sequence[DispatchInstructions] | YearPlanner
+YearInstructions: TypeAlias = DispatchInstructions | Sequence[DispatchInstructions | None] | YearPlanner
 
 
 def _instructions_by_year(
@@ -947,8 +947,8 @@ def _instructions_by_year(
     sets = tuple(instructions)
     if len(sets) != years:
         raise ValueError(f"per-year instructions hold {len(sets)} sets; the projection has {years} years")
-    if not all(isinstance(item, DispatchInstructions) for item in sets):
-        raise TypeError("per-year instructions must be DispatchInstructions, one per project year")
+    if not all(item is None or isinstance(item, DispatchInstructions) for item in sets):
+        raise TypeError("per-year instructions must be DispatchInstructions or None, one per project year")
     return sets.__getitem__
 
 
@@ -1540,6 +1540,7 @@ def project_years(
     only_first_year: bool = False,
     rows_only: bool = False,
     pv_only_years: PvOnlyYears | None = None,
+    tariff_changes: Mapping[int, ResolvedTariff] | None = None,
 ) -> ProjectionRun:
     """Simulate ``years`` project years, carrying both stores from one to the next.
 
@@ -1634,6 +1635,12 @@ def project_years(
     its household's eligible network charges and credit to each row. The
     system tariff's credit covers both households unless a reference prices
     the no-system one, which then has the reference's credit or none.
+
+    ``tariff_changes``, by first project year counted from 1, are the tariffs
+    the system pays later, resolved on the same calendar (ADR 0002 A21). The
+    no-system household keeps ``reference_tariff``, or else ``tariff``, for
+    the whole project. ``instructions`` for the new periods come as one set
+    per year, with None for a year of greedy self-consumption.
     """
     if initial_carry is not None and initial_carry.vehicle is not None and vehicle_config is None:
         raise ValueError("a carried vehicle needs vehicle_config and a resolved schedule in each projection year")
@@ -1679,6 +1686,21 @@ def project_years(
     )
     if reference_tariff is not None:
         weights = {**(weights or {}), **_reference_weights(reference_tariff, baseline_flow)}
+    # From a change on, the system pays the new tariff. The household without
+    # the system keeps the reference, or else the first tariff.
+    pricing = [(1, tariff, reference_tariff, weights)]
+    if tariff_changes:
+        if tariff is None or record_period_energy or record_priced_flows or record_restart or restart_from is not None:
+            raise ValueError("tariff_changes need a tariff, and a run that is neither re-priced nor restarted")
+        kept = reference_tariff or tariff
+        # Year 1 too, so that every row states the money of both households.
+        pricing = [(1, tariff, kept, {**(weights or {}), **_reference_weights(kept, baseline_flow)})]
+        for from_year, later in sorted(tariff_changes.items()):
+            later_weights = {
+                **_tariff_weights(later, storage_export, storage_columns, baseline_flow),
+                **_reference_weights(kept, baseline_flow),
+            }
+            pricing.append((from_year, later, kept, later_weights))
     carry = initial_carry or CarryState()
     rows: list[dict[str, Any]] = []
     period_rows: list[dict[str, float]] = []
@@ -1736,6 +1758,7 @@ def project_years(
         dispatched.extend(item for item in earlier_sets if isinstance(item, DispatchInstructions))
 
     for year_idx in range(first_year, 1 if only_first_year else years):
+        _, year_tariff, year_reference, weights = [item for item in pricing if item[0] <= year_idx + 1][-1]
         if record_restart:
             # Copied, in case a year changes the state it starts from.
             states.append(deepcopy(carry))
@@ -1903,8 +1926,8 @@ def project_years(
                 extra=year.extra,
                 site_limited=site_limited,
                 money=_year_money(
-                    tariff,
-                    reference_tariff,
+                    year_tariff,
+                    year_reference,
                     outcome.weighted_w,
                     hours_per_step,
                     outcome.n_steps,
@@ -1953,6 +1976,12 @@ def project_years(
 
     if not rows:
         raise RuntimeError("projection_years must be at least 1")
+    if tariff_changes:
+        # A year whose tariff has no network credit has a credit of zero beside the years that have one.
+        for column in SYSTEM_NETWORK_CREDIT_COLUMNS:
+            if any(column in row for row in rows):
+                for row in rows:
+                    row.setdefault(column, 0.0)
     return ProjectionRun(
         yearly_df=pd.DataFrame() if rows_only else pd.DataFrame(rows),
         year_rows=tuple(rows) if rows_only else (),
@@ -2013,6 +2042,7 @@ def run_projection(
     only_first_year: bool = False,
     rows_only: bool = False,
     pv_only_years: PvOnlyYears | None = None,
+    tariff_changes: Mapping[int, ResolvedTariff] | None = None,
 ) -> ProjectionRun:
     """Run :func:`project_years` for an App configuration.
 
@@ -2061,6 +2091,7 @@ def run_projection(
             only_first_year=only_first_year,
             rows_only=rows_only,
             pv_only_years=pv_only_years,
+            tariff_changes=tariff_changes,
             initial_carry=initial_carry,
             storage_export=resolved.export,
             site_limited=resolved.export is not None and resolved.export.has_site_limit,

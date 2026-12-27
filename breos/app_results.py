@@ -520,6 +520,8 @@ def _provenance(
     # Flat-price runs carry no tariff block, so their results are unchanged.
     if artifacts.tariff is not None:
         provenance["tariff"] = deepcopy(artifacts.tariff)
+    if artifacts.tariff_changes:
+        provenance["tariff_changes"] = deepcopy(list(artifacts.tariff_changes))
     # Only runs with a [reference_tariff] carry it; without one, the
     # no-system household pays the system's own prices.
     if artifacts.reference_tariff is not None:
