@@ -121,3 +121,11 @@ def test_a_decision_on_later_prices_is_refused(entry):
     settings = MonteCarloSettings(weather_file="unused.csv", import_price_uncertainty=0.1)
     with pytest.raises(ValueError, match="economic"):
         entry({**BASE, "battery_replacement_decision": "economic"}, settings)
+
+
+def test_a_restart_file_takes_zero_for_a_price_that_was_not_set(study):
+    first = study(file="study.breos", import_price_uncertainty=0.1)
+    again = study(file="study.breos", import_price_uncertainty=0.1, export_price_uncertainty=0.0)
+    assert again.runs.equals(first.runs)
+    with pytest.raises(ValueError, match="import_price_uncertainty"):
+        study(file="study.breos", import_price_uncertainty=0.2)

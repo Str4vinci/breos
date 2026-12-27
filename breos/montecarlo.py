@@ -1471,8 +1471,12 @@ def _restart_header(
     """
     # The horizon is years_per_run, and these change no number of a run.
     left_out = ["execution_backend", "n_procs", "collect_yearly"]
-    if not settings.uncertain_prices:
-        left_out += ["import_price_uncertainty", "export_price_uncertainty", "price_correlation"]
+    # None and 0 both leave a price certain.
+    left_out += [
+        name for name in ("import_price_uncertainty", "export_price_uncertainty") if not getattr(settings, name)
+    ]
+    if settings.price_correlation is None:
+        left_out.append("price_correlation")
     config = {
         **{key: value for key, value in cfg.items() if key != "projection_years"},
         "study": "Monte Carlo",
