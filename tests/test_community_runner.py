@@ -373,6 +373,7 @@ def test_full_horizon_owns_replacement_clock_and_finalisation(offline_deps, monk
                 "annual_consumption_kwh": 3500,
                 "battery_kwh": 3,
                 "battery_eol_percentage": 0.99999,
+                "battery_replacement_min_remaining_years": 0,
                 "battery_allow_terminal_replacement": False,
             }
         ],
@@ -395,7 +396,7 @@ def test_full_horizon_owns_replacement_clock_and_finalisation(offline_deps, monk
     projection = run.sites["battery"].projection
     assert_same_projection(projection, app._artifacts.projection)
     assert any(event["year"] == 2 and event["time_years"] > 1 for event in projection.end_of_life_events)
-    assert not projection.end_of_life_events[-1]["action"] == "replaced"
+    assert projection.end_of_life_events[-1]["reason"] == "terminal_period"
 
 
 def test_daily_planner_keeps_all_years_meter_flows(offline_deps):

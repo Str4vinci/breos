@@ -115,6 +115,10 @@ SKIPPED_REPLACEMENT_ACTIONS = ("keep", "retire")
 # How an end-of-life replacement is decided: on the health threshold alone,
 # or on the NPV of replacing, keeping and retiring (ADR 0003 E14).
 REPLACEMENT_DECISIONS = ("threshold", "economic")
+# A study buys no replacement battery that would serve less than this many
+# project years (ADR 0003 E11). ``BatteryConfig`` itself skips none by default:
+# one call does not know how much of the project follows it.
+DEFAULT_REPLACEMENT_MIN_REMAINING_YEARS = 1.0
 
 # Simulation time steps, and the battery degradation engines.
 RESOLUTIONS = ("h", "15min")

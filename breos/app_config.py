@@ -49,6 +49,7 @@ from breos.constants import (
     DEFAULT_MAX_SOC,
     DEFAULT_MIN_SOC,
     DEFAULT_POWER_LIMIT_C_RATE,
+    DEFAULT_REPLACEMENT_MIN_REMAINING_YEARS,
     DEGRADATION_ENGINES,
     REPLACEMENT_DECISIONS,
     RESOLUTIONS,
@@ -1349,7 +1350,7 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     "battery_replacement_min_remaining_years": AppConfigField(
         affects_inputs=False,
         check=number(minimum=0),
-        default=0.0,
+        default=DEFAULT_REPLACEMENT_MIN_REMAINING_YEARS,
         doc=(
             "Fewest project years a replacement battery must have left to serve. A battery that reaches end of "
             "life with less than this left before the end of the horizon is not replaced; it keeps ageing below "

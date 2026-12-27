@@ -367,7 +367,12 @@ def test_projected_optimizer_candidate_matches_app(open_meteo_weather, monkeypat
         "pv": {"module": "Suntech_STP550S_STC", "degradation_rate": financials["pv_degradation_rate"]},
         # Leave battery window, efficiency, and degradation settings unset in
         # both paths so the public defaults resolve the candidate identically.
-        "battery": {"temperature": 20.0, "indoor_model": {"enabled": False}, **used},
+        "battery": {
+            "temperature": 20.0,
+            "indoor_model": {"enabled": False},
+            "replacement_min_remaining_years": 0,
+            **used,
+        },
         "costs": costs,
         "financials": financials,
     }
@@ -410,6 +415,7 @@ def test_projected_optimizer_candidate_matches_app(open_meteo_weather, monkeypat
         "pv_degradation_rate": financials["pv_degradation_rate"],
         "battery_temperature": optimizer_config["battery"]["temperature"],
         "battery_indoor_model": optimizer_config["battery"]["indoor_model"],
+        "battery_replacement_min_remaining_years": 0,
         "execution_backend": "python",
         **{f"battery_{key}": value for key, value in used.items() if key != "replacement_cost_per_kwh"},
     }
