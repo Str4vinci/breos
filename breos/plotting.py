@@ -2414,6 +2414,7 @@ _COLUMN_LABELS = {
     "ZEB_Ratio": "ZEB ratio",
     "Projected_Initial_Cost": "Investment ({currency})",
     "LCOE_per_kWh": "LCOE ({currency}/kWh)",
+    "Objective_NPV": "NPV that the search maximised ({currency})",
     "Financed_NPV": "NPV with support and loan ({currency})",
     "Own_Money": "Own money on day one ({currency})",
     "Support_Total": "Support ({currency})",
@@ -2936,17 +2937,12 @@ def plot_pareto_front(
         designs = details["pareto"]
     frame = _read_table(designs)
     if y is None:
-        financed = "Projected_Financed_NPV"
+        financed, y = "Projected_Financed_NPV", "NPV"
         if isinstance(details, Mapping) and "objective_names" in details:
-            by_owner = financed in details["objective_names"]
-        else:
-            # A table does not name the objective, but shows which NPV it is.
-            by_owner = (
-                {"NPV", "Objective_NPV", financed} <= set(frame)
-                and frame["Objective_NPV"].equals(frame[financed])
-                and not frame["Objective_NPV"].equals(frame["NPV"])
-            )
-        y = financed if by_owner else "NPV"
+            y = financed if financed in details["objective_names"] else "NPV"
+        elif {"NPV", "Objective_NPV"} <= set(frame) and not frame["Objective_NPV"].equals(frame["NPV"]):
+            # A table does not name the objective, but shows that it is another NPV.
+            y = financed if financed in frame else "Objective_NPV"
     x_column, y_column = _sweep_column(frame, x), _sweep_column(frame, y)
     color_column = None if color_by is None else _sweep_column(frame, color_by)
     label_currency = _money_currency(

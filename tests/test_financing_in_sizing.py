@@ -12,7 +12,15 @@ import pytest
 pytest.importorskip("pymoo")
 
 from breos import pick_designs
-from breos.financing import Loan, Support, financed_projection, fitted_financing, fitted_own_money, owner_payments
+from breos.financing import (
+    Loan,
+    Support,
+    financed_projection,
+    fitted_financing,
+    fitted_own_money,
+    own_money_over,
+    owner_payments,
+)
 from breos.load_profiles import load_profile
 from breos.optimization import (
     NoFeasibleDesignError,
@@ -103,6 +111,7 @@ def test_the_objective_moves_the_search_the_picks_and_the_plot(run):
     assert _plotted(financed).startswith("NPV with support and loan")
     assert _plotted(plain).startswith("NPV savings")
     assert _plotted(table).startswith("NPV with support and loan")
+    assert _plotted(table.drop(columns="Projected_Financed_NPV")).startswith("NPV that the search")
     # A free loan without discounting changes no NPV, so only the result says which one was the objective.
     free = {"loan": {"share": 0.5, "rate": 0.0, "years": 2}, "financials": {"discount_rate": 0.0}}
     with pytest.warns(UserWarning, match="npv_objective"):
@@ -157,7 +166,7 @@ def test_what_does_not_fit_a_small_design_is_reduced(support, loan, expected, li
         1000.0, [Support(**scheme) for scheme in support], loan and Loan(**loan)
     )
     paid, money, _, _ = owner_payments(1000.0, 3, schemes, borrowed)
-    own = fitted_own_money(1000.0, [Support(**scheme) for scheme in support], loan and Loan(**loan))
+    own = fitted_own_money(1000.0, 3, [Support(**scheme) for scheme in support], loan and Loan(**loan))
     assert (paid[0], money[0], own) == pytest.approx(expected) and tuple(flags) == limited
 
 
@@ -178,3 +187,33 @@ def test_settings_that_cannot_work_are_refused():
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         resolve(constraints={"max_own_money": 3000.0, "budget": 9000.0})
+
+
+def test_a_limit_that_the_own_money_meets_exactly_is_met():
+    # 3000 less 10 % and 57 % is 990 and a rounding error.
+    own = fitted_own_money(3000.0, 20, [Support(share=0.1)], Loan(share=0.57, rate=0.04, years=5))
+    assert own != 990.0 and own_money_over(own, 990.0, 3000.0) == 0.0
+    assert own_money_over(own, 989.99, 3000.0) == pytest.approx(0.01)
+    # One cent left to borrow is still borrowed.
+    assert fitted_own_money(1000.01, 20, [Support(amount=1000.0)], Loan(amount=500.0, rate=0.04, years=5)) == 0.0
+
+
+def test_the_grid_finds_a_larger_design_with_less_own_money(run):
+    # The payment of year one takes a share of the support from a small design, and so of day one.
+    tables = {
+        "support": [{"share": 0.5}, {"amount": 1000.0, "paid_in_years": [1]}],
+        "loan": {"share": 0.6, "rate": 0.04, "years": 2},
+        "financials": {"npv_objective": "financed"},
+        "constraints": {"max_own_money": 0.0},
+    }
+    smallest = run(evaluate_design_list, tables, designs=DESIGNS.assign(Modules=1, Battery_kWh=0.0).iloc[:1])
+    assert not smallest.details["evaluated"]["Feasible"].any()
+    result = run(optimize_system_multi_objective, tables)
+    assert (result.details["evaluated"]["Projected_Own_Money"] == 0.0).all()
+
+
+def test_the_flags_of_each_table_are_true_or_false(run):
+    nsga2 = {"method": "nsga2", "pop_size": 4, "n_gen": 1, "seed": 1}
+    details = run(optimize_system_multi_objective, {**FINANCED, "optimization": nsga2}).details
+    for table in (details["pareto"], details["evaluated"]):
+        assert table["Projected_Loan_Limited"].dtype == table["Projected_Support_Limited"].dtype == bool
