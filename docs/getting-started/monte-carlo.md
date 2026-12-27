@@ -206,6 +206,27 @@ below. The bankable P90 of a quantity that should be high, such as
 `npv_savings`, is therefore its `p10`; of one that should be low, such as
 `lcoe_per_kwh`, its `p90`.
 
+## Support and loans in a study
+
+A study takes the [`[[support]]` and `[loan]`](configuration.md#support-and-loans)
+tables of the configuration. The investment is the same in every run, and so are the
+support and the loan; the savings differ. The runs CSV and the summary then have:
+
+| Column | Meaning |
+|---|---|
+| `financed_npv` | Net present value with support and loan |
+| `financed_payback_year` | Payback with them, with its own `payback_probability` |
+| `financed_irr` | Yearly return on the owner's own money |
+| `lowest_cash_balance` | Lowest running total of the owner's money at day one or a year end |
+
+`irr`, the yearly return without them, is always there. A run in which no single
+return fits has none, and `count` in the summary says how many runs have one: the
+statistics cover those only. `provenance["financing"]` holds what is the same in every
+run: `own_money`, `support_total`, `loan_payment_per_year` and `debt_at_end`.
+
+Support must be paid within the years of the study (`years_per_run`), which can differ
+from `projection_years`.
+
 ## Fix the seed
 
 Set `seed` and keep it with the results. Without it, each study draws fresh

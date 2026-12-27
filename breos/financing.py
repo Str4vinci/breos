@@ -297,25 +297,55 @@ def financed_projection(
             "The projection does not record its investment and discount rate; "
             "use the table that cost_analysis_projection returned"
         )
-    years = np.arange(len(projection) + 1)
-    support_paid, loan_money, payment, debt = owner_payments(investment, len(projection), supports, loan)
-    before = np.concatenate(
-        ([-investment], (projection["Cost_No_Sys_Annual"] - projection["Cost_System_Annual"]).to_numpy(dtype=float))
+    replacement_time = projection["Replacement_Time_Years"].to_numpy(dtype=float)
+    return owner_money(
+        investment,
+        (projection["Cost_No_Sys_Annual"] - projection["Cost_System_Annual"]).to_numpy(dtype=float),
+        projection["Savings_Cumulative_NPV"].to_numpy(dtype=float),
+        projection["Cost_Replacement"].to_numpy(dtype=float),
+        _booking_exponents(replacement_time, np.arange(1, len(projection) + 1)),
+        discount_rate=discount_rate,
+        support=supports,
+        loan=loan,
+        currency=projection.attrs.get("currency"),
     )
+
+
+def owner_money(
+    investment: float,
+    savings: np.ndarray,
+    savings_npv: np.ndarray,
+    replacement: np.ndarray,
+    replaced_at: np.ndarray,
+    *,
+    discount_rate: float,
+    support: Sequence[Support] = (),
+    loan: Loan | None = None,
+    currency: str | None = None,
+) -> FinancedProjection:
+    """:func:`financed_projection` on arrays with one value for each project year.
+
+    ``savings`` is what the system saves in a year, replacements included, and
+    ``savings_npv`` the projection's discounted running total. ``replacement``
+    is what a year's battery replacement costs, and ``replaced_at`` its time in
+    years.
+    """
+    horizon = len(savings)
+    years = np.arange(horizon + 1)
+    support_paid, loan_money, payment, debt = owner_payments(investment, horizon, support, loan)
+    before = np.concatenate(([-investment], savings))
     after = before + support_paid + loan_money
     if abs(after[0]) <= _ROUNDING * investment:
         # Paid by others in full. What is left is rounding, which would give an endless return.
         after[0] = 0.0
     added_npv = np.cumsum((support_paid + loan_money) * _discount_factor(discount_rate, years.astype(float)))
     # The projection's own values, which take each replacement at its own time.
-    npv = np.concatenate(([-investment], projection["Savings_Cumulative_NPV"].to_numpy(dtype=float))) + added_npv
-    if supports or loan is not None:
+    npv = np.concatenate(([-investment], savings_npv)) + added_npv
+    if support or loan is not None:
         # A balance that comes out as -1e-13 instead of 0 would delay the payback.
         npv[np.abs(npv) <= _ROUNDING * investment] = 0.0
     running = np.cumsum(after)
 
-    replacement = projection["Cost_Replacement"].to_numpy(dtype=float)
-    replaced_at = _booking_exponents(projection["Replacement_Time_Years"].to_numpy(dtype=float), years[1:])
     yearly = after.copy()
     yearly[1:] += replacement
     return FinancedProjection(
@@ -342,5 +372,5 @@ def financed_projection(
         loan_payment_per_year=payment,
         debt_at_end=debt,
         lowest_cash_balance=float(running.min()),
-        currency=projection.attrs.get("currency"),
+        currency=currency,
     )

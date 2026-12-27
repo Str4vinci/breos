@@ -103,10 +103,15 @@ def test_projected_evaluator_carries_physical_and_degradation_state(monkeypatch)
             {
                 "Year": [1, 2],
                 "Savings_Cumulative_NPV": [-100.0, 50.0],
+                "Cost_No_Sys_Annual": [300.0, 300.0],
+                "Cost_System_Annual": [100.0, 150.0],
+                "Cost_Replacement": [0.0, 0.0],
+                "Replacement_Time_Years": [float("nan")] * 2,
                 "CO2_Avoided_Total_Cumulative_kg": [10.0, 21.0],
                 "CO2_Avoided_SelfConsumed_Cumulative_kg": [8.0, 17.0],
             }
         )
+        projection.attrs["total_investment"] = 300.0
         projection.attrs["payback_year"] = 2
         projection.attrs["lcoe_per_kwh"] = 0.123
         projection.attrs["total_replacement_cost"] = 1000.0

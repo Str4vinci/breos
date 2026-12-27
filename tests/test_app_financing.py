@@ -7,7 +7,6 @@ from breos.app_config import resolve_app_config
 from breos.app_results import FINANCED_FIELDS
 from breos.financing import Loan, Support, financed_projection
 from tests.offline_app import revalue_offline, simulate_offline
-from tests.test_terminal_replacement import _mc_config
 
 BASE = {
     "location": "porto",
@@ -151,11 +150,3 @@ def test_a_period_has_no_lifetime_money():
     assert set(FINANCED_FIELDS) < set(result["period"]["skipped_fields"])
     with pytest.raises(ValueError, match="more than the investment"):
         App({**config, "period": {"start": "2025-06-01", "end": "2025-06-02"}, "support": [{"amount": 1e9}]})
-
-
-def test_monte_carlo_refuses_them():
-    from breos.montecarlo import MonteCarloSettings, build_year_cache, run_montecarlo
-
-    for study in (run_montecarlo, build_year_cache):
-        with pytest.raises(ValueError, match="'support' and 'loan' are not supported with Monte Carlo"):
-            study(_mc_config(**FINANCED), MonteCarloSettings(weather_file="unused.csv"))
