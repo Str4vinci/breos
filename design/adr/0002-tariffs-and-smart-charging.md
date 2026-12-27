@@ -1000,7 +1000,7 @@ oracle.
 - **Unchanged.** The dispatch kernel, the planner's solve, and every
   configuration accepted before; App goldens are bit-identical.
 
-## Amendment 21 (2026-12-27): the tariff can change in a later year
+### A21. The tariff can change in a later year (#402) — Proposed 2026-12-27
 
 A2 prices every project year on one tariff. `[[tariff_change]]` (#402) gives a
 later tariff and the project year it starts in.
