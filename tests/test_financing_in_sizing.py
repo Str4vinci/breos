@@ -4,6 +4,7 @@ import json
 import sqlite3
 import warnings
 
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import pytest
@@ -80,6 +81,12 @@ def test_support_and_loan_leave_the_other_columns_as_they_are(run):
     np.testing.assert_array_equal(financed["Objective_NPV"], beside["Projected_Financed_NPV"])
 
 
+def _plotted(designs):
+    figure = plot_pareto_front(designs)
+    plt.close(figure)
+    return figure.axes[0].get_ylabel()
+
+
 def test_the_objective_moves_the_search_the_picks_and_the_plot(run):
     # A grant that pays for a battery makes one worth buying.
     grant = {"support": [{"amount": 6000.0}], "financials": {"npv_objective": "financed"}}
@@ -93,14 +100,14 @@ def test_the_objective_moves_the_search_the_picks_and_the_plot(run):
     levels = pick_designs(financed, [0.3])
     gap = levels["Objective_NPV"] - levels["Objective_NPV"].iloc[0]
     np.testing.assert_allclose(levels["NPV_vs_Best"], gap)
-    assert plot_pareto_front(financed).axes[0].get_ylabel().startswith("NPV with support and loan")
-    assert plot_pareto_front(plain).axes[0].get_ylabel().startswith("NPV savings")
-    assert plot_pareto_front(table).axes[0].get_ylabel().startswith("NPV with support and loan")
+    assert _plotted(financed).startswith("NPV with support and loan")
+    assert _plotted(plain).startswith("NPV savings")
+    assert _plotted(table).startswith("NPV with support and loan")
     # A free loan without discounting changes no NPV, so only the result says which one was the objective.
     free = {"loan": {"share": 0.5, "rate": 0.0, "years": 2}, "financials": {"discount_rate": 0.0}}
     with pytest.warns(UserWarning, match="npv_objective"):
         free = run(evaluate_design_list, free, designs=DESIGNS)
-    assert plot_pareto_front(free).axes[0].get_ylabel().startswith("NPV savings")
+    assert _plotted(free).startswith("NPV savings")
 
 
 def test_the_own_money_limit(run):
