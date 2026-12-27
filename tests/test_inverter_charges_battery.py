@@ -120,8 +120,9 @@ def no_charging_inverter(**extra):
         {"mode": "disabled"},
         {"mode": "discharge_only", "discharge_periods": ["peak"]},
         {**FIXED, "target_usable_fraction": 0.0},
+        {**FIXED, "target_usable_fraction": (0.0,) * 12},
     ],
-    ids=["greedy", "disabled", "discharge-only", "zero-target"],
+    ids=["greedy", "disabled", "discharge-only", "zero-target", "zero-monthly-targets"],
 )
 def test_a_battery_with_no_charging_inverter_needs_grid_charging(trina, smart_charging):
     extra = {} if smart_charging is None else {"tariff": TOU, "smart_charging": smart_charging}
