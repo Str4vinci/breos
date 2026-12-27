@@ -4715,7 +4715,9 @@ def _check_charging_inverters(cfg: Mapping[str, Any], setup: ElectricalSetup) ->
     connected = {string.inverter for string in setup.strings}
     charging = any(flag and i in connected for i, flag in enumerate(flags))
     target = smart_charging.get("target_usable_fraction")
-    charges = any(level > 0 for level in target) if isinstance(target, list) else target is not None and target > 0
+    charges = (
+        any(level > 0 for level in target) if isinstance(target, (list, tuple)) else target is not None and target > 0
+    )
     if not charging and not (mode == "fixed_target" and charges):
         raise ValueError(
             "No connected inverter has charges_battery = true. Enable one, or configure grid charging with a "

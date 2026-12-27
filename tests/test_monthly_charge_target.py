@@ -30,6 +30,8 @@ def test_twelve_equal_targets_give_the_run_of_one_number():
 
 @pytest.mark.parametrize("backend", ["python", "numba"])
 def test_each_step_takes_the_target_of_its_local_month(backend):
+    if backend == "numba":
+        pytest.importorskip("numba")
     app = _app(
         WINTER,
         execution_backend=backend,
