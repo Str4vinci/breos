@@ -1612,7 +1612,8 @@ fixed_charge_per_day = 0.30
 ```
 
 - The table `tariff` takes the keys of `[tariff]`. Without a schedule it is one
-  flat price. The run needs a `[tariff]` for the years before.
+  flat price, and so is the first `[tariff]` of such a run. The run needs one for
+  the years before.
 - State the prices at year-1 prices, as in `[tariff]`. BREOS raises them with
   the same yearly rates up to the year in which they are paid.
 - The import and export prices, the fixed charge and the annual network credit

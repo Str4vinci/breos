@@ -2890,6 +2890,10 @@ def resolve_tariff_spec(cfg: dict[str, Any], timezone: str) -> TariffSpec | None
     """
     if cfg["tariff"] is None:
         return None
+    if cfg.get("tariff_change") and not {"schedule", "custom_schedule", "price_file"} & cfg["tariff"].keys():
+        # One price, all day: the project moves from or to a flat tariff.
+        flat = {**FLAT_SYSTEM_SCHEDULE, "timezone": timezone}
+        cfg = {**cfg, "tariff": {**cfg["tariff"], "custom_schedule": flat}}
     table, schedule = _validate_tariff(cfg)
     _check_schedule_timezone(schedule, timezone)
     prices = TariffPrices(
@@ -4128,11 +4132,8 @@ def _resolve_tariff_changes(resolved: ResolvedAppConfig) -> tuple[TariffChange, 
             raise ValueError(f"'{where}': from_year {year} is after the project of {cfg['projection_years']} years")
         if changes and year <= changes[-1].from_year:
             raise ValueError(f"'{where}': from_year must be later than that of the change before it")
-        tariff = dict(entry["tariff"])
-        if not {"schedule", "custom_schedule", "price_file"} & tariff.keys():
-            tariff["custom_schedule"] = {**FLAT_SYSTEM_SCHEDULE, "timezone": resolved.timezone}
         try:
-            spec = resolve_tariff_spec({**cfg, "tariff": tariff}, resolved.timezone)
+            spec = resolve_tariff_spec({**cfg, "tariff": entry["tariff"]}, resolved.timezone)
             assert spec is not None
             run_currency(resolved.currency, spec.prices.currency)
             given = entry.get("smart_charging")
@@ -4142,6 +4143,8 @@ def _resolve_tariff_changes(resolved: ResolvedAppConfig) -> tuple[TariffChange, 
                     'smart_charging, with mode = "disabled" for self-consumption only'
                 )
             control = resolve_smart_charging_spec({**cfg, "smart_charging": given}, spec)
+            if resolved.electrical is not None:
+                _check_charging_inverters({**cfg, "smart_charging": given}, resolved.electrical)
             if control is not None and control.export_periods:
                 raise ValueError("smart_charging.export_periods is not supported")
         except (ValueError, TypeError) as error:
