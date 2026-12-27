@@ -2549,7 +2549,8 @@ def optimize_system_multi_objective(
         distinct designs: a design is simulated once per search, however
         often NSGA-II returns to it. With ``restart_file``, its
         ``from_restart_file`` is how many of the simulations started from a
-        saved design.
+        saved design. A size grid asks for each design once, so it has
+        neither ``Evaluations`` nor the count of evaluations.
 
     Raises:
         ImportError: If pymoo is not installed.
