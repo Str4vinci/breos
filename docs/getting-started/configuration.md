@@ -1521,7 +1521,7 @@ maintenance_cost_per_panel = 12
   you give. Restate each non-zero key the run set under `[costs]`, a
   non-zero `battery_replacement_cost`, and each non-zero `import_prices`, `export_prices`, `fixed_charge_per_day` and
   `annual_network_credit` amount of a `[tariff]` or `[reference_tariff]` the
-  run keeps, or set it to None to remove it; a new `currency` label alone is
+  run keeps, and a `support` list or `loan.amount` stated in money, or set it to None to remove it; a new `currency` label alone is
   refused. The cost preset must be removed or one in the new currency. A
   run with a non-zero smart-charging `wear_cost_per_kwh` cannot change
   currency this way; build a new App.

@@ -21,6 +21,8 @@ the result; the tables below define them.
 | Investment | `total_investment` | Total CAPEX |
 | Net present value | `npv_savings` | Discounted savings against the same household without the system, over the horizon |
 | Discounted payback | `payback_year` | First year from which the cumulative discounted savings stay at zero or above |
+| Yearly return | `irr` | Yearly return of the investment, without support and loan |
+| Own money on day one, NPV with support/loan, Return on own money | `own_money`, `financed_npv`, `financed_irr` | Only with [`[[support]]` or `[loan]`](#support-and-loans) |
 | LCOE | `lcoe_per_kwh` | Lifetime cost of the system per kWh it produces |
 
 Money is in the currency named in the economics line (`provenance.currency`).
@@ -888,6 +890,9 @@ full-year keys, with these differences:
         "terminal_health_credit_npv",
         "npv_savings_terminal_adjusted",
         "lcoe_per_kwh",
+        "irr",
+        "minimum_grant",
+        "minimum_grant_share",
         "financial",
     ],
 }
