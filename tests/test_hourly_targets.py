@@ -37,8 +37,13 @@ def _bill(app):
 
 
 def test_hour_starts():
-    assert hour_starts((0, 3, 5), 1.0) == (0, 1, 2, 3, 4, 5)
-    assert hour_starts((0, 6, 12), 0.25) == (0, 4, 6, 10, 12)
+    hourly = [(3600 * hour, 0) for hour in (22, 23, 0, 1)]
+    assert hour_starts((0, 2, 4), hourly) == (0, 1, 2, 3, 4)
+    # A span that starts at 05:30 keeps to the clock's hours.
+    assert hour_starts((0, 8), [(19800 + 900 * step, 0) for step in range(8)]) == (0, 2, 6, 8)
+    # So does a clock that goes back half an hour, from 02:00 to 01:30.
+    keys = [(3600 + 900 * step, 0) for step in range(4)] + [(5400, 1), (6300, 1), (7200, 0)]
+    assert hour_starts((0, 7), keys) == (0, 4, 6, 7)
 
 
 def test_hourly_plan_is_the_cheapest_of_every_schedule_of_targets():
@@ -71,7 +76,40 @@ def test_hourly_plan_is_the_cheapest_of_every_schedule_of_targets():
     assert len(set(plan.targets)) > 1
 
 
+def test_a_plan_counts_every_hour_it_plans():
+    """An hour that starts between the energies that were run once ended where no cost was known, and cost nothing."""
+    rng, n = np.random.default_rng(51), 24
+    hours = np.arange(n)
+    problem = DailyTargetProblem(
+        pv_dc_w=np.round(np.maximum(0, 2500 * np.sin((hours - 6) / 12 * np.pi)) * rng.uniform(0, 1), 0),
+        load_w=rng.integers(1, 30, n) * 100.0,
+        temperature_c=np.full(n, 25.0),
+        import_price_per_kwh=rng.integers(1, 40, n) / 100.0,
+        export_price_per_kwh=rng.integers(0, 10, n) / 100.0,
+        day_starts=tuple(range(n + 1)),
+        instructions=DispatchInstructions(np.ones(n, bool), np.ones(n), np.ones(n), 0.95, np.inf),
+        battery_config=BatteryConfig(
+            nominal_energy_wh=5000.0,
+            inverter_ac_capacity_w=3000.0,
+            coupling="ac",
+            battery_inverter_ac_capacity_w=2500.0,
+            battery_inverter_efficiency=0.95,
+        ),
+        hours_per_step=1.0,
+        soh_fraction=0.76,
+    )
+    plan = solve_daily_targets(problem, initial_energy_wh=1500.0, free_terminal=True)
+    energy, cost = 1500.0, 0.0
+    for step, level in enumerate(plan.targets):
+        hour = solve_daily_targets(
+            problem.horizon(step, 1), initial_energy_wh=energy, target_levels=[level], free_terminal=True
+        )
+        energy, cost = hour.end_energy_wh, cost + hour.stage_cost
+    assert (plan.stage_cost, plan.end_energy_wh) == pytest.approx((cost, energy))
+
+
 def test_hourly_targets_lower_the_bill_and_both_backends_agree():
+    pytest.importorskip("numba")
     hourly = _app(HOUR, execution_backend="numba")
     assert _bill(hourly) < _bill(_app(DAY, execution_backend="numba"))
     record = hourly.result()["provenance"]["smart_charging"]
@@ -82,6 +120,7 @@ def test_hourly_targets_lower_the_bill_and_both_backends_agree():
 
 
 def test_quarter_hours_of_one_hour_share_a_target():
+    pytest.importorskip("numba")
     app = _app(HOUR, resolution="15min", period={"start": "2025-06-01", "end": "2025-06-06"}, execution_backend="numba")
     target = app._artifacts.projection.controller_instructions.grid_target_fraction.reshape(-1, 4)
     assert (target[24:] == target[24:, :1]).all()  # The first day has no forecast, so no target.

@@ -326,7 +326,7 @@ class DailyPersistenceController:
 
         stages = horizon.civil_day_offsets
         if self.hourly:
-            stages = hour_starts(stages, self.hours_per_step)
+            stages = hour_starts(stages, horizon.slot_keys)
         plan = self._solve(day, observed, layout, len(horizon.slot_keys), stages)
         # Only today's targets are executed; tomorrow is planned again.
         executed = [start for start in stages[:-1] if start < count]
@@ -470,11 +470,14 @@ def window_plan_span(
     return end, tuple(start for start in starts if start < end) + (end,)
 
 
-def hour_starts(day_starts: Sequence[int], hours_per_step: float) -> tuple[int, ...]:
-    """The first step of each hour of each day in ``day_starts``, followed by the step count."""
-    width = round(1.0 / hours_per_step)
-    days = zip(day_starts, day_starts[1:], strict=False)
-    return (*(start for lo, hi in days for start in range(lo, hi, width)), day_starts[-1])
+def hour_starts(day_starts: Sequence[int], slot_keys: Sequence[SlotKey]) -> tuple[int, ...]:
+    """The first step of each hour of the local clock in each day of ``day_starts``, followed by the step count.
+
+    A repeated hour of a clock change is an hour of its own.
+    """
+    hours = [(wall // 3600, fold) for wall, fold in slot_keys[: day_starts[-1]]]
+    firsts = {step for step in range(1, len(hours)) if hours[step] != hours[step - 1]}
+    return tuple(sorted(firsts | set(day_starts)))
 
 
 def preserve_start_energy(

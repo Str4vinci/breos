@@ -1043,6 +1043,8 @@ own, planned together at the same midnight.
 - **One number covers every action.** With every period in both lists and
   `hold_target` (A14, A18), a target above the stored energy charges, one near it
   holds, and one below it discharges to it.
+- **An hour** is an hour of the local clock; the repeated hour of a clock change is
+  one of its own.
 - **The horizon** keeps its unit, civil days. Day 1 is executed, the rest is
   planned again.
 - **Refused** with `charge_window_start`, whose stage is a window, and with a site
