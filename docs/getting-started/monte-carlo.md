@@ -225,7 +225,7 @@ price_correlation = 0.5
 deviation of the change of the logarithm of the price from one year to the next:
 0.06 means that the price typically ends a year about 6 % above or below its
 expected growth. `price_correlation`, from -1 to 1, is the correlation of the two
-changes in one year. It is needed with both uncertainties and has no default. The
+changes in one year. It is needed with both uncertainties and has no default; leave it out with only one. The
 values above are an example, not a recommendation. On the command line the
 three are `--import-price-uncertainty`, `--export-price-uncertainty` and
 `--price-correlation`.
@@ -245,7 +245,8 @@ market, can change more.
 
 - Changes stay: the price is a random walk, and a dear year is not followed by a
   return to the old price. Year 1 has the configured price.
-- The mean over all runs is the configured price in every year. The median is lower,
+- The expected price is the configured one in every year. The mean of your runs is
+  close to it, and closer with more runs. The median is lower,
   because a price can double but not fall below zero. With 0.15 the median in year
   20 is 19 % below the mean. The median `npv_savings` can therefore be lower than
   in a study without uncertain prices.
