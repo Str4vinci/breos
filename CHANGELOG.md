@@ -14,7 +14,7 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   beside the values without: `financed_npv`, `financed_payback_year`,
   `financed_irr`, `own_money`, `support_total`, `loan_payment_per_year` and
   `lowest_cash_balance`. `App.revalue` and `breos sweep` change them without a
-  new simulation.
+  new simulation, unless `battery_replacement_decision = "economic"`.
 - Every `App` result has `irr`, the yearly return of the investment, and
   `minimum_grant`, the smallest grant that brings its NPV to zero, with its share
   of the investment.

@@ -17,8 +17,18 @@ from tests.conftest import _patch_tmy_weather
 
 NATIVE = """battery_eol_percentage = 0.98
 battery_replacement_min_remaining_years = 2.0
+
+[[support]]
+share = 0.2
+paid_in_years = [1, 2]
+
+[loan]
+share = 0.5
+rate = 0.04
+years = 4
 """
 NATIVE_GRID = """discount_rate = [0.03, 0.07]
+"loan.rate" = [0.02, 0.05]
 battery_kwh = [5.0, 0.0]
 n_modules = [6, 9]
 """

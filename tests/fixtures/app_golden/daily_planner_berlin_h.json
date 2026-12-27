@@ -114,7 +114,7 @@
   "inverter_replacements": 0,
   "irr": -0.82382,
   "lcoe_per_kwh": 1.2143,
-  "minimum_grant": 8101.02,
+  "minimum_grant": 8101.03,
   "minimum_grant_share": 1.1912,
   "monthly.__len__": 12,
   "monthly[0].consumption_kwh": 406.92,

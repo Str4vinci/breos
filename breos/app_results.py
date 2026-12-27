@@ -605,8 +605,9 @@ def _owner_fields(cfg: dict[str, Any], cost_projection: pd.DataFrame | None) -> 
     grant = max(0.0, -float(cost_projection["Savings_Cumulative_NPV"].iloc[-1]))
     fields: dict[str, Any] = {
         "irr": _irr(financed_projection(cost_projection)),
-        "minimum_grant": round(grant, 2),
-        "minimum_grant_share": round(grant / investment, 4) if investment > 0 else None,
+        # Rounded up, so that the reported grant is enough, and a share above 1 stays above it.
+        "minimum_grant": _round_up(grant, 2),
+        "minimum_grant_share": _round_up(grant / investment, 4) if investment > 0 else None,
     }
     if support or loan is not None:
         owner = financed_projection(cost_projection, support, loan)
@@ -624,7 +625,13 @@ def _owner_fields(cfg: dict[str, Any], cost_projection: pd.DataFrame | None) -> 
 
 
 def _irr(projection: FinancedProjection) -> float | None:
-    return None if projection.irr is None else round(projection.irr, 5)
+    # A rate is always above -1, also when rounded.
+    return None if projection.irr is None else max(round(projection.irr, 5), -0.99999)
+
+
+def _round_up(value: float, digits: int) -> float:
+    # The last digits of a float are not a reason to go up one step.
+    return round(math.ceil(value * 10**digits - 1e-6) / 10**digits, digits)
 
 
 def build_result(

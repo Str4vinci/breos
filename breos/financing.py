@@ -21,6 +21,7 @@ from breos.economics import _booking_exponents, _discount_factor, _initial_inves
 
 # Balances below this share of the investment are rounding.
 _ROUNDING = 1e-9
+_CENT = 0.01
 
 
 def _amount(name: str, share: float | None, amount: float | None) -> None:
@@ -242,16 +243,20 @@ def owner_payments(
     support_total = float(support_paid.sum())
     principal = 0.0 if loan is None else loan.principal(investment)
     on_day_one = float(support_paid[0])
-    # A sum of shares that make 1 can be one digit above it.
-    most = investment * (1 + 1e-12)
+    # An amount in whole cents can be above the investment by less than one. It then pays the investment, no more.
+    most = investment + _CENT
     if support_total > most:
         raise ValueError(f"The support ({support_total:.2f}) is more than the investment ({investment:.2f})")
+    if support_total > investment:
+        support_paid *= investment / support_total
+        on_day_one = float(support_paid[0])
     if on_day_one + principal > most:
         raise ValueError(
             f"Support on day one ({on_day_one:.2f}) and loan ({principal:.2f}) are together more than "
             f"the investment ({investment:.2f})"
         )
 
+    principal = min(principal, investment - on_day_one)
     loan_money = np.zeros(horizon + 1)
     payment = debt = 0.0
     if loan is not None:

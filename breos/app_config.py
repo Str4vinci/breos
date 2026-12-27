@@ -4057,11 +4057,14 @@ def support_and_loan(cfg: Mapping[str, Any]) -> tuple[list[Support], Loan | None
 def _with_checked_financing(resolved: ResolvedAppConfig) -> ResolvedAppConfig:
     """``resolved``, once its support and loan are known to fit the investment, before anything is simulated."""
     support, loan = support_and_loan(resolved.cfg)
-    if resolved.period is None and (support or loan is not None):
+    if support or loan is not None:
         from breos.financing import owner_payments
 
-        investment = build_costs_dict(resolved.cfg, resolved)["total_initial_cost"]
-        owner_payments(investment, resolved.cfg["projection_years"], support, loan)
+        # A [period] window has no lifetime to pay in, but the same investment.
+        horizon = max([1, *(year for scheme in support for year in scheme.paid_in_years)])
+        if resolved.period is None:
+            horizon = resolved.cfg["projection_years"]
+        owner_payments(build_costs_dict(resolved.cfg, resolved)["total_initial_cost"], horizon, support, loan)
     return resolved
 
 
