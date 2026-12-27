@@ -23,6 +23,9 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   `financed_npv`, `financed_payback_year`, `financed_irr` and
   `lowest_cash_balance`; the summary describes their spread.
 - `cost_analysis_projection` records its discount rate in `attrs["discount_rate"]`.
+- `breos.pick_designs` names a few designs of a sizing search: the one with the
+  best NPV, and the one with the best NPV at each level of grid independence you
+  give, with the NPV each gives up. It simulates nothing.
 
 ## [0.10.0] - 2026-12-26
 

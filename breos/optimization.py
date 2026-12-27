@@ -14,6 +14,7 @@ from collections import OrderedDict
 from contextlib import contextmanager, nullcontext
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field, replace
+from numbers import Real
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, Mapping, Optional, Sequence, Tuple, Union, cast
 
@@ -39,6 +40,7 @@ from breos.degradation.results import used_battery_provenance
 from breos.dispatch_instructions import DispatchInstructions
 from breos.economics import (
     DEFAULT_INVERTER_LIFETIME_YEARS,
+    _recorded_currency,
     calculate_costs,
     cost_analysis_projection,
     cost_params_from_config,
@@ -2904,3 +2906,109 @@ def evaluate_design_list(
         execution=backend_provenance(execution_backend, requested=requested_backend),
     )
     return _given_designs_result(problem, n_procs, None if runner is None else runner.n_restarted, provenance)
+
+
+def _grid_independence_levels(levels: Sequence[float]) -> list[float]:
+    """The levels as given, once each is known to be a different fraction from 0 to 1."""
+    if isinstance(levels, (str, Real)):
+        raise ValueError(f"grid_independence must be a list of fractions, such as [0.5, 0.7]; got {levels!r}")
+    given = list(levels)
+    for level in given:
+        if isinstance(level, bool) or not isinstance(level, Real) or not 0.0 <= level <= 1.0:
+            raise ValueError(f"Each grid_independence level must be a fraction from 0 to 1; got {level!r}")
+    if len({float(level) for level in given}) < len(given):
+        raise ValueError(f"grid_independence names a level twice: {given}")
+    return given
+
+
+def _feasible_rows(table: pd.DataFrame) -> np.ndarray:
+    """The positions of the feasible rows; every row when the table has no ``Feasible`` column."""
+    if "Feasible" not in table:
+        rows = np.arange(len(table))
+    elif all(isinstance(value, (bool, np.bool_)) for value in table["Feasible"]):
+        rows = np.flatnonzero(table["Feasible"].to_numpy(dtype=bool))
+    else:
+        raise ValueError("The Feasible column must hold only true and false")
+    if not len(rows):
+        raise ValueError("There is no feasible design to pick from")
+    return rows
+
+
+def pick_designs(
+    designs: Union[OptimizationResult, pd.DataFrame],
+    grid_independence: Sequence[float] = (0.5, 0.6, 0.7, 0.8),
+) -> pd.DataFrame:
+    """Name a few designs of a search: the best NPV, and the best NPV at each level of grid independence.
+
+    Only designs already scored are compared; nothing is simulated.
+
+    Args:
+        designs: The result of a search or of :func:`evaluate_design_list`,
+            whose ``details["evaluated"]`` is used, or a table with the
+            columns ``Grid_Independence_%`` and ``NPV``. Rows whose
+            ``Feasible`` is false are left out; without that column every row
+            counts as feasible.
+        grid_independence: The levels, as fractions from 0 to 1. An empty list
+            gives only the best NPV.
+
+    Returns:
+        One row per pick, with the columns of the table given. ``Pick`` comes
+        first: ``best_npv``, then ``min_grid_independence_<level>`` for each
+        level, in the order given: the feasible design with the highest NPV
+        that reaches at least that level. ``NPV_vs_Best``, after ``NPV``, is
+        the NPV less that of ``best_npv``. Equal NPVs go to the higher
+        independence, then to the earlier row. A level no feasible design
+        reaches has an empty row, so whole-number and true/false columns use
+        pandas' nullable types. ``attrs["currency"]`` is that of the input,
+        when it records one.
+
+    Raises:
+        ValueError: If a level is not a fraction from 0 to 1 or is given
+            twice, a column is missing, a feasible design has no finite
+            independence or NPV, ``Feasible`` holds other values than true and
+            false, the table records several currencies, or no design is feasible.
+    """
+    levels = _grid_independence_levels(grid_independence)
+    table = designs.details["evaluated"] if isinstance(designs, OptimizationResult) else designs
+    missing = [column for column in ("Grid_Independence_%", "NPV") if column not in table]
+    if missing:
+        raise ValueError(f"The designs have no column {' and no column '.join(missing)}")
+    currency = _recorded_currency(table)
+    if currency is not None and "currency" in table and set(table["currency"].dropna().astype(str)) - {currency}:
+        raise ValueError(f"The table records {currency}, but its currency column names another currency")
+    rows = _feasible_rows(table)
+    if table[["Grid_Independence_%", "NPV"]].iloc[rows].isna().any(axis=None):
+        raise ValueError("A feasible design has no finite Grid_Independence_% or NPV")
+    independence, npv = (
+        pd.to_numeric(table[column], errors="coerce").to_numpy(dtype=float, na_value=np.nan)[rows]
+        for column in ("Grid_Independence_%", "NPV")
+    )
+    if not (np.isfinite(independence).all() and np.isfinite(npv).all()):
+        raise ValueError("A feasible design has no finite Grid_Independence_% or NPV")
+
+    # Best first. lexsort is stable, so a full tie keeps the order of the table.
+    order = np.lexsort((-independence, -npv))
+    picked = {"best_npv": order[0]}
+    for level in levels:
+        # Divided, not multiplied: 0.55 * 100 is slightly above 55.
+        reaching = order[independence[order] / 100.0 >= level]
+        picked[f"min_grid_independence_{level}"] = reaching[0] if len(reaching) else None
+
+    nullable = {
+        column: "boolean"
+        if pd.api.types.is_bool_dtype(dtype)
+        else "UInt64"
+        if pd.api.types.is_unsigned_integer_dtype(dtype)
+        else "Int64"
+        for column, dtype in table.dtypes.items()
+        if pd.api.types.is_bool_dtype(dtype) or pd.api.types.is_integer_dtype(dtype)
+    }
+    # Row -1 is in no table, so reindexing leaves it empty.
+    positions = [-1 if pick is None else rows[pick] for pick in picked.values()]
+    source = table.reset_index(drop=True).set_flags(allows_duplicate_labels=True)
+    picks = source.astype(nullable).reindex(positions).reset_index(drop=True)
+    picks.insert(0, "Pick", list(picked))
+    given_up = [np.nan if pick is None else npv[pick] - npv[order[0]] for pick in picked.values()]
+    picks.insert(list(picks).index("NPV") + 1, "NPV_vs_Best", given_up)
+    picks.attrs = {} if currency is None else {"currency": currency}
+    return picks

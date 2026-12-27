@@ -85,6 +85,7 @@ if _typing.TYPE_CHECKING:
         evaluate_projected_design,
         extend_search_horizon,
         optimize_system_multi_objective,
+        pick_designs,
     )
     from breos.prepared_site import prepare_site
     from breos.pv.decomposition import decompose_ghi
@@ -150,6 +151,7 @@ _EXPORTS = {
     "evaluate_projected_design": "breos.optimization",
     "extend_search_horizon": "breos.optimization",
     "optimize_system_multi_objective": "breos.optimization",
+    "pick_designs": "breos.optimization",
     "prepare_site": "breos.prepared_site",
     "decompose_ghi": "breos.pv.decomposition",
     "get_module": "breos.pv_modules",
@@ -288,6 +290,7 @@ __all__ = [
     "evaluate_design_list",
     "extend_search_horizon",
     "optimize_system_multi_objective",
+    "pick_designs",
     "evaluate_projected_design",
     "ProjectedDesignResult",
     # Monte Carlo

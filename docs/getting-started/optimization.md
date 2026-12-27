@@ -143,6 +143,49 @@ same search and the same front. `details["evaluation_counts"]` gives
 simulations it ran, and `distinct_designs`. Within one search every
 distinct design is simulated once, so the last two are equal.
 
+### Pick a few designs
+
+`pick_designs` names the design with the best NPV, and the one with the best
+NPV at each level of grid independence you ask for:
+
+```python
+from breos import pick_designs
+
+picks = pick_designs(result, grid_independence=[0.4, 0.6, 0.9])
+print(picks[["Pick", "Modules", "Battery_kWh", "Grid_Independence_%", "NPV", "NPV_vs_Best"]])
+```
+
+| `Pick` | The feasible design with the highest NPV |
+|---|---|
+| `best_npv` | of all |
+| `min_grid_independence_0.6` | of those with a grid independence of 60 % or more |
+
+`NPV_vs_Best` is the NPV less that of `best_npv`: what the extra independence
+costs over the project. One design can win several rows, and a level that no
+feasible design reaches has an empty row.
+
+- The picks come from `details["evaluated"]`, so they are the best of the designs
+  scored. A search does not score every possible design; a
+  [list of designs](#score-a-list-of-designs) scores all those you give it.
+- A negative NPV at `best_npv` means that every feasible design scored costs
+  more than it saves, compared with no system.
+- Grid independence is that of the whole project, not a minimum for each year. It
+  can fall as the panels and the battery age.
+
+`pick_designs` also takes a table. Filter it first to compare only some designs,
+for example those with a battery. To use a table saved as CSV, read it with
+`float_precision="round_trip"`, which keeps every digit. A CSV does not keep the
+currency, so add it as a column:
+
+```python
+import pandas as pd
+
+with_battery = pick_designs(evaluated[evaluated["Battery_kWh"] > 0])
+
+evaluated.assign(currency=evaluated.attrs["currency"]).to_csv("evaluated.csv", index=False)
+picks = pick_designs(pd.read_csv("evaluated.csv", float_precision="round_trip"))
+```
+
 ### Continue an interrupted search
 
 A long search can stop before it ends, for example when the computer restarts.
