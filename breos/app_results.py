@@ -393,6 +393,9 @@ def _site_fields(row: Mapping[str, Any] | pd.Series) -> dict[str, float]:
     }
 
 
+_POWER_TOLERANCE_W = 1e-6
+
+
 def peak_power_fields(
     results_df: pd.DataFrame,
     freq: str,
@@ -412,8 +415,9 @@ def peak_power_fields(
         "load_factor": round(float(load.mean() / load.max()), 4) if load.max() > 0 else None,
     }
     for name, power in (("import", exchange), ("export", -exchange)):
-        step = int(power.argmax())
-        used = bool(power[step] > 0)
+        # The first step at the peak: without the tolerance, a rounding residue would move or invent the time.
+        step = int(np.argmax(power >= power.max() - _POWER_TOLERANCE_W))
+        used = bool(power[step] > _POWER_TOLERANCE_W)
         fields[f"grid_{name}_peak_kw"] = round(float(power[step]) / 1000, 3) if used else 0.0
         time = results_df["Datetime"].iloc[step] if used else None
         fields[f"grid_{name}_peak_time"] = None if time is None else pd.Timestamp(time).tz_convert(timezone).isoformat()
@@ -423,7 +427,7 @@ def peak_power_fields(
         hours = get_hours_per_step(freq)
         at_limit = exchange >= site_import_limit_w * (1 - 1e-9)
         fields["hours_at_import_limit"] = round(float(np.count_nonzero(at_limit)) * hours, 2)
-        curtailed = results_df["Site_PV_DC_Curtailed"].to_numpy(dtype=float) > 1e-6
+        curtailed = results_df["Site_PV_DC_Curtailed"].to_numpy(dtype=float) > _POWER_TOLERANCE_W
         fields["hours_export_curtailed"] = round(float(np.count_nonzero(curtailed)) * hours, 2)
     return fields
 
