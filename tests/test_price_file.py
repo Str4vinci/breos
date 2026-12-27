@@ -174,3 +174,16 @@ def test_studies_refuse_it(price_file):
         run_montecarlo(_config(price_file), MonteCarloSettings(weather_file="unused.csv"))
     with pytest.raises(ValueError, match="in a community"):
         _refuse_unsupported(resolve_app_config(_config(price_file)))
+
+
+def test_a_tariff_change_can_start_or_end_a_price_file(price_file):
+    period = {**TOU}
+    for first, later in ((_tariff(price_file), period), (period, _tariff(price_file))):
+        config = {**_config(price_file), "tariff": first}
+        changed = simulate_offline(
+            {**config, "tariff_change": [{"from_year": 2, "tariff": later}]}
+        )._artifacts.yearly_df
+        for row, tariff in enumerate((first, later)):
+            alone = simulate_offline({**config, "tariff": tariff})._artifacts.yearly_df
+            for column in ("Import_Cost", "Export_Revenue", "Fixed_Charge"):
+                assert changed[column][row] == alone[column][row]

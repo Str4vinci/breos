@@ -4209,7 +4209,7 @@ def _resolve_tariff_changes(resolved: ResolvedAppConfig) -> tuple[TariffChange, 
         if changes and year <= changes[-1].from_year:
             raise ValueError(f"'{where}': from_year must be later than that of the change before it")
         tariff = dict(entry["tariff"])
-        if "schedule" not in tariff and "custom_schedule" not in tariff:
+        if not {"schedule", "custom_schedule", "price_file"} & tariff.keys():
             tariff["custom_schedule"] = {**FLAT_SYSTEM_SCHEDULE, "timezone": resolved.timezone}
         try:
             spec = resolve_tariff_spec({**cfg, "tariff": tariff}, resolved.timezone)

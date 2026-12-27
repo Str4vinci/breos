@@ -1,6 +1,6 @@
 # 0002 — Tariffs are resolved values; smart charging is an instruction layer
 
-- **Status:** Accepted; amendments A1–A20 Accepted; A21 Proposed.
+- **Status:** Accepted; amendments A1–A20 Accepted; A21 to A23 Proposed.
   Implemented in 0.7.0, A15–A20 in 0.7.1,
   with two additions that no amendment accepted: discharge-only mode and
   calendar-month seasons (see
@@ -1033,6 +1033,8 @@ later tariff and the project year it starts in.
 
 ## Amendment 22 (2026-12-27, proposed): one planned target per hour
 
+### A22. One planned target per hour — Proposed 2026-12-27
+
 A12 gives a civil day one target. `target_interval = "hour"` gives each hour its
 own, planned together at the same midnight.
 
@@ -1049,7 +1051,7 @@ own, planned together at the same midnight.
 - **Provenance:** `target_interval` and planner version `"3"`, only on such runs.
 - **Unchanged:** every configuration accepted before.
 
-## Amendment 23 (2026-12-27, proposed): prices from a file
+### A23. Prices from a file — Proposed 2026-12-27
 
 A tariff can take a price for each hour or quarter hour from a file.
 

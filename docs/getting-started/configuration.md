@@ -2473,7 +2473,9 @@ is self-consumption.
 
 - It can buy in the cheapest hours only, and keep energy for the dearest ones.
 - A run takes longer than with one target per day: use
-  `execution_backend = "numba"`.
+  `execution_backend = "numba"`. One design of a sizing search takes about 20 s
+  for 20 years at hourly resolution, so check the chosen designs with it, not
+  the whole search.
 - At 15-minute resolution the four steps of an hour share its target.
 - It does not work with `decision_boundary = "charge_window_start"` or with
   `[export].site_import_limit_kva`.
