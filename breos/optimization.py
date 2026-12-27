@@ -556,6 +556,12 @@ def _evaluate_projected_design_metrics(
         battery_inverter_own_life=batt_spec.get("inverter_lifetime_years") is not None,
     )
     has_battery = battery_kwh > 0.0
+    # The planner needs a battery that dispatch does not treat as absent.
+    plans_days = not is_pv_only_dispatch(
+        battery_kwh * 1000.0,
+        float(batt_spec.get("max_soc", DEFAULT_MAX_SOC)),
+        float(batt_spec.get("min_soc", DEFAULT_MIN_SOC)),
+    )
     battery_export = has_battery and instructions is not None and instructions.export_soc_floor is not None
     site_limited = storage_export is not None and storage_export.has_site_limit
     site_import_limit_w, site_export_limit_w = (
@@ -634,7 +640,7 @@ def _evaluate_projected_design_metrics(
             initial_carry=initial_carry,
             tariff=tariff,
             instructions=instructions if has_battery else None,
-            day_controller=day_controller if has_battery else None,
+            day_controller=day_controller if plans_days else None,
             reference_tariff=reference_tariff,
             # A one-design evaluation reports its compile cost, as an App run does.
             observe_jit_per_year=return_tables,
@@ -2685,6 +2691,7 @@ def extend_search_horizon(
     """
     _require_pymoo("extend_search_horizon")
     config = resolve_optimization_config(config)
+    _refuse_unsaved_study(config)
     n_procs = _worker_count(n_procs)
     if Path(saved_search).resolve() == Path(restart_file).resolve():
         raise ValueError("restart_file must be a different file from saved_search, which an extension only reads")

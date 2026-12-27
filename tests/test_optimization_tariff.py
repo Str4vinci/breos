@@ -894,12 +894,19 @@ def _planner_study(change=None):
 def test_a_list_plans_each_design_for_itself(synthetic_weather, tmp_path, n_procs):
     config, load = _planner_study()
     designs = pd.DataFrame(
-        {"Modules": [8, 4, 8], "Battery_kWh": [5.0, 2.5, 0.0], "Tilt": 30.0, "Azimuth": 180.0, "Layout": "single"}
+        {
+            "Modules": [8, 4, 8, 8],
+            "Battery_kWh": [5.0, 2.5, 0.0, 0.001],
+            "Tilt": 30.0,
+            "Azimuth": 180.0,
+            "Layout": "single",
+        }
     )
     scored = optimization.evaluate_design_list(synthetic_weather, load, config, designs, n_procs=n_procs)
     table = scored.details["evaluated"].sort_values("Battery_kWh")["Projected_NPV"].tolist()
     alone = []
-    for n, kwh in ((8, 0.0), (4, 2.5), (8, 5.0)):
+    # Dispatch treats a battery of 1 Wh as absent.
+    for n, kwh in ((8, 0.0), (8, 0.001), (4, 2.5), (8, 5.0)):
         own = config if kwh else {**config, "smart_charging": None}
         design = optimization.evaluate_projected_design(
             synthetic_weather, load, own, n_modules=n, battery_kwh=kwh, tilt=30.0, azimuth=180.0

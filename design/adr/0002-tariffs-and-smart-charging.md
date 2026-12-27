@@ -537,9 +537,9 @@ the current or a future day's PV, load or temperature.
 
 The terminal price is a tractable continuation proxy, not a learned value
 function; it is biased when recharge prices beyond the window differ from
-those inside it. Monte Carlo and projected optimization, which share one
-set of static instructions across trajectories or candidates, refuse the
-mode. Price-aware dispatch forces simulation, so `App.revalue` re-simulates
+those inside it. Monte Carlo, which shares one set of static instructions
+across trajectories, refuses the mode, as projected optimization did before
+0.11. Price-aware dispatch forces simulation, so `App.revalue` re-simulates
 when the per-step prices change. Results record the policy in
 `provenance.smart_charging`, with a hash of the instructions every project
 year executed, and no forecast or per-day target.
@@ -733,8 +733,8 @@ replay and compare as data.
 
 Rules:
 
-- A planner runs on per-step years with a battery, as a daily controller
-  does; summary years accept one set or a sequence. Static instructions and
+- A planner runs on per-step years with a battery; a daily controller also runs
+  on summary years since 0.11. Without one, summary years accept one set or a sequence. Static instructions and
   a daily controller cannot be combined.
 - Health changes inside a year as before. The planner sees only the year's
   opening state.
@@ -949,8 +949,9 @@ oracle.
   `weather_file` and of one weather year; and takes
   `forecast_publication_delay_hours` (default 6). The other modes refuse all
   three keys, as they refuse the other planner settings, and `"persistence"`
-  and `"perfect"` refuse the files and the delay. Monte Carlo and the
-  optimizer refuse the planner as before.
+  and `"perfect"` refuse the files and the delay. Monte Carlo
+  refuses the planner as before, and the optimizer refuses every `forecast` but
+  `"persistence"`.
 - **Forecast PV.** Each lead file runs through the run's own weather
   preparation (restamping, resampling, horizon, `[period]` cut) and PV
   model, and is aligned onto the simulation calendar as the true PV is. The

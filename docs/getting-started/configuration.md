@@ -2307,9 +2307,11 @@ forecast, warm-start and terminal policies, the schedule hash, an
 year, and the stored energy by origin at the start and end of the project.
 [`App.revalue`](../api/app.md#revalue-a-finished-run) simulates the run
 again when the import or export prices change, since they move the plan; a
-change to the fixed charge alone is re-priced. Monte Carlo and projected
-optimization refuse the mode, because they share one set of static
-instructions across trajectories and candidate designs.
+change to the fixed charge alone is re-priced. An
+[optimization](optimization.md) plans each design for itself, and its record
+leaves out the instruction hash and the stored energy, which differ between
+designs. Monte Carlo refuses the mode, because it shares one set of static
+instructions across trajectories.
 
 The planner simulates each candidate target with the same dispatch step as
 the run, several hundred times a day, so the mode is much slower than

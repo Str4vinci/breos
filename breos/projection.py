@@ -1642,7 +1642,7 @@ def project_years(
 
     A private ``day_controller`` (ADR 0002 A11) decides each civil day of
     the ``tariff``'s calendar in place of static ``instructions``, on
-    per-step years with a battery. Its carry crosses the years beside the
+    years with a battery. Its carry crosses the years beside the
     battery state, and the run's ``controller_instructions`` join the
     instructions each year executed. ``replay_seam`` says the next year
     replays the calendar, so a civil day cut by a year's end continues at
