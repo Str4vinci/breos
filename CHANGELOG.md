@@ -9,6 +9,8 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 - `breos.pick_designs` names a few designs of a sizing search: the one with the
   best NPV, and the one with the best NPV at each level of grid independence you
   give, with the NPV each gives up. It simulates nothing.
+- `breos sweep --n-procs` runs a sweep in several processes, with the same CSV and
+  with or without a restart file.
 
 ### Changed
 

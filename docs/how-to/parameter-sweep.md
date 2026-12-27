@@ -74,6 +74,20 @@ config, for example a `[terminal_value]` table that leaves out a key the
 first run set, and when it has `battery_replacement_decision = "economic"`,
 because the prices decide its replacements.
 
+## Use several processes
+
+`--n-procs` runs a long sweep in several processes:
+
+```bash
+breos sweep --config config.toml --output sweep_results.csv --n-procs 4
+```
+
+The CSV is the same for every number of processes. Runs that share one
+simulation stay in one process. The first simulation runs alone. Here, up to
+four new processes then share the others. Each needs a moment to load BREOS and prepares
+weather and PV for itself, so a short sweep is not faster with more processes.
+Each process holds the inputs of one run in memory.
+
 ## Continue an interrupted sweep
 
 A long sweep can stop before it ends, for example when the computer restarts.
@@ -89,7 +103,8 @@ missing runs in full. Of each saved run it simulates only the first and the
 last project year, and takes the other years from the file. With
 `battery_replacement_min_remaining_years` above 1, that many years at the end
 run again, rounded up. The CSV is the same as that of a sweep that was never
-interrupted. An interruption loses only the run that was being simulated.
+interrupted. An interruption loses only the runs that were being simulated: one
+in each process.
 
 Runs that share one simulation also share one saved run, and all rows are
 priced again. With `--json`, `from_restart_file` is the number of simulated runs
@@ -97,7 +112,7 @@ that were already in that file.
 
 | What changed since the file was made | What happens |
 |---|---|
-| `--output`, `--json` | The sweep continues. |
+| `--output`, `--json`, `--n-procs` | The sweep continues. |
 | The machine, or the version of Python, NumPy, pandas, SciPy, pvlib, Numba, llvmlite or pymoo | The sweep continues with a warning, because the last digits can differ. |
 | A value in the config file, the order of the keys in `[sweep]`, or the execution backend that ran (`"auto"` can choose another one) | The sweep stops before the first run and names the first difference. |
 | The values of the weather, the load profile or a battery temperature file | The sweep stops at the first saved run that reads it. |
