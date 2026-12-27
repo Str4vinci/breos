@@ -1668,8 +1668,9 @@ years = 10
   support or loans without a new simulation, for example `loan.rate`. A run with
   `battery_replacement_decision = "economic"` is simulated again. A new `support`
   list replaces the old one whole.
-- Monte Carlo, the optimizer and energy communities do not take them yet. For a
-  projected design, call `financed_projection` on its yearly money; see
+- Monte Carlo takes them too; see
+  [Support and loans in a study](monte-carlo.md#support-and-loans-in-a-study).
+- The optimizer and energy communities do not take them yet. For a projected design, call `financed_projection` on its yearly money; see
   [Cost analysis](../api/cost-analysis.md).
 
 ## Hourly prices from a file

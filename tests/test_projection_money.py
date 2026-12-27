@@ -80,7 +80,7 @@ def test_money_from_rows_equals_money_from_frames(year_rows, config):
         assert fast is not None
         assert fast.savings_npv.tolist() == frames.savings_npv.tolist()
         for name in fast._fields[2:]:
-            assert getattr(fast, name) == getattr(frames, name), name
+            np.testing.assert_array_equal(getattr(fast, name), getattr(frames, name), err_msg=name)
 
 
 @pytest.mark.parametrize(

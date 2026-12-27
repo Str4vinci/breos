@@ -97,6 +97,11 @@ class ProjectedMoney(NamedTuple):
     # Cumulative avoided CO2 at the horizon (kg); None without emissions.
     co2_total_kg: float | None
     co2_self_consumed_kg: float | None
+    # What the owner's money with support and a loan is made of: day one, then by year.
+    investment: float
+    savings: np.ndarray
+    replacement: np.ndarray
+    replaced_at: np.ndarray
 
 
 def money_from_frames(yearly: pd.DataFrame, cost_projection: pd.DataFrame) -> ProjectedMoney:
@@ -115,6 +120,12 @@ def money_from_frames(yearly: pd.DataFrame, cost_projection: pd.DataFrame) -> Pr
         total_inverter_replacement_cost=float(cost_projection.attrs["total_inverter_replacement_cost"]),
         co2_total_kg=at_horizon("CO2_Avoided_Total_Cumulative_kg"),
         co2_self_consumed_kg=at_horizon("CO2_Avoided_SelfConsumed_Cumulative_kg"),
+        investment=float(cost_projection.attrs["total_investment"]),
+        savings=(cost_projection["Cost_No_Sys_Annual"] - cost_projection["Cost_System_Annual"]).to_numpy(),
+        replacement=cost_projection["Cost_Replacement"].to_numpy(),
+        replaced_at=_booking_exponents(
+            cost_projection["Replacement_Time_Years"].to_numpy(), cost_projection["Year"].to_numpy(dtype=float)
+        ),
     )
 
 
@@ -297,6 +308,10 @@ def _projected_money(
         total_inverter_replacement_cost=float(inverter_t0.sum()),
         co2_total_kg=co2_total,
         co2_self_consumed_kg=co2_self,
+        investment=float(investment),
+        savings=no_system - system,
+        replacement=replacement,
+        replaced_at=exponents,
     )
 
 

@@ -4251,17 +4251,24 @@ def _resolve_tariff_changes(
     return tuple(changes)
 
 
-def _completed(resolved: ResolvedAppConfig, read: Mapping[str, PriceSeries] | None = None) -> ResolvedAppConfig:
-    """``resolved`` with its tariff changes, once its support and loan are known to fit the investment."""
+def _completed(
+    resolved: ResolvedAppConfig, read: Mapping[str, PriceSeries] | None = None, horizon: int | None = None
+) -> ResolvedAppConfig:
+    """``resolved`` with its tariff changes, once its support and loan are known to fit the investment.
+
+    ``horizon`` is the number of project years, ``projection_years`` when it is None.
+    """
     resolved = replace(resolved, tariff_changes=_resolve_tariff_changes(resolved, read))
     support, loan = support_and_loan(resolved.cfg)
     if support or loan is not None:
         from breos.financing import owner_payments
 
         # A [period] window has no lifetime to pay in, but the same investment.
-        horizon = max([1, *(year for scheme in support for year in scheme.paid_in_years)])
-        if resolved.period is None:
+        if resolved.period is not None:
+            horizon = max([1, *(year for scheme in support for year in scheme.paid_in_years)])
+        elif horizon is None:
             horizon = resolved.cfg["projection_years"]
+        assert horizon is not None
         owner_payments(build_costs_dict(resolved.cfg, resolved)["total_initial_cost"], horizon, support, loan)
     return resolved
 
@@ -4357,8 +4364,12 @@ def warn_timezone_far_from_longitude(longitude: float, timezone: str) -> None:
         )
 
 
-def resolve_app_config(config: dict[str, Any]) -> ResolvedAppConfig:
-    """Merge, validate, and resolve App configuration."""
+def resolve_app_config(config: dict[str, Any], *, horizon: int | None = None) -> ResolvedAppConfig:
+    """Merge, validate, and resolve App configuration.
+
+    ``horizon`` is the number of project years that support may be paid in, for
+    a study that does not run ``projection_years``.
+    """
     module_catalogue = catalogue_snapshot()
     normalized = normalize_config_keys(config)
     _check_one_inverter_sizing(normalized)
@@ -4493,7 +4504,8 @@ def resolve_app_config(config: dict[str, Any]) -> ResolvedAppConfig:
             inverter_conversion=_inverter_conversion(electrical, ac_cable, array_modules or (pv_params,)),
             module_catalogue=module_catalogue,
             battery_inverter_ac_capacity_w=battery_inverter_w,
-        )
+        ),
+        horizon=horizon,
     )
 
 

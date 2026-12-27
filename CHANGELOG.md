@@ -55,6 +55,9 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   `price_correlation` ties the two. The mean price stays the configured one.
 - The Monte Carlo summary of `npv_savings` has `negative_probability`, the share
   of runs that end with a loss.
+- Monte Carlo takes `[[support]]` and `[loan]`. Each run has `irr` and, with them,
+  `financed_npv`, `financed_payback_year`, `financed_irr` and
+  `lowest_cash_balance`; the summary describes their spread.
 
 ### Changed
 

@@ -30,16 +30,16 @@ from copy import deepcopy
 from dataclasses import asdict, dataclass, field, replace
 from multiprocessing import Pool
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Sequence, cast
 
 import numpy as np
 import pandas as pd
 from pvlib.location import Location
 
-from breos._projection_money import money_from_frames
+from breos._projection_money import ProjectedMoney, money_from_frames
 from breos._restart_file import RestartFile, pack_record, unpack_record
 from breos.app import App
-from breos.app_config import ResolvedAppConfig, resolve_app_config
+from breos.app_config import ResolvedAppConfig, resolve_app_config, support_and_loan
 from breos.app_inputs import (
     INPUT_INDEPENDENT_KEYS,
     InverterSteps,
@@ -75,11 +75,13 @@ from breos.execution import (
     resolve_execution_backend,
     validate_requested_backend,
 )
+from breos.financing import FinancedProjection, Loan, Support, owner_money, owner_payments
 from breos.load_profiles import LOAD_PROFILE_METADATA_KEY
 from breos.projection import (
     ProjectionYear,
     PvOnlyYears,
     RestartRecord,
+    build_costs_dict,
     build_pv_only_battery_config,
     first_end_of_life_metrics,
     replacement_pack,
@@ -135,9 +137,16 @@ _SUMMARY_METRICS = (
     "mean_grid_independence_pct",
     "lifetime_grid_independence_pct",
     "total_replacements",
+    "irr",
+    "financed_npv",
+    "financed_payback_year",
+    "financed_irr",
+    "lowest_cash_balance",
 )
 # A run without a payback year did not pay back within the horizon.
-_PAYBACK_METRICS = ("payback_year", "payback_year_interpolated")
+_PAYBACK_METRICS = ("payback_year", "payback_year_interpolated", "financed_payback_year")
+# A run in which no yearly return fits has none, so these too keep their counts when no run has one.
+_RETURN_METRICS = ("irr", "financed_irr")
 _VEHICLE_COMPARISON_METRICS = (
     "npv_savings_household_adjusted",
     "household_adjusted_comparable",
@@ -769,7 +778,7 @@ def build_year_cache(config: dict[str, Any], settings: MonteCarloSettings) -> Mo
         ``year_cache``. Its results are the same, bit for bit, as a study
         run without it.
     """
-    resolved = resolve_app_config(config)
+    resolved = resolve_app_config(config, horizon=settings.years_per_run)
     _reject_unsupported_vehicle(resolved)
     cfg = _with_study_backend(resolved.cfg, settings)
     require_backend(cfg["execution_backend"])
@@ -1026,6 +1035,54 @@ def _vehicle_run_metrics(block: dict[str, Any]) -> dict[str, Any]:
     return metrics
 
 
+def _owner_metrics(cfg: dict[str, Any], money: ProjectedMoney) -> dict[str, float]:
+    """The yearly return of one run and, with support or a loan, the owner's own money, by the App's names."""
+    support, loan = support_and_loan(cfg)
+
+    def owner(support: Sequence[Support] = (), loan: Loan | None = None) -> FinancedProjection:
+        return owner_money(
+            money.investment,
+            money.savings,
+            money.savings_npv,
+            money.replacement,
+            money.replaced_at,
+            discount_rate=cfg["discount_rate"],
+            support=support,
+            loan=loan,
+        )
+
+    def number(value: float | None) -> float:
+        return float("nan") if value is None else float(value)
+
+    metrics = {"irr": number(owner().irr)}
+    if support or loan is not None:
+        financed = owner(support, loan)
+        metrics.update(
+            financed_npv=financed.npv,
+            financed_payback_year=number(financed.payback_year),
+            financed_irr=number(financed.irr),
+            lowest_cash_balance=financed.lowest_cash_balance,
+        )
+    return metrics
+
+
+def _financing_record(cfg: dict[str, Any], resolved: ResolvedAppConfig, years: int) -> dict[str, Any]:
+    """What support and a loan give in every run of a study, whose investment is one number."""
+    support, loan = support_and_loan(cfg)
+    if not support and loan is None:
+        return {}
+    investment = float(build_costs_dict(cfg, resolved)["total_initial_cost"])
+    support_paid, loan_money, payment, debt = owner_payments(investment, years, support, loan)
+    return {
+        "financing": {
+            "own_money": max(0.0, investment - float(support_paid[0] + loan_money[0])),
+            "support_total": float(support_paid.sum()),
+            "loan_payment_per_year": payment,
+            "debt_at_end": debt,
+        }
+    }
+
+
 def _simulate_trajectory(
     study: _Study,
     rng: np.random.Generator,
@@ -1233,6 +1290,7 @@ def _simulate_trajectory(
     if price_factors is not None:
         for name, factors in zip(("import", "export"), price_factors, strict=True):
             metrics[f"final_{name}_price_factor"] = float(factors[-1])
+    metrics.update(_owner_metrics(cfg, money))
     if terminal is not None:
         metrics["_terminal_value_provenance"] = terminal.provenance
     if vehicle_result is not None:
@@ -1258,8 +1316,8 @@ def _summarize(runs: pd.DataFrame) -> dict[str, dict[str, float]]:
     the payback metrics, such a run did not pay back within the horizon, so
     their statistics are conditional on payback. ``payback_probability`` is
     the unconditional share of runs that paid back. ``negative_probability``
-    of ``npv_savings`` is the share of runs that end with a loss. A payback entry is kept
-    with only these counts when no run paid back.
+    of ``npv_savings`` and ``financed_npv`` is the share of runs that end with
+    a loss. A payback entry is kept with only these counts when no run paid back.
     """
     summary: dict[str, dict[str, float]] = {}
     n_runs = len(runs)
@@ -1288,7 +1346,7 @@ def _summarize(runs: pd.DataFrame) -> dict[str, dict[str, float]]:
             values = values.astype(float)
         series = values[np.isfinite(values)]
         is_payback = col in _PAYBACK_METRICS
-        if series.empty and not is_payback:
+        if series.empty and not is_payback and col not in _RETURN_METRICS:
             continue
         entry: dict[str, float] = {}
         if not series.empty:
@@ -1309,7 +1367,7 @@ def _summarize(runs: pd.DataFrame) -> dict[str, dict[str, float]]:
             }
         entry["count"] = len(series)
         entry["n_runs"] = n_runs
-        if col == "npv_savings":
+        if col in ("npv_savings", "financed_npv"):
             # The share of runs with a loss.
             entry["negative_probability"] = float((series < 0.0).mean())
         if is_payback:
@@ -1617,7 +1675,7 @@ def run_montecarlo(
         restart_file is None or Path(restart_file).resolve() == Path(extend_from).resolve()
     ):
         raise ValueError("extend_from also needs restart_file, a different file for the new settings")
-    resolved = resolve_app_config(config)
+    resolved = resolve_app_config(config, horizon=settings.years_per_run)
     _reject_unsupported_vehicle(resolved)
     cfg = resolved.cfg
     if restart_file is not None and (cfg["battery_replacement_decision"] == "economic" or resolved.vehicle is not None):
@@ -1855,6 +1913,7 @@ def run_montecarlo(
             **({} if restart_counts is None else {"restart": restart_counts}),
             **used_batteries,
             "economics": projection_rates_record(cfg),
+            **_financing_record(cfg, resolved, years_per_run),
             **(
                 {"terminal_value": {"basis": "battery_health_fraction", "trajectories": terminal_records}}
                 if terminal_records
