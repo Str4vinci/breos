@@ -2750,15 +2750,15 @@ def extend_search_horizon(
     n_procs: int = 1,
     execution_backend: str = DEFAULT_EXECUTION_BACKEND,
 ) -> OptimizationResult:
-    """Score the designs of a saved NSGA-II search again, over a longer horizon or with another end-of-life rule.
+    """Score the designs of a saved search again, over a longer horizon or with another end-of-life rule.
 
     This is not a search: no design is new. It takes every design that the
     search of ``saved_search`` scored, simulates the years that the change
     can affect, prices every year again and checks the constraints again.
     Each design's values are bit for bit those of a new projection with the
     new settings. The front is the best of these designs. A new search with
-    the new settings can find others, because NSGA-II would choose its
-    designs by the new values.
+    the new settings can find others, because it would choose its designs by
+    the new values.
 
     A design restarts at the last year of the old horizon, so from 20 to 30
     years it simulates 11 years and not 30. It restarts earlier with
