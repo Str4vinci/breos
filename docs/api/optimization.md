@@ -430,8 +430,8 @@ raises `NoFeasibleDesignError`.
 than in the saved search, or the same if
 [the battery's end-of-life rule](#changing-the-end-of-life-rule) changes. A
 shorter one is refused. Every other setting and input must be the same, `n_gen`
-included. `pop_size`, `n_gen`, `n_offsprings`, `seed` and, for a size grid, `max_designs` can be left out, and the
-provenance takes them from the file.
+included. `pop_size`, `n_gen`, `n_offsprings`, `seed` and, for a size grid,
+`max_designs` can be left out, and the provenance takes them from the file.
 
 `saved_search` is only read. `restart_file` is the extension's own file. The
 same call made again continues an interrupted extension, and the file can be
