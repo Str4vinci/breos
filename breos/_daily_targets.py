@@ -624,7 +624,10 @@ def solve_daily_targets(
         problem.instructions.grid_charge_efficiency if config.coupling == "dc" else config.battery_inverter_efficiency
     )
     assert grid_charge_efficiency is not None
-    refill_per_wh = float(refill_prices.min(initial=math.inf)) / 1000.0 / (grid_charge_efficiency * eff_charge)
+    # Never below zero: a negative price must not pay for an empty battery.
+    refill_per_wh = (
+        max(float(refill_prices.min(initial=math.inf)), 0.0) / 1000.0 / (grid_charge_efficiency * eff_charge)
+    )
 
     def terminal_cost(end_wh: Any) -> Any:
         shortfall = np.maximum(0.0, target - np.asarray(end_wh, dtype=np.float64))

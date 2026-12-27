@@ -160,6 +160,7 @@ from breos.tariffs import (
     check_currency,
     get_schedule_definition,
     parse_schedule_definition,
+    price_file_tariff,
     run_currency,
     schedule_resolution_minutes,
     storage_export_margins,
@@ -2402,6 +2403,8 @@ def resolve_tariff_controls(
             raise ValueError("'smart_charging.mode' = 'daily_persistence' is not supported with [vehicle]")
     smart_charging = resolve_smart_charging_spec(cfg, tariff_spec, battery_key)
     export = _validate_export(cfg, tariff_spec, vehicle, smart_charging)
+    if tariff_spec is not None and tariff_spec.price_series is not None and vehicle is not None:
+        raise ValueError("'tariff.price_file' is not supported with [vehicle]")
     if smart_charging is not None and smart_charging.target_interval == "hour":
         if export is not None and export.site_import_limit_kva is not None:
             # The planner weighs unserved load exactly over two stages only.
@@ -2614,6 +2617,16 @@ def _selected_schedule(table: Mapping[str, Any]) -> ScheduleDefinition:
 
 
 def _check_tariff_prices(table: dict[str, Any], where: str) -> None:
+    if "price_file" in table:
+        other = sorted(set(table) - {"price_file", "currency", "fixed_charge_per_day"})
+        if other:
+            raise ValueError(
+                f"'{where}.price_file' gives the price of every step; remove {', '.join(f'{where}.{key}' for key in other)}"
+            )
+        return
+    missing = [key for key in ("import_prices", "export_prices") if key not in table]
+    if missing:
+        raise ValueError(f"'{where}' needs {', '.join(f'{where}.{key}' for key in missing)}, or a price_file")
     if ("schedule" in table) == ("custom_schedule" in table):
         message = f"'{where}' must set exactly one of 'schedule' or 'custom_schedule'"
         if "schedule" not in table:
@@ -2731,6 +2744,7 @@ TARIFF_TABLE = TableSpec(
         "schedule": choice(available_tariff_schedules()),
         "custom_schedule": _custom_schedule,
         "currency": check_currency,
+        "price_file": text,
         "import_prices": _PRICE_LIST,
         "export_prices": _PRICE_LIST,
         "fixed_charge_per_day": number(minimum=0),
@@ -2738,7 +2752,7 @@ TARIFF_TABLE = TableSpec(
         "study_date": _tariff_study_date,
         "annual_network_credit": _annual_network_credit,
     },
-    required=frozenset({"currency", "import_prices", "export_prices"}),
+    required=frozenset({"currency"}),
     check=_check_tariff_prices,
     docs={
         "schedule": (
@@ -2753,6 +2767,10 @@ TARIFF_TABLE = TableSpec(
         "currency": (
             "ISO 4217 code of the prices, such as `EUR`. It is the run's currency unless the top-level `currency` "
             "is set, which it must then equal; BREOS does not convert"
+        ),
+        "price_file": (
+            "CSV file with a price for each hour or quarter hour, in place of a schedule and period prices; see "
+            "[Hourly prices from a file](configuration.md#hourly-prices-from-a-file). `breos.App` only"
         ),
         "import_prices": (
             "Import price per kWh by period name, at year-1 prices; `all` prices every period. With month seasons, "
@@ -2799,7 +2817,7 @@ EXPORT_TABLE = TableSpec(
 _TARIFF_REPLACES_COSTS = ("electricity_cost", "electricity_sold_cost", "daily_power_cost")
 
 
-def _validate_tariff(cfg: dict[str, Any]) -> tuple[dict[str, Any], ScheduleDefinition]:
+def _validate_tariff(cfg: dict[str, Any]) -> tuple[dict[str, Any], ScheduleDefinition | None]:
     table = TARIFF_TABLE.validate(cfg["tariff"])
     clashing = sorted(key for key in _TARIFF_REPLACES_COSTS if key in (cfg.get("costs") or {}))
     if clashing:
@@ -2807,6 +2825,8 @@ def _validate_tariff(cfg: dict[str, Any]) -> tuple[dict[str, Any], ScheduleDefin
             f"A [tariff] sets the energy prices and the fixed charge, so {', '.join(f'costs.{k}' for k in clashing)} "
             "would price them twice. Remove them, or remove [tariff]."
         )
+    if "price_file" in table:
+        return table, None
     schedule = _selected_schedule(table)
     _check_schedule_resolution(cfg, schedule)
     return table, schedule
@@ -2851,6 +2871,13 @@ def resolve_tariff_spec(cfg: dict[str, Any], timezone: str) -> TariffSpec | None
     if cfg["tariff"] is None:
         return None
     table, schedule = _validate_tariff(cfg)
+    if schedule is None:
+        return price_file_tariff(
+            table["price_file"],
+            currency=table["currency"],
+            fixed_charge_per_day=table.get("fixed_charge_per_day", 0.0),
+            timezone=timezone,
+        )
     _check_schedule_timezone(schedule, timezone)
     prices = TariffPrices(
         currency=table["currency"],
@@ -3192,6 +3219,32 @@ def _checked_smart_charging(
     return table
 
 
+def _price_file_smart_charging(value: Any) -> Any:
+    """The [smart_charging] table of a run on a price file, with the settings that such a file fixes."""
+    if not isinstance(value, Mapping) or str(value.get("mode")).strip().lower() == "disabled":
+        return value
+    if str(value.get("mode")).strip().lower() not in PLANNER_MODES:
+        raise ValueError(
+            "'smart_charging.mode' must be 'daily_persistence' or 'disabled' with tariff.price_file: the other modes "
+            "follow named tariff periods"
+        )
+    # Prices are known a day ahead, so a plan ends with the day it is made for.
+    fixed = {
+        "charge_periods": ["all"],
+        "discharge_periods": ["all"],
+        "overlap_policy": "hold_target",
+        TARGET_INTERVAL_KEY: "hour",
+        DECISION_BOUNDARY_KEY: "civil_day",
+        "forecast_horizon_days": 1,
+    }
+    other = sorted(key for key, setting in fixed.items() if key in value and value[key] != setting)
+    if other:
+        raise ValueError(
+            f"tariff.price_file plans every hour of one day; remove {', '.join(f'smart_charging.{key}' for key in other)}"
+        )
+    return {**value, **fixed}
+
+
 def resolve_smart_charging_spec(
     cfg: dict[str, Any], tariff_spec: TariffSpec | None, battery_key: str = "battery_kwh"
 ) -> SmartChargingSpec | None:
@@ -3215,6 +3268,8 @@ def resolve_smart_charging_spec(
                 value["grid_import_limit_w"], "smart_charging.grid_import_limit_w"
             )
             value = {key: item for key, item in value.items() if key != "grid_import_limit_w"}
+    if tariff_spec is not None and tariff_spec.price_series is not None:
+        value = _price_file_smart_charging(value)
     schedule = tariff_spec.definition.schedule if tariff_spec is not None else None
     coupling = cfg.get("battery_coupling", "dc")
     table = _checked_smart_charging(value, schedule, cfg["battery_kwh"], battery_key, coupling)

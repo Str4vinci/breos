@@ -19,7 +19,7 @@ import math
 import os
 import re
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from functools import cached_property, lru_cache
 from numbers import Real
@@ -31,6 +31,7 @@ import numpy as np
 import pandas as pd
 
 from breos.holidays import NAMED_HOLIDAY_CALENDARS
+from breos.price_file import PriceSeries, read_price_file
 from breos.resources import load_config_json
 
 # The active ISO 4217 currency codes, without fund codes, precious metals and
@@ -427,6 +428,8 @@ class ResolvedTariff:
     # With an annual network credit, each step's network price per kWh, the
     # network part of its import price (ADR 0002 A15); None without one.
     network_price_per_kwh: tuple[float, ...] | None = None
+    # The file the prices came from, step by step; ``prices`` then holds only the currency and the fixed charge.
+    price_series: PriceSeries | None = None
 
     @cached_property
     def import_prices(self) -> np.ndarray:
@@ -1639,19 +1642,23 @@ class TariffSpec:
     :class:`ScheduleDefinition`. ``resolve`` classifies and prices one index. Every project year replays
     the start-year calendar, so a run resolves once and reuses
     the result for every year.
+
+    With a ``price_series`` (:func:`price_file_tariff`) every step has its own
+    price, and ``prices`` holds only the currency and the fixed charge.
     """
 
     schedule: str | ScheduleDefinition
     prices: TariffPrices
     boundary_policy: str = "strict"
     study_date: date | None = None
+    price_series: PriceSeries | None = None
 
     @property
     def definition(self) -> ScheduleDefinition:
         return _as_definition(self.schedule)
 
     def resolve(self, index: pd.DatetimeIndex, timezone: str) -> ResolvedTariff:
-        return resolve_named_tariff(
+        resolved = resolve_named_tariff(
             index,
             self.schedule,
             self.prices,
@@ -1659,6 +1666,38 @@ class TariffSpec:
             study_date=self.study_date,
             boundary_policy=self.boundary_policy,
         )
+        if self.price_series is None:
+            return resolved
+        imports, exports = self.price_series.prices_at(resolved.index)
+        return replace(
+            resolved, import_price_per_kwh=imports, export_price_per_kwh=exports, price_series=self.price_series
+        )
+
+
+def price_file_tariff(path: str, *, currency: str, fixed_charge_per_day: float, timezone: str) -> TariffSpec:
+    """The tariff of a price file: one period, ``all``, and a price for each step."""
+    series = read_price_file(path)
+    schedule = ScheduleDefinition(
+        schedule=TariffSchedule("price_file", "1", timezone, "daily", ("all",)),
+        rules=(ScheduleRule(days="all", season="all", intervals=((0, 24 * 60, "all"),)),),
+    )
+    # The version carries the file's content into the price hash. No code may
+    # read the period prices of such a tariff: they are not its prices.
+    prices = TariffPrices(
+        currency=currency,
+        import_prices={"all": 0.0},
+        export_prices={"all": 0.0},
+        fixed_charge_per_day=fixed_charge_per_day,
+        identifier="price_file",
+        version=series.sha256,
+    )
+    return TariffSpec(schedule=schedule, prices=prices, price_series=series)
+
+
+def refuse_price_file(tariff: TariffSpec | None, study: str) -> None:
+    """ValueError if ``tariff`` reads a price file, which ``study`` does not support."""
+    if tariff is not None and tariff.price_series is not None:
+        raise ValueError(f"'tariff.price_file' is not supported {study} yet; run the system with breos.App")
 
 
 @dataclass(frozen=True)
@@ -1908,6 +1947,9 @@ def tariff_provenance(resolved: ResolvedTariff, *, calendar_year: int) -> dict[s
         "calendar_policy": "replay_start_year",
         "calendar_year": int(calendar_year),
     }
+    if resolved.price_series is not None:
+        del record["import_prices"], record["export_prices"]
+        record["price_file"] = resolved.price_series.record()
     if resolved.seasons is not None:
         # The month partition; only a schedule with month seasons has one.
         record["seasons"] = resolved.seasons.as_dict()

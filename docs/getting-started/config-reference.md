@@ -312,12 +312,13 @@ Time-of-use prices, as `[tariff]` in TOML; see [Time-of-use tariffs](configurati
 |---|---|---|
 | `currency` | yes | ISO 4217 code of the prices, such as `EUR`. It is the run's currency unless the top-level `currency` is set, which it must then equal; BREOS does not convert |
 | `custom_schedule` | exactly one of these | Inline schedule definition with `identifier`, `version`, `timezone`, `cycle`, `periods`, and `rules`, and optional calendar-month `seasons`; set this or `schedule`, not both. See [Custom App schedules](../api/tariffs.md#custom-app-schedules) |
-| `export_prices` | yes | Export price per kWh by period name, at year-1 prices; `all` prices every period. With month seasons, a table of period prices for every season instead |
-| `import_prices` | yes | Import price per kWh by period name, at year-1 prices; `all` prices every period. With month seasons, a table of period prices for every season instead |
 | `schedule` | exactly one of these | Bundled schedule key, which fixes the periods in local civil time; see [Bundled schedules](../api/tariffs.md#bundled-schedules). Set this or `custom_schedule`, not both |
 | `annual_network_credit` |  | Annual network credit of the system household, capped at its own network charges; see [`annual_network_credit`](#annual_network_credit) |
 | `boundary_policy` |  | How a period boundary inside a step is handled. `strict`, the default, refuses it. One of `strict` |
+| `export_prices` |  | Export price per kWh by period name, at year-1 prices; `all` prices every period. With month seasons, a table of period prices for every season instead |
 | `fixed_charge_per_day` |  | Fixed charge per day, at year-1 prices (default 0) |
+| `import_prices` |  | Import price per kWh by period name, at year-1 prices; `all` prices every period. With month seasons, a table of period prices for every season instead |
+| `price_file` |  | CSV file with a price for each hour or quarter hour, in place of a schedule and period prices; see [Hourly prices from a file](configuration.md#hourly-prices-from-a-file). `breos.App` only |
 | `study_date` |  | A date in the schedule's effective window, needed when the simulated year is outside it |
 
 ## reference_tariff

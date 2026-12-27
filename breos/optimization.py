@@ -102,7 +102,14 @@ from breos.solar import (
     calculate_pv_production_dc_tracking,
     resolve_pvwatts_losses,
 )
-from breos.tariffs import DEFAULT_CURRENCY, ExportSpec, ResolvedTariff, reference_tariff_provenance, tariff_provenance
+from breos.tariffs import (
+    DEFAULT_CURRENCY,
+    ExportSpec,
+    ResolvedTariff,
+    reference_tariff_provenance,
+    refuse_price_file,
+    tariff_provenance,
+)
 from breos.utils import package_version
 from breos.weather import (
     build_battery_temperature_series,
@@ -817,6 +824,7 @@ def _resolve_optimization_tariff(
         {"tariff": config["tariff"], "costs": config["costs"], "resolution": resolution},
         timezone,
     )
+    refuse_price_file(spec, "by the optimizer")
     reference_spec = resolve_reference_tariff_spec(
         {"reference_tariff": config.get("reference_tariff"), "resolution": resolution}, timezone, config["currency"]
     )

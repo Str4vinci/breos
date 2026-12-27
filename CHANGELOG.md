@@ -9,6 +9,9 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 - `smart_charging.target_interval = "hour"` lets the experimental
   `daily_persistence` planner choose a target for each hour of the day, so the
   battery can charge in the cheapest hours and hold energy for the dearest ones.
+- `tariff.price_file` reads a price for each hour or quarter hour from a CSV file,
+  for contracts with market prices. With `daily_persistence` the battery charges
+  in the cheap hours of each day. `breos.App` only.
 
 ## [0.10.0] - 2026-12-26
 

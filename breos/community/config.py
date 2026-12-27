@@ -43,7 +43,15 @@ from breos.app_config import (
 from breos.config_schema import boolean, choice, number
 from breos.economics import CostParams
 from breos.load_profiles import PROFILE_UNITS
-from breos.tariffs import ExportSpec, PriceList, ReferenceTariffSpec, ScheduleDefinition, TariffSpec, run_currency
+from breos.tariffs import (
+    ExportSpec,
+    PriceList,
+    ReferenceTariffSpec,
+    ScheduleDefinition,
+    TariffSpec,
+    refuse_price_file,
+    run_currency,
+)
 
 # The keys every site must share are set once in [community] and refused in a
 # site (ADR 0006 K3): location includes the timezone; weather is selected once. Equipment's
@@ -387,6 +395,7 @@ def _household(payload: dict[str, Any], shared: SharedSettings) -> HouseholdConf
     _validate_economics(cfg)
     timezone = resolve_location(cfg)[2]
     tariff = resolve_tariff_spec(cfg, timezone)
+    refuse_price_file(tariff, "in a community")
     run_currency(shared.currency, tariff.prices.currency if tariff is not None else None)
     reference = resolve_reference_tariff_spec(cfg, timezone, shared.currency)
     # A load-only household prices no PV equipment; only the flat supplier
@@ -480,7 +489,7 @@ def parse_community_config(config: Mapping[str, Any]) -> CommunityConfig:
             site: ResolvedAppConfig | HouseholdConfig
             if "metered" not in payload and ("n_modules" in payload or "pv_arrays" in payload):
                 site = _participant_app_config({**shared.app_payload(), **payload}, pool_battery)
-                _refuse_economic_replacement(site)
+                _refuse_unsupported(site)
             else:
                 site = _household(payload, shared)
             participants.append(ParticipantConfig(site_id, coefficient, site))
@@ -496,7 +505,7 @@ def parse_community_config(config: Mapping[str, Any]) -> CommunityConfig:
             payload = _site_payload(row, asset=True)
             site = resolve_app_config({**shared.app_payload(), **payload, "annual_consumption_kwh": 1.0})
             site = replace(site, cfg={**site.cfg, "annual_consumption_kwh": 0.0, "load_profile": None})
-            _refuse_economic_replacement(site)
+            _refuse_unsupported(site)
             if site.tariff is not None and site.tariff.prices.annual_network_credit is not None:
                 warnings.warn(
                     f"asset '{site_id}': a producer-only connection rarely qualifies for an annual network credit; "
@@ -538,7 +547,8 @@ def _participant_app_config(payload: dict[str, Any], pool_battery: bool) -> Reso
     return site
 
 
-def _refuse_economic_replacement(site: ResolvedAppConfig) -> None:
+def _refuse_unsupported(site: ResolvedAppConfig) -> None:
+    refuse_price_file(site.tariff, "in a community")
     # A site's swaps would be decided on its standalone NPV, not the
     # community's money (ADR 0003 E14).
     if site.cfg.get("battery_replacement_decision") == "economic":
