@@ -60,8 +60,8 @@ for storage_cost in (500, 400, 300):
 - `"repriced"`: the stored simulation was priced again. This is the case for
   flat prices, a tariff removed, new prices on the same tariff schedule when
   the smart-charging instructions do not change, any change to
-  `reference_tariff`, and `terminal_value`, which is recomputed from the
-  retained final battery health. Flat prices give the same floats as a new
+  `reference_tariff`, `support` or `loan`, and `terminal_value`, which is
+  recomputed from the retained final battery health. Flat prices give the same floats as a new
   run. A re-priced tariff sums each year's energy by period instead of by
   step, so it agrees with a new run to rounding.
 - `"repriced_by_step"`: a run without smart charging was priced on a tariff
@@ -74,7 +74,8 @@ for storage_cost in (500, 400, 300):
   instructions would change.
   Under the experimental `daily_persistence` smart charging, whose planner
   reads the prices, any change to the import or export prices simulates
-  again; a change to the fixed charge alone is re-priced.
+  again; a change to the fixed charge alone is re-priced. A run with
+  `battery_replacement_decision = "economic"` is always simulated again.
 
 A [`[period]`](../getting-started/configuration.md#simulate-part-of-a-year)
 run is re-priced over its window, and its lifetime economics stay `None`.
