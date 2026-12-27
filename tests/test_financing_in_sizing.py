@@ -198,18 +198,21 @@ def test_a_limit_that_the_own_money_meets_exactly_is_met():
     assert fitted_own_money(1000.01, 20, [Support(amount=1000.0)], Loan(amount=500.0, rate=0.04, years=5)) == 0.0
 
 
-def test_the_grid_finds_a_larger_design_with_less_own_money(run):
-    # The payment of year one takes a share of the support from a small design, and so of day one.
+def test_the_grid_finds_the_one_size_within_the_own_money(run):
+    # The payment of year one shrinks the support of a small design, so only the largest size needs no own money.
+    sizes = pd.DataFrame({"Modules": [1, 2, 1, 2], "Battery_kWh": [0.0, 0.0, 1.0, 1.0], "Tilt": 30.0, "Azimuth": 180.0})
+    costs = run(evaluate_design_list, designs=sizes).details["evaluated"]["Projected_Initial_Cost"]
+    later = 0.75 * (costs[3] + costs[:3].max()) / 2.0
     tables = {
-        "support": [{"share": 0.5}, {"amount": 1000.0, "paid_in_years": [1]}],
+        "support": [{"share": 0.5}, {"amount": later, "paid_in_years": [1]}],
         "loan": {"share": 0.6, "rate": 0.04, "years": 2},
         "financials": {"npv_objective": "financed"},
-        "constraints": {"max_own_money": 0.0},
+        "constraints": {"max_own_money": 0.0, "max_modules": 2, "max_battery_kwh": 1.0},
     }
-    smallest = run(evaluate_design_list, tables, designs=DESIGNS.assign(Modules=1, Battery_kWh=0.0).iloc[:1])
-    assert not smallest.details["evaluated"]["Feasible"].any()
-    result = run(optimize_system_multi_objective, tables)
-    assert (result.details["evaluated"]["Projected_Own_Money"] == 0.0).all()
+    feasible = run(evaluate_design_list, tables, designs=sizes).details["evaluated"]["Feasible"]
+    assert feasible.tolist() == [False, False, False, True]
+    table = run(optimize_system_multi_objective, tables).details["evaluated"]
+    assert set(zip(table["Modules"], table["Battery_kWh"], strict=True)) == {(2, 1.0)}
 
 
 def test_the_flags_of_each_table_are_true_or_false(run):
