@@ -8,6 +8,7 @@ from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from typing import Any, cast
 
+import numpy as np
 import pandas as pd
 
 from breos.app_config import ResolvedAppConfig, is_plain_list, support_and_loan
@@ -21,7 +22,7 @@ from breos.projection import build_battery_config
 from breos.result_schema import RESULT_SCHEMA_VERSION
 from breos.runners.app import SimulationArtifacts, first_year_co2
 from breos.smart_charging import PLANNER_MODES
-from breos.utils import get_hours_per_step, local_datetime_index, package_version
+from breos.utils import get_hours_per_step, local_datetime_index, net_grid_exchange_w, package_version
 from breos.vehicle.results import vehicle_year_record
 
 
@@ -393,6 +394,41 @@ def _site_fields(row: Mapping[str, Any] | pd.Series) -> dict[str, float]:
     }
 
 
+def peak_power_fields(
+    results_df: pd.DataFrame,
+    freq: str,
+    timezone: str,
+    *,
+    site_import_limit_w: float = math.inf,
+    site_limited: bool = False,
+) -> dict[str, Any]:
+    """The highest mean powers of a step, and with a site limit the hours in which it binds.
+
+    The times are on the clock of ``timezone``.
+    """
+    load = results_df["Houseload"].to_numpy(dtype=float)
+    exchange = net_grid_exchange_w(results_df)
+    fields: dict[str, Any] = {
+        "load_peak_kw": round(float(load.max()) / 1000, 3),
+        "load_factor": round(float(load.mean() / load.max()), 4) if load.max() > 0 else None,
+    }
+    for name, power in (("import", exchange), ("export", -exchange)):
+        step = int(power.argmax())
+        used = bool(power[step] > 0)
+        fields[f"grid_{name}_peak_kw"] = round(float(power[step]) / 1000, 3) if used else 0.0
+        time = results_df["Datetime"].iloc[step] if used else None
+        fields[f"grid_{name}_peak_time"] = None if time is None else pd.Timestamp(time).tz_convert(timezone).isoformat()
+    ramp = float(np.abs(np.diff(exchange)).max()) if len(exchange) > 1 else 0.0
+    fields["grid_ramp_peak_kw"] = round(ramp / 1000, 3)
+    if site_limited:
+        hours = get_hours_per_step(freq)
+        at_limit = exchange >= site_import_limit_w * (1 - 1e-9)
+        fields["hours_at_import_limit"] = round(float(np.count_nonzero(at_limit)) * hours, 2)
+        curtailed = results_df["Site_PV_DC_Curtailed"].to_numpy(dtype=float) > 1e-6
+        fields["hours_export_curtailed"] = round(float(np.count_nonzero(curtailed)) * hours, 2)
+    return fields
+
+
 def yearly_to_dicts(yearly_df: pd.DataFrame, period: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """Convert yearly summary DataFrame to a list of plain dicts.
 
@@ -684,6 +720,13 @@ def build_result(
         "grid_independence_pct": round(float(grid_indep_y1), 2),
         "self_consumption_pct": round(float(self_consumption_pct), 2),
         **_year_irradiance_fields(float(yr1_pv), artifacts.irradiance, cfg["resolution"], resolved.system_kwp),
+        **peak_power_fields(
+            artifacts.first_year_results_df,
+            cfg["resolution"],
+            resolved.timezone,
+            site_import_limit_w=math.inf if resolved.export is None else resolved.export.site_limits_w[0],
+            site_limited="Site_Load_Unserved_kWh" in year1,
+        ),
         "total_investment": round(float(total_initial), 2),
         "payback_year": int(artifacts.payback_year) if artifacts.payback_year is not None else None,
         "npv_savings": npv_savings,

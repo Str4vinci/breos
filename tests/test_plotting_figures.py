@@ -179,6 +179,7 @@ PLOTS = {
     "weekly_graphs": lambda d: plotting.weekly_graphs(_results(), 10, d),
     "plot_monthly_comparison": lambda d: plotting.plot_monthly_comparison(_results(), d),
     "plot_monthly_balance": lambda d: plotting.plot_monthly_balance(_results(), d),
+    "plot_load_duration": lambda d: plotting.plot_load_duration(_results(), d),
     "plot_timeseries": lambda d: plotting.plot_timeseries(_results().set_index("Datetime"), ["Houseload"], d),
     "plot_cell_temperature": lambda d: plotting.plot_cell_temperature(_results(), d),
     "plot_battery_soh_timeseries": lambda d: plotting.plot_battery_soh_timeseries(_results(), d),

@@ -49,6 +49,7 @@ Money is in the currency named in the economics line (`provenance.currency`).
 | `global_horizontal_kwh_m2` | Year 1 global horizontal irradiation (PVsyst's GlobHor) |
 | `global_incident_kwh_m2` | Year 1 global irradiation in the plane of the arrays, before near shading and incidence-angle losses, weighted by array STC power (PVsyst's GlobInc) |
 | `performance_ratio_pct` | Year 1 performance ratio: `usable_ac_system_production_kwh` over `global_incident_kwh_m2` / 1 kWh/m² × `pv_kwp` (IEC 61724-1) |
+| `load_peak_kw`, `grid_import_peak_kw`, `grid_export_peak_kw` and others | Year 1 peak power; see [Peak power](#peak-power) |
 | `total_investment` | Total CAPEX |
 | `payback_year` | Sustained discounted payback within the simulated period, as a whole year: the year from which cumulative NPV savings are zero or above and stay so to the horizon (`None` if not reached) |
 | `npv_savings` | Cumulative NPV savings over the projection horizon |
@@ -120,6 +121,35 @@ Year 1 is not escalated, so these values match the `cost_import`,
 the two no-system keys match its `no_system_cost_import` and
 `no_system_cost_fixed_charge`; the later rows escalate. `breos sweep` copies every top-level scalar key into its
 CSV, so the sweep CSV carries these columns too.
+
+## Peak power
+
+These keys describe the first project year (a `[period]` run: its window).
+Import and export are net at the meter.
+
+| Key | Description |
+|---|---|
+| `load_peak_kw` | Highest house load, without a vehicle's charging |
+| `load_factor` | Mean house load divided by its peak |
+| `grid_import_peak_kw`, `grid_import_peak_time` | Highest import and the start of its first step; the time is `None` without import |
+| `grid_export_peak_kw`, `grid_export_peak_time` | The same for the export |
+| `grid_ramp_peak_kw` | Largest change of the exchange with the grid from one step to the next |
+| `hours_at_import_limit` | With site limits: hours in which the import reaches its limit |
+| `hours_export_curtailed` | With site limits: hours in which the export limit cuts PV |
+
+Each value is the mean power of a simulation step. An hourly run averages short
+peaks away, so its peaks are too low for the choice of a grid connection or a
+fuse; a 15-minute run with measured load is closer. A standard load profile is
+the average of many households and has no peaks of a single one.
+
+{py:func}`breos.plotting.plot_load_duration` draws the load and the exchange
+with the grid, each sorted from high to low:
+
+```python
+from breos.plotting import plot_load_duration
+
+plot_load_duration(app.timeseries(), "plots")
+```
 
 ## Site connection results
 

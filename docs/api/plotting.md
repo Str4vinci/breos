@@ -31,6 +31,7 @@ Use `set_presentation_mode` to enlarge the fonts of every figure.
    breos.plotting.plot_timeseries
    breos.plotting.plot_monthly_balance
    breos.plotting.plot_monthly_comparison
+   breos.plotting.plot_load_duration
    breos.plotting.weekly_graphs
    breos.plotting.yearly_graphs
 ```

@@ -37,7 +37,7 @@ from scipy.stats import t as student_t
 from breos.constants import DEFAULT_EOL_PERCENTAGE
 from breos.economics import _from_year_zero, _initial_investment, _recorded_currency, find_payback_year_interpolated
 from breos.tariffs import DEFAULT_CURRENCY
-from breos.utils import find_irradiance_column, local_datetime_index
+from breos.utils import find_irradiance_column, local_datetime_index, net_grid_exchange_w
 from breos.weather import _weather_years, extract_ambient_temperature
 
 MONTH_LABELS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
@@ -1400,6 +1400,40 @@ def plot_monthly_comparison(
 
     fig.tight_layout()
     return _finish(fig, results_directory, f"monthly_comparison{suffix}.png")
+
+
+def plot_load_duration(results_df: pd.DataFrame, results_directory: Optional[str] = None) -> Figure:
+    """
+    Plot the load duration curve of the house and of its exchange with the grid.
+
+    Each curve is a series of the steps' mean power, sorted from high to low.
+    The first is the house load; the second is import less export at the
+    meter, so it is below zero while the system exports. The x-axis is the
+    share of the simulated time in which the power is at least that high.
+
+    Args:
+        results_df: Simulation results DataFrame, such as ``App.timeseries()``
+        results_directory: Directory to save ``load_duration.png`` in.
+            None returns the figure open without saving it.
+
+    Returns:
+        The matplotlib ``Figure``.
+    """
+    fig, ax = plt.subplots(figsize=(10, 6))
+    share = (np.arange(len(results_df)) + 0.5) / len(results_df) * 100
+    for power, label, color in (
+        (results_df["Houseload"].to_numpy(dtype=float), "House load", "steelblue"),
+        (net_grid_exchange_w(results_df), "Grid exchange with the system (import above zero)", "red"),
+    ):
+        ax.plot(share, np.sort(power)[::-1] / 1000, label=label, color=color)
+    ax.axhline(0, color="black", linewidth=0.8)
+    ax.set_xlim(0, 100)
+    ax.set_xlabel("Share of the time (%)")
+    ax.set_ylabel("Mean power of a step (kW)")
+    ax.grid(True, alpha=0.3)
+    ax.legend(loc="upper right")
+    fig.tight_layout()
+    return _finish(fig, results_directory, "load_duration.png")
 
 
 def plot_monthly_balance(results_df: pd.DataFrame, results_directory: Optional[str] = None) -> Figure:

@@ -35,6 +35,11 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 - The optimizer takes the experimental `smart_charging.mode = "daily_persistence"`:
   each design with a battery plans its own days, as in `App`. Not with BLAST
   ageing, `weather_by_year`, a restart file or another `forecast`.
+- `App` results give the peak power of the house load, of the import and of the
+  export in the first year, with the time of the last two, the load factor and
+  the largest step change. With site limits they also give the hours in which a
+  limit binds. `breos.plotting.plot_load_duration` draws the load duration
+  curves (part of #618).
 
 ### Changed
 
