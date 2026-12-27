@@ -22,6 +22,7 @@ from breos.economics import (
     _NO_PRODUCTION_KWH,
     DEFAULT_INVERTER_LIFETIME_YEARS,
     InverterLifetimes,
+    PriceFactors,
     _booking_exponents,
     _discount_annual_with_replacement,
     _discount_factor,
@@ -185,6 +186,7 @@ def projected_money(
     inverter_lifetime_years: InverterLifetimes = DEFAULT_INVERTER_LIFETIME_YEARS,
     battery_inverter_lifetime_years: int | str | None = None,
     emissions_params: "EmissionsParams | None" = None,
+    price_factors: PriceFactors | None = None,
 ) -> ProjectedMoney | None:
     """The money of a projection's ``year_rows``, or None when only the frames can value them.
 
@@ -203,6 +205,7 @@ def projected_money(
             inverter_lifetimes=inverter_lifetime_years,
             battery_inverter_lifetime=battery_inverter_lifetime_years,
             emissions=emissions_params,
+            price_factors=price_factors,
         )
     except _Unsupported:
         return None
@@ -221,6 +224,7 @@ def _projected_money(
     inverter_lifetimes: InverterLifetimes,
     battery_inverter_lifetime: int | str | None,
     emissions: "EmissionsParams | None",
+    price_factors: PriceFactors | None,
 ) -> ProjectedMoney:
     years = np.arange(1, len(rows) + 1)
     if "Grid_AC_To_Vehicle_kWh" in rows or "Billed_Days" in rows or "Replacement_Cost" in rows:
@@ -234,6 +238,10 @@ def _projected_money(
     baseline_factors = import_factors if baseline_escalation is None else (1 + baseline_escalation) ** (years - 1)
     om_factors = (1 + rates["om_escalation"]) ** (years - 1)
     sell_factors = (1 + sell_price_inflation) ** (years - 1)
+    if price_factors is not None:
+        import_factors = import_factors * price_factors.imports
+        baseline_factors = baseline_factors * price_factors.imports
+        sell_factors = sell_factors * price_factors.exports
     no_system = (money.baseline_imports + money.baseline_fixed) * baseline_factors
     if "Baseline_Network_Credit" in rows:
         no_system = no_system - rows["Baseline_Network_Credit"] * baseline_factors

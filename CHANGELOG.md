@@ -48,6 +48,13 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 - `tariff.price_file` reads a price for each hour or quarter hour from a CSV file,
   for contracts with market prices. With `daily_persistence` the battery charges
   in the cheap hours of each day. `breos.App` only.
+- Monte Carlo can give each run its own path of electricity prices.
+  `import_price_uncertainty` and `export_price_uncertainty` (`[montecarlo]` or
+  `--import-price-uncertainty`, `--export-price-uncertainty`) are the standard
+  deviation of the yearly change of the logarithm of each price, and
+  `price_correlation` ties the two. The mean price stays the configured one.
+- The Monte Carlo summary of `npv_savings` has `negative_probability`, the share
+  of runs that end with a loss.
 
 ### Changed
 

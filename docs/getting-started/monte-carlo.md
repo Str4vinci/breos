@@ -206,6 +206,59 @@ below. The bankable P90 of a quantity that should be high, such as
 `npv_savings`, is therefore its `p10`; of one that should be low, such as
 `lcoe_per_kwh`, its `p90`.
 
+## Uncertain electricity prices
+
+By default every run pays the same future prices: those of the first year, raised
+by the configured escalation. Over 20 years the price is one of the largest
+unknowns, so each run can have a price path of its own:
+
+```toml
+[montecarlo]
+import_price_uncertainty = 0.06
+export_price_uncertainty = 0.10
+price_correlation = 0.5
+```
+
+`import_price_uncertainty` and `export_price_uncertainty` are the standard
+deviation of the change of the logarithm of the price from one year to the next:
+0.06 means that the price typically ends a year about 6 % above or below its
+expected growth. `price_correlation`, from -1 to 1, is the correlation of the two
+changes in one year. It is needed with both uncertainties and has no default. The
+values above are an example, not a recommendation.
+
+You can take the value from the price history of a country. From the yearly means
+of Eurostat's household prices with taxes (`nrg_pc_204`, 2500 to 5000 kWh a year,
+2008 to 2025), the standard deviation of the yearly change is:
+
+| Country | Standard deviation |
+|---|---:|
+| Portugal | 0.055 |
+| Germany | 0.056 |
+| Spain | 0.111 |
+
+These are averages over many contracts. One contract, or a price that follows the
+market, can change more.
+
+- Changes stay: the price is a random walk, and a dear year is not followed by a
+  return to the old price. Year 1 has the configured price.
+- The mean over all runs is the configured price in every year. The median is lower,
+  because a price can double but not fall below zero. With 0.15 the median in year
+  20 is 19 % below the mean. The median `npv_savings` can therefore be lower than
+  in a study without uncertain prices.
+- The import path also moves the fixed charge, the network credit and what the
+  household without the system pays, with a `[reference_tariff]` too. All periods
+  of a tariff move together. Costs of operation and replacement do not move.
+- The paths have a random stream of their own, so the weather years and load scales
+  do not change. Two studies with the same `seed` get the same price paths, so you
+  can compare two systems run by run.
+- The runs CSV has `final_import_price_factor` and `final_export_price_factor`, the
+  factors on the expected prices of the last year. With `collect_yearly`, the yearly
+  table has `Import_Price_Factor` and `Export_Price_Factor`.
+- `battery_replacement_decision = "economic"` and `[vehicle]` do not support it.
+
+`negative_probability` in the summary of `npv_savings` is the share of runs that end
+with a loss.
+
 ## Fix the seed
 
 Set `seed` and keep it with the results. Without it, each study draws fresh

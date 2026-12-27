@@ -52,6 +52,7 @@ from breos.battery import (
 from breos.degradation.history import BatteryHistory
 from breos.dispatch_instructions import DispatchInstructions
 from breos.economics import (
+    PriceFactors,
     TerminalHealthCredit,
     cost_analysis_projection,
     price_year_rows,
@@ -2395,16 +2396,21 @@ class RowValue:
     terminal_health: TerminalHealthCredit | None
 
 
-def value_year_rows_only(cfg: dict[str, Any], resolved: ResolvedAppConfig, run: ProjectionRun) -> RowValue | None:
+def value_year_rows_only(
+    cfg: dict[str, Any], resolved: ResolvedAppConfig, run: ProjectionRun, price_factors: PriceFactors | None = None
+) -> RowValue | None:
     """The figures :func:`value_projection` gives for a ``rows_only`` run, or None when only the frames can."""
-    money = projected_money(run.year_rows, build_costs_dict(cfg, resolved), **_valuation_arguments(cfg, resolved))
+    costs = build_costs_dict(cfg, resolved)
+    money = projected_money(run.year_rows, costs, **_valuation_arguments(cfg, resolved), price_factors=price_factors)
     if money is None:
         return None
     npv_savings = float(money.savings_npv[-1])
     return RowValue(money, _terminal_health(cfg, resolved, run, len(run.year_rows), npv_savings))
 
 
-def value_projection(cfg: dict[str, Any], resolved: ResolvedAppConfig, run: ProjectionRun) -> ProjectionValue:
+def value_projection(
+    cfg: dict[str, Any], resolved: ResolvedAppConfig, run: ProjectionRun, price_factors: PriceFactors | None = None
+) -> ProjectionValue:
     """Price a projection from its year rows; App and Monte Carlo value their runs the same way.
 
     The rows gain the year-1-price money columns (ADR 0003 E7) before the
@@ -2418,6 +2424,7 @@ def value_projection(cfg: dict[str, Any], resolved: ResolvedAppConfig, run: Proj
         num_years=len(yearly_df),
         currency=resolved.currency,
         **_valuation_arguments(cfg, resolved),
+        price_factors=price_factors,
     )
     terminal = _terminal_health(cfg, resolved, run, len(yearly_df), float(cost_projection.attrs["final_npv_savings"]))
     return ProjectionValue(
