@@ -2,6 +2,14 @@
 
 All notable changes to BREOS are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased]
+
+### Added
+
+- The optimizer takes the experimental `smart_charging.mode = "daily_persistence"`:
+  each design with a battery plans its own days, as in `App`. Not with BLAST
+  ageing, `weather_by_year`, a restart file or another `forecast`.
+
 ## [0.10.0] - 2026-12-26
 
 BREOS 0.10.0 sizes and prepares systems on trackers, models used batteries, has

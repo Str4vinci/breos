@@ -2196,7 +2196,8 @@ prices = { peak = 0.20 }            # required: a price for each export period
 
 `mode = "daily_persistence"` keeps the fixed-target layout but chooses the
 grid-charge target once per day while the run goes, instead of fixing it in
-the configuration. It is experimental and runs in `App` only:
+the configuration. It is experimental and runs in `App` and in
+[optimization](optimization.md), not in Monte Carlo:
 
 ```toml
 [smart_charging]

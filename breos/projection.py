@@ -1229,9 +1229,18 @@ def _run_summary_year(
     *,
     has_battery: bool,
     weights: Mapping[str, tuple[str, np.ndarray]] | None,
+    controller: Mapping[str, Any] | None = None,
 ) -> _YearOutcome:
-    """Run one year from aligned inputs, as a summary without per-step frames."""
+    """Run one year from aligned inputs, as a summary without per-step frames.
+
+    ``controller`` has the daily controller's arguments of :func:`_controller_kwargs`.
+    """
     core: _CoreRun | None = None
+    if controller is not None:
+        core_kwargs = {key: value for key, value in common.items() if key != "return_degradation_state"}
+        core = _simulate_core(aligned=aligned, summary_only=True, **core_kwargs, **controller)
+        summary = _build_simulation_summary(core, return_degradation_state=True, weights=weights)
+        return _with_controller_carry(_summary_outcome(core, summary, common, carry, has_battery=has_battery), core)
     if common.get("vehicle_config") is None:
         summary = simulate_energy_balance_summary(aligned=aligned, weights=weights, **common)
     else:
@@ -1239,6 +1248,31 @@ def _run_summary_year(
         core = _simulate_core(aligned=aligned, summary_only=True, **core_kwargs)
         summary = _build_simulation_summary(core, return_degradation_state=True, weights=weights)
     return _summary_outcome(core, summary, common, carry, has_battery=has_battery)
+
+
+def _controller_kwargs(
+    day_controller: DailyDispatchController,
+    tariff: ResolvedTariff | None,
+    carry: CarryState,
+    year_idx: int,
+    replay_seam: bool,
+) -> dict[str, Any]:
+    """What one year of a daily controller adds to the arguments of the simulation core."""
+    return {
+        "day_controller": day_controller,
+        "controller_tariff": tariff,
+        "controller_carry": carry.controller_carry,
+        "projection_year": year_idx,
+        "replay_seam": replay_seam,
+    }
+
+
+def _with_controller_carry(outcome: _YearOutcome, core: _CoreRun) -> _YearOutcome:
+    return replace(
+        outcome,
+        carry=replace(outcome.carry, controller_carry=core.controller_carry),
+        executed=core.controller_instructions,
+    )
 
 
 def _summary_outcome(
@@ -1365,13 +1399,7 @@ def _run_frame_year(
 
         run_kwargs: dict[str, Any] = {"instruction_planner": plan_year}
     elif day_controller is not None:
-        run_kwargs = {
-            "day_controller": day_controller,
-            "controller_tariff": tariff,
-            "controller_carry": carry.controller_carry,
-            "projection_year": year_idx,
-            "replay_seam": replay_seam,
-        }
+        run_kwargs = _controller_kwargs(day_controller, tariff, carry, year_idx, replay_seam)
     else:
         run_kwargs = {}
     if not keep_frame:
@@ -1387,11 +1415,7 @@ def _run_frame_year(
             has_battery=has_battery,
         )
         if day_controller is not None:
-            outcome = replace(
-                outcome,
-                carry=replace(outcome.carry, controller_carry=core.controller_carry),
-                executed=core.controller_instructions,
-            )
+            outcome = _with_controller_carry(outcome, core)
         return replace(outcome, step_columns=core.buffers.columns, planned=tuple(planned))
     if planner is None and day_controller is None and common.get("vehicle_config") is None:
         results_df, _total_pv, _summary_df, n_rep, degradation_df, state = cast(
@@ -1794,8 +1818,6 @@ def project_years(
             reset_jit_cache_observation(execution_backend)
 
         if year.aligned is not None:
-            if day_controller is not None:
-                raise ValueError("a daily controller runs on per-step projection years, not aligned summaries")
             if planner is not None:
                 raise ValueError("a year planner runs on per-step projection years, not aligned summaries")
             if record_priced_flows:
@@ -1816,7 +1838,16 @@ def project_years(
             ):
                 outcome = _run_pv_only_year(year.aligned, common, carry, pv_only_years, weights=weights)
             else:
-                outcome = _run_summary_year(year.aligned, common, carry, has_battery=has_battery, weights=weights)
+                outcome = _run_summary_year(
+                    year.aligned,
+                    common,
+                    carry,
+                    has_battery=has_battery,
+                    weights=weights,
+                    controller=None
+                    if day_controller is None
+                    else _controller_kwargs(day_controller, tariff, carry, year_idx, replay_seam),
+                )
         else:
             if year.pv_dc is None or year.houseload is None:
                 raise ValueError("a projection year needs aligned inputs, or pv_dc and houseload")

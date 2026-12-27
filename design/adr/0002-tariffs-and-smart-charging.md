@@ -493,6 +493,11 @@ steps it marks inside a civil day.)*
 *(Extended by A20, accepted 2026-11-12: the planner may forecast PV from
 day-ahead forecast weather instead of repeating the day before.)*
 
+*(Amended 2026-12-27, from 0.11: the projected optimizer runs it too, with one
+controller shared by all candidates and a plan of their own for each. Not with
+BLAST ageing, a weather sequence, a restart file or another `forecast`. Monte
+Carlo still refuses it.)*
+
 The experimental App mode `daily_persistence` is a daily controller under
 A11. It keeps the fixed-target instruction layout and chooses one grid-charge
 target per configured-zone civil day. A decision reads the known tariff, the

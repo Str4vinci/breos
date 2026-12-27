@@ -9,6 +9,7 @@ import pytest
 
 from breos import optimization
 from breos.app_config import resolve_app_config
+from breos.load_profiles import load_profile
 from breos.result_schema import RESULT_SCHEMA_VERSION
 from breos.utils import package_version
 from tests.conftest import declare_instant_at_labels
@@ -28,6 +29,7 @@ FIXED_TARGET = {
     "discharge_periods": ["peak"],
     "grid_charge_efficiency": 0.95,
 }
+PLANNER = {**{k: v for k, v in FIXED_TARGET.items() if k != "target_usable_fraction"}, "mode": "daily_persistence"}
 BATTERY_EXPORT = {"mode": "discharge_only", "discharge_periods": ["peak"], "export_periods": ["peak"]}
 EXPORT_METRICS = {
     "Projected_PV_Export_Year1_kWh": "PV_Export_kWh",
@@ -443,6 +445,7 @@ def _evaluate_with_app(
     export=None,
     economic=False,
     battery_kwh=5.0,
+    n_modules=8,
     use_tariff=True,
     battery_eol=0.99,
 ):
@@ -467,7 +470,7 @@ def _evaluate_with_app(
         smart_charging = {key: value for key, value in smart_charging.items() if key != "grid_charge_efficiency"}
     app_config = {
         "location": {"latitude": 41.15, "longitude": -8.61, "timezone": "Europe/Lisbon"},
-        "n_modules": 8,
+        "n_modules": n_modules,
         "annual_consumption_kwh": 4380,
         "battery_kwh": battery_kwh,
         "tilt": 30.0,
@@ -538,7 +541,14 @@ def _evaluate_with_app(
         **({"export": export} if export is not None else {}),
     }
     fixed = optimization.evaluate_projected_design(
-        weather, load, config, n_modules=8, battery_kwh=battery_kwh, tilt=30.0, azimuth=180.0, execution_backend=backend
+        weather,
+        load,
+        config,
+        n_modules=n_modules,
+        battery_kwh=battery_kwh,
+        tilt=30.0,
+        azimuth=180.0,
+        execution_backend=backend,
     )
     app.simulate()
     return fixed, app.result(), artifacts[0]
@@ -546,7 +556,11 @@ def _evaluate_with_app(
 
 @pytest.mark.parametrize(
     "smart_charging",
-    [None, {**FIXED_TARGET, "target_usable_fraction": 1.0}, {"mode": "discharge_only", "discharge_periods": ["peak"]}],
+    [
+        None,
+        {**FIXED_TARGET, "target_usable_fraction": 1.0},
+        {"mode": "discharge_only", "discharge_periods": ["peak"]},
+    ],
     ids=["greedy", "fixed-target", "discharge-only"],
 )
 @pytest.mark.parametrize(("freq", "backend"), [("h", "python"), ("15min", "numba")])
@@ -816,3 +830,83 @@ def test_a_projected_design_records_its_battery_power_limit(tariff_case, battery
         weather, load, config, n_modules=4, battery_kwh=4.0, tilt=30.0, azimuth=180.0
     )
     assert design.provenance["battery_power_limit"] == expected
+
+
+@pytest.mark.parametrize(
+    ("freq", "backend", "coupling", "economic"),
+    [("h", "numba", "dc", True), ("h", "numba", "ac", False), ("15min", "numba", "dc", False)],
+)
+def test_the_daily_planner_reproduces_through_app(monkeypatch, open_meteo_weather, freq, backend, coupling, economic):
+    # Fewer crossings, so the economic decision runs fewer projections.
+    end_of_life = 0.95 if economic else 0.99
+    fixed, result, artifacts = _evaluate_with_app(
+        monkeypatch,
+        open_meteo_weather,
+        freq,
+        backend,
+        PLANNER,
+        coupling,
+        n_modules=2,
+        economic=economic,
+        battery_eol=end_of_life,
+    )
+    pd.testing.assert_frame_equal(
+        artifacts.yearly_df[fixed.yearly.columns], fixed.yearly, check_exact=False, rtol=1e-12, atol=1e-10
+    )
+    assert fixed.yearly["Grid_AC_To_Battery_kWh"].min() > 0.0, "the design must grid-charge"
+    assert result["npv_savings"] == pytest.approx(fixed.metrics["Projected_NPV"], abs=0.0051, rel=0)
+    # What one run did; a study records only what its designs share.
+    own = {"instruction_hash", "initial_stored_energy", "final_stored_energy"}
+    record = result["provenance"]["smart_charging"]
+    assert {key: value for key, value in record.items() if key not in own} == fixed.provenance["smart_charging"]
+
+
+@pytest.mark.parametrize(
+    ("change", "arguments", "message"),
+    [
+        ({"smart_charging": {**PLANNER, "forecast": "perfect"}}, {}, "only smart_charging.forecast = 'persistence'"),
+        ({"battery": {"degradation_engine": "blast", "blast_model": "nmc111_gr_sanyo_2ah"}}, {}, "with battery.degr"),
+        ({}, {"weather_by_year": 2}, "weather_by_year is not supported"),
+    ],
+)
+def test_the_daily_planner_refuses_what_it_cannot_run(synthetic_weather, change, arguments, message):
+    config, load = _planner_study(change)
+    years = {name: [synthetic_weather] * count for name, count in arguments.items()}
+    with pytest.raises(ValueError, match=message):
+        optimization.evaluate_projected_design(
+            synthetic_weather, load, config, n_modules=8, battery_kwh=5.0, tilt=30.0, azimuth=180.0, **years
+        )
+
+
+def _planner_study(change=None):
+    config = {
+        "location": {"latitude": 41.15, "longitude": -8.61, "timezone": "Europe/Lisbon"},
+        "constraints": {"budget": 100000.0, "max_area_m2": 100.0, "max_battery_kwh": 5.0},
+        "simulation": {"resolution": "h", "years_projection": 2},
+        "tariff": deepcopy(TARIFF),
+        "smart_charging": PLANNER,
+        **(change or {}),
+    }
+    return config, load_profile("demandlib_h0", 3500, start_date="2023-01-01", timezone="Europe/Lisbon")
+
+
+@pytest.mark.parametrize("n_procs", [1, 2])
+def test_a_list_plans_each_design_for_itself(synthetic_weather, tmp_path, n_procs):
+    config, load = _planner_study()
+    designs = pd.DataFrame(
+        {"Modules": [8, 4, 8], "Battery_kWh": [5.0, 2.5, 0.0], "Tilt": 30.0, "Azimuth": 180.0, "Layout": "single"}
+    )
+    scored = optimization.evaluate_design_list(synthetic_weather, load, config, designs, n_procs=n_procs)
+    table = scored.details["evaluated"].sort_values("Battery_kWh")["Projected_NPV"].tolist()
+    alone = []
+    for n, kwh in ((8, 0.0), (4, 2.5), (8, 5.0)):
+        own = config if kwh else {**config, "smart_charging": None}
+        design = optimization.evaluate_projected_design(
+            synthetic_weather, load, own, n_modules=n, battery_kwh=kwh, tilt=30.0, azimuth=180.0
+        )
+        alone.append(design.metrics["Projected_NPV"])
+    assert table == alone
+    with pytest.raises(ValueError, match="restart_file cannot save a study with smart_charging"):
+        optimization.evaluate_design_list(
+            synthetic_weather, load, config, designs, restart_file=tmp_path / "list.db", n_procs=n_procs
+        )

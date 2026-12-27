@@ -466,16 +466,17 @@ def preserve_start_energy(
 def daily_persistence_provenance(
     spec: SmartChargingSpec,
     tariff: ResolvedTariff,
-    executed: DispatchInstructions,
-    initial_stored_energy: dict[str, float],
-    final_stored_energy: dict[str, float],
+    executed: DispatchInstructions | None = None,
+    initial_stored_energy: dict[str, float] | None = None,
+    final_stored_energy: dict[str, float] | None = None,
     forecast: PlannerForecast | None = None,
 ) -> dict[str, Any]:
     """A JSON-safe record of a daily-persistence run for provenance.
 
     ``executed`` is every instruction the run dispatched, in project order
     across all its years; its hash identifies what the policy did without
-    exposing its forecasts or per-day targets. A run with a planner forecast
+    exposing its forecasts or per-day targets. Without it, the record is that of
+    a study whose designs each plan for themselves. A run with a planner forecast
     other than persistence (ADR 0002 A20) also records it under ``planner_forecast``.
     """
     policy = {
@@ -486,7 +487,7 @@ def daily_persistence_provenance(
     }
     if spec.decision_boundary == "charge_window_start":
         policy.update(WINDOW_POLICY)
-    record = {
+    record: dict[str, Any] = {
         "mode": spec.mode,
         "overlap_policy": spec.overlap_policy,
         "decision_boundary": spec.decision_boundary,
@@ -507,10 +508,12 @@ def daily_persistence_provenance(
         "planner_terminal_policy": PLANNER_TERMINAL_POLICY,
         "terminal_convention": TERMINAL_CONVENTION,
         "schedule_hash": tariff.schedule_hash,
-        "instruction_hash": executed.instruction_hash(),
-        "initial_stored_energy": dict(initial_stored_energy),
-        "final_stored_energy": dict(final_stored_energy),
     }
+    if executed is not None:
+        assert initial_stored_energy is not None and final_stored_energy is not None
+        record["instruction_hash"] = executed.instruction_hash()
+        record["initial_stored_energy"] = dict(initial_stored_energy)
+        record["final_stored_energy"] = dict(final_stored_energy)
     if forecast is not None:
         record["forecast_policy"] = FORECAST_POLICIES[forecast.kind]
         record["planner_forecast"] = forecast.record()

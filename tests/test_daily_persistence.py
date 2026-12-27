@@ -10,7 +10,6 @@ its refusal outside App, and its provenance. The seam scenarios come from
 from __future__ import annotations
 
 import dataclasses
-from copy import deepcopy
 from unittest import mock
 
 import numpy as np
@@ -28,7 +27,6 @@ from breos._daily_persistence import (
 from breos._dispatch import _ROW_COLUMNS, lfp_capacity_factor
 from breos.app_config import resolve_app_config
 from breos.montecarlo import MonteCarloSettings, run_montecarlo
-from breos.optimization_config import resolve_optimization_config
 from breos.smart_charging import SmartChargingSpec
 from breos.utils import get_hours_per_step
 from tests.controller_cases import (
@@ -328,24 +326,16 @@ def test_a_forecast_maps_slots_by_wall_time_and_fold(freq):
     assert persistence_forecast(observed, fall)[0].tolist() == [float(p) for p in range(len(fall))]
 
 
-# -- App only -------------------------------------------------------------------
+# -- Monte Carlo ----------------------------------------------------------------
 
 
-def test_monte_carlo_and_the_optimizer_refuse_the_daily_mode(tmp_path, write_multiyear_weather):
-    """They would run without a plan."""
+def test_monte_carlo_refuses_the_daily_mode(tmp_path, write_multiyear_weather):
+    """It would run without a plan."""
     weather = write_multiyear_weather(tmp_path / "multi.csv")
     settings = MonteCarloSettings(weather_file=str(weather), n_runs=1, years_per_run=1, seed=3)
-    message = r"'daily_persistence' is experimental and runs in breos\.App only"
+    message = r"'daily_persistence' is experimental and runs in breos\.App and the optimizer only"
     with pytest.raises(ValueError, match=message):
         run_montecarlo({**BASE, "smart_charging": DAILY}, settings)
-    with pytest.raises(ValueError, match=message):
-        resolve_optimization_config(
-            {
-                "location": {"latitude": 41.15, "longitude": -8.61, "timezone": "Europe/Lisbon"},
-                "tariff": {**TOU, "import_prices": {"peak": 0.5, "off_peak": 0.1}},
-                "smart_charging": deepcopy(DAILY),
-            }
-        )
 
 
 def test_revalue_simulates_again_when_the_planner_prices_change():

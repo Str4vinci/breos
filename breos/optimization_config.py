@@ -587,6 +587,11 @@ def _check_battery_coupling(battery: Mapping[str, Any], costs: Mapping[str, Any]
         )
 
 
+def uses_daily_planner(smart_charging: Mapping[str, Any] | None) -> bool:
+    """Whether a config's [smart_charging] table, spelled as the user did, plans each day."""
+    return smart_charging is not None and str(smart_charging.get("mode")).strip().lower() in PLANNER_MODES
+
+
 def resolve_optimization_config(config: Mapping[str, Any], *, battery_kwh: float | None = None) -> dict[str, Any]:
     """Check an optimization config and return it with every default filled in.
 
@@ -659,11 +664,14 @@ def resolve_optimization_config(config: Mapping[str, Any], *, battery_kwh: float
         else:
             checked = OPTIMIZATION_TABLES[key].validate(value, key)
         if key == "smart_charging" and checked["mode"] in PLANNER_MODES:
-            raise ValueError(
-                f"'smart_charging.mode' = '{checked['mode']}' is experimental and runs in breos.App only; the "
-                "optimizer shares one set of static instructions across candidate designs. Use "
-                "mode = 'fixed_target' or 'discharge_only'."
-            )
+            if checked.get("forecast") not in (None, "persistence"):
+                raise ValueError("The optimizer supports only smart_charging.forecast = 'persistence'")
+            engine = raw_battery.get("degradation_engine") if isinstance(raw_battery, Mapping) else None
+            if str(engine).strip().lower() == "blast":
+                raise ValueError(
+                    "The optimizer does not support smart_charging.mode = 'daily_persistence' with "
+                    "battery.degradation_engine = 'blast'"
+                )
         resolved[key] = (
             deepcopy(dict(value)) if key in ("tariff", "reference_tariff", "smart_charging", "export") else checked
         )
