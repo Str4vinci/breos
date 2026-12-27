@@ -25,7 +25,7 @@ dictionary of keys such as `n_modules` and `cost_preset`. The optimizer takes a
 nested dictionary grouped into tables: `location` (required), `pv`,
 `battery`, `costs`, `financials`, `constraints`, `mode`, `optimization`,
 `simulation`, `inverter` and `emissions`, plus the App's `tariff`,
-`reference_tariff`, `smart_charging`, `export` and `terminal_value`. The two shapes are
+`reference_tariff`, `smart_charging`, `export`, `support`, `loan` and `terminal_value`. The two shapes are
 not interchangeable. Every table takes a fixed set of keys, so a
 flat `App` config passed to the optimizer, or a misspelt key, raises before
 any design is scored; the [API reference](../api/optimization.md#configuration-keys)
@@ -164,7 +164,9 @@ print(picks[["Pick", "Modules", "Battery_kWh", "Grid_Independence_%", "NPV", "NP
 | `min_grid_independence_0.6` | of those with a grid independence of 60 % or more |
 
 `NPV_vs_Best` is the NPV less that of `best_npv`: what the extra independence
-costs over the project. One design can win several rows, and a level that no
+costs over the project. In a search by the NPV
+[with support and loan](#size-a-system-with-support-and-a-loan), the picks and
+`NPV_vs_Best` use that NPV: print `Objective_NPV` instead of `NPV`. One design can win several rows, and a level that no
 feasible design reaches has an empty row.
 
 - The picks come from `details["evaluated"]`, so they are the best of the designs
@@ -388,7 +390,7 @@ pareto = result.details["pareto"]         # the exact front of this grid
 
 Battery sizes, tilts and azimuths do not have to be on the search's grid. For
 East–West roofs, add a `Layout` column with `"single"` or `"east_west"` in every
-row, and set `Azimuth` to `None` in the East–West rows. `budget`, `max_area_m2` and `enforce_zeb` in
+row, and set `Azimuth` to `None` in the East–West rows. `budget`, `max_own_money`, `max_area_m2` and `enforce_zeb` in
 `[constraints]` decide which designs are `Feasible`; a design that is not
 feasible still gets its values.
 
@@ -552,8 +554,11 @@ loan out.
 | `Projected_Lowest_Cash_Balance` | Lowest running total of the owner's money at day one or a year end |
 | `Projected_Support_Limited`, `Projected_Loan_Limited` | Whether the support or the loan was reduced to fit the design |
 
+- The yearly returns are fractions: 0.08 is 8 % a year.
+- `budget` still limits the whole cost, before support and loan. It is 10 000 EUR if
+  you do not set it.
 - One amount cannot fit every size. Where the support is more than a design
-  costs, it is reduced to that cost. The loan is at most what is left to pay on
+  costs, it is reduced to that cost, each scheme in proportion. The loan is at most what is left to pay on
   day one. App gives an error in these cases.
 - The same support goes to every design, also to one without a battery. If a scheme
   asks for a battery, compare only the designs that qualify: filter

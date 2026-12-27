@@ -75,7 +75,7 @@ from breos.execution import (
     resolve_execution_backend,
     validate_requested_backend,
 )
-from breos.financing import FinancedProjection, Loan, Support, owner_money, owner_payments
+from breos.financing import FinancedProjection, Loan, Support, own_money_on_day_one, owner_money, owner_payments
 from breos.load_profiles import LOAD_PROFILE_METADATA_KEY
 from breos.projection import (
     ProjectionYear,
@@ -1075,7 +1075,7 @@ def _financing_record(cfg: dict[str, Any], resolved: ResolvedAppConfig, years: i
     support_paid, loan_money, payment, debt = owner_payments(investment, years, support, loan)
     return {
         "financing": {
-            "own_money": max(0.0, investment - float(support_paid[0] + loan_money[0])),
+            "own_money": own_money_on_day_one(investment, support_paid, loan_money),
             "support_total": float(support_paid.sum()),
             "loan_payment_per_year": payment,
             "debt_at_end": debt,

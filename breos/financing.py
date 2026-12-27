@@ -340,8 +340,8 @@ def financed_projection(
     )
 
 
-def _on_day_one(investment: float, support_paid: np.ndarray, loan_money: np.ndarray) -> float:
-    """What the owner pays on day one."""
+def own_money_on_day_one(investment: float, support_paid: np.ndarray, loan_money: np.ndarray) -> float:
+    """What the owner pays on day one, from the payments of :func:`owner_payments`."""
     paid = 0.0 - float(-investment + support_paid[0] + loan_money[0])
     # Paid by others in full. What is left is rounding, which would give an endless return.
     return 0.0 if abs(paid) <= _ROUNDING * investment else paid
@@ -352,7 +352,7 @@ def fitted_own_money(investment: float, support: Sequence[Support], loan: Loan |
     support, loan, _, _ = fitted_financing(investment, support, loan)
     horizon = max((year for scheme in support for year in scheme.paid_in_years), default=1)
     support_paid, loan_money, _, _ = owner_payments(investment, max(horizon, 1), support, loan)
-    return _on_day_one(investment, support_paid, loan_money)
+    return own_money_on_day_one(investment, support_paid, loan_money)
 
 
 def owner_money(
@@ -379,7 +379,7 @@ def owner_money(
     support_paid, loan_money, payment, debt = owner_payments(investment, horizon, support, loan)
     before = np.concatenate(([-investment], savings))
     after = before + support_paid + loan_money
-    after[0] = 0.0 - _on_day_one(investment, support_paid, loan_money)
+    after[0] = 0.0 - own_money_on_day_one(investment, support_paid, loan_money)
     added_npv = np.cumsum((support_paid + loan_money) * _discount_factor(discount_rate, years.astype(float)))
     # The projection's own values, which take each replacement at its own time.
     npv = np.concatenate(([-investment], savings_npv)) + added_npv
