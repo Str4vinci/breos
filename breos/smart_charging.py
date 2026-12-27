@@ -68,6 +68,10 @@ WEAR_COST_KEY = "wear_cost_per_kwh"
 # midnight, the default, or at the start of each charge window.
 DECISION_BOUNDARY_KEY = "decision_boundary"
 DECISION_BOUNDARIES = ("civil_day", "charge_window_start")
+# How long the planner holds one target: a civil day (or charge window), the
+# default, or an hour, 24 targets decided together at midnight (ADR 0002 A22).
+TARGET_INTERVAL_KEY = "target_interval"
+TARGET_INTERVALS = ("day", "hour")
 # What the planner forecasts PV with (ADR 0002 A20): the day before the
 # decision repeated (the default), day-ahead weather forecasts, one file per
 # lead day, or the run's own future (perfect information, a reference).
@@ -84,6 +88,7 @@ PLANNER_KEYS = (
     *PLANNER_SETTINGS,
     WEAR_COST_KEY,
     DECISION_BOUNDARY_KEY,
+    TARGET_INTERVAL_KEY,
     FORECAST_KEY,
     FORECAST_FILES_KEY,
     PUBLICATION_DELAY_KEY,
@@ -257,6 +262,7 @@ class SmartChargingSpec:
     export_periods: tuple[str, ...] = ()
     export_min_soc: float | None = None
     export_margins: tuple[ExportMargin, ...] | None = field(default=None, kw_only=True)
+    target_interval: str | None = field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
         if self.mode not in SMART_CHARGING_MODES:
@@ -286,6 +292,9 @@ class SmartChargingSpec:
                     f"'smart_charging.{DECISION_BOUNDARY_KEY}' must be one of: {', '.join(DECISION_BOUNDARIES)}"
                 )
             object.__setattr__(self, DECISION_BOUNDARY_KEY, boundary)
+            interval = "day" if self.target_interval is None else self.target_interval
+            check_target_interval(interval, boundary)
+            object.__setattr__(self, TARGET_INTERVAL_KEY, interval)
             self._check_forecast()
         check_period_overlap(self.charge_periods, self.discharge_periods, self.overlap_policy)
         check_export_periods(self.export_periods, self.export_min_soc, self.charge_periods, self.discharge_periods)
@@ -312,6 +321,17 @@ def check_monthly_targets(targets: Sequence[float]) -> tuple[float, ...]:
             f"got {len(targets)}"
         )
     return tuple(targets)
+
+
+def check_target_interval(interval: str | None, decision_boundary: str | None) -> None:
+    """Raise ValueError for an unknown interval, or hourly targets decided anywhere but at midnight."""
+    if interval not in (None, *TARGET_INTERVALS):
+        raise ValueError(f"'smart_charging.{TARGET_INTERVAL_KEY}' must be one of: {', '.join(TARGET_INTERVALS)}")
+    if interval == "hour" and decision_boundary == "charge_window_start":
+        raise ValueError(
+            f"'smart_charging.{TARGET_INTERVAL_KEY}' = 'hour' plans each civil day; remove "
+            f"smart_charging.{DECISION_BOUNDARY_KEY} = 'charge_window_start'"
+        )
 
 
 def check_overlap_policy(mode: str, policy: str) -> None:

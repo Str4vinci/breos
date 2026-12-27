@@ -88,7 +88,7 @@ def _revalued_config(config: dict[str, Any], changes: Mapping[str, Any]) -> dict
 
 
 # The money keys of a [tariff] or [reference_tariff] table, and of its annual_network_credit.
-_TARIFF_MONEY_KEYS = ("import_prices", "export_prices", "fixed_charge_per_day")
+_TARIFF_MONEY_KEYS = ("price_file", "import_prices", "export_prices", "fixed_charge_per_day")
 _CREDIT_MONEY_KEYS = ("amount_per_year", "network_fixed_per_year", "network_import_prices")
 
 

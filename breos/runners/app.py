@@ -1353,6 +1353,10 @@ def revalue_app_simulation(
     # for billing, so their presence alone does not show the dispatch was
     # price-blind: any smart charging reads the schedule's periods.
     new_schedule = tariff is not None and (old_tariff is None or tariff.schedule_hash != old_tariff.schedule_hash)
+    if tariff is not None and old_tariff is not None and (tariff.price_series or old_tariff.price_series):
+        # Nor does a price for each step: the energy of its one period has no single price.
+        reference_removed = artifacts.resolved_reference_tariff is not None and resolved.reference_tariff is None
+        new_schedule = new_schedule or tariff.price_hash != old_tariff.price_hash or reference_removed
     old_mode = (artifacts.smart_charging or {}).get("mode", "disabled")
     reads_schedule = (
         resolved.smart_charging is not None and resolved.smart_charging.mode != "disabled"

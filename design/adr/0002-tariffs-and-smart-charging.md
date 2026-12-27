@@ -1031,6 +1031,47 @@ later tariff and the project year it starts in.
   `[period]`, Monte Carlo, the optimizer, communities and sweep restart files.
 - **Unchanged:** every run without the key.
 
+## Amendment 22 (2026-12-27, proposed): one planned target per hour
+
+A12 gives a civil day one target. `target_interval = "hour"` gives each hour its
+own, planned together at the same midnight.
+
+- **The same planner.** Its stages are hours instead of days; the transition is
+  still the production dispatch step. There is no second planner.
+- **One number covers every action.** With every period in both lists and
+  `hold_target` (A14, A18), a target above the stored energy charges, one near it
+  holds, and one below it discharges to it.
+- **The horizon** keeps its unit, civil days. Day 1 is executed, the rest is
+  planned again.
+- **Refused** with `charge_window_start`, whose stage is a window, and with a site
+  import limit, where the planner compares unserved load exactly over two stages
+  only.
+- **Provenance:** `target_interval` and planner version `"3"`, only on such runs.
+- **Unchanged:** every configuration accepted before.
+
+## Amendment 23 (2026-12-27, proposed): prices from a file
+
+A tariff can take a price for each hour or quarter hour from a file.
+
+- **One plain format.** Interval start with its UTC offset, import price, export
+  price. A converter for each source writes it; BREOS knows no market.
+- **Final prices.** The file holds what the household pays per kWh. BREOS adds no
+  tax, network charge or margin.
+- **Matched by instant**, so clock changes need no rule. A step without a price is
+  an error, and so is a file of another year: BREOS shifts no weekday.
+- **The rest of the tariff is unchanged.** Such a tariff is one period, `all`, whose
+  steps have their own prices. Every project year repeats them (A2).
+- **Charging** uses A22 with a horizon of one civil day, since the prices of the day
+  after are not known at midnight. The periods are fixed by BREOS and not asked.
+- **Negative prices** are paid as they are. The planner's price for energy missing at
+  the end of a plan is never below zero, or a negative price would reward an empty
+  battery. Export is not stopped at a negative price.
+- **Revaluation** prices the stored flows step by step, or simulates again when the
+  battery follows the prices.
+- **Refused for now:** Monte Carlo, the optimizer, communities, a vehicle and sweep
+  restart files.
+- **Unchanged:** every configuration accepted before.
+
 ## Note of 2026-12-18
 
 A6 is unchanged by ADR 0004 C15: with an inverter that does not charge the

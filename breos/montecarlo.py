@@ -102,7 +102,7 @@ from breos.pv.model_options import (
 )
 from breos.result_schema import RESULT_SCHEMA_VERSION
 from breos.smart_charging import PLANNER_MODES, resolve_instructions, smart_charging_provenance
-from breos.tariffs import ResolvedTariff
+from breos.tariffs import ResolvedTariff, refuse_price_file
 from breos.utils import find_irradiance_column, irradiance_component, package_version
 from breos.vehicle import VehicleConfig, VehicleSchedule, resolve_vehicle_schedule
 from breos.vehicle.households import (
@@ -711,6 +711,7 @@ def build_year_cache(config: dict[str, Any], settings: MonteCarloSettings) -> Mo
     require_backend(cfg["execution_backend"])
     _reject_period(cfg)
     _reject_financing(cfg)
+    refuse_price_file(resolved.tariff, "with Monte Carlo")
     _reject_app_weather(cfg)
     _reject_planned_smart_charging(resolved)
     _reject_several_string_inverters(resolved)
@@ -1546,6 +1547,7 @@ def run_montecarlo(
         raise ValueError("degradation_engine='blast' is not supported with Monte Carlo yet")
     _reject_period(cfg)
     _reject_financing(cfg)
+    refuse_price_file(resolved.tariff, "with Monte Carlo")
     _reject_app_weather(cfg)
     if cfg["horizon_profile"] is not None:
         raise ValueError(

@@ -1671,6 +1671,53 @@ years = 10
   projected design, call `financed_projection` on its yearly money; see
   [Cost analysis](../api/cost-analysis.md).
 
+## Hourly prices from a file
+
+A contract with market prices has another price in each hour. `tariff.price_file`
+reads them from a CSV file, in place of a schedule and period prices:
+
+```toml
+[tariff]
+currency = "EUR"
+price_file = "prices-2025.csv"
+fixed_charge_per_day = 0.45
+
+[smart_charging]                 # optional: charge in cheap hours
+mode = "daily_persistence"
+grid_charge_efficiency = 0.95    # with a DC-coupled battery
+```
+
+```text
+date,import_price_per_kwh,export_price_per_kwh
+2025-01-01T00:00:00+00:00,0.1834,0.0612
+2025-01-01T01:00:00+00:00,0.1790,0.0587
+```
+
+- State what the household pays and receives per kWh, with taxes, network charges
+  and the margin of the supplier. The market price alone gives a wrong bill.
+- Each row is the start of an hour or of a quarter hour, with its UTC offset. The
+  file needs every interval of the simulated year once, in order. Both hours of
+  the autumn clock change are in it. `start_date` sets the simulated year, and
+  BREOS does not use prices of another year.
+- An hourly price serves the four steps of a 15-minute run. Quarter-hour prices
+  need `resolution = "15min"`.
+- Every project year repeats these prices, raised as all prices are.
+- Without `[smart_charging]` the battery covers the load as always, and the prices
+  change only the bill. With `mode = "daily_persistence"` BREOS plans each hour of
+  the next day at local midnight: charge from the grid, hold, or serve the load.
+  It knows the prices of that day, and takes the PV and the load of the day before
+  as its forecast. The other modes follow named periods and do not work here.
+- Prices can be negative. BREOS still exports PV at a negative price, and the
+  household pays for it.
+- A typical weather year has no link with the prices of a real year: cheap sunny or
+  windy hours do not fall on the sunny days of the simulation. Prefer the weather
+  of the same year, for example `weather_provider = "nasa-power"` with
+  `weather_year = 2025`.
+- `provenance.tariff.price_file` records the hash of the file. `App.revalue` takes
+  another file, and simulates the run again when the battery follows the prices.
+- Monte Carlo, the optimizer, energy communities, a vehicle and `--restart-file` do
+  not support it yet.
+
 ## Estimated battery residual value
 
 At the end of the project, BREOS can estimate the installed battery's
@@ -2402,6 +2449,36 @@ The planner simulates each candidate target with the same dispatch step as
 the run, several hundred times a day, so the mode is much slower than
 `fixed_target`. Use `execution_backend = "numba"` (the `breos[fast]` extra); the Python
 backend at 15 minutes gives a warning.
+
+#### One target for each hour
+
+`target_interval = "hour"` plans a target for each hour of the day instead of one
+for the whole day. The planner still decides at local midnight, on the same
+forecast. List every period in both lists, so that each hour can charge, hold or
+discharge:
+
+```toml
+[smart_charging]
+mode = "daily_persistence"
+target_interval = "hour"
+charge_periods = ["off_peak", "peak"]
+discharge_periods = ["off_peak", "peak"]
+overlap_policy = "hold_target"
+grid_charge_efficiency = 0.95
+```
+
+In each hour the grid charges the battery up to the target when it holds less, and
+the battery serves the load down to the target when it holds more. A target of 0
+is self-consumption.
+
+- It can buy in the cheapest hours only, and keep energy for the dearest ones.
+- A run takes longer than with one target per day: use
+  `execution_backend = "numba"`.
+- At 15-minute resolution the four steps of an hour share its target.
+- It does not work with `decision_boundary = "charge_window_start"` or with
+  `[export].site_import_limit_kva`.
+- `provenance.smart_charging` records `target_interval` and planner version
+  `"3"`. Runs with one target per day keep their record.
 
 #### Wear cost in the planner
 

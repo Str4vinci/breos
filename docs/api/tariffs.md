@@ -286,6 +286,13 @@ in. Its `resolve` method gives the price of each step of a
 {class}`~breos.tariffs.ResolvedTariff`, 0 in a period without a price
 ({func}`~breos.tariffs.resolve_export_prices`).
 
+## Prices from a file
+
+{func}`~breos.price_file.read_price_file` reads and checks the file of
+`tariff.price_file`, and {func}`~breos.tariffs.price_file_tariff` makes its
+{class}`~breos.tariffs.TariffSpec`; see
+[Hourly prices from a file](../getting-started/configuration.md#hourly-prices-from-a-file).
+
 ## Resolution
 
 ```{eval-rst}
@@ -300,6 +307,9 @@ in. Its `resolve` method gives the price of each step of a
    breos.tariffs.TariffPrices
    breos.tariffs.AnnualNetworkCredit
    breos.tariffs.TariffSpec
+   breos.tariffs.price_file_tariff
+   breos.price_file.PriceSeries
+   breos.price_file.read_price_file
    breos.tariffs.ReferenceTariffSpec
    breos.tariffs.ExportSpec
    breos.tariffs.resolve_export_prices

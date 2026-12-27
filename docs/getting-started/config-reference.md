@@ -315,12 +315,13 @@ Time-of-use prices, as `[tariff]` in TOML; see [Time-of-use tariffs](configurati
 |---|---|---|
 | `currency` | yes | ISO 4217 code of the prices, such as `EUR`. It is the run's currency unless the top-level `currency` is set, which it must then equal; BREOS does not convert |
 | `custom_schedule` | exactly one of these | Inline schedule definition with `identifier`, `version`, `timezone`, `cycle`, `periods`, and `rules`, and optional calendar-month `seasons`; set this or `schedule`, not both. See [Custom App schedules](../api/tariffs.md#custom-app-schedules) |
-| `export_prices` | yes | Export price per kWh by period name, at year-1 prices; `all` prices every period. With month seasons, a table of period prices for every season instead |
-| `import_prices` | yes | Import price per kWh by period name, at year-1 prices; `all` prices every period. With month seasons, a table of period prices for every season instead |
 | `schedule` | exactly one of these | Bundled schedule key, which fixes the periods in local civil time; see [Bundled schedules](../api/tariffs.md#bundled-schedules). Set this or `custom_schedule`, not both |
 | `annual_network_credit` |  | Annual network credit of the system household, capped at its own network charges; see [`annual_network_credit`](#annual_network_credit) |
 | `boundary_policy` |  | How a period boundary inside a step is handled. `strict`, the default, refuses it. One of `strict` |
+| `export_prices` |  | Export price per kWh by period name, at year-1 prices; `all` prices every period. With month seasons, a table of period prices for every season instead |
 | `fixed_charge_per_day` |  | Fixed charge per day, at year-1 prices (default 0) |
+| `import_prices` |  | Import price per kWh by period name, at year-1 prices; `all` prices every period. With month seasons, a table of period prices for every season instead |
+| `price_file` |  | CSV file with a price for each hour or quarter hour, in place of a schedule and period prices; see [Hourly prices from a file](configuration.md#hourly-prices-from-a-file). `breos.App` only |
 | `study_date` |  | A date in the schedule's effective window, needed when the simulated year is outside it |
 
 ## reference_tariff
@@ -423,6 +424,7 @@ Battery dispatch by tariff period, as `[smart_charging]` in TOML; see [Smart cha
 | `grid_import_limit_w` |  | Site import limit in W for grid charging, which may import up to the limit minus the load's import. Load import is never cut. Unset is unlimited. Not with `discharge_only`. With `[vehicle]`, also accepted without a stationary battery alongside `mode = "disabled"`; stationary instructions stay disabled |
 | `overlap_policy` |  | Default `reject`: charge and discharge periods must be disjoint. `hold_target` (`fixed_target` and `daily_persistence`) uses the grid target as the discharge floor on overlapping steps. Above it the battery may discharge; below it the grid may charge; PV may charge above it. Under `daily_persistence` the floor is each day's planned target, and 0 on a day with no grid target |
 | `soc_states` |  | `daily_persistence` only: stored-energy grid points of the planner's value function. An integer of at least 2; default 21 |
+| `target_interval` |  | `daily_persistence` only: how long one target holds. `day` (default) plans one per civil day or charge window; `hour` plans one per hour of the day, all at local midnight. Use it with every period in both period lists and `overlap_policy = "hold_target"`, so that each hour can charge, hold or discharge. Not with `charge_window_start` or a site import limit |
 | `target_levels` |  | `daily_persistence` only: candidate targets, evenly spaced from 0 to 1 of the usable window. An integer of at least 1 (one level selects target 0); default 11 |
 | `wear_cost_per_kwh` |  | `daily_persistence` only: a planning weight, in the tariff's currency per kWh of DC energy the battery discharges, that the planner adds to each day's cost. Not a degradation model: realised ageing still comes from the battery model. At least 0; default 0 |
 
