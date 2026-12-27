@@ -261,9 +261,9 @@ def _build_battery_config_from_spec(
     """Build a BatteryConfig for optimization paths without dropping supported settings.
 
     Only the settings the spec names are forwarded. Everything it leaves out
-    takes the :class:`BatteryConfig` default, which is the same default the
-    App resolves, so the two entry points evaluate the same battery when a
-    caller omits a setting. An AC-coupled candidate with a battery gets its
+    takes the :class:`BatteryConfig` default. A resolved optimizer config names
+    every setting whose default there differs, such as the minimum service time
+    of a replacement, so App and optimizer evaluate the same battery. An AC-coupled candidate with a battery gets its
     battery inverter; without one it runs the PV-only path either way.
     """
     configured = {key: batt_spec[key] for key in _BATTERY_SPEC_KEYS if key in batt_spec}

@@ -73,7 +73,7 @@ CHANGES = {
     "battery_eol_percentage": {"battery_eol_percentage": 0.8},
     "battery_enable_replacement": {"battery_enable_replacement": False},
     "battery_allow_terminal_replacement": {"battery_allow_terminal_replacement": False},
-    "battery_replacement_min_remaining_years": {"battery_replacement_min_remaining_years": 1.0},
+    "battery_replacement_min_remaining_years": {"battery_replacement_min_remaining_years": 2.0},
     "battery_skipped_replacement_action": {"battery_skipped_replacement_action": "retire"},
     "battery_replacement_decision": {"battery_replacement_decision": "economic"},
     "battery_initial_soh": {"battery_initial_soh": 0.8},
