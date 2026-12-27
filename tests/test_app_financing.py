@@ -65,7 +65,7 @@ def test_the_result_holds_the_owners_money(financed):
 def test_the_smallest_grant_brings_the_npv_to_zero(plain):
     result = plain.result()
     assert result["npv_savings"] < 0
-    assert result["minimum_grant"] == -result["npv_savings"]
+    assert result["minimum_grant"] == pytest.approx(-result["npv_savings"], abs=0.011)
     assert result["minimum_grant_share"] == pytest.approx(
         result["minimum_grant"] / result["total_investment"], abs=1e-4
     )
@@ -73,7 +73,34 @@ def test_the_smallest_grant_brings_the_npv_to_zero(plain):
     at_irr = revalue_offline(plain, {"discount_rate": result["irr"]})
     assert at_irr["npv_savings"] == pytest.approx(0.0, abs=1.0)
     granted = revalue_offline(plain, {"support": [{"amount": result["minimum_grant"]}]})
-    assert granted["financed_npv"] == pytest.approx(0.0, abs=0.01)
+    assert 0.0 <= granted["financed_npv"] <= 0.01
+    assert granted["financed_payback_year"] == BASE["projection_years"]
+
+
+FREE = {
+    "electricity_cost": 0.0,
+    "electricity_sold_cost": 0.0,
+    "maintenance_cost_per_panel": 0.0,
+    "maintenance_cost": 0.0,
+    "operation_cost": 0.0,
+    "daily_power_cost": 0.0,
+}
+
+
+def test_a_system_that_saves_nothing_needs_a_grant_for_all_of_it(plain):
+    nothing = revalue_offline(plain, {"costs": FREE, "battery_replacement_cost": 0.0})
+    assert nothing["irr"] is None
+    assert nothing["minimum_grant_share"] == 1.0
+    granted = revalue_offline(
+        plain,
+        {"costs": FREE, "battery_replacement_cost": 0.0, "support": [{"amount": nothing["minimum_grant"]}]},
+    )
+    assert (granted["own_money"], granted["financed_npv"], granted["financed_irr"]) == (0.0, 0.0, None)
+    # One cent of yearly cost, and no grant is enough.
+    dear = revalue_offline(plain, {"costs": {**FREE, "operation_cost": 0.01}, "battery_replacement_cost": 0.0})
+    assert dear["minimum_grant_share"] > 1.0
+    with pytest.raises(ValueError, match="more than the investment"):
+        revalue_offline(plain, {"support": [{"amount": dear["minimum_grant"] + 0.01}]})
 
 
 def test_revalue_adds_changes_and_removes_them(plain, financed):
@@ -122,10 +149,13 @@ def test_a_period_has_no_lifetime_money():
     result = simulate_offline({**config, **FINANCED, "period": {"start": "2025-06-01", "end": "2025-06-02"}}).result()
     assert all(result[key] is None for key in ("irr", "minimum_grant", "minimum_grant_share", *FINANCED_FIELDS))
     assert set(FINANCED_FIELDS) < set(result["period"]["skipped_fields"])
+    with pytest.raises(ValueError, match="more than the investment"):
+        App({**config, "period": {"start": "2025-06-01", "end": "2025-06-02"}, "support": [{"amount": 1e9}]})
 
 
 def test_monte_carlo_refuses_them():
-    from breos.montecarlo import MonteCarloSettings, run_montecarlo
+    from breos.montecarlo import MonteCarloSettings, build_year_cache, run_montecarlo
 
-    with pytest.raises(ValueError, match="'support' and 'loan' are not supported with Monte Carlo"):
-        run_montecarlo(_mc_config(**FINANCED), MonteCarloSettings(weather_file="unused.csv"))
+    for study in (run_montecarlo, build_year_cache):
+        with pytest.raises(ValueError, match="'support' and 'loan' are not supported with Monte Carlo"):
+            study(_mc_config(**FINANCED), MonteCarloSettings(weather_file="unused.csv"))

@@ -435,8 +435,8 @@ Two values are in every run with a project lifetime:
 
 | Field | Description |
 |---|---|
-| `irr` | Yearly return of the investment, 0.08 for 8 %, without support and loan. It is the discount rate at which `npv_savings` would be zero. None when no single rate exists, for example when the savings never repay the system |
-| `minimum_grant`, `minimum_grant_share` | The smallest grant on day one that brings `npv_savings` to zero, and its share of `total_investment`. 0 when the system pays off without one. Above a share of 1, no grant is enough |
+| `irr` | Yearly return of the investment, 0.08 for 8 %, without support and loan. It is the discount rate at which `npv_savings` would be zero. Negative when the savings do not add up to the investment. None when no single rate exists, for example when the system saves nothing |
+| `minimum_grant`, `minimum_grant_share` | The smallest grant on day one that brings `npv_savings` to zero, and its share of `total_investment`, both rounded up. 0 when the system pays off without one. Above a share of 1, no grant is enough |
 
 With [`[[support]]` or `[loan]`](configuration.md#support-and-loans), the owner's
 own money is reported too. `npv_savings` and the other fields do not change.

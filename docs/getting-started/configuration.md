@@ -1628,8 +1628,9 @@ years = 10
   and the loan together. A refund paid later can come on top of a loan for the
   whole invoice.
 - {py:meth}`App.revalue <breos.App.revalue>` and `breos sweep` price other
-  support or loans without a new simulation, for example `loan.rate`. A new
-  `support` list replaces the old one whole.
+  support or loans without a new simulation, for example `loan.rate`. A run with
+  `battery_replacement_decision = "economic"` is simulated again. A new `support`
+  list replaces the old one whole.
 - Monte Carlo, the optimizer and energy communities do not take them yet. For a
   projected design, call `financed_projection` on its yearly money; see
   [Cost analysis](../api/cost-analysis.md).

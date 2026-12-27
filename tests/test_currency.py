@@ -199,7 +199,9 @@ def _assert_results_scale(base, scaled):
             continue
         other = right[key]
         if isinstance(value, float) and _is_money(key):
-            assert other == pytest.approx(K * value, rel=1e-12, abs=0.005 * (K + 1)), key
+            # The smallest grant is rounded up, so by up to 0.01.
+            step = 0.01 if key.startswith("minimum_grant") else 0.005
+            assert other == pytest.approx(K * value, rel=1e-12, abs=step * (K + 1)), key
             money.update([key] if value != 0 else [])
         else:
             assert value == other or (isinstance(value, float) and np.isnan(value) and np.isnan(other)), key

@@ -136,7 +136,7 @@
   "irr": -0.47655,
   "lcoe_per_kwh": 0.6296,
   "minimum_grant": 5271.37,
-  "minimum_grant_share": 0.7751,
+  "minimum_grant_share": 0.7752,
   "monthly.__len__": 12,
   "monthly[0].consumption_kwh": 406.88,
   "monthly[0].curtailment_dc_kwh": 0.0,

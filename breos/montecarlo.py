@@ -710,6 +710,7 @@ def build_year_cache(config: dict[str, Any], settings: MonteCarloSettings) -> Mo
     cfg = _with_study_backend(resolved.cfg, settings)
     require_backend(cfg["execution_backend"])
     _reject_period(cfg)
+    _reject_financing(cfg)
     _reject_app_weather(cfg)
     _reject_planned_smart_charging(resolved)
     _reject_several_string_inverters(resolved)

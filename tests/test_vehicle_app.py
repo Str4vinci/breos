@@ -251,6 +251,9 @@ def test_charger_premium_counted_once_and_wear_does_not_change_system_npv(app):
     assert free["npv_savings"] == pytest.approx(original["npv_savings"] + VEHICLE["charger_cost"], abs=1e-6)
     for name in ["vehicle_benefit", "household_adjusted_npv"]:
         assert free["vehicle"][name]["npv"] == pytest.approx(original["vehicle"][name]["npv"] + VEHICLE["charger_cost"])
+    half = {"share": 0.5, "rate": 0.04, "years": 1}
+    financed = revalue_offline(app, {"vehicle": {"charger_cost": 0}, "loan": half})
+    assert financed["own_money"] == pytest.approx(free["total_investment"] / 2, abs=0.01)
     repriced = revalue_offline(app, {"vehicle": {"battery_cost_per_kwh": 240}})
     assert repriced["npv_savings"] == original["npv_savings"]
     assert repriced["vehicle"]["vehicle_benefit"]["wear_npv"] == pytest.approx(
