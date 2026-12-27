@@ -129,7 +129,8 @@ print(result.details["evaluation_counts"])
 The table has the columns of the front, then one column per constraint:
 `Constraint_Budget`, `Constraint_Area` and, with `enforce_zeb`,
 `Constraint_ZEB`: CAPEX minus `budget`, module frame area minus
-`max_area_m2`, and 1 minus the projected ZEB ratio. Zero or less meets the
+`max_area_m2`, and 1 minus the projected ZEB ratio. With `max_own_money` there is
+also `Constraint_Own_Money`. Zero or less meets the
 limit. `Feasible` is true when the design meets every limit,
 and `Evaluations` counts how often the search asked for the design. Use the
 table to build a front over every design the search tried, or to see how
@@ -512,6 +513,54 @@ as in App, prices the household without the system for every candidate, so
 `Projected_NPV` and the NPV objective are the saving against it. Without
 `import_price_escalation` it escalates at the `financials` import escalation.
 Results record it in `provenance["reference_tariff"]`.
+
+## Size a system with support and a loan
+
+A search, a list of designs and `evaluate_projected_design` take the same
+[`[[support]]` and `[loan]`](configuration.md#support-and-loans) tables as App.
+By default they only add columns. To size the system by the owner's NPV, set
+`npv_objective`:
+
+```toml
+[financials]
+npv_objective = "financed"   # default "projected", without support and loan
+
+[[support]]
+share = 0.30
+cap = 1500.0
+
+[loan]
+share = 0.50
+rate = 0.0432
+years = 10
+
+[constraints]
+budget = 15000.0
+max_own_money = 4000.0       # optional: what the owner can pay on day one
+```
+
+`Objective_NPV` is the NPV the search used, and `pick_designs` and
+`plot_pareto_front` follow it. `NPV` and `Projected_NPV` always leave support and
+loan out.
+
+| Column | Meaning |
+|---|---|
+| `Projected_IRR` | Yearly return without support and loan. Always there |
+| `Projected_Financed_NPV`, `Projected_Financed_Payback_Year`, `Projected_Financed_IRR` | NPV, payback and yearly return with them |
+| `Projected_Own_Money` | What the owner pays on day one |
+| `Projected_Support_Total`, `Projected_Loan_Payment_per_Year` | All support, and the loan's payment each year |
+| `Projected_Lowest_Cash_Balance` | Lowest running total of the owner's money at day one or a year end |
+| `Projected_Support_Limited`, `Projected_Loan_Limited` | Whether the support or the loan was reduced to fit the design |
+
+- One amount cannot fit every size. Where the support is more than a design
+  costs, it is reduced to that cost. The loan is at most what is left to pay on
+  day one. App gives an error in these cases.
+- The same support goes to every design, also to one without a battery. If a scheme
+  asks for a battery, compare only the designs that qualify: filter
+  `details["evaluated"]` and pass it to `pick_designs`.
+- `max_own_money` limits the money of day one only. Support paid later does not lower it.
+- `battery.replacement_decision = "economic"` still decides on the NPV without
+  support and loan.
 
 ## Evaluate one design in detail
 

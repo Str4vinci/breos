@@ -225,6 +225,35 @@ def _zero_npv_log_rates(moments: np.ndarray, flows: np.ndarray) -> list[float]:
     ]
 
 
+def fitted_financing(
+    investment: float, support: Sequence[Support], loan: Loan | None
+) -> tuple[list[Support], Loan | None, bool, bool]:
+    """Support and a loan that fit ``investment``, and whether each had to be reduced for it.
+
+    For a study of many sizes, where one amount cannot fit them all. Schemes
+    that are together more than the investment shrink in proportion. The loan
+    is at most what is left to pay on day one.
+    """
+    totals = [scheme.total(investment) for scheme in support]
+    most = investment + _CENT - 1e-9
+    support_limited = sum(totals) >= most
+    if support_limited:
+        share = investment / sum(totals)
+        support = [
+            Support(amount=total * share, paid_in_years=scheme.paid_in_years)
+            for scheme, total in zip(support, totals, strict=True)
+            if total * share > 0.0
+        ]
+    left = investment - sum(
+        scheme.total(investment) / len(scheme.paid_in_years) for scheme in support if 0 in scheme.paid_in_years
+    )
+    loan_limited = loan is not None and loan.principal(investment) >= left + _CENT - 1e-9
+    if loan is not None and loan_limited:
+        # Less than a cent left is rounding.
+        loan = Loan(rate=loan.rate, years=loan.years, amount=left) if left >= _CENT else None
+    return list(support), loan, support_limited, loan_limited
+
+
 def owner_payments(
     investment: float, horizon: int, support: Sequence[Support], loan: Loan | None
 ) -> tuple[np.ndarray, np.ndarray, float, float]:
@@ -311,6 +340,21 @@ def financed_projection(
     )
 
 
+def _on_day_one(investment: float, support_paid: np.ndarray, loan_money: np.ndarray) -> float:
+    """What the owner pays on day one."""
+    paid = 0.0 - float(-investment + support_paid[0] + loan_money[0])
+    # Paid by others in full. What is left is rounding, which would give an endless return.
+    return 0.0 if abs(paid) <= _ROUNDING * investment else paid
+
+
+def fitted_own_money(investment: float, support: Sequence[Support], loan: Loan | None) -> float:
+    """What the owner pays on day one with :func:`fitted_financing`, known without the yearly savings."""
+    support, loan, _, _ = fitted_financing(investment, support, loan)
+    horizon = max((year for scheme in support for year in scheme.paid_in_years), default=1)
+    support_paid, loan_money, _, _ = owner_payments(investment, max(horizon, 1), support, loan)
+    return _on_day_one(investment, support_paid, loan_money)
+
+
 def owner_money(
     investment: float,
     savings: np.ndarray,
@@ -335,9 +379,7 @@ def owner_money(
     support_paid, loan_money, payment, debt = owner_payments(investment, horizon, support, loan)
     before = np.concatenate(([-investment], savings))
     after = before + support_paid + loan_money
-    if abs(after[0]) <= _ROUNDING * investment:
-        # Paid by others in full. What is left is rounding, which would give an endless return.
-        after[0] = 0.0
+    after[0] = 0.0 - _on_day_one(investment, support_paid, loan_money)
     added_npv = np.cumsum((support_paid + loan_money) * _discount_factor(discount_rate, years.astype(float)))
     # The projection's own values, which take each replacement at its own time.
     npv = np.concatenate(([-investment], savings_npv)) + added_npv

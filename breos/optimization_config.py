@@ -30,8 +30,10 @@ from breos.app_config import (
     DEFAULTS,
     EXPORT_TABLE,
     INDOOR_MODEL_TABLE,
+    LOAN_TABLE,
     REFERENCE_TARIFF_TABLE,
     SMART_CHARGING_TABLE,
+    SUPPORT_TABLE,
     TARIFF_TABLE,
     TERMINAL_VALUE_TABLE,
     check_calendar_model,
@@ -66,6 +68,7 @@ from breos.pv.model_options import PV_MODEL_CONFIG_KEYS
 from breos.smart_charging import PLANNER_MODES
 from breos.solar import default_azimuth
 from breos.tariffs import DEFAULT_CURRENCY, check_currency, run_currency
+from breos.utils import warn_caller
 from breos.weather import IRRADIANCE_RESAMPLING_POLICIES
 
 # Search defaults. They apply when [constraints] leaves a key out, and the
@@ -327,6 +330,10 @@ BATTERY_INVERTER_KEYS = (
     "inverter_efficiency",
     "inverter_lifetime_years",
 )
+# What the search maximises beside grid independence: the NPV of the system, or
+# the owner's, with support and a loan. In [financials], because a list of
+# designs does not read [mode].
+NPV_OBJECTIVES = ("projected", "financed")
 FINANCIALS_TABLE = TableSpec(
     "financials",
     keys={
@@ -343,6 +350,7 @@ FINANCIALS_TABLE = TableSpec(
         # Flat prices, used when [costs] does not set them.
         "electricity_cost": number(minimum=0),
         "electricity_sold_cost": number(minimum=0),
+        "npv_objective": choice(NPV_OBJECTIVES),
     },
 )
 OPTIMIZATION_COSTS_TABLE = TableSpec(
@@ -357,6 +365,8 @@ CONSTRAINTS_TABLE = TableSpec(
     "constraints",
     keys={
         "budget": number(minimum=0),
+        # What the owner pays on day one, after support and a loan.
+        "max_own_money": number(minimum=0, allow_none=True),
         "max_area_m2": number(minimum=0, min_exclusive=True),
         # A bound, not a count: the repair snaps candidates inside it.
         "max_modules": _real(1, float("inf")),
@@ -454,11 +464,22 @@ OPTIMIZATION_TABLES: Mapping[str, TableSpec] = {
     "terminal_value": TERMINAL_VALUE_TABLE,
     "smart_charging": SMART_CHARGING_TABLE,
     "export": EXPORT_TABLE,
+    "loan": LOAN_TABLE,
 }
-# Top-level scalars: the App keys the optimizer reads under the same name.
+
+
+def _support(value: Any, where: str) -> list[dict[str, Any]] | None:
+    """The [[support]] tables, None without one."""
+    if isinstance(value, Mapping):
+        raise TypeError("'support' must be a list of tables: write [[support]], not [support]")
+    return None if value is None else list_of(SUPPORT_TABLE.validate)(value, where) or None
+
+
+# Other top-level keys, which the optimizer reads under the App's name.
 OPTIMIZATION_SCALARS: Mapping[str, Any] = {
     # The run's currency, as the App's top-level key.
     "currency": _optional(check_currency),
+    "support": _support,
     "pv_module": text,
     "inverter_efficiency": number(minimum=0, maximum=1, min_exclusive=True),
     "dc_output_scale": _dc_output_scale,
@@ -697,6 +718,7 @@ def resolve_optimization_config(config: Mapping[str, Any], *, battery_kwh: float
     financials.setdefault("inflation_rate", DEFAULT_INFLATION_RATE)
     financials.setdefault("sell_price_inflation", 0.0)
     financials.setdefault("discount_rate", DEFAULT_DISCOUNT_RATE)
+    financials.setdefault("npv_objective", NPV_OBJECTIVES[0])
     financials.setdefault("inverter_lifetime_years", DEFAULTS["inverter_lifetime_years"])
     simulation = resolved.setdefault("simulation", {}) or {}
     resolved["simulation"] = simulation
@@ -764,7 +786,13 @@ def resolve_optimization_config(config: Mapping[str, Any], *, battery_kwh: float
             f"{DEFAULT_BUDGET:g} {DEFAULT_CURRENCY}. BREOS does not convert currencies: set constraints.budget in "
             f"{resolved['currency']}."
         )
+    if battery_kwh is None and constraints.get("max_own_money") is not None and "budget" not in constraints:
+        warn_caller(
+            f"constraints.max_own_money is set and constraints.budget is not, so no design may cost more than "
+            f"{DEFAULT_BUDGET:g} {DEFAULT_CURRENCY} before support and loan. Set constraints.budget too"
+        )
     constraints.setdefault("budget", DEFAULT_BUDGET)
+    constraints.setdefault("max_own_money", None)
     constraints.setdefault("max_area_m2", DEFAULT_MAX_AREA_M2)
     constraints.setdefault("max_modules", DEFAULT_MAX_MODULES)
     constraints.setdefault("max_battery_kwh", DEFAULT_MAX_BATTERY_KWH)
@@ -833,9 +861,20 @@ def resolve_optimization_config(config: Mapping[str, Any], *, battery_kwh: float
             "optimization.polish refines the front of every design scored; set "
             "optimization.pareto_front = 'all_evaluated' or optimization.polish = 'off'"
         )
-    for key in ("emissions", "tariff", "reference_tariff", "smart_charging", "export"):
+    for key in ("emissions", "tariff", "reference_tariff", "smart_charging", "export", "support", "loan"):
         resolved.setdefault(key, None)
+    _check_financing(resolved)
     return resolved
+
+
+def _check_financing(resolved: Mapping[str, Any]) -> None:
+    """Refuse support paid after the project, and the financed objective without support or a loan."""
+    years = resolved["simulation"]["years_projection"]
+    late = [year for scheme in resolved["support"] or () for year in scheme.get("paid_in_years", ()) if year > years]
+    if late:
+        raise ValueError(f"support.paid_in_years has year {min(late)}, after the project of {years} years")
+    if resolved["financials"]["npv_objective"] == "financed" and not (resolved["support"] or resolved["loan"]):
+        raise ValueError("financials.npv_objective = 'financed' needs [[support]] or a [loan]")
 
 
 def _refuse_nsga2_settings(settings: Mapping[str, Any]) -> None:

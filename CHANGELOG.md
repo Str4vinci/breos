@@ -58,6 +58,11 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 - Monte Carlo takes `[[support]]` and `[loan]`. Each run has `irr` and, with them,
   `financed_npv`, `financed_payback_year`, `financed_irr` and
   `lowest_cash_balance`; the summary describes their spread.
+- The optimizer, `evaluate_design_list` and `evaluate_projected_design` take
+  `[[support]]` and `[loan]`, and report the owner's money beside the NPV
+  without them. `financials.npv_objective = "financed"` sizes the system by
+  the owner's NPV, and `constraints.max_own_money` limits what the owner pays on
+  day one. Every design has `Projected_IRR`.
 
 ### Changed
 
