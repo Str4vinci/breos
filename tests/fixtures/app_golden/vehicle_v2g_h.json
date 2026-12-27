@@ -475,6 +475,7 @@
   "provenance.resolved_config.tariff.import_prices.off_peak": 0.121,
   "provenance.resolved_config.tariff.import_prices.peak": 0.231,
   "provenance.resolved_config.tariff.schedule": "pt_mainland_2026_daily_bi",
+  "provenance.resolved_config.tariff_change": null,
   "provenance.resolved_config.temperature_model": "faiman",
   "provenance.resolved_config.terminal_value": null,
   "provenance.resolved_config.tilt": 34.380004,

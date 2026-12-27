@@ -105,6 +105,7 @@ CHANGES = {
     "replacement_cost_learning": {"replacement_cost_learning": 0.03},
     "discount_rate": {"discount_rate": 0.05},
     "tariff": {"tariff": TOU},
+    "tariff_change": {"tariff": TOU, "tariff_change": [{"from_year": 2, "tariff": TOU}]},
     "reference_tariff": {
         "reference_tariff": {
             "currency": "EUR",

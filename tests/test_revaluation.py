@@ -267,6 +267,7 @@ def test_revaluation_keys_are_the_prices():
         "sell_price_inflation",
         "support",
         "tariff",
+        "tariff_change",
         "vehicle",
     }
 

@@ -146,6 +146,7 @@ from breos.solar import default_azimuth as default_azimuth_fn
 from breos.tariffs import (
     BOUNDARY_POLICIES,
     DEFAULT_CURRENCY,
+    FLAT_SYSTEM_SCHEDULE,
     SCHEDULE_CYCLES,
     AnnualNetworkCredit,
     ExportSpec,
@@ -1146,6 +1147,18 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         default_doc="*unset*",
         summary="economics.loan",
     ),
+    "tariff_change": AppConfigField(
+        affects_inputs=False,
+        revalue=True,
+        default=None,
+        doc=(
+            "List of later tariffs, each a `[[tariff_change]]` table with the project year it starts in; see "
+            "[`[[tariff_change]]`](#tariff_change) and "
+            "[Change the tariff in a later year](configuration.md#change-the-tariff-in-a-later-year)"
+        ),
+        default_doc="*unset*",
+        summary="economics.tariff_change",
+    ),
     # The [smart_charging] table (ADR 0002). Omitted: greedy self-consumption.
     "smart_charging": AppConfigField(
         affects_inputs=False,
@@ -1803,6 +1816,16 @@ def validate_montecarlo_config(cfg: dict[str, Any]) -> dict[str, Any]:
 
 
 @dataclass(frozen=True)
+class TariffChange:
+    """The system's tariff and battery control from a project year on (ADR 0002 A21)."""
+
+    from_year: int
+    tariff: TariffSpec
+    # None for greedy self-consumption.
+    smart_charging: SmartChargingSpec | None
+
+
+@dataclass(frozen=True)
 class ResolvedAppConfig:
     """Config values resolved to runtime objects used by the App pipeline."""
 
@@ -1862,6 +1885,8 @@ class ResolvedAppConfig:
     vehicle: VehicleConfig | None = None
     # The configured [export]: the prices of export from storage, or None.
     export: ExportSpec | None = None
+    # The configured [[tariff_change]] tables, by rising year.
+    tariff_changes: tuple[TariffChange, ...] = ()
 
 
 #: What a configuration holds beside tables and lists.
@@ -3191,8 +3216,29 @@ LOAN_TABLE = TableSpec(
 )
 
 
-# The nested tables of an App config, by top-level key. ``pv_arrays`` and
-# ``support`` are lists of tables and are not here: a sweep or merge cannot
+def _a_table(value: Any, where: str) -> dict[str, Any]:
+    if not isinstance(value, Mapping):
+        raise TypeError(f"'{where}' must be a table")
+    return dict(value)
+
+
+# The two tables inside are checked with the run's battery and time zone, by _resolve_tariff_changes.
+TARIFF_CHANGE_TABLE = TableSpec(
+    "tariff_change",
+    {"from_year": integer(minimum=2), "tariff": _a_table, "smart_charging": _a_table},
+    required=frozenset({"from_year", "tariff"}),
+    docs={
+        "from_year": "First project year on this tariff, from 2 to `projection_years`; each change later than the last",
+        "tariff": "The keys of [`[tariff]`](#tariff), at year-1 prices. Without `schedule` and `custom_schedule` it is "
+        "one flat price",
+        "smart_charging": "The keys of [`[smart_charging]`](#smart_charging) from that year, on the periods of this "
+        "tariff. Required when the battery used smart charging until then",
+    },
+)
+
+
+# The nested tables of an App config, by top-level key. ``pv_arrays``,
+# ``support`` and ``tariff_change`` are lists of tables and are not here: a sweep or merge cannot
 # address one entry.
 NESTED_TABLE_SPECS: Mapping[str, TableSpec] = {
     "costs": COSTS_TABLE,
@@ -3535,6 +3581,10 @@ def _validate_economics(cfg: dict[str, Any]) -> None:
         if isinstance(cfg["support"], Mapping):
             raise TypeError("'support' must be a list of tables: write [[support]], not [support]")
         cfg["support"] = list_of(SUPPORT_TABLE.validate)(cfg["support"], "support")
+    if cfg["tariff_change"] is not None:
+        if isinstance(cfg["tariff_change"], Mapping):
+            raise TypeError("'tariff_change' must be a list of tables: write [[tariff_change]], not [tariff_change]")
+        cfg["tariff_change"] = list_of(TARIFF_CHANGE_TABLE.validate)(cfg["tariff_change"], "tariff_change")
     if cfg["loan"] is not None:
         cfg["loan"] = LOAN_TABLE.validate(cfg["loan"])
     if "costs" in cfg:
@@ -4055,8 +4105,61 @@ def support_and_loan(cfg: Mapping[str, Any]) -> tuple[list[Support], Loan | None
     return [Support(**table) for table in cfg["support"] or ()], None if cfg["loan"] is None else Loan(**cfg["loan"])
 
 
-def _with_checked_financing(resolved: ResolvedAppConfig) -> ResolvedAppConfig:
-    """``resolved``, once its support and loan are known to fit the investment, before anything is simulated."""
+def _resolve_tariff_changes(resolved: ResolvedAppConfig) -> tuple[TariffChange, ...]:
+    """Check and build the [[tariff_change]] tables of a config that is otherwise resolved."""
+    cfg = resolved.cfg
+    if not cfg["tariff_change"]:
+        return ()
+    if resolved.tariff is None:
+        raise ValueError("'tariff_change' needs a [tariff], the one the project starts with")
+    unsupported = {
+        "a [period] window": resolved.period is not None,
+        "[vehicle]": resolved.vehicle is not None,
+        "[export].prices": resolved.export is not None and bool(resolved.export.prices),
+    }
+    for name, used in unsupported.items():
+        if used:
+            raise ValueError(f"'tariff_change' is not supported with {name}")
+    controlled = resolved.smart_charging is not None and resolved.smart_charging.mode != "disabled"
+    changes: list[TariffChange] = []
+    for position, entry in enumerate(cfg["tariff_change"], start=1):
+        where = f"tariff_change {position}"
+        year = entry["from_year"]
+        if year > cfg["projection_years"]:
+            raise ValueError(f"'{where}': from_year {year} is after the project of {cfg['projection_years']} years")
+        if changes and year <= changes[-1].from_year:
+            raise ValueError(f"'{where}': from_year must be later than that of the change before it")
+        tariff = dict(entry["tariff"])
+        if "schedule" not in tariff and "custom_schedule" not in tariff:
+            tariff["custom_schedule"] = {**FLAT_SYSTEM_SCHEDULE, "timezone": resolved.timezone}
+        try:
+            spec = resolve_tariff_spec({**cfg, "tariff": tariff}, resolved.timezone)
+            assert spec is not None
+            run_currency(resolved.currency, spec.prices.currency)
+            given = entry.get("smart_charging")
+            if given is None and controlled:
+                raise ValueError(
+                    "the run uses smart charging, so say how the battery runs on the new tariff: give "
+                    'smart_charging, with mode = "disabled" for self-consumption only'
+                )
+            control = resolve_smart_charging_spec({**cfg, "smart_charging": given}, spec)
+            if control is not None and control.export_periods:
+                raise ValueError("smart_charging.export_periods is not supported")
+        except (ValueError, TypeError) as error:
+            raise type(error)(f"'{where}': {error}") from error
+        if control is not None and control.mode == "disabled":
+            control = None
+        changes.append(TariffChange(year, spec, control))
+        controlled = control is not None
+    modes = [resolved.smart_charging, *(change.smart_charging for change in changes)]
+    if any(control is not None and control.mode in PLANNER_MODES for control in modes):
+        raise ValueError("'tariff_change' is not supported with smart_charging.mode = 'daily_persistence'")
+    return tuple(changes)
+
+
+def _completed(resolved: ResolvedAppConfig) -> ResolvedAppConfig:
+    """``resolved`` with its tariff changes, once its support and loan are known to fit the investment."""
+    resolved = replace(resolved, tariff_changes=_resolve_tariff_changes(resolved))
     support, loan = support_and_loan(resolved.cfg)
     if support or loan is not None:
         from breos.financing import owner_payments
@@ -4263,7 +4366,7 @@ def resolve_app_config(config: dict[str, Any]) -> ResolvedAppConfig:
                     )
     if ac_cable is not None:
         _check_ac_cable_loss(ac_cable, ac_capacity_w, cable_key)
-    return _with_checked_financing(
+    return _completed(
         ResolvedAppConfig(
             cfg=cfg,
             lat=lat,
@@ -4334,7 +4437,7 @@ def resolve_app_revaluation(
     smart_charging, vehicle, export = resolve_tariff_controls(cfg, tariff)
     cost_params = replace(resolve_costs(cfg), dc_ac_ratio=original.cost_params.dc_ac_ratio)
     _check_battery_inverter_cost(cost_params, original.battery_inverter_ac_capacity_w)
-    return _with_checked_financing(
+    return _completed(
         replace(
             original,
             cfg=cfg,

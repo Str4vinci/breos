@@ -1696,6 +1696,18 @@ class ReferenceTariffSpec:
         )
 
 
+# The whole day in one period, for a system tariff that states no schedule.
+FLAT_SYSTEM_SCHEDULE: Mapping[str, Any] = MappingProxyType(
+    {
+        "identifier": "flat",
+        "version": "1",
+        "cycle": "daily",
+        "periods": ["flat"],
+        "rules": [{"days": "all", "season": "all", "intervals": {"flat": [["00:00", "24:00"]]}}],
+    }
+)
+
+
 @dataclass(frozen=True)
 class ExportSpec:
     """The App's ``[export]`` table: the price of energy exported from storage (ADR 0010 G3).

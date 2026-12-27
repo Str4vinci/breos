@@ -110,6 +110,7 @@ is a `breos run` option that overrides the config file.
 | `surface_type` | `None` | `--surface-type` | Named ground cover mapped to an albedo; an alternative to `albedo`. One of `"aluminum"`, `"asphalt"`, `"concrete"`, `"copper"`, `"dirty steel"`, `"fresh grass"`, `"fresh snow"`, `"fresh steel"`, `"grass"`, `"sand"`, `"sea"`, `"snow"`, `"soil"`, `"urban"` |
 | `sweep` | *unset* | — | Parameter grid, read by `breos sweep`; see [Run a parameter sweep](../how-to/parameter-sweep.md) |
 | `tariff` | *unset* | — | Time-of-use import and export prices on a bundled or custom schedule, replacing the flat `costs.electricity_cost`, `costs.electricity_sold_cost` and `costs.daily_power_cost`; see [`[tariff]`](#tariff) and [Time-of-use tariffs](configuration.md#time-of-use-tariffs) |
+| `tariff_change` | *unset* | — | List of later tariffs, each a `[[tariff_change]]` table with the project year it starts in; see [`[[tariff_change]]`](#tariff_change) and [Change the tariff in a later year](configuration.md#change-the-tariff-in-a-later-year) |
 | `temperature_model` | `"faiman"` | `--temperature-model` | Cell-temperature model and mounting preset. `"pvsyst-*"` and `"sapm-*"` use documented mounting coefficients; `"noct-sam"` needs sourced module NOCT and efficiency metadata, which no bundled module has yet. The default is Faiman, open rack. A `pv_arrays` entry may set its own. One of `"faiman"`, `"pvsyst-freestanding"`, `"pvsyst-semi-integrated"`, `"pvsyst-insulated"`, `"sapm-open-rack-glass-glass"`, `"sapm-close-mount-glass-glass"`, `"sapm-open-rack-glass-polymer"`, `"sapm-insulated-back-glass-polymer"`, `"noct-sam"` |
 | `terminal_value` | *unset (basis = none)* | — | Optional estimate of the final battery pack's residual value from its capacity health; see [`[terminal_value]`](#terminal_value) and [Estimated battery residual value](configuration.md#estimated-battery-residual-value) |
 | `tilt` | `None` | `--tilt` | Tilt angle (degrees). `None` estimates it from the latitude |
@@ -390,6 +391,16 @@ A loan for the system, as `[loan]` in TOML; see [Support and loans](configuratio
 | `years` | yes | Number of equal yearly payments, the first one year after day one |
 | `amount` |  | Size in the currency of the run |
 | `share` |  | Size as a fraction of `total_investment`. Set this or `amount` |
+
+## tariff_change
+
+A later tariff of the system, as one `[[tariff_change]]` table each in TOML; see [Change the tariff in a later year](configuration.md#change-the-tariff-in-a-later-year).
+
+| Key | Required | Description |
+|---|---|---|
+| `from_year` | yes | First project year on this tariff, from 2 to `projection_years`; each change later than the last |
+| `tariff` | yes | The keys of [`[tariff]`](#tariff), at year-1 prices. Without `schedule` and `custom_schedule` it is one flat price |
+| `smart_charging` |  | The keys of [`[smart_charging]`](#smart_charging) from that year, on the periods of this tariff. Required when the battery used smart charging until then |
 
 ## smart_charging
 

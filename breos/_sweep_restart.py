@@ -28,6 +28,8 @@ def refuse_unsaved_run(run: int, resolved: ResolvedAppConfig) -> None:
         reason = "a [vehicle] table"
     elif resolved.smart_charging is not None and resolved.smart_charging.mode in PLANNER_MODES:
         reason = f"smart_charging.mode = {resolved.smart_charging.mode!r}"
+    elif resolved.tariff_changes:
+        reason = "a [[tariff_change]] table"
     else:
         return
     raise ValueError(f"--restart-file cannot save a sweep with {reason} (run {run}); run it without --restart-file")
