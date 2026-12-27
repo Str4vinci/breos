@@ -36,7 +36,7 @@ def study(tmp_path, write_multiyear_weather):
         return run_montecarlo(
             config,
             settings,
-            year_cache=build_year_cache(BASE, settings) if cached else None,
+            year_cache=build_year_cache(config, settings) if cached else None,
             restart_file=file and tmp_path / file,
             extend_from=old and tmp_path / old,
         )
@@ -94,6 +94,8 @@ def test_a_longer_study_from_a_restart_file_prices_support_and_loan_again(study)
 def test_the_years_of_the_study_limit_the_support(study, cached):
     late = {**BASE, "support": [{"amount": 500, "paid_in_years": [5]}]}
     assert len(study({**late, "projection_years": 3}, cached=cached).runs) == 3
+    with pytest.raises(ValueError, match="after the project of 4 years"):
+        build_year_cache(late, MonteCarloSettings(weather_file="unused.csv", years_per_run=4))
     with pytest.raises(ValueError, match="after the project of 4 years"):
         study({**late, "projection_years": 12}, years=4, cached=cached)
 

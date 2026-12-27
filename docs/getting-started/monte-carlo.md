@@ -276,9 +276,10 @@ support and the loan; the savings differ. The runs CSV and the summary then have
 
 `irr`, the yearly return without them, is always there. Both returns are fractions:
 0.08 is 8 % a year. A run in which no single
-return fits has none, and `count` in the summary says how many runs have one: the
+return fits has none, and without own money on day one there is no `financed_irr`, and `count` in the summary says how many runs have one: the
 statistics cover those only. `provenance["financing"]` holds what is the same in every
-run: `own_money`, `support_total`, `loan_payment_per_year` and `debt_at_end`.
+run: `own_money`, `support_total`, `loan_payment_per_year` and `debt_at_end`, the
+debt that is left at the end of the study and repaid then.
 
 Support must be paid within the years of the study (`years_per_run`), which can differ
 from `projection_years`.
