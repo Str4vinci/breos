@@ -1,6 +1,6 @@
 # 0002 — Tariffs are resolved values; smart charging is an instruction layer
 
-- **Status:** Accepted; amendments A1–A20 Accepted.
+- **Status:** Accepted; amendments A1–A20 Accepted; A22 and A23 Proposed.
   Implemented in 0.7.0, A15–A20 in 0.7.1,
   with two additions that no amendment accepted: discharge-only mode and
   calendar-month seasons (see
@@ -1018,7 +1018,7 @@ own, planned together at the same midnight.
 - **Provenance:** `target_interval` and planner version `"3"`, only on such runs.
 - **Unchanged:** every configuration accepted before.
 
-## Amendment 23 (2026-12-27, proposed): prices from a file
+### A23. Prices from a file — Proposed 2026-12-27
 
 A tariff can take a price for each hour or quarter hour from a file.
 
