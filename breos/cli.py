@@ -755,7 +755,7 @@ def _sweep(args: argparse.Namespace) -> int:
 
 
 def _run_input_files(resolved: ResolvedAppConfig) -> list[Path]:
-    """The weather, load, battery temperature and car trip files that a run reads."""
+    """The weather, load, battery temperature, price and car trip files that a run reads."""
     from breos.vehicle.config import VehicleScheduleSpec
     from breos.weather import _weather_metadata_sidecar_path, parse_weather_filename
 
@@ -782,6 +782,8 @@ def _run_input_files(resolved: ResolvedAppConfig) -> list[Path]:
             files.append(Path(load.source))
     except FileNotFoundError:
         pass  # The run reports it.
+    if resolved.tariff is not None and resolved.tariff.price_series is not None:
+        files.append(Path(resolved.tariff.price_series.path))
     temperatures = [cfg["battery_temperature"]]
     if resolved.vehicle is not None:
         temperatures.append(resolved.vehicle.battery_temperature)

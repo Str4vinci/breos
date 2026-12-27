@@ -92,6 +92,7 @@ from breos.holidays import NAMED_HOLIDAY_CALENDARS
 from breos.inverter import AcCable, InverterConversion, inverter_ac_capacity_w
 from breos.load_profiles import PROFILE_UNITS, resolve_profile_key, validate_profile_options
 from breos.nasa_power import WEATHER_PROVIDERS, check_weather_year
+from breos.price_file import PriceSeries
 from breos.pv.decomposition import DECOMPOSITION_MODELS
 from breos.pv.horizon import normalise_horizon_profile
 from breos.pv.mismatch import DEFAULT_BYPASS_DIODE_VOLTAGE_V
@@ -2371,10 +2372,12 @@ def _validate_replacement_decision(cfg: dict[str, Any]) -> None:
         raise ValueError("'battery_replacement_decision' = 'economic' is not supported with [vehicle] yet")
 
 
-def _validate_pricing(cfg: dict[str, Any], timezone: str) -> tuple[TariffSpec | None, ReferenceTariffSpec | None, str]:
+def _validate_pricing(
+    cfg: dict[str, Any], timezone: str, read: Mapping[str, PriceSeries] | None = None
+) -> tuple[TariffSpec | None, ReferenceTariffSpec | None, str]:
     """Resolve prices and currency for both new Apps and revaluation."""
     _validate_economics(cfg)
-    tariff_spec = resolve_tariff_spec(cfg, timezone)
+    tariff_spec = resolve_tariff_spec(cfg, timezone, read)
     currency = run_currency(cfg["currency"], tariff_spec.prices.currency if tariff_spec is not None else None)
     reference_spec = resolve_reference_tariff_spec(cfg, timezone, currency)
     check_cost_currency(
@@ -2860,13 +2863,16 @@ def _check_schedule_timezone(schedule: ScheduleDefinition, timezone: str) -> Non
         )
 
 
-def resolve_tariff_spec(cfg: dict[str, Any], timezone: str) -> TariffSpec | None:
+def resolve_tariff_spec(
+    cfg: dict[str, Any], timezone: str, read: Mapping[str, PriceSeries] | None = None
+) -> TariffSpec | None:
     """Validate and build a tariff for App or an adapted optimizer config.
 
     ``cfg`` supplies ``tariff``, ``resolution``, optional ``costs`` and, from
     App, ``start_date``, whose year's clock changes count toward the
     resolution. Keeping the price-conflict and resolution checks here gives
     both entry points the same validation before they run the PV model.
+    A price file that ``read`` holds, by its path, is not read again.
     """
     if cfg["tariff"] is None:
         return None
@@ -2877,6 +2883,7 @@ def resolve_tariff_spec(cfg: dict[str, Any], timezone: str) -> TariffSpec | None
             currency=table["currency"],
             fixed_charge_per_day=table.get("fixed_charge_per_day", 0.0),
             timezone=timezone,
+            series=(read or {}).get(table["price_file"]),
         )
     _check_schedule_timezone(schedule, timezone)
     prices = TariffPrices(
@@ -4297,7 +4304,9 @@ def resolve_app_revaluation(
         check = APP_CONFIG_FIELDS[key].check
         if check is not None and key in config:
             check(cfg[key], key)
-    tariff, reference_tariff, currency = _validate_pricing(cfg, original.timezone)
+    # The prices this run was simulated on, even if their file has changed since.
+    read = {spec.price_series.path: spec.price_series for spec in (original.tariff,) if spec and spec.price_series}
+    tariff, reference_tariff, currency = _validate_pricing(cfg, original.timezone, read)
     _check_used_replacement_price(cfg)
     smart_charging, vehicle, export = resolve_tariff_controls(cfg, tariff)
     cost_params = replace(resolve_costs(cfg), dc_ac_ratio=original.cost_params.dc_ac_ratio)

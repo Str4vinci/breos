@@ -1,5 +1,7 @@
 """``tariff.price_file``: a price for each hour or quarter hour (ADR 0002 A23)."""
 
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -42,6 +44,8 @@ def _config(path, **config):
 @pytest.mark.parametrize("backend", ["python", "numba"])
 @pytest.mark.parametrize("resolution", ["h", "15min"])
 def test_every_step_pays_its_own_price(price_file, backend, resolution):
+    if backend == "numba":
+        pytest.importorskip("numba")
     app = simulate_offline(_config(price_file, resolution=resolution, execution_backend=backend, projection_years=1))
     frame, row = app._artifacts.first_year_results_df, app._artifacts.yearly_df.iloc[0]
     hours = pd.DatetimeIndex(frame["Datetime"]).tz_convert("UTC").floor("h")
@@ -114,6 +118,22 @@ def test_revalue_gives_the_numbers_of_a_new_run(tmp_path, price_file, smart):
         )
 
 
+def test_revalue_keeps_the_prices_the_run_read(tmp_path):
+    path = _write(tmp_path / "prices.csv", _prices())
+    app = simulate_offline(_config(path))
+    _write(path, _prices() * 2)
+    assert (
+        app.revalue({"discount_rate": 0.05})["grid_import_cost_year1_prices"]
+        == (app.result()["grid_import_cost_year1_prices"])
+    )
+
+
+def test_a_sweep_does_not_write_over_its_price_file(price_file):
+    from breos.cli import _run_input_files
+
+    assert Path(price_file) in _run_input_files(resolve_app_config(_config(price_file)))
+
+
 def _broken(prices, tmp_path, edit):
     path = _write(tmp_path / "broken.csv", prices)
     lines = open(path).read().splitlines()
@@ -130,8 +150,9 @@ def _broken(prices, tmp_path, edit):
         (lambda lines: lines.__setitem__(4, lines[4].replace("+00:00", "")), "line 5 .*UTC offset"),
         (lambda lines: lines.__setitem__(4, lines[4].split(",")[0] + ",,0.1"), "line 5 .*import_price_per_kwh is not"),
         (lambda lines: lines.__setitem__(0, "date,price,export_price_per_kwh"), "no column import_price_per_kwh"),
+        (lambda lines: lines.__setitem__(0, f"{lines[0]},date"), "more than one column date"),
     ],
-    ids=["missing", "repeated", "no offset", "empty price", "column"],
+    ids=["missing", "repeated", "no offset", "empty price", "column", "column twice"],
 )
 def test_a_bad_file_names_its_first_bad_line(tmp_path, edit, message):
     with pytest.raises(ValueError, match=message):

@@ -1674,9 +1674,14 @@ class TariffSpec:
         )
 
 
-def price_file_tariff(path: str, *, currency: str, fixed_charge_per_day: float, timezone: str) -> TariffSpec:
-    """The tariff of a price file: one period, ``all``, and a price for each step."""
-    series = read_price_file(path)
+def price_file_tariff(
+    path: str, *, currency: str, fixed_charge_per_day: float, timezone: str, series: PriceSeries | None = None
+) -> TariffSpec:
+    """The tariff of a price file: one period, ``all``, and a price for each step.
+
+    ``series`` is the content of the file, if it was read before.
+    """
+    series = series or read_price_file(path)
     schedule = ScheduleDefinition(
         schedule=TariffSchedule("price_file", "1", timezone, "daily", ("all",)),
         rules=(ScheduleRule(days="all", season="all", intervals=((0, 24 * 60, "all"),)),),
@@ -1851,6 +1856,7 @@ def storage_export_margins(
     round_trip_efficiency: float,
 ) -> tuple[ExportMargin, ...]:
     """Nominal year-one margin for each pair of periods used in the same tariff season."""
+    refuse_price_file(tariff, "in an export margin")
     definition = tariff.definition
     by_season = definition.seasons is not None and (_is_seasonal(tariff.prices.import_prices) or export.is_seasonal)
     seasons: tuple[str | None, ...] = definition.season_names if by_season else (None,)
