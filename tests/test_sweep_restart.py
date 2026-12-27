@@ -356,7 +356,7 @@ def test_a_run_is_saved_before_its_prices_are_varied(sweep, tmp_path, monkeypatc
 
     monkeypatch.setattr(cli.App, "revalue", interrupted)
     with pytest.raises(KeyboardInterrupt):
-        sweep(NATIVE, "discount_rate = [0.03, 0.07]\n", 1, "one.db")
+        sweep(NATIVE, "discount_rate = [0.03, 0.07]\n", 2, "one.db")
     monkeypatch.undo()
 
     assert len(_records(tmp_path / "one.db")) == 1
