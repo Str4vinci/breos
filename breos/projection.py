@@ -1639,7 +1639,7 @@ def project_years(
     per project year, or a :data:`YearPlanner` (ADR 0002 A16). A planner is
     asked once as each per-step year begins, with a :class:`YearStart` that
     holds the state the year opens in, and returns that year's set. The run's
-    ``year_instructions`` records the set each year dispatched on.
+    ``year_instructions`` records the set each year dispatched on; a year without one is not in it.
 
     A private ``day_controller`` (ADR 0002 A11) decides each civil day of
     the ``tariff``'s calendar in place of static ``instructions``, on

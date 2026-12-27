@@ -130,6 +130,14 @@ def test_a_battery_with_no_charging_inverter_needs_grid_charging(trina, smart_ch
         resolve_app_config(no_charging_inverter(**extra))
 
 
+def test_a_tariff_change_cannot_leave_the_battery_without_a_source(trina):
+    change = [{"from_year": 2, "tariff": TOU, "smart_charging": {"mode": "disabled"}}]
+    with pytest.raises(ValueError, match="tariff_change 1.*No connected inverter has charges_battery = true"):
+        resolve_app_config(
+            no_charging_inverter(tariff=TOU, smart_charging=FIXED, projection_years=3, tariff_change=change)
+        )
+
+
 def test_a_battery_with_no_charging_inverter_runs_on_grid_charge_and_a_baseline_runs(trina, _patch_weather):
     frame, _ = timeseries(no_charging_inverter(tariff=TOU, smart_charging=FIXED))
     assert frame["PV_AC_To_Battery"].sum() == 0.0

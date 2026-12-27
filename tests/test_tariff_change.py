@@ -55,6 +55,8 @@ def test_later_years_pay_the_new_tariff_and_the_no_system_household_keeps_its_ow
 
 @pytest.mark.parametrize("backend", ["python", "numba"])
 def test_the_battery_stops_charging_from_the_grid_when_the_change_says_so(backend):
+    if backend == "numba":
+        pytest.importorskip("numba")
     config = {**TARIFF_RUN, "execution_backend": backend, "smart_charging": CHARGING}
     app = simulate_offline({**config, "tariff_change": _change(smart_charging={"mode": "disabled"})})
     cost = app._artifacts.yearly_df["Grid_Charge_Cost"]
@@ -68,7 +70,16 @@ def test_grid_charging_can_start_with_a_change():
     app = simulate_offline({**TARIFF_RUN, "tariff_change": _change(TOU, smart_charging=CHARGING)})
     cost = app._artifacts.yearly_df["Grid_Charge_Cost"]
     assert (cost[:2] == 0).all() and cost[2] > 0
-    assert app.result()["provenance"]["tariff_changes"][0]["smart_charging"]["mode"] == "fixed_target"
+    result = app.result()
+    assert result["provenance"]["tariff_changes"][0]["smart_charging"]["mode"] == "fixed_target"
+    assert result["smart_charging"]["mode"] == "disabled"
+    assert [row["grid_charge_ac_kwh"] > 0 for row in result["smart_charging"]["yearly"]] == [False, False, True]
+
+
+def test_a_project_can_start_on_a_flat_tariff():
+    changed = _yearly({**BASE, "tariff": FLAT, "tariff_change": _change(TOU)})
+    first = _yearly({**TARIFF_RUN, "tariff_change": _change(FLAT, 2) + _change(TOU, 3)})
+    assert changed.loc[1:, SYSTEM_MONEY].equals(first.loc[1:, SYSTEM_MONEY])
 
 
 def test_a_network_credit_that_ends_counts_as_zero_afterwards():

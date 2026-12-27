@@ -58,6 +58,7 @@ from breos.pv.model_options import (
 from breos.pv.shading import CIRCUMSOLAR_MODELS, as_shading_table
 from breos.smart_charging import (
     PLANNER_MODES,
+    TERMINAL_CONVENTION,
     resolve_instructions,
     smart_charging_provenance,
     stored_energy_by_origin,
@@ -1110,7 +1111,10 @@ def run_app_simulation(
         execution["jit_cache"] = aggregate_jit_cache_states(jit_cache_states)
 
     smart_charging = None
-    if from_spec and spec is not None and tariff is not None and (instructions is not None or planned):
+    starts_later = instructions is None and year_instructions is not None
+    if starts_later or (
+        from_spec and spec is not None and tariff is not None and (instructions is not None or planned)
+    ):
         first = first_year_results_df.iloc[0]
         carry = projection.carry
         # The terminal convention is physical carry, so the state the
@@ -1127,13 +1131,16 @@ def run_app_simulation(
         }
         if planned:
             executed = projection.controller_instructions
-            assert executed is not None
+            assert executed is not None and spec is not None and tariff is not None
             assert isinstance(day_controller, DailyPersistenceController)
             smart_charging = daily_persistence_provenance(
                 spec, tariff, executed, **stored, forecast=day_controller.forecast
             )
+        elif starts_later:
+            # A tariff change starts it; provenance.tariff_changes has its settings.
+            smart_charging = {"mode": "disabled", "terminal_convention": TERMINAL_CONVENTION, **stored}
         else:
-            assert isinstance(instructions, DispatchInstructions)
+            assert isinstance(instructions, DispatchInstructions) and spec is not None and tariff is not None
             smart_charging = {**smart_charging_provenance(spec, instructions, tariff), **stored}
 
     return SimulationArtifacts(
