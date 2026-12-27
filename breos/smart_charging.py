@@ -38,7 +38,7 @@ from __future__ import annotations
 import math
 from dataclasses import asdict, dataclass, field
 from numbers import Integral
-from typing import Any, Collection
+from typing import Any, Collection, Sequence
 
 import numpy as np
 
@@ -221,7 +221,8 @@ class SmartChargingSpec:
     load import is never cut, so a load above the limit still imports in
     full. None is no limit. With ``mode = "disabled"`` the other fields keep their defaults.
 
-    ``fixed_target`` needs ``target_usable_fraction``. ``daily_persistence``
+    ``fixed_target`` needs ``target_usable_fraction``, one number or twelve,
+    January to December. ``daily_persistence``
     refuses it, since the planner picks each day's target, and takes the
     planner settings instead: three integers, ``wear_cost_per_kwh``, a
     planning weight in currency per kWh of battery DC discharge (0 when
@@ -236,7 +237,7 @@ class SmartChargingSpec:
     """
 
     mode: str
-    target_usable_fraction: float | None = None
+    target_usable_fraction: float | tuple[float, ...] | None = None
     charge_periods: tuple[str, ...] = ()
     discharge_periods: tuple[str, ...] = ()
     grid_charge_efficiency: float | None = None
@@ -267,6 +268,8 @@ class SmartChargingSpec:
         object.__setattr__(self, "discharge_periods", tuple(self.discharge_periods))
         object.__setattr__(self, FORECAST_FILES_KEY, tuple(self.forecast_weather_files))
         object.__setattr__(self, "export_periods", tuple(self.export_periods))
+        if isinstance(self.target_usable_fraction, (list, tuple)):
+            object.__setattr__(self, "target_usable_fraction", check_monthly_targets(self.target_usable_fraction))
         given = [name for name in _SPEC_SETTINGS if getattr(self, name) not in (None, ())]
         check_mode_settings(self.mode, given, self.battery_coupling, self.forecast)
         if self.mode in PLANNER_MODES:
@@ -301,6 +304,16 @@ class SmartChargingSpec:
             object.__setattr__(self, PUBLICATION_DELAY_KEY, float(delay))
 
 
+def check_monthly_targets(targets: Sequence[float]) -> tuple[float, ...]:
+    """The twelve monthly targets as a tuple; ValueError for another number of them."""
+    if len(targets) != 12:
+        raise ValueError(
+            "'smart_charging.target_usable_fraction' takes one number, or a list of twelve, January to December; "
+            f"got {len(targets)}"
+        )
+    return tuple(targets)
+
+
 def check_overlap_policy(mode: str, policy: str) -> None:
     """Validate the overlap policy for a table or a directly constructed spec."""
     if policy not in OVERLAP_POLICIES:
@@ -332,7 +345,14 @@ def resolve_instructions(spec: SmartChargingSpec, tariff: ResolvedTariff | None)
     if spec.mode in DISCHARGE_ONLY_MODES:
         return discharge_layout(spec, tariff.period_labels)
     assert spec.target_usable_fraction is not None
-    return period_layout(spec, tariff.period_labels, spec.target_usable_fraction)
+    target: float | np.ndarray
+    if isinstance(spec.target_usable_fraction, tuple):
+        # The month of each step in the tariff's civil time.
+        months = tariff.index.tz_convert(tariff.timezone).month
+        target = np.asarray(spec.target_usable_fraction, dtype=float)[np.asarray(months) - 1]
+    else:
+        target = spec.target_usable_fraction
+    return period_layout(spec, tariff.period_labels, target)
 
 
 def check_tariff_periods(spec: SmartChargingSpec, tariff: ResolvedTariff) -> None:
@@ -368,8 +388,12 @@ def _export_floors(spec: SmartChargingSpec, labels: np.ndarray) -> np.ndarray | 
     return np.where(np.isin(labels, spec.export_periods), spec.export_min_soc, np.nan)
 
 
-def period_layout(spec: SmartChargingSpec, period_labels: Any, target_usable_fraction: float) -> DispatchInstructions:
+def period_layout(
+    spec: SmartChargingSpec, period_labels: Any, target_usable_fraction: float | np.ndarray
+) -> DispatchInstructions:
     """The fixed-target instruction layout on ``period_labels``, charge steps targeting ``target_usable_fraction``.
+
+    The target is one number, or one for each step.
 
     A discharge period may discharge; a charge period may grid-charge; the
     reserve is zero except on overlapping steps under ``hold_target``, where
@@ -435,7 +459,11 @@ def smart_charging_provenance(
     return {
         "mode": spec.mode,
         "overlap_policy": spec.overlap_policy,
-        "target_usable_fraction": spec.target_usable_fraction,
+        "target_usable_fraction": (
+            list(spec.target_usable_fraction)
+            if isinstance(spec.target_usable_fraction, tuple)
+            else spec.target_usable_fraction
+        ),
         "charge_periods": list(spec.charge_periods),
         "discharge_periods": list(spec.discharge_periods),
         "grid_charge_efficiency": spec.grid_charge_efficiency,

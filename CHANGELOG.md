@@ -40,6 +40,8 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   the largest step change. With site limits they also give the hours in which a
   limit binds. `breos.plotting.plot_load_duration` draws the load duration
   curves (part of #618).
+- `smart_charging.target_usable_fraction` also takes a list of twelve targets,
+  January to December, for `mode = "fixed_target"`.
 
 ### Changed
 

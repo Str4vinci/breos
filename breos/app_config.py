@@ -120,6 +120,7 @@ from breos.smart_charging import (
     check_charge_windows,
     check_export_periods,
     check_mode_settings,
+    check_monthly_targets,
     check_overlap_policy,
     check_period_overlap,
 )
@@ -3040,12 +3041,20 @@ def _check_smart_charging_keys(table: dict[str, Any], where: str, coupling: str 
         )
 
 
+def _target_fraction(value: Any, where: str) -> Any:
+    """One grid-charge target, or one for each month."""
+    check = number(minimum=0, maximum=1)
+    if isinstance(value, (list, tuple)):
+        return list(check_monthly_targets(list_of(check)(value, where)))
+    return check(value, where)
+
+
 SMART_CHARGING_TABLE = TableSpec(
     "smart_charging",
     keys={
         "mode": choice(SMART_CHARGING_MODES),
         "overlap_policy": choice(OVERLAP_POLICIES),
-        "target_usable_fraction": number(minimum=0, maximum=1),
+        "target_usable_fraction": _target_fraction,
         "charge_periods": list_of(text, min_length=1),
         "discharge_periods": list_of(text, min_length=1),
         "export_periods": list_of(text, min_length=1),
@@ -3076,7 +3085,7 @@ SMART_CHARGING_TABLE = TableSpec(
         ),
         "target_usable_fraction": (
             "Grid-charging target as a fraction of the usable window: 0 is `battery_min_soc`, 1 is "
-            "`battery_max_soc`. `fixed_target` only"
+            "`battery_max_soc`. One number, or a list of twelve, January to December. `fixed_target` only"
         ),
         "forecast_horizon_days": (
             f"`daily_persistence` only: civil days the planner looks ahead, today included; under "
@@ -4636,7 +4645,8 @@ def _check_charging_inverters(cfg: Mapping[str, Any], setup: ElectricalSetup) ->
     connected = {string.inverter for string in setup.strings}
     charging = any(flag and i in connected for i, flag in enumerate(flags))
     target = smart_charging.get("target_usable_fraction")
-    if not charging and not (mode == "fixed_target" and target is not None and target > 0):
+    charges = any(level > 0 for level in target) if isinstance(target, list) else target is not None and target > 0
+    if not charging and not (mode == "fixed_target" and charges):
         raise ValueError(
             "No connected inverter has charges_battery = true. Enable one, or configure grid charging with a "
             "positive target."
