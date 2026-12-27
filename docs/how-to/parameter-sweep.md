@@ -100,11 +100,11 @@ breos sweep --config config.toml --output sweep_results.csv --restart-file sweep
 
 If the sweep is interrupted, give the same command again. It simulates the
 missing runs in full. Of each saved run it simulates only the first and the
-last project year, and takes the other years from the file. With
-`battery_replacement_min_remaining_years` above 1, that many years at the end
-run again, rounded up. The CSV is the same as that of a sweep that was never
-interrupted. An interruption loses only the runs that were being simulated: one
-in each process.
+last project years, and takes the other years from the file.
+`battery_replacement_min_remaining_years` sets how many of the last years run
+again, rounded up and at least one: 3 by default. The CSV is the same as that
+of a sweep that was never interrupted. An interruption loses only the runs that
+were being simulated: one in each process.
 
 Runs that share one simulation also share one saved run, and all rows are
 priced again. With `--json`, `from_restart_file` is the number of simulated runs
@@ -143,11 +143,11 @@ breos sweep --config config.toml --output sweep_30y.csv --restart-file sweep_30y
 ```
 
 The CSV is the same as that of a new sweep over the longer horizon. From 20 to
-30 years, each run simulates 12 years instead of 30: the first year, the old
-last year and the 10 new ones, or more with
-`battery_replacement_min_remaining_years` above 1. The old last year can change,
-because it closes the battery's open cycles and a replacement in it can depend
-on the end of the project. All years are priced again.
+30 years, each run simulates 14 years instead of 30: the first year, the last
+3 old years and the 10 new ones. The old ones can change, because the last one
+closes the battery's open cycles and a replacement in them can depend on the end
+of the project. `battery_replacement_min_remaining_years` sets how many they
+are. All years are priced again.
 
 The file of `--extend-from` is only read. A run that is not in it, because that
 sweep was interrupted, is simulated in full. The new file of `--restart-file`

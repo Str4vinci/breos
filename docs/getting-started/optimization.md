@@ -198,8 +198,8 @@ result = optimize_system_multi_objective(weather, load, config, restart_file="se
 ```
 
 If the search is interrupted, make the same call again. It reads the saved
-designs from the file, simulates only the last project year of each (more with
-`battery.replacement_min_remaining_years` above 1), and simulates the missing
+designs from the file, simulates only the last project years of each (3, the default of
+`battery.replacement_min_remaining_years`), and simulates the missing
 designs in full. The result is the same, to the last digit, as that of a search
 that was never interrupted. An interruption loses at most the generation or
 polish round that was running.
@@ -246,8 +246,8 @@ longer = extend_search_horizon(
 `saved_search` is only read. The extension saves its designs in `restart_file`,
 so the same call made again continues it after an interruption.
 
-From 20 to 30 years, each design simulates 11 years instead of 30, or more with
-`battery.replacement_min_remaining_years` above 1. The values of each design are
+From 20 to 30 years, each design simulates 13 years instead of 30, with the default
+`battery.replacement_min_remaining_years` of 3. The values of each design are
 the same, to the last digit, as those of a new projection over 30 years.
 
 This is not a new search. The designs are the ones that the 20-year search
@@ -416,8 +416,8 @@ longer = evaluate_design_list(
 ```
 
 The result is the same, to the last digit, as that of a new 30-year list. Each
-saved design simulates 11 years instead of 30, or more with
-`battery.replacement_min_remaining_years` above 1. `extend_from` also starts the
+saved design simulates 13 years instead of 30, with the default
+`battery.replacement_min_remaining_years` of 3. `extend_from` also starts the
 same list with
 [another end-of-life rule](../api/optimization.md#changing-the-end-of-life-rule)
 for the battery, over the same horizon or a longer one. See

@@ -142,7 +142,8 @@ def test_monte_carlo_reports_each_trajectorys_first_crossing(tmp_path, write_mul
     weather = write_multiyear_weather(tmp_path / "multi.csv")
     settings = MonteCarloSettings(weather_file=str(weather), n_runs=2, years_per_run=2, seed=7)
 
-    crossing = run_montecarlo(_mc_config(battery_eol_percentage=EVERY_PERIOD_EOL), settings).runs
+    config = _mc_config(battery_eol_percentage=EVERY_PERIOD_EOL, battery_replacement_min_remaining_years=0)
+    crossing = run_montecarlo(config, settings).runs
     assert (crossing["first_end_of_life_years"] == 24 / 8760).all()
     assert (crossing["first_end_of_life_action"] == "replaced").all()
     assert (crossing["first_end_of_life_reason"] == "end_of_life").all()

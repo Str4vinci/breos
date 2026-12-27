@@ -364,7 +364,7 @@ period, as with `battery_skipped_replacement_action = "retire"`, and the
 retirement is a second entry, with `"action": "retired"` and `"reason":
 "zero_health"`. A skipped replacement, or that retirement, is therefore
 always the last entry. For example, with 20 project years and
-`battery_replacement_min_remaining_years = 1.0`, a pack that reaches end of
+`battery_replacement_min_remaining_years = 3.0`, a pack that reaches end of
 life at 19.3 years shows as `{"year": 20, "time_years": 19.3, "action":
 "kept", "reason": "min_remaining_years", ...}`: the replacement was skipped
 and the old battery was retained. With

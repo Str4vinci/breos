@@ -2523,8 +2523,8 @@ def optimize_system_multi_objective(
             scores, so that an interrupted search can continue. A path that
             does not exist starts a new file. To continue, make the same call
             again: the search repeats itself from its seed, and each saved
-            design simulates only its last project year, or more with
-            ``battery.replacement_min_remaining_years`` above 1. The result is
+            design simulates only its last project years (3, the default of
+            ``battery.replacement_min_remaining_years``). The result is
             bit for bit that of an uninterrupted search; on another machine
             or with other library versions, a warning says that the last
             digits can differ. ``n_procs`` and ``verbose`` can change between
@@ -2763,9 +2763,9 @@ def extend_search_horizon(
     the new settings can find others, because it would choose its designs by
     the new values.
 
-    A design restarts at the last year of the old horizon, so from 20 to 30
-    years it simulates 11 years and not 30. It restarts earlier with
-    ``battery.replacement_min_remaining_years`` above 1. With another
+    A design restarts in the last years of the old horizon, as many as
+    ``battery.replacement_min_remaining_years``. With the default of 3, from
+    20 to 30 years it simulates 13 years and not 30. With another
     end-of-life rule, it restarts at the first year in which the battery
     reaches its end of life under the old or the new rule, if that is earlier.
 

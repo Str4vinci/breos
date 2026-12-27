@@ -476,6 +476,7 @@ def _evaluate_with_app(
         "resolution": freq,
         "projection_years": 3,
         "battery_eol_percentage": battery_eol,
+        "battery_replacement_min_remaining_years": 1.0,
         "battery_temperature": 20.0,
         "enable_resistance_fade": True,
         "execution_backend": backend,
@@ -522,6 +523,7 @@ def _evaluate_with_app(
         "battery": {
             "temperature": 20.0,
             "eol_percentage": battery_eol,
+            "replacement_min_remaining_years": 1.0,
             "enable_resistance_fade": True,
             **({"replacement_decision": "economic"} if economic else {}),
             **({"coupling": "ac", "inverter_kw_per_kwh": 0.5, "inverter_efficiency": 0.95} if ac else {}),

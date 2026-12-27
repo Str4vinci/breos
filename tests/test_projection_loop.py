@@ -55,9 +55,16 @@ def _run(resolved, *, summary, has_battery=True):
     )
 
 
+FADE = {
+    "battery_eol_percentage": 0.99,
+    "battery_replacement_min_remaining_years": 1.0,
+    "enable_resistance_fade": True,
+}
+
+
 @pytest.mark.parametrize(
     ("overrides", "has_battery"),
-    [({}, True), ({"battery_eol_percentage": 0.99, "enable_resistance_fade": True}, True), ({"battery_kwh": 0}, False)],
+    [({}, True), (FADE, True), ({"battery_kwh": 0}, False)],
     ids=["battery", "replacement-and-fade", "pv-only"],
 )
 def test_frames_and_summaries_give_the_same_year_rows(overrides, has_battery):

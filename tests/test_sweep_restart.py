@@ -34,7 +34,8 @@ NATIVE_GRID = """discount_rate = [0.03, 0.07]
 battery_kwh = [5.0, 0.0]
 n_modules = [6, 9]
 """
-BLAST = """degradation_engine = "blast"
+BLAST = """battery_replacement_min_remaining_years = 1.0
+degradation_engine = "blast"
 blast_model = "nmc111_gr_sanyo_2ah"
 """
 BLAST_GRID = """battery_kwh = [5.0, 8.0, 10.0]
@@ -42,6 +43,7 @@ BLAST_GRID = """battery_kwh = [5.0, 8.0, 10.0]
 """
 # Sells from storage and has a site limit: both are priced from step flows without a restart file.
 EXPORT = """battery_kwh = 5.0
+battery_replacement_min_remaining_years = 1.0
 start_date = "2026-01-01"
 
 [tariff]
@@ -64,6 +66,7 @@ site_export_limit_kva = 1.0
 """
 # Starts used and is replaced by a used battery within the shorter sweep.
 USED = """battery_kwh = 5.0
+battery_replacement_min_remaining_years = 1.0
 battery_replacement_soh = 0.8
 battery_replacement_cost = 900.0
 
@@ -129,7 +132,7 @@ def _records(path):
 def test_a_whole_number_in_the_end_of_life_rule_continues_the_same_sweep(sweep):
     grid = "n_modules = [6]\n"
     first = sweep("battery_kwh = 5.0\n", grid, 1, "one.db")
-    assert sweep("battery_kwh = 5.0\nbattery_replacement_min_remaining_years = 1\n", grid, 1, "one.db")[0] == first[0]
+    assert sweep("battery_kwh = 5.0\nbattery_replacement_min_remaining_years = 3\n", grid, 1, "one.db")[0] == first[0]
 
 
 @pytest.mark.parametrize(

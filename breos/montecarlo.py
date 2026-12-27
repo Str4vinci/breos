@@ -1471,8 +1471,8 @@ def run_montecarlo(
             :class:`MonteCarloYearCache` for what it reuses.
         restart_file: Path of a file that saves every run. Make the same
             call again to continue an interrupted study: it simulates the
-            missing runs, and of each saved run only the last project year
-            (more with ``battery_replacement_min_remaining_years`` above 1).
+            missing runs, and of each saved run only the last project years
+            (3, the default of ``battery_replacement_min_remaining_years``).
             The result is bit for bit that of an uninterrupted study.
             ``n_procs`` and ``collect_yearly`` may change. Without a
             ``seed``, the saved runs keep what they drew and the missing
