@@ -9,7 +9,7 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 - BREOS no longer buys a replacement battery in the last year of the project. The
   old battery stays in service below its end-of-life threshold. Before, a battery
   that wore out a few months before the end was replaced at full price.
-  `App`, Monte Carlo and the optimizer now use
+  `App`, communities, Monte Carlo and the optimizer now use
   `battery_replacement_min_remaining_years = 1` (`[battery]
   replacement_min_remaining_years` in the optimizer); set `0` for the results of
   0.10. Only projects whose battery wears out in the last year change, and a

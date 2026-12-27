@@ -283,3 +283,9 @@ def test_a_changed_input_file_is_refused_by_name(sweep, tmp_path, monkeypatch, s
 def test_a_run_that_a_record_cannot_hold_refuses_the_whole_sweep(sweep, tmp_path, base, grid, reason):
     assert reason in sweep(base, grid, 3, "new.db")
     assert not (tmp_path / "new.db").exists()
+
+
+def test_a_whole_number_in_the_end_of_life_rule_continues_the_same_sweep(sweep):
+    grid = "n_modules = [6]\n"
+    first = sweep("battery_kwh = 5.0\n", grid, 1, "one.db")
+    assert sweep("battery_kwh = 5.0\nbattery_replacement_min_remaining_years = 1\n", grid, 1, "one.db")[0] == first[0]
