@@ -98,6 +98,12 @@ DEFAULT_EAST_WEST_TILT_DEG = 10.0
 # the [optimization] key, else this.
 DEFAULT_RUN_SETTINGS: Mapping[str, Any] = {"pop_size": 40, "n_gen": 100, "n_offsprings": None, "seed": 1}
 
+# How the search finds its designs: NSGA-II, or a coarse grid of sizes and then
+# steps to neighbouring designs, up to ``max_designs`` simulations.
+SEARCH_METHODS = ("nsga2", "size_grid")
+DEFAULT_SEARCH_METHOD = "nsga2"
+DEFAULT_MAX_DESIGNS = 400
+
 # Which designs the Pareto table is taken from: the non-dominated part of
 # NSGA-II's last population, or of every design the search scored.
 PARETO_FRONT_SOURCES = ("final_population", "all_evaluated")
@@ -406,6 +412,8 @@ OPTIMIZATION_TABLE = TableSpec(
     "optimization",
     keys={
         "early_stop": _early_stop,
+        "max_designs": _integer(1),
+        "method": choice(SEARCH_METHODS),
         "pareto_front": choice(PARETO_FRONT_SOURCES),
         "polish": choice(POLISH_GENES),
         "pop_size": _integer(1),
@@ -805,6 +813,11 @@ def resolve_optimization_config(config: Mapping[str, Any], *, battery_kwh: float
         for key in ("n_skip", "only_feasible"):
             if key in early_stop:
                 raise ValueError(f"optimization.early_stop.{key} applies to metric = 'objective_space' only")
+    if optimization.setdefault("method", DEFAULT_SEARCH_METHOD) == "size_grid":
+        _refuse_nsga2_settings(optimization)
+        optimization["pareto_front"] = "all_evaluated"
+    elif optimization.get("max_designs") is not None:
+        raise ValueError("optimization.max_designs applies to optimization.method = 'size_grid' only")
     optimization.setdefault("pareto_front", DEFAULT_PARETO_FRONT)
     optimization.setdefault("polish", DEFAULT_POLISH)
     if optimization["polish"] != "off" and optimization["pareto_front"] != "all_evaluated":
@@ -817,13 +830,32 @@ def resolve_optimization_config(config: Mapping[str, Any], *, battery_kwh: float
     return resolved
 
 
+def _refuse_nsga2_settings(settings: Mapping[str, Any]) -> None:
+    """Refuse what only NSGA-II reads in a size-grid search, so that no setting is ignored."""
+    ignored = [key for key in DEFAULT_RUN_SETTINGS if settings.get(key) is not None]
+    ignored += ["early_stop"] if settings.get("early_stop") not in (None, False) else []
+    ignored += ["polish"] if settings.get("polish", "off") != "off" else []
+    ignored += ["pareto_front"] if settings.get("pareto_front", "all_evaluated") != "all_evaluated" else []
+    if ignored:
+        raise ValueError(
+            f"optimization.method = 'size_grid' does not use {', '.join(ignored)}; remove "
+            f"{'them' if len(ignored) > 1 else 'it'}, or set method = 'nsga2'"
+        )
+
+
 def resolve_run_settings(config: Mapping[str, Any], **arguments: Any) -> dict[str, Any]:
-    """The NSGA-II run settings: each argument given, else the [optimization] key, else its default.
+    """The run settings of the search: each argument given, else the [optimization] key, else its default.
+
+    Those of NSGA-II, or ``max_designs`` with ``method = "size_grid"``.
 
     Raises:
         ValueError: If an argument and the [optimization] key are both set and differ.
     """
     table = config.get("optimization") or {}
+    if table.get("method") == "size_grid":
+        _refuse_nsga2_settings(arguments)
+        configured = table.get("max_designs")
+        return {"max_designs": DEFAULT_MAX_DESIGNS if configured is None else configured}
     settings: dict[str, Any] = {}
     for key, default in DEFAULT_RUN_SETTINGS.items():
         argument, configured = arguments.get(key), table.get(key)

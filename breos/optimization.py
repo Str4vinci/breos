@@ -2173,15 +2173,17 @@ def _no_feasible_message(evaluated: pd.DataFrame, opening: str | None = None) ->
     return f"{opening} Constraints broken: {named or 'none'}."
 
 
-def _grid_neighbours(problem: Any, x: Sequence[float], genes: Sequence[int]) -> list[np.ndarray]:
-    """The designs one grid step from ``x`` in one of ``genes``, inside the bounds."""
+def _grid_neighbours(
+    problem: Any, x: Sequence[float], genes: Sequence[int], directions: Sequence[int] = (-1, 1)
+) -> list[np.ndarray]:
+    """The designs one grid step down (-1) or up (1) from ``x`` in one of ``genes``, inside the bounds."""
     neighbours = []
     for gene in genes:
         step = problem.gene_steps[gene]
         lowest = np.ceil(problem.xl[gene] / step) * step
         highest = np.floor(problem.xu[gene] / step) * step
-        for delta in (-step, step):
-            value = x[gene] + delta
+        for direction in directions:
+            value = x[gene] + direction * step
             if lowest - 1e-9 <= value <= highest + 1e-9:
                 neighbour = np.array(x, dtype=float)
                 neighbour[gene] = value
@@ -2233,15 +2235,132 @@ def _polish_front(problem: Any, genes: Sequence[int]) -> dict[str, int]:
     return record
 
 
+# The sizes a size-grid search starts from: this many module counts, and the
+# battery sizes as fractions of the largest one, closer together for small batteries.
+_GRID_MODULE_COUNTS = 7
+_GRID_BATTERY_FRACTIONS = (0.0, 1 / 30, 2 / 30, 4 / 30, 0.2, 0.3, 13 / 30, 0.6, 0.8, 1.0)
+
+
+def _size_grid(problem: Any) -> np.ndarray:
+    """A coarse grid of sizes within the limits, for each layout, at a usual tilt towards the equator.
+
+    The largest module count and battery are those that the limits allow with
+    the smallest of the other, so a tight budget does not thin the grid.
+    """
+
+    def largest(gene: int, smallest: list[float]) -> int:
+        """The largest whole value of ``gene`` within the limits; its lower bound if none is."""
+        lowest, highest = int(problem.xl[gene]), int(np.floor(problem.xu[gene]))
+        return next(
+            (
+                value
+                for value in range(highest, lowest, -1)
+                if not problem.exceeds_limits([*smallest[:gene], value, *smallest[gene + 1 :]])
+            ),
+            lowest,
+        )
+
+    modules = np.unique(np.linspace(1, largest(0, [1, 0.0]), _GRID_MODULE_COUNTS).round())
+    batteries = np.unique(np.round(largest(1, [1, 0.0]) * np.array(_GRID_BATTERY_FRACTIONS)))
+    design = (problem.xl + problem.xu) / 2.0  # The azimuth's middle faces the equator.
+    if problem.single_orientation_genes:
+        # A usual tilt for the most yield over a year; the search steps on from it.
+        design[2] = 0.76 * abs(problem.config["location"]["latitude"]) + 3.0
+    designs = []
+    for layout in range(len(problem.layouts)):
+        if problem.layout_gene is not None:
+            design[problem.layout_gene] = layout
+        for n_modules in modules:
+            designs += [[n_modules, battery_kwh, *design[2:]] for battery_kwh in batteries]
+    grid = np.unique(DiscreteGridRepair()._do(problem, np.array(designs)), axis=0)
+    within = [not problem.exceeds_limits(x) for x in grid]
+    # Without any design within the limits, the smallest one still shows which limit it breaks.
+    return grid[within] if any(within) else grid[:1]
+
+
+def _spread_order(n: int) -> list[int]:
+    """0 to ``n - 1`` with the two ends first, then the middle, then the quarters: any first part covers the range."""
+    order = dict.fromkeys([0, n - 1])
+    gaps = [(0, n - 1)]
+    for low, high in gaps:  # Grows while it is read.
+        if high - low > 1:
+            middle = (low + high) // 2
+            order[middle] = None
+            gaps += [(low, middle), (middle, high)]
+    return list(order)
+
+
+def _nearest_to_feasible(problem: Any) -> list[Tuple[float, ...]]:
+    """The designs scored that break its constraints by the least, each as a share of its limit."""
+    limits = problem.config["constraints"]
+    scales = [float(limits["budget"]) or 1.0, float(limits["max_area_m2"]) or 1.0, 1.0]
+    excess = {
+        x: sum(max(float(g), 0.0) / scale for g, scale in zip(score["G"], scales, strict=False))
+        for x, score in problem.scored.items()
+    }
+    least = min(excess.values())
+    return [x for x, value in excess.items() if value == least]
+
+
+def _step_from_front(problem: Any, genes: Sequence[int], max_designs: int, n_procs: int) -> tuple[int, bool]:
+    """Score the neighbours of the front in ``genes``, round by round; the rounds, and whether nothing was left to score.
+
+    A round goes over the front once for each step, so a round that
+    ``max_designs`` cuts still covers the whole front. The order does not
+    depend on ``max_designs``: a longer search first scores the designs of a
+    shorter one. Without a feasible design, it steps from the nearest ones.
+    """
+    rounds = 0
+    while True:
+        front = _scored_front(problem) or _nearest_to_feasible(problem)
+        front.sort(key=lambda x: (problem.scored[x]["F"][0], x))
+        spread = [front[i] for i in _spread_order(len(front))]
+        candidates = [
+            y
+            for gene in genes
+            for direction in (-1, 1)
+            for x in spread
+            for y in _grid_neighbours(problem, x, (gene,), (direction,))
+        ]
+        unscored: dict[Tuple[float, ...], None] = {}
+        if candidates:
+            for y in DiscreteGridRepair()._do(problem, np.array(candidates)):
+                key = tuple(float(value) for value in y)
+                if key not in problem.scored and not problem.exceeds_limits(y):
+                    unscored[key] = None
+        batch = list(unscored)[: max_designs - len(problem.scored)]
+        if not batch:
+            return rounds, not unscored
+        _score_in_batches(problem, np.array(batch), n_procs)
+        rounds += 1
+
+
+def _search_from_size_grid(problem: Any, grid: np.ndarray, max_designs: int, n_procs: int) -> dict[str, Any]:
+    """Score the coarse ``grid`` of sizes, then step from its front: in size first, then also in tilt and azimuth."""
+    _score_in_batches(problem, grid, n_procs)
+    # The layout is no step: each layout has its own grid, and an East-West design holds no single-array orientation.
+    turns = problem.single_orientation_genes
+    rounds, converged = _step_from_front(problem, (0, 1), max_designs, n_procs)
+    if turns:
+        more, converged = _step_from_front(problem, (0, 1, *turns), max_designs, n_procs)
+        rounds += more
+    return {"grid_designs": len(grid), "rounds": rounds, "stopped": "converged" if converged else "max_designs"}
+
+
 def _restart_header(
     problem: Any, settings: Mapping[str, Any], tmy_data: pd.DataFrame, houseload: Union[pd.DataFrame, pd.Series]
 ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """The settings and the inputs that a search's restart file is compared by."""
+    # An argument and its [optimization] key are the same setting.
+    optimization = {**problem.config["optimization"], **settings}
+    from_grid = optimization["method"] == "size_grid"
+    if not from_grid:
+        # A file from before there were two methods has no such setting.
+        del optimization["method"]
     config = {
         **problem.config,
-        "study": "NSGA-II search",
-        # An argument and its [optimization] key are the same setting.
-        "optimization": {**problem.config["optimization"], **settings},
+        "study": "size-grid search" if from_grid else "NSGA-II search",
+        "optimization": optimization,
         # A module can be registered under any name, so its values are compared too.
         "pv_module_values": asdict(problem.study.pv_params),
         "execution_backend": problem.study.execution_backend,
@@ -2278,14 +2397,16 @@ def _open_restart_file(
 
 
 def _open_search_file(path: str | Path, config: Mapping[str, Any], inputs: Mapping[str, Any]) -> RestartFile:
-    """As :func:`_open_restart_file`, for a search that may run another number of generations than the file's."""
+    """As :func:`_open_restart_file`, for a search that may be longer or shorter than the file's."""
+    length = "max_designs" if "method" in config["optimization"] else "n_gen"
     # An argument is not checked as the config's key is, and the file must not record a value that no search can have.
-    n_gen = positive_integer(config["optimization"]["n_gen"], "n_gen")
-    config = {**config, "optimization": {**config["optimization"], "n_gen": n_gen}}
-    file = _open_restart_file(path, config, inputs, may_differ=["optimization.n_gen"])
-    if n_gen != file.config["optimization.n_gen"]:
+    value = positive_integer(config["optimization"][length], length)
+    config = {**config, "optimization": {**config["optimization"], length: value}}
+    # Under another method the file has no such setting, and is refused for its method.
+    file = _open_restart_file(path, config, inputs, may_differ=[f"optimization.{length}"])
+    if value != file.config[f"optimization.{length}"]:
         # The file can hold designs that this search never asks for: a longer search's, or a shorter one's polish.
-        file.change_setting("optimization.n_gen", n_gen)
+        file.change_setting(f"optimization.{length}", value)
     return file
 
 
@@ -2310,6 +2431,31 @@ def _worker_count(n_procs: Any) -> int:
     return int(n_procs)
 
 
+def _run_nsga2(
+    problem: Any, settings: Mapping[str, Any], early_stop: Any, verbose: bool
+) -> tuple[Any, Optional[Dict[str, Any]]]:
+    """pymoo's result of an NSGA-II search, and the record of its early stopping."""
+    from pymoo.algorithms.moo.nsga2 import NSGA2
+    from pymoo.operators.crossover.sbx import SBX
+    from pymoo.operators.mutation.pm import PM
+    from pymoo.operators.sampling.rnd import FloatRandomSampling
+    from pymoo.optimize import minimize
+
+    algorithm_kwargs: dict[str, Any] = {
+        "pop_size": settings["pop_size"],
+        "sampling": FloatRandomSampling(),
+        "crossover": SBX(prob=0.9, eta=15),
+        "mutation": PM(eta=20),
+        "repair": DiscreteGridRepair(),
+        "eliminate_duplicates": True,
+    }
+    if settings["n_offsprings"] is not None:
+        algorithm_kwargs["n_offsprings"] = settings["n_offsprings"]
+    termination, early_stop_metadata = _build_multi_objective_termination(settings["n_gen"], early_stop)
+    result = minimize(problem, NSGA2(**algorithm_kwargs), termination, seed=settings["seed"], verbose=verbose)
+    return result, early_stop_metadata
+
+
 def optimize_system_multi_objective(
     tmy_data: pd.DataFrame,
     houseload: pd.DataFrame,
@@ -2324,7 +2470,7 @@ def optimize_system_multi_objective(
     execution_backend: str = DEFAULT_EXECUTION_BACKEND,
     restart_file: str | Path | None = None,
 ) -> OptimizationResult:
-    """Run NSGA-II multi-objective PV/battery sizing.
+    """Run multi-objective PV/battery sizing, with NSGA-II or from a grid of sizes.
 
     This is the public wrapper around :class:`SolarDesignProblem`. It optimizes
     module count, battery capacity, tilt, and optionally azimuth, and, when
@@ -2336,6 +2482,15 @@ def optimize_system_multi_objective(
     remains a diagnostic unless ``constraints.enforce_zeb`` enables it as a
     feasibility constraint.
     Install ``breos[optimization]`` to provide the pymoo dependency.
+
+    With ``[optimization] method = "size_grid"`` the search scores a coarse
+    grid of sizes, then steps to the neighbours of the best trade-offs until
+    none is left or ``max_designs`` (default 400) are scored. It has no
+    random seed and refuses the four settings of NSGA-II below, early stopping
+    and polish. Its front is that of every design scored, its ``iterations``
+    are the rounds of steps, and it has no ``pymoo_result``.
+    ``details["size_grid"]`` records the grid's designs, the rounds, and
+    whether the search ``"converged"`` or stopped at ``"max_designs"``.
 
     Args:
         tmy_data: One-year weather DataFrame.
@@ -2408,25 +2563,9 @@ def optimize_system_multi_objective(
     """
     _require_pymoo("optimize_system_multi_objective")
 
-    from pymoo.algorithms.moo.nsga2 import NSGA2
-    from pymoo.operators.crossover.sbx import SBX
-    from pymoo.operators.mutation.pm import PM
-    from pymoo.operators.sampling.rnd import FloatRandomSampling
-    from pymoo.optimize import minimize
-
     config = resolve_optimization_config(config)
     settings = resolve_run_settings(config, pop_size=pop_size, n_gen=n_gen, n_offsprings=n_offsprings, seed=seed)
-    n_gen, n_offsprings, seed = settings["n_gen"], settings["n_offsprings"], settings["seed"]
-    algorithm_kwargs: dict[str, Any] = {
-        "pop_size": settings["pop_size"],
-        "sampling": FloatRandomSampling(),
-        "crossover": SBX(prob=0.9, eta=15),
-        "mutation": PM(eta=20),
-        "repair": DiscreteGridRepair(),
-        "eliminate_duplicates": True,
-    }
-    if n_offsprings is not None:
-        algorithm_kwargs["n_offsprings"] = n_offsprings
+    from_grid = config["optimization"]["method"] == "size_grid"
 
     n_procs = _worker_count(n_procs)
     if restart_file is not None:
@@ -2447,7 +2586,11 @@ def optimize_system_multi_objective(
         config,
         execution_backend=execution_backend,
     )
-    termination, early_stop_metadata = _build_multi_objective_termination(n_gen, config["optimization"]["early_stop"])
+    if from_grid:
+        # Before the restart file opens, which would record the limit.
+        grid, limit = _size_grid(problem), settings["max_designs"]
+        if len(grid) > limit:
+            raise ValueError(f"optimization.max_designs = {limit} is less than the {len(grid)} designs of the grid")
     pareto_front, polish = config["optimization"]["pareto_front"], config["optimization"]["polish"]
     polish_record = None
     saved_designs = None
@@ -2460,17 +2603,32 @@ def optimize_system_multi_objective(
     ):
         if file is not None:
             problem.elementwise_runner = saved_designs = _RestartFileRunner(file, pool)
-        result = minimize(
-            problem,
-            NSGA2(**algorithm_kwargs),
-            termination,
-            seed=seed,
-            verbose=verbose,
-        )
+        if from_grid:
+            grid_record = _search_from_size_grid(problem, grid, limit, n_procs)
+        else:
+            result, early_stop_metadata = _run_nsga2(problem, settings, config["optimization"]["early_stop"], verbose)
         # Polish while the worker pool still exists: its simulations run there.
-        if polish != "off" and result.X is not None:
+        if polish != "off" and result.X is not None:  # Off in a size-grid search.
             genes = (1,) if polish == "battery" else tuple(range(problem.n_var))
             polish_record = {"genes": polish, **_polish_front(problem, genes)}
+
+    if from_grid:
+        provenance = problem.study.provenance(
+            constraints=dict(config["constraints"]),
+            mode=_mode_record(problem),
+            run_settings=settings,
+            pareto_front=pareto_front,
+            size_grid=dict(grid_record),
+            execution=execution,
+        )
+        restarted = None if saved_designs is None else saved_designs.n_restarted
+        found = _given_designs_result(problem, n_procs, restarted, provenance, size_grid=grid_record)
+        if found.details["pareto"].empty:
+            evaluated = found.details["evaluated"]
+            opening = f"The size-grid search found no feasible design among the {len(evaluated)} it scored."
+            raise NoFeasibleDesignError(_no_feasible_message(evaluated, opening), evaluated)
+        found.iterations = grid_record["rounds"]
+        return found
 
     evaluated = _evaluated_designs(problem)
     if result.X is None or result.F is None:
@@ -2494,7 +2652,7 @@ def optimize_system_multi_objective(
 
     # pymoo advances the counter after its termination update, so this is the
     # last completed generation.
-    actual_generations = max(0, int(getattr(result.algorithm, "n_gen", n_gen + 1)) - 1)
+    actual_generations = max(0, int(getattr(result.algorithm, "n_gen", settings["n_gen"] + 1)) - 1)
     # The search bounds and run settings the search used, defaults included.
     provenance = problem.study.provenance(
         constraints=dict(config["constraints"]),
