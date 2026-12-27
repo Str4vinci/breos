@@ -13,7 +13,7 @@ from datetime import date, datetime, timedelta
 from functools import partial
 from numbers import Real
 from pathlib import Path
-from typing import Any, Callable, Iterable, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Callable, Iterable, Mapping, Sequence
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import pandas as pd
@@ -166,6 +166,9 @@ from breos.utils import get_hours_per_step, warn_caller
 from breos.vehicle.config import VEHICLE_TABLE, VehicleConfig, validate_vehicle
 from breos.vehicle.export import vehicle_export_warnings
 from breos.weather import IRRADIANCE_RESAMPLING_POLICIES, validate_irradiance_resampling
+
+if TYPE_CHECKING:
+    from breos.financing import Loan, Support
 
 _NO_DEFAULT = object()
 
@@ -1122,6 +1125,25 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         ),
         default_doc="*unset (basis = none)*",
         summary="economics.terminal_value",
+    ),
+    "support": AppConfigField(
+        affects_inputs=False,
+        revalue=True,
+        default=None,
+        doc=(
+            "List of grants, refunds and tax credits, each a `[[support]]` table; see [`[[support]]`](#support) and "
+            "[Support and loans](configuration.md#support-and-loans)"
+        ),
+        default_doc="*unset*",
+        summary="economics.support",
+    ),
+    "loan": AppConfigField(
+        affects_inputs=False,
+        revalue=True,
+        default=None,
+        doc="A loan for the system; see [`[loan]`](#loan) and [Support and loans](configuration.md#support-and-loans)",
+        default_doc="*unset*",
+        summary="economics.loan",
     ),
     # The [smart_charging] table (ADR 0002). Omitted: greedy self-consumption.
     "smart_charging": AppConfigField(
@@ -3120,8 +3142,57 @@ TERMINAL_VALUE_TABLE = TableSpec(
 )
 
 
-# The nested tables of an App config, by top-level key. ``pv_arrays`` is a
-# list of tables and is not here: a sweep or merge cannot address one entry.
+def _check_support(table: dict[str, Any], where: str) -> None:
+    from breos.financing import Support
+
+    Support(**table)
+
+
+def _check_loan(table: dict[str, Any], where: str) -> None:
+    from breos.financing import Loan
+
+    Loan(**table)
+
+
+_ABOVE_ZERO = number(minimum=0, min_exclusive=True)
+SUPPORT_TABLE = TableSpec(
+    "support",
+    {
+        "share": number(minimum=0, maximum=1, min_exclusive=True),
+        "amount": _ABOVE_ZERO,
+        "cap": _ABOVE_ZERO,
+        "paid_in_years": list_of(integer(minimum=0), min_length=1),
+    },
+    check=_check_support,
+    docs={
+        "share": "Size as a fraction of `total_investment`. Set this or `amount`",
+        "amount": "Size in the currency of the run",
+        "cap": "The most this support can be, in the currency of the run",
+        "paid_in_years": "The year ends at which it is paid in equal parts; `0` is day one. Default `[0]`",
+    },
+)
+LOAN_TABLE = TableSpec(
+    "loan",
+    {
+        "share": number(minimum=0, maximum=1, min_exclusive=True),
+        "amount": _ABOVE_ZERO,
+        "rate": number(minimum=0),
+        "years": integer(minimum=1),
+    },
+    required=frozenset({"rate", "years"}),
+    check=_check_loan,
+    docs={
+        "share": "Size as a fraction of `total_investment`. Set this or `amount`",
+        "amount": "Size in the currency of the run",
+        "rate": "Effective interest rate for one year, as a fraction, not adjusted for inflation",
+        "years": "Number of equal yearly payments, the first one year after day one",
+    },
+)
+
+
+# The nested tables of an App config, by top-level key. ``pv_arrays`` and
+# ``support`` are lists of tables and are not here: a sweep or merge cannot
+# address one entry.
 NESTED_TABLE_SPECS: Mapping[str, TableSpec] = {
     "costs": COSTS_TABLE,
     "battery_indoor_model": INDOOR_MODEL_TABLE,
@@ -3130,6 +3201,7 @@ NESTED_TABLE_SPECS: Mapping[str, TableSpec] = {
     "reference_tariff": REFERENCE_TARIFF_TABLE,
     "export": EXPORT_TABLE,
     "terminal_value": TERMINAL_VALUE_TABLE,
+    "loan": LOAN_TABLE,
     "smart_charging": SMART_CHARGING_TABLE,
     "vehicle": VEHICLE_TABLE,
     "period": PERIOD_TABLE,
@@ -3458,6 +3530,12 @@ def _validate_economics(cfg: dict[str, Any]) -> None:
     if cfg["terminal_value"] is not None:
         cfg["terminal_value"] = TERMINAL_VALUE_TABLE.validate(cfg["terminal_value"])
         cfg["terminal_value"].setdefault("basis", "none")
+    if cfg["support"] is not None:
+        if isinstance(cfg["support"], Mapping):
+            raise TypeError("'support' must be a list of tables: write [[support]], not [support]")
+        cfg["support"] = list_of(SUPPORT_TABLE.validate)(cfg["support"], "support")
+    if cfg["loan"] is not None:
+        cfg["loan"] = LOAN_TABLE.validate(cfg["loan"])
     if "costs" in cfg:
         COSTS_TABLE.validate(cfg["costs"])
     if cfg["currency"] is not None:
@@ -3969,6 +4047,24 @@ def build_costs_dict(cfg: dict[str, Any], resolved: ResolvedAppConfig) -> dict[s
     return costs
 
 
+def support_and_loan(cfg: Mapping[str, Any]) -> tuple[list[Support], Loan | None]:
+    """The support and the loan of a validated config."""
+    from breos.financing import Loan, Support
+
+    return [Support(**table) for table in cfg["support"] or ()], None if cfg["loan"] is None else Loan(**cfg["loan"])
+
+
+def _with_checked_financing(resolved: ResolvedAppConfig) -> ResolvedAppConfig:
+    """``resolved``, once its support and loan are known to fit the investment, before anything is simulated."""
+    support, loan = support_and_loan(resolved.cfg)
+    if resolved.period is None and (support or loan is not None):
+        from breos.financing import owner_payments
+
+        investment = build_costs_dict(resolved.cfg, resolved)["total_initial_cost"]
+        owner_payments(investment, resolved.cfg["projection_years"], support, loan)
+    return resolved
+
+
 def resolve_period(cfg: dict[str, Any], timezone: str) -> SimulationPeriod | None:
     """The simulated window of a validated config, or None for the whole calendar year."""
     period = cfg.get("period")
@@ -4163,38 +4259,40 @@ def resolve_app_config(config: dict[str, Any]) -> ResolvedAppConfig:
                     )
     if ac_cable is not None:
         _check_ac_cable_loss(ac_cable, ac_capacity_w, cable_key)
-    return ResolvedAppConfig(
-        cfg=cfg,
-        lat=lat,
-        lon=lon,
-        timezone=timezone,
-        loc_key=loc_key,
-        pv_arrays=pv_arrays,
-        pv_array_modules=array_modules,
-        pv_params=pv_params,
-        pv_module_key=pv_module_key,
-        avg_module_power_w=avg_module_power_w,
-        system_kwp=system_kwp,
-        tilt=tilt,
-        azimuth=azimuth,
-        tracking=tracking,
-        axis_azimuth=axis_azimuth,
-        inverter_ac_capacity_w=ac_capacity_w,
-        tariff=tariff,
-        smart_charging=specs.smart_charging,
-        vehicle=specs.vehicle,
-        export=specs.export,
-        cost_params=cost_params,
-        emissions_params=resolve_emissions(cfg),
-        period=resolve_period(cfg, timezone),
-        reference_tariff=specs.reference_tariff,
-        currency=specs.currency,
-        requested_execution_backend=requested_execution_backend,
-        electrical=electrical,
-        ac_cable=ac_cable,
-        inverter_conversion=_inverter_conversion(electrical, ac_cable, array_modules or (pv_params,)),
-        module_catalogue=module_catalogue,
-        battery_inverter_ac_capacity_w=battery_inverter_w,
+    return _with_checked_financing(
+        ResolvedAppConfig(
+            cfg=cfg,
+            lat=lat,
+            lon=lon,
+            timezone=timezone,
+            loc_key=loc_key,
+            pv_arrays=pv_arrays,
+            pv_array_modules=array_modules,
+            pv_params=pv_params,
+            pv_module_key=pv_module_key,
+            avg_module_power_w=avg_module_power_w,
+            system_kwp=system_kwp,
+            tilt=tilt,
+            azimuth=azimuth,
+            tracking=tracking,
+            axis_azimuth=axis_azimuth,
+            inverter_ac_capacity_w=ac_capacity_w,
+            tariff=tariff,
+            smart_charging=specs.smart_charging,
+            vehicle=specs.vehicle,
+            export=specs.export,
+            cost_params=cost_params,
+            emissions_params=resolve_emissions(cfg),
+            period=resolve_period(cfg, timezone),
+            reference_tariff=specs.reference_tariff,
+            currency=specs.currency,
+            requested_execution_backend=requested_execution_backend,
+            electrical=electrical,
+            ac_cable=ac_cable,
+            inverter_conversion=_inverter_conversion(electrical, ac_cable, array_modules or (pv_params,)),
+            module_catalogue=module_catalogue,
+            battery_inverter_ac_capacity_w=battery_inverter_w,
+        )
     )
 
 
@@ -4232,16 +4330,18 @@ def resolve_app_revaluation(
     smart_charging, vehicle, export = resolve_tariff_controls(cfg, tariff)
     cost_params = replace(resolve_costs(cfg), dc_ac_ratio=original.cost_params.dc_ac_ratio)
     _check_battery_inverter_cost(cost_params, original.battery_inverter_ac_capacity_w)
-    return replace(
-        original,
-        cfg=cfg,
-        tariff=tariff,
-        reference_tariff=reference_tariff,
-        currency=currency,
-        smart_charging=smart_charging,
-        vehicle=vehicle,
-        export=export,
-        cost_params=cost_params,
+    return _with_checked_financing(
+        replace(
+            original,
+            cfg=cfg,
+            tariff=tariff,
+            reference_tariff=reference_tariff,
+            currency=currency,
+            smart_charging=smart_charging,
+            vehicle=vehicle,
+            export=export,
+            cost_params=cost_params,
+        )
     )
 
 

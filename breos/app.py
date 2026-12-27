@@ -113,7 +113,7 @@ def _check_currency_change(old: ResolvedAppConfig, currency: str, changes: Mappi
     each non-zero cost under ``[costs]``, a non-zero
     ``battery_replacement_cost``, and each non-zero price list, fixed charge
     and network-credit amount of a ``[tariff]`` or ``[reference_tariff]`` the
-    run keeps, non-zero ``[export]`` prices, and each non-zero vehicle price.
+    run keeps, a support or loan stated as an amount, non-zero ``[export]`` prices, and each non-zero vehicle price.
     A key set to None, or a table
     removed, counts as restated. A cost preset carries its own currency and
     is checked when the new configuration resolves. The planner's wear
@@ -128,6 +128,10 @@ def _check_currency_change(old: ResolvedAppConfig, currency: str, changes: Mappi
     kept = _kept_amounts(costs, changes.get("costs"), sorted(costs), "costs")
     if old.cfg.get("battery_replacement_cost") and "battery_replacement_cost" not in changes:
         kept.append("battery_replacement_cost")
+    if "support" not in changes and any("amount" in table or "cap" in table for table in old.cfg["support"] or ()):
+        kept.append("support")
+    if old.cfg["loan"] is not None and not ("loan" in changes and changes["loan"] is None):
+        kept += _kept_amounts(old.cfg["loan"], changes.get("loan"), ("amount",), "loan")
     for name in ("tariff", "reference_tariff"):
         table = old.cfg.get(name)
         if not isinstance(table, Mapping) or (name in changes and changes[name] is None):
@@ -233,7 +237,8 @@ class App:
         the economics keys in :data:`REVALUATION_KEYS` may change: ``costs``,
         ``cost_preset``, ``currency``, ``tariff``, ``reference_tariff``,
         ``export``, the discount rate, the escalators, the inverter lifetimes,
-        ``battery_replacement_cost`` and ``terminal_value``. The ``vehicle``
+        ``battery_replacement_cost``, ``terminal_value``, ``support`` and
+        ``loan``. A ``support`` list replaces the old one whole. The ``vehicle``
         table may change only its charger, V2G, pack, replacement,
         away-charging and unserved-driving prices.
         Vehicle equipment, schedules, modes and replacement policy stay fixed.
@@ -245,7 +250,7 @@ class App:
         old ``costs`` table set, a non-zero ``battery_replacement_cost``, and
         each non-zero price list, fixed charge
         and ``annual_network_credit`` amount of a ``tariff`` or
-        ``reference_tariff`` the run keeps, and ``export.prices`` (a key set to None, or a table
+        ``reference_tariff`` the run keeps, a ``support`` or ``loan`` with an amount, and ``export.prices`` (a key set to None, or a table
         removed, counts), and a cost preset in the new currency or none. A
         run whose ``smart_charging.wear_cost_per_kwh`` is not zero cannot
         change currency; build a new App for it.

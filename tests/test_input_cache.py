@@ -100,6 +100,8 @@ CHANGES = {
     "sell_price_inflation": {"sell_price_inflation": 0.01},
     "import_price_escalation": {"import_price_escalation": 0.04},
     "om_escalation": {"om_escalation": 0.04},
+    "support": {"support": [{"share": 0.3}]},
+    "loan": {"loan": {"share": 0.5, "rate": 0.04, "years": 2}},
     "replacement_cost_learning": {"replacement_cost_learning": 0.03},
     "discount_rate": {"discount_rate": 0.05},
     "tariff": {"tariff": TOU},

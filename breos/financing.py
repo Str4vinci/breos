@@ -224,6 +224,45 @@ def _zero_npv_log_rates(moments: np.ndarray, flows: np.ndarray) -> list[float]:
     ]
 
 
+def owner_payments(
+    investment: float, horizon: int, support: Sequence[Support], loan: Loan | None
+) -> tuple[np.ndarray, np.ndarray, float, float]:
+    """The support and the loan's money at day one and each year end, the loan's yearly payment and the debt left.
+
+    Raises:
+        ValueError: As :func:`financed_projection`, for support or a loan that does not fit the investment.
+    """
+
+    support_paid = np.zeros(horizon + 1)
+    for scheme in support:
+        late = [year for year in scheme.paid_in_years if year > horizon]
+        if late:
+            raise ValueError(f"support.paid_in_years has year {late[0]}, after the project of {horizon} years")
+        support_paid[list(scheme.paid_in_years)] += scheme.total(investment) / len(scheme.paid_in_years)
+    support_total = float(support_paid.sum())
+    principal = 0.0 if loan is None else loan.principal(investment)
+    on_day_one = float(support_paid[0])
+    # A sum of shares that make 1 can be one digit above it.
+    most = investment * (1 + 1e-12)
+    if support_total > most:
+        raise ValueError(f"The support ({support_total:.2f}) is more than the investment ({investment:.2f})")
+    if on_day_one + principal > most:
+        raise ValueError(
+            f"Support on day one ({on_day_one:.2f}) and loan ({principal:.2f}) are together more than "
+            f"the investment ({investment:.2f})"
+        )
+
+    loan_money = np.zeros(horizon + 1)
+    payment = debt = 0.0
+    if loan is not None:
+        payment, debt = loan.yearly_payment(principal), loan.debt_after(principal, horizon)
+        loan_money[0] = principal
+        loan_money[1 : loan.years + 1] -= payment
+        loan_money[-1] -= debt
+
+    return support_paid, loan_money, payment, debt
+
+
 def financed_projection(
     projection: pd.DataFrame, support: Sequence[Support] | Support = (), loan: Loan | None = None
 ) -> FinancedProjection:
@@ -254,35 +293,7 @@ def financed_projection(
             "use the table that cost_analysis_projection returned"
         )
     years = np.arange(len(projection) + 1)
-    horizon = len(projection)
-
-    support_paid = np.zeros(horizon + 1)
-    for scheme in supports:
-        late = [year for year in scheme.paid_in_years if year > horizon]
-        if late:
-            raise ValueError(f"support.paid_in_years has year {late[0]}, after the project of {horizon} years")
-        support_paid[list(scheme.paid_in_years)] += scheme.total(investment) / len(scheme.paid_in_years)
-    support_total = float(support_paid.sum())
-    principal = 0.0 if loan is None else loan.principal(investment)
-    on_day_one = float(support_paid[0])
-    # A sum of shares that make 1 can be one digit above it.
-    most = investment * (1 + 1e-12)
-    if support_total > most:
-        raise ValueError(f"The support ({support_total:.2f}) is more than the investment ({investment:.2f})")
-    if on_day_one + principal > most:
-        raise ValueError(
-            f"Support on day one ({on_day_one:.2f}) and loan ({principal:.2f}) are together more than "
-            f"the investment ({investment:.2f})"
-        )
-
-    loan_money = np.zeros(horizon + 1)
-    payment = debt = 0.0
-    if loan is not None:
-        payment, debt = loan.yearly_payment(principal), loan.debt_after(principal, horizon)
-        loan_money[0] = principal
-        loan_money[1 : loan.years + 1] -= payment
-        loan_money[-1] -= debt
-
+    support_paid, loan_money, payment, debt = owner_payments(investment, len(projection), supports, loan)
     before = np.concatenate(
         ([-investment], (projection["Cost_No_Sys_Annual"] - projection["Cost_System_Annual"]).to_numpy(dtype=float))
     )
@@ -322,7 +333,7 @@ def financed_projection(
             else None
         ),
         own_money=0.0 - float(after[0]),
-        support_total=support_total,
+        support_total=float(support_paid.sum()),
         loan_payment_per_year=payment,
         debt_at_end=debt,
         lowest_cash_balance=float(running.min()),

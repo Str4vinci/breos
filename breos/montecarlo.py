@@ -628,6 +628,16 @@ def _reject_period(cfg: dict[str, Any]) -> None:
         )
 
 
+def _reject_financing(cfg: dict[str, Any]) -> None:
+    """Refuse support and a loan, which a study would leave out of every trajectory."""
+    given = [key for key in ("support", "loan") if cfg.get(key)]
+    if given:
+        raise ValueError(
+            f"{' and '.join(repr(key) for key in given)} {'is' if len(given) == 1 else 'are'} not supported with "
+            "Monte Carlo yet. Remove it, or run the system with breos.App."
+        )
+
+
 def _reject_app_weather(cfg: dict[str, Any]) -> None:
     """Refuse the App's choice of one-year weather: a study samples ``MonteCarloSettings.weather_file``."""
     if cfg.get("weather_file") is not None:
@@ -1534,6 +1544,7 @@ def run_montecarlo(
     if cfg["degradation_engine"] == "blast":
         raise ValueError("degradation_engine='blast' is not supported with Monte Carlo yet")
     _reject_period(cfg)
+    _reject_financing(cfg)
     _reject_app_weather(cfg)
     if cfg["horizon_profile"] is not None:
         raise ValueError(

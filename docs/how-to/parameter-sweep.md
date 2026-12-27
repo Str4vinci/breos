@@ -4,8 +4,8 @@ Use `breos sweep` when you want to run the same scenario over an explicit grid
 of App config values. The top-level keys define the base scenario; every key
 under `[sweep]` replaces the matching key for each run. Quote dotted keys to
 vary one value inside a table: `[costs]`, `[battery_indoor_model]`,
-`[tariff]`, `[reference_tariff]`, `[smart_charging]`, `[terminal_value]` or
-`[period]`, as in `"period.start"`. A tariff's price maps take one more level,
+`[tariff]`, `[reference_tariff]`, `[smart_charging]`, `[terminal_value]`,
+`[loan]` or `[period]`, as in `"period.start"`. A tariff's price maps take one more level,
 the period name, as in `"tariff.import_prices.off_peak"`, or two on a
 schedule with month seasons, the season and the period, as in
 `"tariff.import_prices.q1.high"`. Any other key inside a table, or a level
@@ -65,8 +65,8 @@ once, for the run that prepares those inputs.
 Runs that differ only in `discount_rate`, `inflation_rate`,
 `import_price_escalation`, `om_escalation`, `sell_price_inflation`,
 `[costs]`, `battery_replacement_cost`, `replacement_cost_learning`,
-`inverter_lifetime_years`, `battery_inverter_lifetime_years` or
-`terminal_value` usually share one simulation. The first of them simulates,
+`inverter_lifetime_years`, `battery_inverter_lifetime_years`,
+`terminal_value`, `support` or `[loan]` usually share one simulation. The first of them simulates,
 and {py:meth}`breos.App.revalue` prices the others; it simulates again when
 the new prices can change the dispatch. The CSV is the same as when each run
 simulates. A run simulates on its own when `revalue` cannot reach its

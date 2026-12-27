@@ -10,6 +10,14 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   projection: a grant now or later, a tax credit over several years, and a loan
   with yearly payments. It gives the NPV, the payback, the yearly return (IRR),
   the owner's money on day one and the lowest cash balance.
+- `App` takes `[[support]]` and `[loan]`, and reports the owner's money with them
+  beside the values without: `financed_npv`, `financed_payback_year`,
+  `financed_irr`, `own_money`, `support_total`, `loan_payment_per_year` and
+  `lowest_cash_balance`. `App.revalue` and `breos sweep` change them without a
+  new simulation.
+- Every `App` result has `irr`, the yearly return of the investment, and
+  `minimum_grant`, the smallest grant that brings its NPV to zero, with its share
+  of the investment.
 - `cost_analysis_projection` records its discount rate in `attrs["discount_rate"]`.
 
 ## [0.10.0] - 2026-12-26

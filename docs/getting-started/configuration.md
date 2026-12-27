@@ -1594,6 +1594,46 @@ optimization accepts the same tariff table in its nested config; see
 [Optimization](optimization.md#price-a-design-with-a-time-of-use-tariff).
 To compare several offers, see {doc}`Simple, bi-hourly and tri-hourly tariffs <../gallery/tariffs/plot_09_which_tariff>`.
 
+## Support and loans
+
+BREOS assumes that the owner pays the whole system on day one and gets no
+support. `[[support]]` adds a grant, a refund or a tax credit, and `[loan]` a
+loan:
+
+```toml
+[[support]]            # one table for each scheme
+share = 0.30           # of the investment; or amount = 2000.0
+cap = 3000.0           # optional
+paid_in_years = [2]    # 0 (the default) is day one; [1, 2, 3] pays equal parts
+
+[loan]
+share = 0.80           # of the investment; or amount = 6000.0
+rate = 0.0432          # effective rate for one year
+years = 10
+```
+
+- They change no existing result. `npv_savings`, `payback_year`, `lcoe_per_kwh`
+  and `total_investment` stay without support and loan. The values with them
+  stand beside, as `financed_npv` and the fields listed under
+  [Support and loans](interpreting-results.md#support-and-loans).
+- Support is paid on day one or at a year end, in equal parts. It is fixed on
+  day one and does not grow with inflation. It covers the first purchase, not
+  a later battery replacement.
+- The loan has equal payments at each year end, the first one year after day
+  one. The debt left when the project ends is repaid then, without a fee.
+- A bank that asks for monthly payments quotes a yearly rate: use its effective
+  rate, not the monthly rate times 12. Yearly payments cost a little more
+  interest than monthly ones.
+- The support can be at most the investment, and so can the support on day one
+  and the loan together. A refund paid later can come on top of a loan for the
+  whole invoice.
+- {py:meth}`App.revalue <breos.App.revalue>` and `breos sweep` price other
+  support or loans without a new simulation, for example `loan.rate`. A new
+  `support` list replaces the old one whole.
+- Monte Carlo, the optimizer and energy communities do not take them yet. For a
+  projected design, call `financed_projection` on its yearly money; see
+  [Cost analysis](../api/cost-analysis.md).
+
 ## Estimated battery residual value
 
 At the end of the project, BREOS can estimate the installed battery's

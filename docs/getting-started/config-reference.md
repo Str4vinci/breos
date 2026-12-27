@@ -82,6 +82,7 @@ is a `breos run` option that overrides the config file.
 | `load_profile_column` | `None` | `--load-profile-column` | For `load_profile = "custom"` only: the CSV column holding the load, if the file has several. Refused for any other profile |
 | `load_profile_file` | `None` | `--load-profile-file` | Load-profile CSV to read instead of the key's filename pattern; required for `load_profile = "custom"`. A relative path is taken inside `rlp_directory` when that is set |
 | `load_profile_unit` | `None` | `--load-profile-unit` | Required for `load_profile = "custom"`, and refused for any other profile: `W` or `kW` (mean power per row), or `Wh` or `kWh` (energy per row). One of `"W"`, `"kW"`, `"Wh"`, `"kWh"` |
+| `loan` | *unset* | — | A loan for the system; see [`[loan]`](#loan) and [Support and loans](configuration.md#support-and-loans) |
 | `location` | *required* | `--location` | Preset key (e.g. `"porto"`, `"berlin"`) or `{"latitude": ..., "longitude": ..., "timezone": ...}`. See [Custom location](configuration.md#custom-location) |
 | `max_angle` | `60.0` | — | Single-axis tracker maximum rotation angle (degrees) |
 | `model_perez` | `"allsitescomposite1990"` | `--perez-model` | Perez coefficient set; only used when `transposition_model = "perez"`. One of `"allsitescomposite1990"`, `"allsitescomposite1988"`, `"sandiacomposite1988"`, `"usacomposite1988"`, `"france1988"`, `"phoenix1988"`, `"elmonte1988"`, `"osage1988"`, `"albuquerque1988"`, `"capecanaveral1988"`, `"albany1988"` |
@@ -105,6 +106,7 @@ is a `breos run` option that overrides the config file.
 | `smart_charging` | *unset* | — | Battery dispatch by tariff period: grid charging toward a fixed target or, experimentally, a daily planned target in the listed charge periods, or discharge only in the listed periods; see [`[smart_charging]`](#smart_charging) and [Smart charging](configuration.md#smart-charging) |
 | `solar_position` | `"auto"` | `--solar-position` | Where within each timestep the sun position is evaluated. `"weather"` reads the representative-time offset from content-bound weather metadata, including provider offsets for instantaneous irradiance and left- or right-labelled interval means, and raises when the metadata has no `radiation_time_basis`. `"auto"` is `"weather"` when the metadata states a `radiation_time_basis` and `"interval-start"`, with a warning, when it does not. `"interval-start"` takes the sun at the step label (the default before 0.8.0) and `"mid-interval"` half a timestep later. One of `"auto"`, `"interval-start"`, `"mid-interval"`, `"weather"` |
 | `start_date` | `"2023-01-01"` | `--start-date` | 1 January of the study year, `YYYY-01-01`. The App simulates that year, or the `period` window in it. Monte Carlo does not use it for the load or weather; its `target_year` sets the study year |
+| `support` | *unset* | — | List of grants, refunds and tax credits, each a `[[support]]` table; see [`[[support]]`](#support) and [Support and loans](configuration.md#support-and-loans) |
 | `surface_type` | `None` | `--surface-type` | Named ground cover mapped to an albedo; an alternative to `albedo`. One of `"aluminum"`, `"asphalt"`, `"concrete"`, `"copper"`, `"dirty steel"`, `"fresh grass"`, `"fresh snow"`, `"fresh steel"`, `"grass"`, `"sand"`, `"sea"`, `"snow"`, `"soil"`, `"urban"` |
 | `sweep` | *unset* | — | Parameter grid, read by `breos sweep`; see [Run a parameter sweep](../how-to/parameter-sweep.md) |
 | `tariff` | *unset* | — | Time-of-use import and export prices on a bundled or custom schedule, replacing the flat `costs.electricity_cost`, `costs.electricity_sold_cost` and `costs.daily_power_cost`; see [`[tariff]`](#tariff) and [Time-of-use tariffs](configuration.md#time-of-use-tariffs) |
@@ -366,6 +368,28 @@ Optional estimated residual value of the final battery pack, as `[terminal_value
 | Key | Required | Description |
 |---|---|---|
 | `basis` |  | Accounting sensitivity: `"none"` (default) or `"battery_health_fraction"`. Inherits the resolved replacement-pack price and physical `battery_eol_percentage`; introduces no separate threshold. No resale value, PV, inverter or stored-energy credit; projected optimization ignores this table. |
+
+## support
+
+A grant, a refund or a tax credit, as one `[[support]]` table each in TOML; see [Support and loans](configuration.md#support-and-loans).
+
+| Key | Required | Description |
+|---|---|---|
+| `amount` |  | Size in the currency of the run |
+| `cap` |  | The most this support can be, in the currency of the run |
+| `paid_in_years` |  | The year ends at which it is paid in equal parts; `0` is day one. Default `[0]` |
+| `share` |  | Size as a fraction of `total_investment`. Set this or `amount` |
+
+## loan
+
+A loan for the system, as `[loan]` in TOML; see [Support and loans](configuration.md#support-and-loans).
+
+| Key | Required | Description |
+|---|---|---|
+| `rate` | yes | Effective interest rate for one year, as a fraction, not adjusted for inflation |
+| `years` | yes | Number of equal yearly payments, the first one year after day one |
+| `amount` |  | Size in the currency of the run |
+| `share` |  | Size as a fraction of `total_investment`. Set this or `amount` |
 
 ## smart_charging
 

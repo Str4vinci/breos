@@ -35,6 +35,7 @@ from breos.app_config import (  # noqa: E402
     ELECTRICAL_ENVIRONMENT_TABLE,
     INDOOR_MODEL_TABLE,
     INVERTER_TABLE,
+    LOAN_TABLE,
     MPPT_TABLE,
     NESTED_TABLE_SPECS,
     PERIOD_TABLE,
@@ -42,6 +43,7 @@ from breos.app_config import (  # noqa: E402
     PV_STRING_TABLE,
     REFERENCE_TARIFF_TABLE,
     SMART_CHARGING_TABLE,
+    SUPPORT_TABLE,
     TARIFF_TABLE,
     TERMINAL_VALUE_TABLE,
 )
@@ -176,6 +178,17 @@ TABLES: tuple[tuple[str, TableSpec, str], ...] = (
         TERMINAL_VALUE_TABLE,
         "Optional estimated residual value of the final battery pack, as `[terminal_value]` in TOML. `basis` "
         'defaults to `"none"`; see [Estimated battery residual value](configuration.md#estimated-battery-residual-value).',
+    ),
+    (
+        "support",
+        SUPPORT_TABLE,
+        "A grant, a refund or a tax credit, as one `[[support]]` table each in TOML; see "
+        "[Support and loans](configuration.md#support-and-loans).",
+    ),
+    (
+        "loan",
+        LOAN_TABLE,
+        "A loan for the system, as `[loan]` in TOML; see [Support and loans](configuration.md#support-and-loans).",
     ),
     (
         "smart_charging",
