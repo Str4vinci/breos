@@ -57,7 +57,15 @@ from breos.execution import (
     require_backend,
     resolve_execution_backend,
 )
-from breos.financing import FinancedProjection, Loan, Support, fitted_financing, fitted_own_money, owner_money
+from breos.financing import (
+    FinancedProjection,
+    Loan,
+    Support,
+    fitted_financing,
+    fitted_own_money,
+    own_money_over,
+    owner_money,
+)
 from breos.inverter import inverter_ac_capacity_w as inverter_ac_capacity_w_for
 from breos.optimization_config import (
     DEFAULT_OBJECTIVE_BASIS,
@@ -1983,10 +1991,11 @@ try:
             investment = float(costs["total_initial_cost"])
             if investment > limits["budget"]:
                 return True
-            own_money = limits["max_own_money"]
-            return (
-                own_money is not None and fitted_own_money(investment, self.study.support, self.study.loan) > own_money
-            )
+            if limits["max_own_money"] is None:
+                return False
+            years = int(self.config["simulation"]["years_projection"])
+            own_money = fitted_own_money(investment, years, self.study.support, self.study.loan)
+            return own_money_over(own_money, limits["max_own_money"], investment) > 0.0
 
         def design_layout(self, x) -> str:
             """The layout a design vector encodes."""
@@ -2036,7 +2045,7 @@ try:
             over = {
                 "Constraint_Budget": investment - constraints["budget"],
                 "Constraint_Area": n_modules * self.module_area_m2 - constraints["max_area_m2"],
-                "Constraint_Own_Money": own_money - (constraints["max_own_money"] or 0.0),
+                "Constraint_Own_Money": own_money_over(own_money, constraints["max_own_money"] or 0.0, investment),
                 "Constraint_ZEB": 1.0 - objective_zeb,
             }
             out["G"] = [over[name] for name in _constraint_columns(constraints)]
@@ -2203,7 +2212,9 @@ def _design_table(problem: Any, x: np.ndarray, records: Sequence[Mapping[str, An
     table["Grid_Independence_%"] = np.array([record["Projected_Grid_Independence_%"] for record in records])
     table["NPV"] = np.array([record["Projected_NPV"] for record in records])
     for key in diagnostic_keys:
-        table[key] = np.array([record.get(key) for record in records])
+        # pymoo keeps a true or false as a number.
+        flag = key.endswith("_Limited")
+        table[key] = np.array([record.get(key) for record in records], dtype=bool if flag else None)
     return table
 
 
@@ -2350,8 +2361,24 @@ def _size_grid(problem: Any) -> np.ndarray:
             lowest,
         )
 
-    modules = np.unique(np.linspace(1, largest(0, [1, 0.0]), _GRID_MODULE_COUNTS).round())
-    batteries = np.unique(np.round(largest(1, [1, 0.0]) * np.array(_GRID_BATTERY_FRACTIONS)))
+    most_modules, most_battery = largest(0, [1, 0.0]), largest(1, [1, 0.0])
+    sizes: list[tuple[int, int]] = []
+    if problem.config["constraints"]["max_own_money"] is not None:
+        # Support that shrinks to fit a small design can leave a larger one with less own money, so every size counts.
+        sizes = [
+            (n_modules, battery_kwh)
+            for n_modules in range(1, int(np.floor(problem.xu[0])) + 1)
+            for battery_kwh in range(int(np.floor(problem.xu[1])) + 1)
+            if not problem.exceeds_limits([n_modules, battery_kwh])
+        ]
+        if sizes:
+            most_modules, most_battery = (max(values) for values in zip(*sizes, strict=True))
+    modules = np.unique(np.linspace(1, most_modules, _GRID_MODULE_COUNTS).round())
+    batteries = np.unique(np.round(most_battery * np.array(_GRID_BATTERY_FRACTIONS)))
+    pairs = [(n_modules, battery_kwh) for n_modules in modules for battery_kwh in batteries]
+    if sizes and not any(pair in sizes for pair in pairs):
+        # The few sizes that fit lie between the points of the grid.
+        pairs = [sizes[i] for i in _spread_order(len(sizes))[: len(pairs)]]
     design = (problem.xl + problem.xu) / 2.0  # The azimuth's middle faces the equator.
     if problem.single_orientation_genes:
         # A usual tilt for the most yield over a year; the search steps on from it.
@@ -2360,8 +2387,7 @@ def _size_grid(problem: Any) -> np.ndarray:
     for layout in range(len(problem.layouts)):
         if problem.layout_gene is not None:
             design[problem.layout_gene] = layout
-        for n_modules in modules:
-            designs += [[n_modules, battery_kwh, *design[2:]] for battery_kwh in batteries]
+        designs += [[*pair, *design[2:]] for pair in pairs]
     grid = np.unique(DiscreteGridRepair()._do(problem, np.array(designs)), axis=0)
     within = [not problem.exceeds_limits(x) for x in grid]
     # Without any design within the limits, the smallest one still shows which limit it breaks.

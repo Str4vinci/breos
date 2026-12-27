@@ -224,7 +224,7 @@ as in the App.
 random seed:
 
 1. It scores a coarse grid: up to 7 module counts by 10 battery sizes, inside
-   the budget and the area limit. The tilt starts at
+   the budget, the area limit and `max_own_money`. The tilt starts at
    0.76 × latitude + 3°, north or south, and the panels face the equator, or the
    `mode.fixed_azimuth`. Each layout of `mode.layouts` has its own grid.
 2. It takes the front of everything scored and scores the designs one module or
@@ -306,9 +306,9 @@ scored so far, and it repeats until a round leaves that front unchanged.
   layout.
 - `"off"`, the default, skips it.
 
-Polish needs `pareto_front = "all_evaluated"`. A neighbour over the budget or
-the area limit is skipped without a simulation, because its cost and area are
-known. The NSGA-II search, its seed and its generation count stay the same.
+Polish needs `pareto_front = "all_evaluated"`. A neighbour over the budget,
+the area limit or `max_own_money` is skipped without a simulation, because its
+cost, area and own money are known. The NSGA-II search, its seed and its generation count stay the same.
 Polish runs on the search's worker processes, and its designs join
 `details["evaluated"]` and `details["evaluation_counts"]`, but not
 `details["pymoo_result"]`. `details["polish"]`, also in the provenance,

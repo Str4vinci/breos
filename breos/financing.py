@@ -249,8 +249,7 @@ def fitted_financing(
     )
     loan_limited = loan is not None and loan.principal(investment) >= left + _CENT - 1e-9
     if loan is not None and loan_limited:
-        # Less than a cent left is rounding.
-        loan = Loan(rate=loan.rate, years=loan.years, amount=left) if left >= _CENT else None
+        loan = Loan(rate=loan.rate, years=loan.years, amount=left) if left > _ROUNDING * investment else None
     return list(support), loan, support_limited, loan_limited
 
 
@@ -347,12 +346,17 @@ def own_money_on_day_one(investment: float, support_paid: np.ndarray, loan_money
     return 0.0 if abs(paid) <= _ROUNDING * investment else paid
 
 
-def fitted_own_money(investment: float, support: Sequence[Support], loan: Loan | None) -> float:
+def fitted_own_money(investment: float, horizon: int, support: Sequence[Support], loan: Loan | None) -> float:
     """What the owner pays on day one with :func:`fitted_financing`, known without the yearly savings."""
     support, loan, _, _ = fitted_financing(investment, support, loan)
-    horizon = max((year for scheme in support for year in scheme.paid_in_years), default=1)
-    support_paid, loan_money, _, _ = owner_payments(investment, max(horizon, 1), support, loan)
+    support_paid, loan_money, _, _ = owner_payments(investment, horizon, support, loan)
     return own_money_on_day_one(investment, support_paid, loan_money)
+
+
+def own_money_over(own_money: float, limit: float, investment: float) -> float:
+    """By how much ``own_money`` is above ``limit``; 0 where the difference is rounding."""
+    over = own_money - limit
+    return 0.0 if abs(over) <= _ROUNDING * investment else over
 
 
 def owner_money(
