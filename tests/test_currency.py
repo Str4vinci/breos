@@ -83,6 +83,8 @@ TARIFF_RUN = {
     "reference_tariff": REFERENCE,
     "smart_charging": FIXED_TARGET,
     "terminal_value": {"basis": "battery_health_fraction"},
+    "support": [{"share": 0.3, "cap": 900.0, "paid_in_years": [1]}, {"amount": 250.0}],
+    "loan": {"amount": 1000.0, "rate": 0.05, "years": 2},
 }
 # The experimental planner chooses each day's target from the prices, and a
 # wear weight is money too.
@@ -131,6 +133,8 @@ def _scaled_config(config, factor, currency):
     for key in ("tariff", "reference_tariff"):
         if scaled.get(key) is not None:
             scaled[key] = {**_scaled_prices(scaled[key], factor), "currency": currency}
+    for table in (*(scaled.get("support") or ()), scaled.get("loan") or {}):
+        table.update({key: table[key] * factor for key in ("amount", "cap") if key in table})
     if "wear_cost_per_kwh" in (scaled.get("smart_charging") or {}):
         scaled["smart_charging"]["wear_cost_per_kwh"] *= factor
     return scaled
@@ -156,10 +160,12 @@ def planner_run():
 # A money output is named for money and not for a physical unit; every one
 # must scale by K (a zero stays zero), and every other output must not move.
 _MONEY = re.compile(
-    r"cost|price|revenue|saving|npv|lcoe|investment|credit|balance|(fixed|network)_charge|reference", re.I
+    r"cost|price|revenue|saving|npv|lcoe|investment|credit|balance|(fixed|network)_charge|reference|grant|money|support"
+    r"|payment",
+    re.I,
 )
 _PHYSICAL = re.compile(
-    r"(?<!per)_kwh$|_pct$|_%$|_kg$|_wh$|(^|_)soh(_|$)|_years?$|_w$|_hours?$|(^|_)(fraction|ratio|count|replacements)$",
+    r"(?<!per)_kwh$|_pct$|_%$|_kg$|_wh$|(^|_)soh(_|$)|(?<!per)_years?$|_w$|_hours?$|(^|_)(fraction|share|ratio|count|replacements)$",
     re.I,
 )
 
@@ -333,6 +339,8 @@ def test_revalue_into_another_currency_restates_every_tariff_amount():
         "projection_years": 2,
         "smart_charging": None,
         "terminal_value": None,
+        "support": None,
+        "loan": None,
         "tariff": {**TOU, "export_prices": {"all": 0.0}},
     }
     base = _run(config)
@@ -397,9 +405,12 @@ def test_revalue_by_the_tariff_currency_alone_restates_every_tariff_amount():
     usd = _scaled_config(config, K, "USD")
     weather_patch, load_patch = offline()
     with weather_patch, load_patch:
-        with pytest.raises(ValueError, match=r"from EUR to USD, but tariff\.import_prices, .* are amounts in EUR"):
+        with pytest.raises(
+            ValueError,
+            match=r"from EUR to USD, but support, loan\.amount, tariff\.import_prices, .* are amounts in EUR",
+        ):
             base.revalue({"costs": usd["costs"], "tariff": {"currency": "USD"}})
-        revalued = base.revalue({"costs": usd["costs"], "tariff": usd["tariff"]})
+        revalued = base.revalue({key: usd[key] for key in ("costs", "tariff", "support", "loan")})
     del revalued["provenance"]["revaluation"]
     assert flatten(revalued) == flatten(_run({**usd, "currency": None}).result())
 
@@ -426,7 +437,9 @@ def test_revalue_refuses_a_currency_change_under_a_wear_cost(planner_run):
     weather_patch, load_patch = offline()
     with weather_patch, load_patch:
         with pytest.raises(ValueError, match=r"smart_charging\.wear_cost_per_kwh \(0\.02\) is in EUR, and revalue"):
-            base.revalue({key: scaled[key] for key in ("currency", "costs", "tariff", "reference_tariff")})
+            base.revalue(
+                {key: scaled[key] for key in ("currency", "costs", "tariff", "reference_tariff", "support", "loan")}
+            )
 
 
 def test_monte_carlo_money_scales_and_records_the_currency(tmp_path, write_multiyear_weather):

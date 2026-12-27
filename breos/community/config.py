@@ -481,6 +481,7 @@ def parse_community_config(config: Mapping[str, Any]) -> CommunityConfig:
             if "metered" not in payload and ("n_modules" in payload or "pv_arrays" in payload):
                 site = _participant_app_config({**shared.app_payload(), **payload}, pool_battery)
                 _refuse_economic_replacement(site)
+                _refuse_support_and_loan(site)
             else:
                 site = _household(payload, shared)
             participants.append(ParticipantConfig(site_id, coefficient, site))
@@ -497,6 +498,7 @@ def parse_community_config(config: Mapping[str, Any]) -> CommunityConfig:
             site = resolve_app_config({**shared.app_payload(), **payload, "annual_consumption_kwh": 1.0})
             site = replace(site, cfg={**site.cfg, "annual_consumption_kwh": 0.0, "load_profile": None})
             _refuse_economic_replacement(site)
+            _refuse_support_and_loan(site)
             if site.tariff is not None and site.tariff.prices.annual_network_credit is not None:
                 warnings.warn(
                     f"asset '{site_id}': a producer-only connection rarely qualifies for an annual network credit; "
@@ -536,6 +538,12 @@ def _participant_app_config(payload: dict[str, Any], pool_battery: bool) -> Reso
     if site.smart_charging is not None and site.smart_charging.export_margins is not None:
         site = replace(site, smart_charging=replace(site.smart_charging, export_margins=None))
     return site
+
+
+def _refuse_support_and_loan(site: ResolvedAppConfig) -> None:
+    given = [name for name in ("support", "loan") if site.cfg.get(name)]
+    if given:
+        raise ValueError(f"{' and '.join(repr(name) for name in given)}: not supported in a community yet")
 
 
 def _refuse_economic_replacement(site: ResolvedAppConfig) -> None:

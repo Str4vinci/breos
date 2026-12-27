@@ -47,6 +47,12 @@ def _percent_note(result: dict[str, Any], key: str, words: str) -> str:
     return "" if value is None else f"{_number(value, 1)} % {words}"
 
 
+def _percent_row(result: dict[str, Any], label: str, key: str) -> list[str]:
+    """The row for a fraction, in percent, or no row when the key has no value."""
+    value = _value(result, key)
+    return [] if value is None else [_row(label, _number(value * 100, 1), "%")]
+
+
 def _row(label: str, value: str, unit: str = "", note: str = "") -> str:
     """One line: label, the number right-aligned, then its unit and a note."""
     line = f"  {label:<{_LABEL_WIDTH}}{value:>8} {unit:<8}"
@@ -209,6 +215,11 @@ def _economics_block(result: dict[str, Any]) -> list[str]:
         lines.append(_row("Discounted payback", str(payback), "years"))
     else:
         lines.append(_text_row("Discounted payback", f"not within {years} years" if years else "not reached"))
+    lines += _percent_row(result, "Yearly return", "irr")
+    if _value(result, "financed_npv") is not None:
+        lines += _metric_row(result, "Own money on day one", "own_money", currency)
+        lines += _metric_row(result, "NPV with support/loan", "financed_npv", currency)
+        lines += _percent_row(result, "Return on own money", "financed_irr")
     lines += _metric_row(result, "LCOE", "lcoe_per_kwh", f"{currency}/kWh", decimals=3)
     vehicle = result.get("vehicle") or {}
     note = "" if result.get("household_adjusted_comparable", True) else "not comparable"

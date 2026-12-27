@@ -56,6 +56,7 @@ Money is in the currency named in the economics line (`provenance.currency`).
 | `terminal_health_credit` | Optional nominal credit at the end of year T; null when disabled or on a partial period |
 | `terminal_health_credit_npv` | Present value of that credit |
 | `npv_savings_terminal_adjusted` | Unadjusted NPV plus credit present value, before rounding |
+| `irr`, `minimum_grant`, `minimum_grant_share` | Yearly return, and the smallest grant that pays the system off; see [Support and loans](#support-and-loans) |
 | `lcoe_per_kwh` | Levelized cost of electricity from system CAPEX, O&M, simulated replacements, and discounted PV production |
 | `monthly` | Year 1 monthly energy balance rows |
 | `financial` | Yearly financial projection rows (year 0 = investment) |
@@ -427,6 +428,33 @@ cycles of the state of charge, which is a share of the aged capacity, so a
 full cycle of a worn pack counts as one. BLAST scales each cycle by the
 capacity left, so it counts cycles of the new pack's capacity, and the same
 use gives fewer cycles as the pack ages.
+
+## Support and loans
+
+Two values are in every run with a project lifetime:
+
+| Field | Description |
+|---|---|
+| `irr` | Yearly return of the investment, 0.08 for 8 %, without support and loan. It is the discount rate at which `npv_savings` would be zero. None when no single rate exists, for example when the savings never repay the system |
+| `minimum_grant`, `minimum_grant_share` | The smallest grant on day one that brings `npv_savings` to zero, and its share of `total_investment`. 0 when the system pays off without one. Above a share of 1, no grant is enough |
+
+With [`[[support]]` or `[loan]`](configuration.md#support-and-loans), the owner's
+own money is reported too. `npv_savings` and the other fields do not change.
+
+| Field | Description |
+|---|---|
+| `financed_npv` | NPV with support and loan |
+| `financed_payback_year` | First year from which the discounted balance stays at zero or above. 0 when the owner is never behind, None when it is not reached |
+| `financed_irr` | Yearly return on the owner's own money. None when the owner pays nothing on day one, or when no single rate exists |
+| `own_money` | What the owner pays on day one |
+| `support_total` | All support, not discounted |
+| `loan_payment_per_year` | Yearly payment of the loan, interest included |
+| `lowest_cash_balance` | The lowest running total at day one or a year end, not discounted. It can be lower within a year |
+
+A loan cheaper than the return of the system raises `financed_irr`, a dearer one
+lowers it. A return can look too high when early gains come before a large late
+cost, such as a battery replacement; compare the NPV then. These values leave
+out the vehicle's adjusted costs and the battery's residual value.
 
 ## Estimated battery residual value
 

@@ -23,7 +23,7 @@ the columns of the [ledger schema](energy-balance.md#ledger-schema).
 `App.revalue(changes)` returns the result a finished run would give at other
 prices, without changing the App or its `result()`. `changes` may set only
 the economics keys: `costs`, `cost_preset`, `currency`, `tariff`, `reference_tariff`,
-`terminal_value`, `discount_rate`, `inflation_rate`,
+`terminal_value`, `support`, `loan`, `discount_rate`, `inflation_rate`,
 `battery_replacement_cost`, `inverter_lifetime_years`,
 `battery_inverter_lifetime_years` and the escalators
 (`import_price_escalation`, `om_escalation`, `sell_price_inflation`,

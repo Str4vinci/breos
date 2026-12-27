@@ -10,12 +10,13 @@ from typing import Any, cast
 
 import pandas as pd
 
-from breos.app_config import ResolvedAppConfig, is_plain_list
+from breos.app_config import ResolvedAppConfig, is_plain_list, support_and_loan
 from breos.app_inputs import full_year_clock
 from breos.battery import LEDGER_SCHEMA_VERSION, resistance_to_efficiency
 from breos.economics import projection_rates_record
 from breos.electrical import electrical_result
 from breos.execution import config_has_battery
+from breos.financing import FinancedProjection, financed_projection
 from breos.projection import build_battery_config
 from breos.result_schema import RESULT_SCHEMA_VERSION
 from breos.runners.app import SimulationArtifacts, first_year_co2
@@ -594,6 +595,38 @@ def _year_irradiance_fields(
     return irradiance_fields(usable_ac_kwh, ghi, poa, system_kwp)
 
 
+def _owner_fields(cfg: dict[str, Any], cost_projection: pd.DataFrame | None) -> dict[str, Any]:
+    """The yearly return, the smallest grant that pays the system off, and the money with support and a loan."""
+    support, loan = support_and_loan(cfg)
+    if cost_projection is None:
+        names = ("irr", "minimum_grant", "minimum_grant_share", *(FINANCED_FIELDS if support or loan else ()))
+        return dict.fromkeys(names)
+    investment = float(cost_projection.attrs["total_investment"])
+    grant = max(0.0, -float(cost_projection["Savings_Cumulative_NPV"].iloc[-1]))
+    fields: dict[str, Any] = {
+        "irr": _irr(financed_projection(cost_projection)),
+        "minimum_grant": round(grant, 2),
+        "minimum_grant_share": round(grant / investment, 4) if investment > 0 else None,
+    }
+    if support or loan is not None:
+        owner = financed_projection(cost_projection, support, loan)
+        values = (
+            round(owner.npv, 2),
+            owner.payback_year,
+            _irr(owner),
+            round(owner.own_money, 2),
+            round(owner.support_total, 2),
+            round(owner.loan_payment_per_year, 2),
+            round(owner.lowest_cash_balance, 2),
+        )
+        fields.update(zip(FINANCED_FIELDS, values, strict=True))
+    return fields
+
+
+def _irr(projection: FinancedProjection) -> float | None:
+    return None if projection.irr is None else round(projection.irr, 5)
+
+
 def build_result(
     resolved: ResolvedAppConfig,
     artifacts: SimulationArtifacts,
@@ -651,6 +684,7 @@ def build_result(
         if artifacts.terminal_health
         else None,
         "lcoe_per_kwh": round(lcoe, 4) if math.isfinite(lcoe) else None,
+        **_owner_fields(cfg, cost_projection),
         "yearly": yearly_to_dicts(artifacts.yearly_df, artifacts.period),
         "monthly": monthly_to_dicts(
             artifacts.first_year_results_df,
@@ -778,6 +812,16 @@ def build_result(
     return result
 
 
+# What a run with [[support]] or a [loan] adds, for the owner's own money.
+FINANCED_FIELDS = (
+    "financed_npv",
+    "financed_payback_year",
+    "financed_irr",
+    "own_money",
+    "support_total",
+    "loan_payment_per_year",
+    "lowest_cash_balance",
+)
 # Why a [period] run reports no lifetime economics, in its result.
 PERIOD_ECONOMICS_REASON = (
     "A period shorter than a year runs once, so it has no project lifetime to escalate, discount or pay back "
@@ -791,6 +835,10 @@ PERIOD_SKIPPED_FIELDS = (
     "terminal_health_credit_npv",
     "npv_savings_terminal_adjusted",
     "lcoe_per_kwh",
+    "irr",
+    "minimum_grant",
+    "minimum_grant_share",
+    *FINANCED_FIELDS,
     "financial",
     "battery_replacement_cost_t0_prices",
     "battery_replacement_cost_npv",

@@ -15,6 +15,19 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   counts and battery sizes, with steps to the neighbours of the best designs.
   It has no random seed and stops at `optimization.max_designs` (400). NSGA-II
   stays the default.
+- `breos.financing.financed_projection` adds support and a loan to a cost
+  projection: a grant now or later, a tax credit over several years, and a loan
+  with yearly payments. It gives the NPV, the payback, the yearly return (IRR),
+  the owner's money on day one and the lowest cash balance.
+- `App` takes `[[support]]` and `[loan]`, and reports the owner's money with them
+  beside the values without: `financed_npv`, `financed_payback_year`,
+  `financed_irr`, `own_money`, `support_total`, `loan_payment_per_year` and
+  `lowest_cash_balance`. `App.revalue` and `breos sweep` change them without a
+  new simulation.
+- Every `App` result has `irr`, the yearly return of the investment, and
+  `minimum_grant`, the smallest grant that brings its NPV to zero, with its share
+  of the investment.
+- `cost_analysis_projection` records its discount rate in `attrs["discount_rate"]`.
 
 ### Changed
 

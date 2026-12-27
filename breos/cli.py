@@ -615,9 +615,11 @@ _SWEEP_PRICE_KEYS = frozenset(
         "import_price_escalation",
         "inflation_rate",
         "inverter_lifetime_years",
+        "loan",
         "om_escalation",
         "replacement_cost_learning",
         "sell_price_inflation",
+        "support",
         "terminal_value",
     }
 )

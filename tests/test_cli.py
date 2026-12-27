@@ -653,6 +653,13 @@ prices = { all = 0.05 }
             [0.001],
             id="storage export without a dispatchable battery",
         ),
+        pytest.param(
+            "battery_kwh = 5.0\n\n[loan]\nshare = 0.5\nyears = 3\n",
+            '"loan.rate" = [0.02, 0.05]\nsupport = [[], [{ amount = 500.0 }]]',
+            [5.0],
+            id="support and loan",
+        ),
+        pytest.param("battery_kwh = 5.0", "support = [[], [{ amount = 500.0 }]]", [5.0], id="support in one run only"),
     ],
 )
 def test_sweep_reprices_money_keys_and_writes_the_csv_of_one_simulation_per_run(
@@ -960,7 +967,7 @@ def test_sweep_resolves_a_season_price_that_the_season_never_uses(tmp_path, caps
             "location.foo",
             r"Unknown sweep key 'location\.foo'.*Dotted keys are supported only under 'ac_cable', "
             r"'battery_history', 'battery_indoor_model', 'costs', 'dual_axis_layout', 'electrical_environment', 'export', "
-            r"'period', "
+            r"'loan', 'period', "
             r"'reference_tariff', "
             r"'smart_charging', 'tariff'",
         ),

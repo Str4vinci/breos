@@ -1096,7 +1096,7 @@ def discount_cashflows(
     ``flows`` is the output of :func:`value_year_rows`. Annual flows are
     discounted at year end, a replacement from its swap instant. Adds the
     cumulative, NPV and savings columns and sets ``attrs``: ``currency``,
-    ``total_investment``, ``payback_year``, ``final_npv_savings``,
+    ``total_investment``, ``discount_rate``, ``payback_year``, ``final_npv_savings``,
     ``replacement_cost_npv``, the totals of :func:`value_year_rows` and
     ``lcoe_per_kwh``, the one LCOE every runner reports.
     """
@@ -1135,6 +1135,7 @@ def discount_cashflows(
     proj.attrs = deepcopy(flows.attrs)
     proj.attrs["currency"] = currency
     proj.attrs["total_investment"] = total_investment
+    proj.attrs["discount_rate"] = discount_rate
     proj.attrs["payback_year"] = find_payback_year(proj)
     proj.attrs["final_npv_savings"] = added["Savings_Cumulative_NPV"][-1]
     proj.attrs["replacement_cost_npv"] = _replacement_npv(replacement, replacement_exponents, discount_rate)

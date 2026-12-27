@@ -259,11 +259,13 @@ def test_revaluation_keys_are_the_prices():
         "import_price_escalation",
         "inflation_rate",
         "inverter_lifetime_years",
+        "loan",
         "om_escalation",
         "reference_tariff",
         "terminal_value",
         "replacement_cost_learning",
         "sell_price_inflation",
+        "support",
         "tariff",
         "vehicle",
     }
