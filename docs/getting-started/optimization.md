@@ -141,7 +141,9 @@ score afterwards. This changes only the run time: the same seed gives the
 same search and the same front. `details["evaluation_counts"]` gives
 `evaluations`, the designs the search asked for, `simulations`, the
 simulations it ran, and `distinct_designs`. Within one search every
-distinct design is simulated once, so the last two are equal.
+distinct design is simulated once, so the last two are equal. A size grid
+asks for each design once, so it has neither the `Evaluations` column nor the
+`evaluations` count.
 
 ### Pick a few designs
 
@@ -316,6 +318,23 @@ This search runs about twice as many simulations as the shipped one; see
 `[optimization] polish = "battery"` then also scores the battery sizes next to
 the front until it stops improving; see
 [Polishing the front](../api/optimization.md#polishing-the-front).
+
+### A search without a random seed
+
+A household has few sizes to choose from. A search that starts from a grid of
+sizes and then takes small steps from the best designs needs no random seed.
+In tests with households in Porto and Berlin, up to 80 % grid independence, it
+needed fewer simulations than NSGA-II for similar designs:
+
+```toml
+[optimization]
+method = "size_grid"
+max_designs = 400   # the default
+```
+
+Remove `pop_size`, `n_offsprings`, `n_gen`, `seed` and `[optimization.early_stop]`,
+which belong to NSGA-II. See
+[Searching from a grid of sizes](../api/optimization.md#searching-from-a-grid-of-sizes).
 
 ### Search East–West layouts too
 

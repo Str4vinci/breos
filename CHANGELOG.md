@@ -26,6 +26,10 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 - `breos.pick_designs` names a few designs of a sizing search: the one with the
   best NPV, and the one with the best NPV at each level of grid independence you
   give, with the NPV each gives up. It simulates nothing.
+- `optimization.method = "size_grid"` sizes a system from a coarse grid of module
+  counts and battery sizes, with steps to the neighbours of the best designs.
+  It has no random seed and stops at `optimization.max_designs` (400). NSGA-II
+  stays the default.
 
 ## [0.10.0] - 2026-12-26
 

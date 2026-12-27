@@ -86,7 +86,7 @@ call takes them as DataFrames.
 | `financials` | `inflation_rate` (0.02), `sell_price_inflation` (0), `import_price_escalation`, `om_escalation`, `replacement_cost_learning`, `discount_rate` (0.03), `inverter_lifetime_years` (15, or `"never"`), `project_lifespan`, `pv_degradation_rate`, and the flat-price fallbacks `electricity_cost` and `electricity_sold_cost` |
 | `constraints` | see below |
 | `mode` | `fixed_azimuth` (none: azimuth is searched, 90–270° in the northern hemisphere, −90–90° in the southern); `layouts` (`["single"]`; add `"east_west"` to search East–West roofs too); `east_west_tilt_deg` (10), the fixed tilt of an East–West design |
-| `optimization` | `early_stop` (off; `true` or a table turns it on, and a table takes `enabled` (`true`), `metric` (`"objective_space"`, or `"front_hypervolume"`), `ftol` (0.0025, or 0.001 with `"front_hypervolume"`), `period` 10, `min_gen` min(20, `n_gen`), and with `"objective_space"` only `n_skip` 0 and `only_feasible` `true`; see [When the search stops](#when-the-search-stops)); `pareto_front` (`"final_population"`, or `"all_evaluated"`; see [Which designs the front holds](#which-designs-the-front-holds)); `polish` (`"off"`, `"battery"` or `"all"`; see [Polishing the front](#polishing-the-front)); `pop_size` (40), `n_gen` (100), `n_offsprings` (pymoo's), `seed` (1) |
+| `optimization` | `method` (`"nsga2"`, or `"size_grid"`; see [Searching from a grid of sizes](#searching-from-a-grid-of-sizes)); `max_designs` (400, with `"size_grid"` only); `early_stop` (off; `true` or a table turns it on, and a table takes `enabled` (`true`), `metric` (`"objective_space"`, or `"front_hypervolume"`), `ftol` (0.0025, or 0.001 with `"front_hypervolume"`), `period` 10, `min_gen` min(20, `n_gen`), and with `"objective_space"` only `n_skip` 0 and `only_feasible` `true`; see [When the search stops](#when-the-search-stops)); `pareto_front` (`"final_population"`, or `"all_evaluated"`; see [Which designs the front holds](#which-designs-the-front-holds)); `polish` (`"off"`, `"battery"` or `"all"`; see [Polishing the front](#polishing-the-front)); `pop_size` (40), `n_gen` (100), `n_offsprings` (pymoo's), `seed` (1) |
 | `simulation` | `resolution` (`"h"`, or `"15min"`); `irradiance_resampling` (`"auto"`); `years_projection` (20, or `financials.project_lifespan`) |
 | `inverter` | `efficiency`, used when the top-level `inverter_efficiency` (0.96) is not set |
 | `emissions` | the `EmissionsParams` fields; the search then reports `Projected_CO2_*` for every Pareto row |
@@ -215,6 +215,35 @@ as in the App.
 - `evaluate_projected_design` takes no `tilt`, `azimuth` or `layout`, and the
   table of `evaluate_design_list` needs only `Modules` and `Battery_kWh`.
 
+### Searching from a grid of sizes
+
+`optimization.method = "size_grid"` replaces NSGA-II with a search that has no
+random seed:
+
+1. It scores a coarse grid: up to 7 module counts by 10 battery sizes, inside
+   the budget and the area limit. The tilt starts at
+   0.76 × latitude + 3°, north or south, and the panels face the equator, or the
+   `mode.fixed_azimuth`. Each layout of `mode.layouts` has its own grid.
+2. It takes the front of everything scored and scores the designs one module or
+   one kWh away, until none is left.
+3. It does the same with 5° of tilt and azimuth added.
+
+It stops when nothing is left to score, or at `optimization.max_designs` (400).
+`details["size_grid"]` holds `grid_designs`, `rounds` and `stopped`, which is
+`"converged"` or `"max_designs"`. A search with a larger `max_designs` starts
+with the same designs, so a `restart_file` can continue it.
+
+- The front is that of every design scored. `pop_size`, `n_gen`,
+  `n_offsprings`, `seed`, `early_stop`, `polish` and another `pareto_front` raise
+  an error.
+- As in a [list of designs](#scoring-a-list-of-designs), the result has no
+  `pymoo_result` and no `Evaluations` column. pymoo is still needed.
+- With `enforce_zeb`, only a simulation shows whether a design meets the limit.
+  When no design of the grid does, the search steps from the nearest ones.
+- A step is one kWh, so a wide range of battery sizes can need a larger
+  `max_designs`. `stopped` shows whether the search reached the limit.
+- A converged search can still miss a better design that no single step reaches.
+
 ### Which designs the front holds
 
 `optimization.pareto_front` picks the designs the Pareto table is taken from.
@@ -337,7 +366,8 @@ design the search scores, so that an interrupted search can continue. If the
 file does not exist, the search creates it. If it exists, the search continues
 from it.
 
-A continued search runs again from its seed and asks for the same designs. For
+A continued search runs again from its seed, or from its grid of sizes, and asks
+for the same designs. For
 a saved design it simulates the last project year only, and takes the years
 before it from the file. With `battery.replacement_min_remaining_years` above 1,
 that many years run again, rounded up: 1.5 runs the last two. The front
@@ -350,7 +380,8 @@ the number of designs that started from the file; it exists only with
 |---|---|
 | `n_procs`, `verbose` | The search continues. |
 | The machine, or the version of Python, NumPy, pandas, SciPy, pvlib, Numba, llvmlite or pymoo | The search continues with a warning, because the last digits can differ. |
-| `n_gen` | The search continues, up to the new `n_gen`. |
+| `n_gen`, or `max_designs` with `"size_grid"` | The search continues, up to the new value. |
+| `method` | `ValueError`. |
 | A configuration value, another run setting such as `seed`, the module's values, or the execution backend that ran | `ValueError`, with the first difference. |
 | The values of the weather, the load or a battery temperature file | `ValueError`, with the name of the input. |
 | The BREOS version | `ValueError`, with both versions. |
@@ -369,6 +400,7 @@ file, but they are not in the result, and
 [an extension](#extending-the-horizon) leaves them out. The file records the new
 value as soon as the search starts. Early stopping can end a
 longer search before it reaches the new `n_gen`, as it can in a new search.
+`max_designs` works in the same way.
 
 A search with `battery.replacement_decision = "economic"` cannot be saved and
 raises `ValueError`.
@@ -398,8 +430,8 @@ raises `NoFeasibleDesignError`.
 than in the saved search, or the same if
 [the battery's end-of-life rule](#changing-the-end-of-life-rule) changes. A
 shorter one is refused. Every other setting and input must be the same, `n_gen`
-included. `pop_size`, `n_gen`, `n_offsprings` and `seed` can be left out, and the
-provenance takes them from the file.
+included. `pop_size`, `n_gen`, `n_offsprings`, `seed` and, for a size grid,
+`max_designs` can be left out, and the provenance takes them from the file.
 
 `saved_search` is only read. `restart_file` is the extension's own file. The
 same call made again continues an interrupted extension, and the file can be
