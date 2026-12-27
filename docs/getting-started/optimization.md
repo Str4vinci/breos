@@ -141,7 +141,9 @@ score afterwards. This changes only the run time: the same seed gives the
 same search and the same front. `details["evaluation_counts"]` gives
 `evaluations`, the designs the search asked for, `simulations`, the
 simulations it ran, and `distinct_designs`. Within one search every
-distinct design is simulated once, so the last two are equal.
+distinct design is simulated once, so the last two are equal. A size grid
+asks for each design once, so it has neither the `Evaluations` column nor the
+`evaluations` count.
 
 ### Continue an interrupted search
 
