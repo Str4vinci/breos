@@ -2382,6 +2382,9 @@ _COLUMN_LABELS = {
     "LCOE_per_kWh": "LCOE ({currency}/kWh)",
     "Financed_NPV": "NPV with support and loan ({currency})",
     "Own_Money": "Own money on day one ({currency})",
+    "Support_Total": "Support ({currency})",
+    "Loan_Payment_per_Year": "Loan payment per year ({currency})",
+    "Lowest_Cash_Balance": "Lowest cash balance ({currency})",
     "Payback_Year": "Payback (years)",
     "Payback_Year_Interpolated": "Payback (years)",
     "Final_SOH_%": "Final battery SOH (%)",
@@ -2873,9 +2876,9 @@ def plot_pareto_front(
             figure open without saving it.
         x: Column of the objective on the horizontal axis, or a swept key.
         y: Column of the objective on the vertical axis, or a swept key.
-            None is the optimizer's second objective, where the design's
-            table shows it: ``Projected_Financed_NPV`` for a search by the
-            owner's NPV, else ``NPV``.
+            None is the optimizer's second objective:
+            ``Projected_Financed_NPV`` for a search by the owner's NPV, else
+            ``NPV``.
         maximize: For ``x`` and ``y``, True if higher is better; False for a
             cost such as ``Projected_Initial_Cost`` or ``lcoe_per_kwh``.
         color_by: Column that colours the front, such as ``Battery_kWh``,
@@ -2899,11 +2902,17 @@ def plot_pareto_front(
         designs = details["pareto"]
     frame = _read_table(designs)
     if y is None:
-        y = "NPV"
-        if {"Objective_NPV", "Projected_Financed_NPV"} <= set(frame) and frame["Objective_NPV"].equals(
-            frame["Projected_Financed_NPV"]
-        ):
-            y = "Projected_Financed_NPV"
+        financed = "Projected_Financed_NPV"
+        if isinstance(details, Mapping) and "objective_names" in details:
+            by_owner = financed in details["objective_names"]
+        else:
+            # A table does not name the objective, but shows which NPV it is.
+            by_owner = (
+                {"NPV", "Objective_NPV", financed} <= set(frame)
+                and frame["Objective_NPV"].equals(frame[financed])
+                and not frame["Objective_NPV"].equals(frame["NPV"])
+            )
+        y = financed if by_owner else "NPV"
     x_column, y_column = _sweep_column(frame, x), _sweep_column(frame, y)
     color_column = None if color_by is None else _sweep_column(frame, color_by)
     label_currency = _money_currency(

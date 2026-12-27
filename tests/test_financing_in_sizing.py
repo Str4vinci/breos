@@ -95,6 +95,12 @@ def test_the_objective_moves_the_search_the_picks_and_the_plot(run):
     np.testing.assert_allclose(levels["NPV_vs_Best"], gap)
     assert plot_pareto_front(financed).axes[0].get_ylabel().startswith("NPV with support and loan")
     assert plot_pareto_front(plain).axes[0].get_ylabel().startswith("NPV savings")
+    assert plot_pareto_front(table).axes[0].get_ylabel().startswith("NPV with support and loan")
+    # A free loan without discounting changes no NPV, so only the result says which one was the objective.
+    free = {"loan": {"share": 0.5, "rate": 0.0, "years": 2}, "financials": {"discount_rate": 0.0}}
+    with pytest.warns(UserWarning, match="npv_objective"):
+        free = run(evaluate_design_list, free, designs=DESIGNS)
+    assert plot_pareto_front(free).axes[0].get_ylabel().startswith("NPV savings")
 
 
 def test_the_own_money_limit(run):
