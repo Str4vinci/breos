@@ -65,7 +65,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field, replace
 from numbers import Integral, Real
-from typing import Any, Sequence
+from typing import Any, Callable, Sequence
 
 import numpy as np
 
@@ -676,10 +676,10 @@ def solve_daily_targets(
     first_day = evaluator.run_many(0, np.full(n_levels, start), every_level)
     limited = math.isfinite(config.site_import_limit_w)
 
-    def run_later_days() -> list[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]]:
+    def run_later_days(every_state: bool = False) -> list[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]]:
         needed, reached = [], first_day[2]
         for day in range(1, n_days):
-            states = _neighbours(soc_grid, reached)
+            states = np.arange(len(soc_grid)) if every_state else _neighbours(soc_grid, reached)
             costs, ends, day_short = evaluator.run_grid(day, soc_grid, states)
             needed.append((states, costs, ends, day_short))
             reached = ends
@@ -694,8 +694,33 @@ def solve_daily_targets(
         evaluator.grid_days.clear()
         needed = run_later_days()
 
+    plan = _chain(evaluator, levels, start, first_day, needed, soc_grid, terminal_cost, limited)
+    if plan is None:
+        # A later day of the plan starts between the energies that were run,
+        # so it can end where no cost to go was computed.
+        plan = _chain(evaluator, levels, start, first_day, run_later_days(True), soc_grid, terminal_cost, limited)
+        assert plan is not None
+    return plan
+
+
+_Days = tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]
+
+
+def _chain(
+    evaluator: _DayEvaluator,
+    levels: np.ndarray,
+    start: float,
+    first_day: _Days,
+    needed: list[_Days],
+    soc_grid: np.ndarray,
+    terminal_cost: Callable[[Any], Any],
+    limited: bool,
+) -> DailyTargetPlan | None:
+    """The cheapest plan over the days that ran, or None where it needs a state that did not run."""
+    n_days, n_levels = len(needed) + 1, len(levels)
+    every_level = np.arange(n_levels, dtype=np.int64)
     # Backward pass: the cheapest cost to go from each of those energies at
-    # each day boundary. The others are NaN, and no interpolation reads them.
+    # each day boundary. The others are NaN, and no interpolation here reads them.
     values = np.full((n_days + 1, len(soc_grid)), np.nan)
     values[n_days] = terminal_cost(soc_grid)
     # The unserved load to go, of the schedule each cost to go belongs to. It
@@ -718,7 +743,10 @@ def solve_daily_targets(
         money, day_wear, end_wh, day_short = (
             first_day if day == 0 else evaluator.run_many(day, np.full(n_levels, energy), every_level)
         )
-        totals = money + day_wear + np.interp(end_wh, soc_grid, values[day + 1])
+        to_go = np.interp(end_wh, soc_grid, values[day + 1])
+        if np.isnan(to_go).any():
+            return None
+        totals = money + day_wear + to_go
         if limited:
             totals = _of_least_unserved(totals, day_short + np.interp(end_wh, soc_grid, short_to_go[day + 1]))
         best_total, best_level, best_cost, best_wear, best_end = math.inf, 0, 0.0, 0.0, energy
