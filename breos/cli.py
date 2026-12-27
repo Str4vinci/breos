@@ -877,6 +877,9 @@ def _montecarlo(args: argparse.Namespace) -> int:
         "n_procs": args.n_procs,
         "execution_backend": args.execution_backend,
         "model_uncertainty_pct": args.model_uncertainty,
+        "import_price_uncertainty": args.import_price_uncertainty,
+        "export_price_uncertainty": args.export_price_uncertainty,
+        "price_correlation": args.price_correlation,
     }
     chosen = {name: value for name, value in mc_cfg.items() if name != "weather_file"}
     chosen.update({name: value for name, value in flags.items() if value is not None})
@@ -1219,6 +1222,20 @@ def build_parser() -> argparse.ArgumentParser:
             "One-sigma uncertainty of the PV model's annual yield, in percent: irradiance data, transposition, "
             "PV model and losses together. Adds it to the P50/P90 yield and to each trajectory's PV."
         ),
+    )
+    for side in ("import", "export"):
+        mc.add_argument(
+            f"--{side}-price-uncertainty",
+            type=float,
+            help=(
+                f"Standard deviation of the yearly change of the logarithm of the {side} price, such as 0.08. "
+                "Each trajectory then has its own price path."
+            ),
+        )
+    mc.add_argument(
+        "--price-correlation",
+        type=float,
+        help="Correlation of the yearly import and export price changes, from -1 to 1; needed with both uncertainties.",
     )
     mc.add_argument(
         "--load-distribution",

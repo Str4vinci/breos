@@ -2,6 +2,18 @@
 
 All notable changes to BREOS are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased]
+
+### Added
+
+- Monte Carlo can give each run its own path of electricity prices.
+  `import_price_uncertainty` and `export_price_uncertainty` (`[montecarlo]` or
+  `--import-price-uncertainty`, `--export-price-uncertainty`) are the standard
+  deviation of the yearly change of the logarithm of each price, and
+  `price_correlation` ties the two. The mean price stays the configured one.
+- The Monte Carlo summary of `npv_savings` has `negative_probability`, the share
+  of runs that end with a loss.
+
 ## [0.10.0] - 2026-12-26
 
 BREOS 0.10.0 sizes and prepares systems on trackers, models used batteries, has

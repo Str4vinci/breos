@@ -62,7 +62,7 @@ from breos.battery import (
 )
 from breos.degradation.results import used_battery_provenance
 from breos.dispatch_instructions import DispatchInstructions
-from breos.economics import projection_rates_record
+from breos.economics import PriceFactors, projection_rates_record
 from breos.exceedance import yield_exceedance
 from breos.execution import (
     aggregate_jit_cache_states,
@@ -175,6 +175,19 @@ class MonteCarloSettings:
     # Stated by the caller; None leaves it out. Each trajectory then draws one
     # persistent yield factor, and the yield exceedance values include it.
     model_uncertainty_pct: float | None = None
+    # Standard deviation of the yearly change of the logarithm of the import
+    # and the export price, stated by the caller; None or 0 leaves it out. Each
+    # trajectory then has a price path of its own, a random walk whose mean is
+    # the configured escalation.
+    import_price_uncertainty: float | None = None
+    export_price_uncertainty: float | None = None
+    # Correlation of the two changes in one year, from -1 to 1; needed with both.
+    price_correlation: float | None = None
+
+    @property
+    def uncertain_prices(self) -> bool:
+        """Whether each trajectory draws a price path."""
+        return bool(self.import_price_uncertainty or self.export_price_uncertainty)
 
     def __post_init__(self) -> None:
         # Checked when the settings are made, so build_year_cache refuses
@@ -189,6 +202,19 @@ class MonteCarloSettings:
             math.isfinite(self.model_uncertainty_pct) and self.model_uncertainty_pct >= 0.0
         ):
             raise ValueError("model_uncertainty_pct must be a finite, non-negative number or None")
+        for name in ("import_price_uncertainty", "export_price_uncertainty"):
+            value = getattr(self, name)
+            if value is not None and not (math.isfinite(value) and value >= 0.0):
+                raise ValueError(f"{name} must be a finite, non-negative number or None")
+        if self.price_correlation is not None and not -1.0 <= self.price_correlation <= 1.0:
+            raise ValueError("price_correlation must be from -1 to 1")
+        if bool(self.import_price_uncertainty and self.export_price_uncertainty) != (
+            self.price_correlation is not None
+        ):
+            raise ValueError(
+                "price_correlation, from -1 to 1, is needed with both import_price_uncertainty and "
+                "export_price_uncertainty, and only then"
+            )
         # The load scale multiplies demand, so a negative bound would make demand negative.
         if not (math.isfinite(self.min_load_scale) and self.min_load_scale >= 0.0):
             raise ValueError(f"min_load_scale must be a finite, non-negative number, got {self.min_load_scale}")
@@ -266,6 +292,33 @@ def _sample_pv_model_factor(settings: MonteCarloSettings, run_idx: int) -> float
         return 1.0
     rng = np.random.default_rng(np.random.SeedSequence(settings.seed, spawn_key=(run_idx, 0)))
     return max(0.0, 1.0 + float(rng.normal(0.0, sigma / 100.0)))
+
+
+def _price_entropy(settings: MonteCarloSettings) -> int:
+    """What a trajectory's price path is drawn from: the seed, or fresh entropy without one."""
+    return cast(int, np.random.SeedSequence(settings.seed).entropy)
+
+
+def _sample_price_factors(settings: MonteCarloSettings, run_idx: int, entropy: int, years: int) -> PriceFactors:
+    """One trajectory's factors on the escalated import and export price of each year.
+
+    The logarithm of each is a random walk from 0 in year 1, with a drift that
+    keeps the mean of the factor at 1. The draws come from the run's own
+    stream, ``SeedSequence(entropy, spawn_key=(run_idx, 1))``, two for each
+    year in order, so a longer horizon keeps its first years.
+    """
+    rng = np.random.default_rng(np.random.SeedSequence(entropy, spawn_key=(run_idx, 1)))
+    imports, own = rng.standard_normal((years - 1, 2)).T
+    correlation = settings.price_correlation or 0.0
+    exports = correlation * imports + math.sqrt(1.0 - correlation**2) * own
+
+    def factors(shocks: np.ndarray, sigma: float | None) -> np.ndarray:
+        sigma = sigma or 0.0
+        return np.exp(np.concatenate(([0.0], np.cumsum(sigma * shocks - sigma**2 / 2.0))))
+
+    return PriceFactors(
+        factors(imports, settings.import_price_uncertainty), factors(exports, settings.export_price_uncertainty)
+    )
 
 
 def _sample_load_scale(
@@ -628,6 +681,19 @@ def _reject_period(cfg: dict[str, Any]) -> None:
         )
 
 
+def _reject_uncertain_prices(resolved: ResolvedAppConfig, settings: MonteCarloSettings) -> None:
+    """Refuse what would read a trajectory's prices elsewhere than in its valuation."""
+    if not settings.uncertain_prices:
+        return
+    if resolved.cfg["battery_replacement_decision"] == "economic":
+        raise ValueError(
+            "import_price_uncertainty and export_price_uncertainty are not supported with "
+            "battery_replacement_decision = 'economic': the decision would know the prices of later years"
+        )
+    if resolved.vehicle is not None:
+        raise ValueError("import_price_uncertainty and export_price_uncertainty are not supported with [vehicle] yet")
+
+
 def _reject_app_weather(cfg: dict[str, Any]) -> None:
     """Refuse the App's choice of one-year weather: a study samples ``MonteCarloSettings.weather_file``."""
     if cfg.get("weather_file") is not None:
@@ -700,6 +766,7 @@ def build_year_cache(config: dict[str, Any], settings: MonteCarloSettings) -> Mo
     cfg = _with_study_backend(resolved.cfg, settings)
     require_backend(cfg["execution_backend"])
     _reject_period(cfg)
+    _reject_uncertain_prices(resolved, settings)
     _reject_app_weather(cfg)
     _reject_planned_smart_charging(resolved)
     _reject_several_string_inverters(resolved)
@@ -953,6 +1020,8 @@ def _simulate_trajectory(
     study: _Study,
     rng: np.random.Generator,
     pv_model_factor: float = 1.0,
+    price_factors: PriceFactors | None = None,
+    price_entropy: int | None = None,
     *,
     record_restart: bool = False,
     saved: RestartRecord | None = None,
@@ -961,7 +1030,9 @@ def _simulate_trajectory(
     """Run one Monte Carlo trajectory; return its summary metrics and, if the study keeps them, its years.
 
     ``pv_model_factor`` scales the trajectory's PV in every year: a model
-    bias persists, unlike the weather. ``record_restart`` adds the packed
+    bias persists, unlike the weather. ``price_factors`` multiplies the
+    escalated prices of each year, and ``price_entropy``, what they were drawn
+    from, goes into the restart record. ``record_restart`` adds the packed
     restart record to the metrics. With ``saved``, the record of the run over
     as many years or fewer, only the years that the horizon, or the
     ``new_end_of_life_rule``, can change are simulated, and ``rng`` must be
@@ -1080,19 +1151,21 @@ def _simulate_trajectory(
 
     # From the rows alone unless the study keeps the years or the frames have
     # to value them; both give the same figures.
-    rows_value = value_year_rows_only(cfg, resolved, projection) if projection.year_rows else None
+    rows_value = value_year_rows_only(cfg, resolved, projection, price_factors) if projection.year_rows else None
     trajectory = None
     if rows_value is not None:
         money, terminal = rows_value.money, rows_value.terminal_health
     else:
         if vehicle_result is None:
             projection = projection.with_frame()
-            value = value_projection(cfg, resolved, projection)
+            value = value_projection(cfg, resolved, projection, price_factors)
         money, terminal = money_from_frames(value.yearly_df, value.cost_projection), value.terminal_health
         if settings.collect_yearly:
             trajectory = value.yearly_df.merge(
                 value.cost_projection, on="Year", how="left", suffixes=("", "_Financial")
             )
+            if price_factors is not None:
+                trajectory["Import_Price_Factor"], trajectory["Export_Price_Factor"] = price_factors
     yearly = money.columns
 
     def total(name: str) -> float:
@@ -1147,12 +1220,17 @@ def _simulate_trajectory(
         terminal_health_credit_npv=terminal.npv if terminal else float("nan"),
         npv_savings_terminal_adjusted=terminal.adjusted_npv if terminal else float("nan"),
     )
+    if price_factors is not None:
+        for name, factors in zip(("import", "export"), price_factors, strict=True):
+            metrics[f"final_{name}_price_factor"] = float(factors[-1])
     if terminal is not None:
         metrics["_terminal_value_provenance"] = terminal.provenance
     if vehicle_result is not None:
         metrics.update(_vehicle_run_metrics(vehicle_result))
     if projection.restart_record is not None:
         sampling = {"pv_model_factor": float(pv_model_factor), "generator": rng.bit_generator.state}
+        if price_entropy is not None:
+            sampling["price_entropy"] = price_entropy
         metrics["_restart_record"] = pack_record(replace(projection.restart_record, sampling=sampling))
     return metrics, trajectory
 
@@ -1169,7 +1247,8 @@ def _summarize(runs: pd.DataFrame) -> dict[str, dict[str, float]]:
     of ``n_runs``. Runs without a value are left out of the statistics. For
     the payback metrics, such a run did not pay back within the horizon, so
     their statistics are conditional on payback. ``payback_probability`` is
-    the unconditional share of runs that paid back. A payback entry is kept
+    the unconditional share of runs that paid back. ``negative_probability``
+    of ``npv_savings`` is the share of runs that end with a loss. A payback entry is kept
     with only these counts when no run paid back.
     """
     summary: dict[str, dict[str, float]] = {}
@@ -1187,6 +1266,8 @@ def _summarize(runs: pd.DataFrame) -> dict[str, dict[str, float]]:
         "mean_vehicle_export_kwh",
         "mean_site_load_unserved_kwh",
         "mean_site_pv_dc_curtailed_kwh",
+        "final_import_price_factor",
+        "final_export_price_factor",
     ):
         if col not in runs.columns:
             continue
@@ -1218,6 +1299,9 @@ def _summarize(runs: pd.DataFrame) -> dict[str, dict[str, float]]:
             }
         entry["count"] = len(series)
         entry["n_runs"] = n_runs
+        if col == "npv_savings":
+            # The share of runs with a loss.
+            entry["negative_probability"] = float((series < 0.0).mean())
         if is_payback:
             entry["payback_probability"] = len(series) / n_runs
         summary[col] = entry
@@ -1327,15 +1411,22 @@ def _run_trajectory_index(
     rng = np.random.default_rng(np.random.SeedSequence(settings.seed, spawn_key=(run_idx,)))
     if saved_record is None:
         saved, pv_model_factor = None, _sample_pv_model_factor(settings, run_idx)
+        price_entropy = _price_entropy(settings) if settings.uncertain_prices else None
     else:
         # From the record and not drawn again, so a study without a seed keeps its draws too.
         saved = unpack_record(saved_record)
         assert saved.sampling is not None
         pv_model_factor, rng.bit_generator.state = saved.sampling["pv_model_factor"], saved.sampling["generator"]
+        price_entropy = saved.sampling.get("price_entropy")
+    price_factors = None
+    if price_entropy is not None:
+        price_factors = _sample_price_factors(settings, run_idx, price_entropy, study.years_per_run)
     metrics, trajectory = _simulate_trajectory(
         study,
         rng,
         pv_model_factor=pv_model_factor,
+        price_factors=price_factors,
+        price_entropy=price_entropy,
         record_restart=record_restart,
         saved=saved,
         new_end_of_life_rule=new_end_of_life_rule,
@@ -1379,7 +1470,9 @@ def _restart_header(
     is prepared from them can depend on the library versions.
     """
     # The horizon is years_per_run, and these change no number of a run.
-    left_out = ("execution_backend", "n_procs", "collect_yearly")
+    left_out = ["execution_backend", "n_procs", "collect_yearly"]
+    if not settings.uncertain_prices:
+        left_out += ["import_price_uncertainty", "export_price_uncertainty", "price_correlation"]
     config = {
         **{key: value for key, value in cfg.items() if key != "projection_years"},
         "study": "Monte Carlo",
@@ -1534,6 +1627,7 @@ def run_montecarlo(
     if cfg["degradation_engine"] == "blast":
         raise ValueError("degradation_engine='blast' is not supported with Monte Carlo yet")
     _reject_period(cfg)
+    _reject_uncertain_prices(resolved, settings)
     _reject_app_weather(cfg)
     if cfg["horizon_profile"] is not None:
         raise ValueError(
@@ -1736,6 +1830,14 @@ def run_montecarlo(
             },
             "random_stream": (
                 "numpy.random.default_rng(numpy.random.SeedSequence(base_seed).spawn(n_runs)[zero_based_run_index])"
+            ),
+            **(
+                {
+                    "price_model": "log-normal random walk from year 1, mean 1, on the escalated prices",
+                    "price_random_stream": "numpy.random.SeedSequence(base_seed, spawn_key=(zero_based_run_index, 1))",
+                }
+                if settings.uncertain_prices
+                else {}
             ),
             "execution": execution,
             **({} if restart_counts is None else {"restart": restart_counts}),

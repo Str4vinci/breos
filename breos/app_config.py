@@ -1765,6 +1765,9 @@ MONTECARLO_TABLE = TableSpec(
         "n_procs": integer(minimum=1),
         "execution_backend": optional(choice(EXECUTION_BACKENDS)),
         "model_uncertainty_pct": number(minimum=0, allow_none=True),
+        "import_price_uncertainty": number(minimum=0, allow_none=True),
+        "export_price_uncertainty": number(minimum=0, allow_none=True),
+        "price_correlation": number(minimum=-1, maximum=1, allow_none=True),
     },
 )
 

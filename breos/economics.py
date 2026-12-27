@@ -10,7 +10,7 @@ This module handles:
 
 from copy import deepcopy
 from dataclasses import dataclass
-from typing import Any, Dict, Mapping, Optional, Sequence, Tuple, Union, cast
+from typing import Any, Dict, Mapping, NamedTuple, Optional, Sequence, Tuple, Union, cast
 
 import numpy as np
 import pandas as pd
@@ -954,6 +954,18 @@ def _values(frame: pd.DataFrame, column: str) -> np.ndarray:
     return pd.to_numeric(series.astype(object).where(series.notna(), np.nan)).to_numpy()
 
 
+class PriceFactors(NamedTuple):
+    """Factors on the escalated prices, one for each project year.
+
+    ``imports`` multiplies what follows the import price: imported energy, the
+    fixed charge and the network credit, for the household with the system and
+    the one without it. ``exports`` multiplies the export revenue.
+    """
+
+    imports: np.ndarray
+    exports: np.ndarray
+
+
 def value_year_rows(
     year_rows: pd.DataFrame,
     costs: Dict[str, float],
@@ -966,6 +978,7 @@ def value_year_rows(
     baseline_import_price_escalation: Optional[float] = None,
     inverter_lifetime_years: InverterLifetimes = DEFAULT_INVERTER_LIFETIME_YEARS,
     battery_inverter_lifetime_years: Union[int, str, None] = None,
+    price_factors: Optional[PriceFactors] = None,
 ) -> pd.DataFrame:
     """Turn priced year rows into each year's component cashflows (the valuation stage).
 
@@ -999,6 +1012,9 @@ def value_year_rows(
     no-system one. Each escalates with its household's import prices and is
     subtracted from its yearly cost, ``Cost_System_Annual`` or
     ``Cost_No_Sys_Annual``. Rows without them value as before, bit for bit.
+
+    ``price_factors`` multiplies the escalated prices of each year; see
+    :class:`PriceFactors`.
     """
 
     # Arrays until the frame at the end: a pandas column costs far more than its few values.
@@ -1012,6 +1028,11 @@ def value_year_rows(
     )
     om_factors = (1 + rates["om_escalation"]) ** (years - 1)
     sell_inflation_factors = (1 + sell_price_inflation) ** (years - 1)
+    if price_factors is not None:
+        # Both households buy in one market.
+        inflation_factors = inflation_factors * price_factors.imports
+        baseline_factors = baseline_factors * price_factors.imports
+        sell_inflation_factors = sell_inflation_factors * price_factors.exports
 
     flows: Dict[str, Any] = {"Year": years}
     if "Load_kWh" in year_rows.columns:
@@ -1275,6 +1296,7 @@ def cost_analysis_projection(
     baseline_import_price_escalation: Optional[float] = None,
     inverter_lifetime_years: InverterLifetimes = DEFAULT_INVERTER_LIFETIME_YEARS,
     battery_inverter_lifetime_years: Union[int, str, None] = None,
+    price_factors: Optional[PriceFactors] = None,
 ) -> pd.DataFrame:
     """
     Perform multi-year cost projection analysis from simulated year rows.
@@ -1317,6 +1339,9 @@ def cost_analysis_projection(
             inverter, ``costs["battery_inverter_cost"]``. Build ``costs`` with
             ``battery_inverter_own_life=True`` then. None replaces it with
             the battery.
+        price_factors: Factors by year on the escalated import and export
+            prices, for a price path that does not grow evenly; see
+            :class:`PriceFactors`.
 
     Returns:
         DataFrame with yearly cost projections
@@ -1347,6 +1372,7 @@ def cost_analysis_projection(
         baseline_import_price_escalation=baseline_import_price_escalation,
         inverter_lifetime_years=inverter_lifetime_years,
         battery_inverter_lifetime_years=battery_inverter_lifetime_years,
+        price_factors=price_factors,
     )
     proj = discount_cashflows(
         flows, total_investment=costs["total_initial_cost"], discount_rate=discount_rate, currency=currency
