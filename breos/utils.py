@@ -328,3 +328,13 @@ def warn_caller(message: str) -> None:
         frame = frame.f_back
         level += 1
     warnings.warn(message, UserWarning, stacklevel=level + 1)
+
+
+def net_grid_exchange_w(results_df: pd.DataFrame) -> np.ndarray:
+    """The power (W) through the meter at each step: import above zero, export below it."""
+    exported = sum(
+        results_df[column].to_numpy(dtype=float)
+        for column in ("PV_AC_Export", "Battery_AC_Export", "Vehicle_AC_Export")
+        if column in results_df
+    )
+    return results_df["Import_From_Grid"].to_numpy(dtype=float) - exported

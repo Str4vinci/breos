@@ -2,6 +2,16 @@
 
 All notable changes to BREOS are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased]
+
+### Added
+
+- `App` results give the peak power of the house load, of the import and of the
+  export in the first year, with the time of the last two, the load factor and
+  the largest step change. With site limits they also give the hours in which a
+  limit binds. `breos.plotting.plot_load_duration` draws the load duration
+  curves (part of #618).
+
 ## [0.10.0] - 2026-12-26
 
 BREOS 0.10.0 sizes and prepares systems on trackers, models used batteries, has
