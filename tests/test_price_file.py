@@ -131,7 +131,9 @@ def test_revalue_keeps_the_prices_the_run_read(tmp_path):
 def test_a_sweep_does_not_write_over_its_price_file(price_file):
     from breos.cli import _run_input_files
 
-    assert Path(price_file) in _run_input_files(resolve_app_config(_config(price_file)))
+    later = {**BASE, "tariff": TOU, "tariff_change": [{"from_year": 2, "tariff": _tariff(price_file)}]}
+    for config in (_config(price_file), later):
+        assert Path(price_file) in _run_input_files(resolve_app_config(config))
 
 
 def _broken(prices, tmp_path, edit):

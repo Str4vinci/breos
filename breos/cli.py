@@ -935,8 +935,9 @@ def _run_input_files(resolved: ResolvedAppConfig) -> list[Path]:
             files.append(Path(load.source))
     except FileNotFoundError:
         pass  # The run reports it.
-    if resolved.tariff is not None and resolved.tariff.price_series is not None:
-        files.append(Path(resolved.tariff.price_series.path))
+    for tariff in (resolved.tariff, *(change.tariff for change in resolved.tariff_changes)):
+        if tariff is not None and tariff.price_series is not None:
+            files.append(Path(tariff.price_series.path))
     temperatures = [cfg["battery_temperature"]]
     if resolved.vehicle is not None:
         temperatures.append(resolved.vehicle.battery_temperature)

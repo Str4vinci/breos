@@ -4195,7 +4195,9 @@ def support_and_loan(cfg: Mapping[str, Any]) -> tuple[list[Support], Loan | None
     return [Support(**table) for table in cfg["support"] or ()], None if cfg["loan"] is None else Loan(**cfg["loan"])
 
 
-def _resolve_tariff_changes(resolved: ResolvedAppConfig) -> tuple[TariffChange, ...]:
+def _resolve_tariff_changes(
+    resolved: ResolvedAppConfig, read: Mapping[str, PriceSeries] | None = None
+) -> tuple[TariffChange, ...]:
     """Check and build the [[tariff_change]] tables of a config that is otherwise resolved."""
     cfg = resolved.cfg
     if not cfg["tariff_change"]:
@@ -4220,7 +4222,7 @@ def _resolve_tariff_changes(resolved: ResolvedAppConfig) -> tuple[TariffChange, 
         if changes and year <= changes[-1].from_year:
             raise ValueError(f"'{where}': from_year must be later than that of the change before it")
         try:
-            spec = resolve_tariff_spec({**cfg, "tariff": entry["tariff"]}, resolved.timezone)
+            spec = resolve_tariff_spec({**cfg, "tariff": entry["tariff"]}, resolved.timezone, read)
             assert spec is not None
             run_currency(resolved.currency, spec.prices.currency)
             given = entry.get("smart_charging")
@@ -4246,9 +4248,9 @@ def _resolve_tariff_changes(resolved: ResolvedAppConfig) -> tuple[TariffChange, 
     return tuple(changes)
 
 
-def _completed(resolved: ResolvedAppConfig) -> ResolvedAppConfig:
+def _completed(resolved: ResolvedAppConfig, read: Mapping[str, PriceSeries] | None = None) -> ResolvedAppConfig:
     """``resolved`` with its tariff changes, once its support and loan are known to fit the investment."""
-    resolved = replace(resolved, tariff_changes=_resolve_tariff_changes(resolved))
+    resolved = replace(resolved, tariff_changes=_resolve_tariff_changes(resolved, read))
     support, loan = support_and_loan(resolved.cfg)
     if support or loan is not None:
         from breos.financing import owner_payments
@@ -4522,7 +4524,8 @@ def resolve_app_revaluation(
         if check is not None and key in config:
             check(cfg[key], key)
     # The prices this run was simulated on, even if their file has changed since.
-    read = {spec.price_series.path: spec.price_series for spec in (original.tariff,) if spec and spec.price_series}
+    tariffs = (original.tariff, *(change.tariff for change in original.tariff_changes))
+    read = {spec.price_series.path: spec.price_series for spec in tariffs if spec and spec.price_series}
     tariff, reference_tariff, currency = _validate_pricing(cfg, original.timezone, read)
     _check_used_replacement_price(cfg)
     smart_charging, vehicle, export = resolve_tariff_controls(cfg, tariff)
@@ -4539,7 +4542,8 @@ def resolve_app_revaluation(
             vehicle=vehicle,
             export=export,
             cost_params=cost_params,
-        )
+        ),
+        read,
     )
 
 
