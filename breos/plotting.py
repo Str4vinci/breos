@@ -2380,6 +2380,8 @@ _COLUMN_LABELS = {
     "ZEB_Ratio": "ZEB ratio",
     "Projected_Initial_Cost": "Investment ({currency})",
     "LCOE_per_kWh": "LCOE ({currency}/kWh)",
+    "Financed_NPV": "NPV with support and loan ({currency})",
+    "Own_Money": "Own money on day one ({currency})",
     "Payback_Year": "Payback (years)",
     "Payback_Year_Interpolated": "Payback (years)",
     "Final_SOH_%": "Final battery SOH (%)",
@@ -2844,7 +2846,7 @@ def plot_pareto_front(
     designs: Any,
     results_directory: Optional[str] = None,
     x: str = "Grid_Independence_%",
-    y: str = "NPV",
+    y: Optional[str] = None,
     maximize: Tuple[bool, bool] = (True, True),
     color_by: Optional[str] = None,
     currency: Optional[str] = None,
@@ -2871,7 +2873,9 @@ def plot_pareto_front(
             figure open without saving it.
         x: Column of the objective on the horizontal axis, or a swept key.
         y: Column of the objective on the vertical axis, or a swept key.
-            The defaults are the optimizer's two objectives.
+            None is the optimizer's second objective, where the design's
+            table shows it: ``Projected_Financed_NPV`` for a search by the
+            owner's NPV, else ``NPV``.
         maximize: For ``x`` and ``y``, True if higher is better; False for a
             cost such as ``Projected_Initial_Cost`` or ``lcoe_per_kwh``.
         color_by: Column that colours the front, such as ``Battery_kWh``,
@@ -2894,6 +2898,12 @@ def plot_pareto_front(
     if isinstance(details, Mapping) and "pareto" in details:
         designs = details["pareto"]
     frame = _read_table(designs)
+    if y is None:
+        y = "NPV"
+        if {"Objective_NPV", "Projected_Financed_NPV"} <= set(frame) and frame["Objective_NPV"].equals(
+            frame["Projected_Financed_NPV"]
+        ):
+            y = "Projected_Financed_NPV"
     x_column, y_column = _sweep_column(frame, x), _sweep_column(frame, y)
     color_column = None if color_by is None else _sweep_column(frame, color_by)
     label_currency = _money_currency(

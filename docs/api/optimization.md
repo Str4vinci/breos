@@ -139,6 +139,7 @@ The search bounds:
 | Key | Default | Meaning |
 | --- | ---: | --- |
 | `constraints.budget` | 10000 | Maximum initial system cost, in the run's currency. A run in another currency than EUR must set it. `budget_eur`, its name before 0.7.0, is an error |
+| `constraints.max_own_money` | none | The most the owner pays on day one, after support and a loan, in the run's currency. `budget` still limits the whole cost, so set both |
 | `constraints.max_area_m2` | 20 | Maximum PV-module frame area in m² |
 | `constraints.max_battery_kwh` | 30 | Maximum battery size in kWh. The search steps in whole kWh, so a bound of 13.5 searches up to 13; 0 searches PV only, and a bound between 0 and 1 is refused |
 | `constraints.max_modules` | 60 | Maximum PV-module decision-variable value |
@@ -169,7 +170,8 @@ row has the configured `Tilt` and a NaN `Azimuth`.
 distinct design vector in the order first scored. Its columns are the Pareto
 table's, then `Constraint_Budget` (CAPEX minus `budget`), `Constraint_Area`
 (module frame area minus `max_area_m2`) and, with `enforce_zeb`,
-`Constraint_ZEB` (1 minus the projected ZEB ratio); a value of zero or less
+`Constraint_ZEB` (1 minus the projected ZEB ratio). `constraints.max_own_money` adds
+`Constraint_Own_Money` before it (`Projected_Own_Money` minus the limit). A value of zero or less
 meets the limit. `Feasible` is true when every constraint is met, and
 `Evaluations` is the number of times NSGA-II asked for the design. Like the
 Pareto table, it records the run's currency in `attrs["currency"]`.
@@ -505,7 +507,7 @@ under another. A design listed twice is scored once and has one row in
 The config is that of a search, and it is checked as one. `[optimization]`,
 `[mode]` and the search bounds in `[constraints]` (`max_modules`,
 `max_battery_kwh` and the tilt keys) do not limit the list. `budget`,
-`max_area_m2` and `enforce_zeb` give the constraint columns and `Feasible`, with
+`max_own_money`, `max_area_m2` and `enforce_zeb` give the constraint columns and `Feasible`, with
 the search's defaults. A design that breaks one keeps its values. If no design is feasible, `details["pareto"]` is empty and no error is
 raised.
 

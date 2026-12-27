@@ -36,6 +36,7 @@ def test_every_default_is_filled_in_by_name():
     resolved = resolve_optimization_config(MINIMAL)
     assert resolved["constraints"] == {
         "budget": DEFAULT_BUDGET,
+        "max_own_money": None,
         "max_area_m2": DEFAULT_MAX_AREA_M2,
         "max_modules": 60,
         "max_battery_kwh": 30.0,
@@ -65,6 +66,7 @@ def test_every_default_is_filled_in_by_name():
         "sell_price_inflation": 0.0,
         "discount_rate": 0.03,
         "inverter_lifetime_years": 15,
+        "npv_objective": "projected",
     }
 
 

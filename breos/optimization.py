@@ -57,6 +57,7 @@ from breos.execution import (
     require_backend,
     resolve_execution_backend,
 )
+from breos.financing import FinancedProjection, Loan, Support, fitted_financing, fitted_own_money, owner_money
 from breos.inverter import inverter_ac_capacity_w as inverter_ac_capacity_w_for
 from breos.optimization_config import (
     DEFAULT_OBJECTIVE_BASIS,
@@ -105,7 +106,7 @@ from breos.solar import (
     resolve_pvwatts_losses,
 )
 from breos.tariffs import DEFAULT_CURRENCY, ExportSpec, ResolvedTariff, reference_tariff_provenance, tariff_provenance
-from breos.utils import package_version
+from breos.utils import package_version, warn_caller
 from breos.weather import (
     build_battery_temperature_series,
     relabel_right_labeled_interval_means,
@@ -466,6 +467,44 @@ def _projection_rates(fin_cfg: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def _owner_metrics(
+    money: ProjectedMoney, discount_rate: float, support: Sequence[Support], loan: Optional[Loan]
+) -> Dict[str, Any]:
+    """A design's yearly return and, with support or a loan, the owner's own money (NaN where undefined)."""
+
+    def owner(schemes: Sequence[Support] = (), borrowed: Optional[Loan] = None) -> FinancedProjection:
+        return owner_money(
+            money.investment,
+            money.savings,
+            money.savings_npv,
+            money.replacement,
+            money.replaced_at,
+            discount_rate=discount_rate,
+            support=schemes,
+            loan=borrowed,
+        )
+
+    def number(value: Optional[float]) -> float:
+        return np.nan if value is None else float(value)
+
+    metrics: Dict[str, Any] = {"Projected_IRR": number(owner().irr)}
+    if support or loan is not None:
+        schemes, borrowed, support_limited, loan_limited = fitted_financing(money.investment, support, loan)
+        financed = owner(schemes, borrowed)
+        metrics.update(
+            Projected_Financed_NPV=financed.npv,
+            Projected_Financed_Payback_Year=number(financed.payback_year),
+            Projected_Financed_IRR=number(financed.irr),
+            Projected_Own_Money=financed.own_money,
+            Projected_Support_Total=financed.support_total,
+            Projected_Loan_Payment_per_Year=financed.loan_payment_per_year,
+            Projected_Lowest_Cash_Balance=financed.lowest_cash_balance,
+            Projected_Support_Limited=support_limited,
+            Projected_Loan_Limited=loan_limited,
+        )
+    return metrics
+
+
 def _evaluate_projected_design_metrics(
     *,
     base_dc_power: Union[pd.Series, Sequence[pd.Series], AlignedSimulationInputs],
@@ -497,6 +536,8 @@ def _evaluate_projected_design_metrics(
     restart_from: tuple[RestartRecord, bool] | None = None,
     starting_pack: Optional[UsedPack] = None,
     replacement_pack: Optional[UsedPack] = None,
+    support: Sequence[Support] = (),
+    loan: Optional[Loan] = None,
 ) -> Dict[str, Any]:
     """Evaluate one design over the projected horizon using production engines.
 
@@ -721,6 +762,7 @@ def _evaluate_projected_design_metrics(
         "Projected_PV_DC_Curtailed_Year1_kWh": at_year("Curtailment_DC_kWh", 0),
         "Projected_Inverter_Loss_Year1_kWh": at_year("Inverter_Loss_kWh", 0),
         "Projected_LCOE_per_kWh": float(money.lcoe_per_kwh),
+        **_owner_metrics(money, float(fin_cfg["discount_rate"]), support, loan),
     }
     if storage_export is not None:
         metrics.update(
@@ -1486,7 +1528,17 @@ class _DesignStudy:
             storage_export=self.pricing.export,
             record_restart=record_restart,
             restart_from=restart_from,
+            support=self.support,
+            loan=self.loan,
         )
+
+    @property
+    def support(self) -> list[Support]:
+        return [Support(**table) for table in self.config["support"] or ()]
+
+    @property
+    def loan(self) -> Optional[Loan]:
+        return None if self.config["loan"] is None else Loan(**self.config["loan"])
 
     def provenance(self, **extra: Any) -> Dict[str, Any]:
         """The study's provenance record; ``extra`` entries go before the battery replacement treatment."""
@@ -1496,6 +1548,17 @@ class _DesignStudy:
         return {
             **self.pricing.provenance(),
             "economics": projection_rates_record(_projection_rates(config["financials"])),
+            **(
+                {
+                    "financing": {
+                        "support": deepcopy(config["support"]),
+                        "loan": deepcopy(config["loan"]),
+                        "npv_objective": config["financials"]["npv_objective"],
+                    }
+                }
+                if config["support"] or config["loan"]
+                else {}
+            ),
             "simulation": dict(config["simulation"]),
             "weather": weather_metadata(self.weather),
             "solar_position": dict(self.solar_position),
@@ -1757,6 +1820,11 @@ try:
             config = resolve_optimization_config(config)
             self.config = config
             constraints = config["constraints"]
+            if (config["support"] or config["loan"]) and config["financials"]["npv_objective"] == "projected":
+                warn_caller(
+                    "Designs are ranked by their NPV without support and loan. To rank them by "
+                    "Projected_Financed_NPV, set financials.npv_objective = 'financed'"
+                )
             # One site, weather, schedule and price resolution per search,
             # shared by every candidate and project year.
             self.study = _DesignStudy.resolve(
@@ -1818,7 +1886,7 @@ try:
             super().__init__(
                 n_var=len(lower),
                 n_obj=2,
-                n_ieq_constr=3 if constraints["enforce_zeb"] else 2,
+                n_ieq_constr=len(_constraint_columns(constraints)),
                 xl=xl,
                 xu=xu,
                 elementwise_runner=elementwise_runner or _serial_elementwise_runner,
@@ -1852,6 +1920,12 @@ try:
         @property
         def battery_replacement_treatment(self) -> Dict[str, Any]:
             return self.study.battery_replacement_treatment
+
+        @property
+        def npv_column(self) -> str:
+            """The metric of the second objective."""
+            financed = self.config["financials"]["npv_objective"] == "financed"
+            return "Projected_Financed_NPV" if financed else "Projected_NPV"
 
         def __getstate__(self):
             # Exclude elementwise_runner from pickling as it contains the Pool object.
@@ -1890,10 +1964,9 @@ try:
                     out[name] = np.array(out[name])
 
         def exceeds_limits(self, x) -> bool:
-            """Whether a design breaks the budget or the area limit, known without simulating it.
+            """Whether a design breaks the budget, the area or the own-money limit, known without simulating it.
 
-            The first two constraints of ``_evaluate``: CAPEX and area depend
-            only on the module count and the battery size.
+            All three depend only on the module count and the battery size.
             """
             limits, battery = self.config["constraints"], self.config["battery"]
             n_modules, battery_kwh = int(round(x[0])), float(x[1])
@@ -1907,7 +1980,13 @@ try:
                 battery_coupling=battery.get("coupling", "dc"),
                 battery_inverter_ac_capacity_w=_battery_inverter_ac_capacity_w(battery, battery_kwh),
             )
-            return float(costs["total_initial_cost"]) > limits["budget"]
+            investment = float(costs["total_initial_cost"])
+            if investment > limits["budget"]:
+                return True
+            own_money = limits["max_own_money"]
+            return (
+                own_money is not None and fitted_own_money(investment, self.study.support, self.study.loan) > own_money
+            )
 
         def design_layout(self, x) -> str:
             """The layout a design vector encodes."""
@@ -1941,7 +2020,7 @@ try:
             if record_restart:
                 out["_restart_record"] = pack_record(out["_restart_record"])
             objective_grid_dependence = 1.0 - float(projected_metrics["Projected_Grid_Independence_%"]) / 100.0
-            objective_npv = float(projected_metrics["Projected_NPV"])
+            objective_npv = float(projected_metrics[self.npv_column])
             objective_zeb = float(projected_metrics["Projected_ZEB_Ratio"])
             out["ZEB_Ratio"] = objective_zeb
             out["Objective_Grid_Independence_%"] = float(projected_metrics["Projected_Grid_Independence_%"])
@@ -1952,11 +2031,15 @@ try:
             # CAPEX the result reports, so the cost a feasible design shows
             # is the cost that was checked.
             constraints = self.config["constraints"]
-            out["G"] = [
-                float(projected_metrics["Projected_Initial_Cost"]) - constraints["budget"],
-                n_modules * self.module_area_m2 - constraints["max_area_m2"],
-                *([1.0 - objective_zeb] if constraints["enforce_zeb"] else []),
-            ]
+            investment = float(projected_metrics["Projected_Initial_Cost"])
+            own_money = projected_metrics.get("Projected_Own_Money", investment)
+            over = {
+                "Constraint_Budget": investment - constraints["budget"],
+                "Constraint_Area": n_modules * self.module_area_m2 - constraints["max_area_m2"],
+                "Constraint_Own_Money": own_money - (constraints["max_own_money"] or 0.0),
+                "Constraint_ZEB": 1.0 - objective_zeb,
+            }
+            out["G"] = [over[name] for name in _constraint_columns(constraints)]
 
 except ImportError as exc:
     _PYMOO_IMPORT_ERROR = exc
@@ -2124,8 +2207,14 @@ def _design_table(problem: Any, x: np.ndarray, records: Sequence[Mapping[str, An
     return table
 
 
-# The search's inequality constraints, in the order of ``out["G"]``.
-_CONSTRAINT_COLUMNS = ("Constraint_Budget", "Constraint_Area", "Constraint_ZEB")
+def _constraint_columns(constraints: Mapping[str, Any]) -> Tuple[str, ...]:
+    """The search's inequality constraints, in the order of ``out["G"]``."""
+    return (
+        "Constraint_Budget",
+        "Constraint_Area",
+        *(["Constraint_Own_Money"] if constraints["max_own_money"] is not None else []),
+        *(["Constraint_ZEB"] if constraints["enforce_zeb"] else []),
+    )
 
 
 def _evaluated_designs(problem: Any) -> pd.DataFrame:
@@ -2140,7 +2229,7 @@ def _evaluated_designs(problem: Any) -> pd.DataFrame:
     records = [problem.scored[key] for key in keys]
     table = _design_table(problem, np.array(keys, dtype=float).reshape(len(keys), problem.n_var), records)
     constraints = np.array([record["G"] for record in records], dtype=float).reshape(len(keys), problem.n_ieq_constr)
-    for column, values in zip(_CONSTRAINT_COLUMNS[: problem.n_ieq_constr], constraints.T, strict=True):
+    for column, values in zip(_constraint_columns(problem.config["constraints"]), constraints.T, strict=True):
         table[column] = values
     table["Feasible"] = np.asarray((constraints <= 0.0).all(axis=1))
     table["Evaluations"] = np.array([problem.score_requests[key] for key in keys], dtype=int)
@@ -2151,6 +2240,7 @@ def _evaluated_designs(problem: Any) -> pd.DataFrame:
 _CONSTRAINT_SETTINGS = {
     "Constraint_Budget": "constraints.budget",
     "Constraint_Area": "constraints.max_area_m2",
+    "Constraint_Own_Money": "constraints.max_own_money",
     "Constraint_ZEB": "constraints.enforce_zeb",
 }
 
@@ -2293,9 +2383,15 @@ def _spread_order(n: int) -> list[int]:
 def _nearest_to_feasible(problem: Any) -> list[Tuple[float, ...]]:
     """The designs scored that break its constraints by the least, each as a share of its limit."""
     limits = problem.config["constraints"]
-    scales = [float(limits["budget"]) or 1.0, float(limits["max_area_m2"]) or 1.0, 1.0]
+    limit = {
+        "Constraint_Budget": limits["budget"],
+        "Constraint_Area": limits["max_area_m2"],
+        "Constraint_Own_Money": limits["max_own_money"],
+        "Constraint_ZEB": 1.0,
+    }
+    scales = [float(limit[name]) or 1.0 for name in _constraint_columns(limits)]
     excess = {
-        x: sum(max(float(g), 0.0) / scale for g, scale in zip(score["G"], scales, strict=False))
+        x: sum(max(float(g), 0.0) / scale for g, scale in zip(score["G"], scales, strict=True))
         for x, score in problem.scored.items()
     }
     least = min(excess.values())
@@ -2365,6 +2461,13 @@ def _restart_header(
         "pv_module_values": asdict(problem.study.pv_params),
         "execution_backend": problem.study.execution_backend,
     }
+    # Unset, they are left out, so that a file from before they existed can still be used.
+    for name in ("support", "loan"):
+        if not config[name]:
+            del config[name]
+    for name, key, unset in (("financials", "npv_objective", "projected"), ("constraints", "max_own_money", None)):
+        if config[name][key] == unset:
+            config[name] = {other: value for other, value in config[name].items() if other != key}
     battery = config["battery"]
     if battery.get("eol_percentage") is None:
         # The only setting of the end-of-life rule that a resolved config can leave out.
@@ -2674,7 +2777,7 @@ def optimize_system_multi_objective(
             "pymoo_result": result,
             "problem": problem,
             "objective_basis": problem.objective_basis,
-            "objective_names": ["Projected_Grid_Independence_%", "Projected_NPV"],
+            "objective_names": ["Projected_Grid_Independence_%", problem.npv_column],
             "early_stop": early_stop_metadata,
             "pareto_front": pareto_front,
             "polish": polish_record,
@@ -2718,7 +2821,7 @@ def _given_designs_result(
     if front:
         pareto = _design_table(problem, np.array(front, dtype=float), [problem.scored[x] for x in front])
     else:
-        pareto = evaluated.iloc[:0].drop(columns=["Feasible", *_CONSTRAINT_COLUMNS[: problem.n_ieq_constr]])
+        pareto = evaluated.iloc[:0].drop(columns=["Feasible", *_constraint_columns(problem.config["constraints"])])
     evaluated.attrs["currency"] = pareto.attrs["currency"] = provenance["currency"]
     counts = {"simulations": len(evaluated), "distinct_designs": len(evaluated)}
     if from_restart_file is not None:
@@ -2732,7 +2835,7 @@ def _given_designs_result(
             **details,
             "problem": problem,
             "objective_basis": problem.objective_basis,
-            "objective_names": ["Projected_Grid_Independence_%", "Projected_NPV"],
+            "objective_names": ["Projected_Grid_Independence_%", problem.npv_column],
             "early_stop": None,
             "pareto_front": "all_evaluated",
             "polish": None,
@@ -3046,7 +3149,9 @@ def evaluate_design_list(
     header["study"] = "list of designs"
     # Only what a list reads.
     header["constraints"] = constraints = {
-        key: config["constraints"][key] for key in ("budget", "max_area_m2", "enforce_zeb")
+        key: header["constraints"][key]
+        for key in ("budget", "max_own_money", "max_area_m2", "enforce_zeb")
+        if key in header["constraints"]
     }
     del header["mode"], header["optimization"]
     # Not the designs: each has a record of its own, so a saved list can grow or shrink.
@@ -3116,7 +3221,9 @@ def pick_designs(
         level, in the order given: the feasible design with the highest NPV
         that reaches at least that level. ``NPV_vs_Best``, after ``NPV``, is
         the NPV less that of ``best_npv``. Equal NPVs go to the higher
-        independence, then to the earlier row. A level no feasible design
+        independence, then to the earlier row. With an ``Objective_NPV``
+        column, as in the table of a search, that NPV is the one compared: with
+        ``financials.npv_objective = "financed"`` it is the owner's. A level no feasible design
         reaches has an empty row, so whole-number and true/false columns use
         pandas' nullable types. ``attrs["currency"]`` is that of the input,
         when it records one.
@@ -3129,6 +3236,8 @@ def pick_designs(
     """
     levels = _grid_independence_levels(grid_independence)
     table = designs.details["evaluated"] if isinstance(designs, OptimizationResult) else designs
+    npv_column = "Objective_NPV" if "Objective_NPV" in table else "NPV"
+    compared = ["Grid_Independence_%", npv_column]
     missing = [column for column in ("Grid_Independence_%", "NPV") if column not in table]
     if missing:
         raise ValueError(f"The designs have no column {' and no column '.join(missing)}")
@@ -3136,14 +3245,14 @@ def pick_designs(
     if currency is not None and "currency" in table and set(table["currency"].dropna().astype(str)) - {currency}:
         raise ValueError(f"The table records {currency}, but its currency column names another currency")
     rows = _feasible_rows(table)
-    if table[["Grid_Independence_%", "NPV"]].iloc[rows].isna().any(axis=None):
-        raise ValueError("A feasible design has no finite Grid_Independence_% or NPV")
+    if table[compared].iloc[rows].isna().any(axis=None):
+        raise ValueError(f"A feasible design has no finite Grid_Independence_% or {npv_column}")
     independence, npv = (
         pd.to_numeric(table[column], errors="coerce").to_numpy(dtype=float, na_value=np.nan)[rows]
-        for column in ("Grid_Independence_%", "NPV")
+        for column in compared
     )
     if not (np.isfinite(independence).all() and np.isfinite(npv).all()):
-        raise ValueError("A feasible design has no finite Grid_Independence_% or NPV")
+        raise ValueError(f"A feasible design has no finite Grid_Independence_% or {npv_column}")
 
     # Best first. lexsort is stable, so a full tie keeps the order of the table.
     order = np.lexsort((-independence, -npv))

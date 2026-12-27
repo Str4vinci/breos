@@ -1633,8 +1633,9 @@ years = 10
   list replaces the old one whole.
 - Monte Carlo takes them too; see
   [Support and loans in a study](monte-carlo.md#support-and-loans-in-a-study).
-- The optimizer and energy communities do not take them yet. For a projected design, call `financed_projection` on its yearly money; see
-  [Cost analysis](../api/cost-analysis.md).
+- A sizing search takes them; see
+  [Size a system with support and a loan](optimization.md#size-a-system-with-support-and-a-loan).
+- Energy communities do not take them yet.
 
 ## Estimated battery residual value
 
