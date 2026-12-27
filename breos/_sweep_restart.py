@@ -151,6 +151,9 @@ def open_sweep_records(
             header.pop(name, None)
         else:
             header.setdefault(name, APP_CONFIG_FIELDS[name].default)
+            if type(header[name]) is int:
+                # A run reads 1 and 1.0 alike.
+                header[name] = float(header[name])
     if extend_from is None:
         earlier = None
     elif "projection_years" in grid:
