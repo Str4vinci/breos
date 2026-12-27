@@ -142,6 +142,8 @@ within the horizon has no payback year, so the payback statistics cover only
 the runs that paid back.
 `payback_probability` gives the share of runs that did. Read the two together:
 a payback median of 9.8 years means little if only 60% of runs pay back.
+`negative_probability` in the summary of `npv_savings`, and of `financed_npv`, is the
+share of runs that end with a loss.
 The provenance file and the `--json` output are standard JSON, so a statistic
 with no defined value is written as `null`, never as `NaN` or `Infinity`.
 
@@ -224,7 +226,9 @@ deviation of the change of the logarithm of the price from one year to the next:
 0.06 means that the price typically ends a year about 6 % above or below its
 expected growth. `price_correlation`, from -1 to 1, is the correlation of the two
 changes in one year. It is needed with both uncertainties and has no default. The
-values above are an example, not a recommendation.
+values above are an example, not a recommendation. On the command line the
+three are `--import-price-uncertainty`, `--export-price-uncertainty` and
+`--price-correlation`.
 
 You can take the value from the price history of a country. From the yearly means
 of Eurostat's household prices with taxes (`nrg_pc_204`, 2500 to 5000 kWh a year,
@@ -255,9 +259,6 @@ market, can change more.
   factors on the expected prices of the last year. With `collect_yearly`, the yearly
   table has `Import_Price_Factor` and `Export_Price_Factor`.
 - `battery_replacement_decision = "economic"` and `[vehicle]` do not support it.
-
-`negative_probability` in the summary of `npv_savings`, and of `financed_npv`, is the
-share of runs that end with a loss.
 
 ## Support and loans in a study
 
