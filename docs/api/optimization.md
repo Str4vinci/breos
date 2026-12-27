@@ -62,8 +62,10 @@ forecast of distinct future weather years.
 Optional `tariff`, `reference_tariff` and `smart_charging` tables use the
 App's schema and validation; the
 [optimization guide](../getting-started/optimization.md#price-a-design-with-a-time-of-use-tariff)
-describes how a search uses them. The experimental, App-only
-`daily_persistence` smart-charging mode raises `ValueError`.
+describes how a search uses them. The experimental `daily_persistence`
+smart-charging mode plans each day of each design for itself. It raises
+`ValueError` with BLAST ageing, `weather_by_year`, a restart file or a `forecast`
+other than `"persistence"`.
 
 ZEB remains a reported diagnostic in projected mode. Set
 `constraints.enforce_zeb = true` to require a projected lifetime ZEB ratio of

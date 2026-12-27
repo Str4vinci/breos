@@ -22,7 +22,7 @@ battery on every step. Discharging in every period is greedy dispatch.
 App runs ``fixed_target`` and ``discharge_only`` on their resolved
 instructions, which the tariff calendar fixes before the run.
 
-``daily_persistence`` is experimental and App-only (ADR 0002 A12). It keeps
+``daily_persistence`` is experimental and runs in App and the optimizer (ADR 0002 A12). It keeps
 the fixed-target layout but chooses each day's target at runtime: a private
 controller (``breos._daily_persistence``) re-plans every civil day from a
 forecast that repeats the last complete observed day. It has no static

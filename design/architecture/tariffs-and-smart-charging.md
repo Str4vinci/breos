@@ -121,7 +121,7 @@ instructions reproduce greedy dispatch bit for bit.
 | `disabled` (or no table) | Greedy self-consumption | Yes | Yes | Yes |
 | `fixed_target` | Grid-charges toward `target_usable_fraction` in `charge_periods`; discharges in `discharge_periods` | Yes | Yes | Yes |
 | `discharge_only` | Discharges only in `discharge_periods`; never grid-charges | Yes | Yes | Yes |
-| `daily_persistence` (experimental) | Plans one target per civil day from the last complete observed day (A12), or per charge window from its start (A19) | Yes | Refused | Refused |
+| `daily_persistence` (experimental) | Plans one target per civil day from the last complete observed day (A12), or per charge window from its start (A19) | Yes | Refused | Yes, on the persistence forecast |
 
 The amendments to ADR 0002 settle these conventions:
 

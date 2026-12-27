@@ -478,11 +478,16 @@ charging or `discharge_only`, which the optimizer applies as App does. It is che
 it, with `battery_kwh` taken from the design, or from
 `constraints.max_battery_kwh` for a search. The instructions are resolved once
 per search; a candidate without a battery ignores them. Results record them
-in `provenance["smart_charging"]`. The experimental `daily_persistence` mode
-plans each day while a single run goes, so the optimizer refuses it before
-any candidate runs. See [Smart charging](configuration.md#smart-charging).
+in `provenance["smart_charging"]`. See [Smart charging](configuration.md#smart-charging).
 
-With either supported smart-charging mode, set `export_periods` in
+The experimental `daily_persistence` mode works too: each candidate with a
+battery plans its own days, with the same result as `App`. A candidate takes
+several times as long as with `fixed_target`; on the Python backend it takes much longer,
+so install `breos[fast]`. The mode cannot be combined with BLAST ageing,
+`weather_by_year`, a `forecast` other than `"persistence"`, or a restart file.
+A planner is not always better than a fixed target, so compare both.
+
+With `fixed_target` or `discharge_only`, set `export_periods` in
 `[smart_charging]` and give each period a storage export price in
 `[export].prices`. The battery serves the load
 first and can export down to `export_min_soc`, which defaults to `battery.min_soc`.

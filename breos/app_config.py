@@ -3045,8 +3045,8 @@ SMART_CHARGING_TABLE = TableSpec(
             "`daily_persistence` the floor is each day's planned target, and 0 on a day with no grid target"
         ),
         "mode": (
-            "`fixed_target` charges from the grid toward a fixed target; `daily_persistence` (experimental, App "
-            "only) plans each day's target; `discharge_only` discharges only in `discharge_periods` and never "
+            "`fixed_target` charges from the grid toward a fixed target; `daily_persistence` (experimental, not in "
+            "Monte Carlo) plans each day's target; `discharge_only` discharges only in `discharge_periods` and never "
             "charges from the grid; `disabled` is greedy self-consumption"
         ),
         "target_usable_fraction": (

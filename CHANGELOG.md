@@ -29,6 +29,9 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   `minimum_grant`, the smallest grant that brings its NPV to zero, with its share
   of the investment.
 - `cost_analysis_projection` records its discount rate in `attrs["discount_rate"]`.
+- The optimizer takes the experimental `smart_charging.mode = "daily_persistence"`:
+  each design with a battery plans its own days, as in `App`. Not with BLAST
+  ageing, `weather_by_year`, a restart file or another `forecast`.
 
 ### Changed
 

@@ -21,6 +21,7 @@ from typing import Any, Callable, Dict, Iterator, Mapping, Optional, Sequence, T
 import numpy as np
 import pandas as pd
 
+from breos._daily_persistence import DailyPersistenceController, daily_persistence_provenance
 from breos._projection_money import ProjectedMoney, YearColumns, money_from_frames, projected_money
 from breos._restart_file import RestartFile, pack_record, unpack_record
 from breos._used_battery import UsedPack, used_pack
@@ -70,6 +71,7 @@ from breos.optimization_config import (
     positive_integer,
     resolve_optimization_config,
     resolve_run_settings,
+    uses_daily_planner,
 )
 from breos.projection import (
     END_OF_LIFE_RULE,
@@ -95,7 +97,7 @@ from breos.pv.model_options import (
 )
 from breos.pv.tracker_shading import DualAxisLayout
 from breos.result_schema import RESULT_SCHEMA_VERSION
-from breos.smart_charging import resolve_instructions, smart_charging_provenance
+from breos.smart_charging import PLANNER_MODES, resolve_instructions, smart_charging_provenance
 from breos.solar import (
     DEFAULT_PVWATTS_LOSSES,
     PVModuleParams,
@@ -488,6 +490,7 @@ def _evaluate_projected_design_metrics(
     ac_output_scale: float = 1.0,
     tariff: ResolvedTariff | None = None,
     instructions: DispatchInstructions | None = None,
+    day_controller: DailyPersistenceController | None = None,
     reference_tariff: ResolvedTariff | None = None,
     reference_import_price_escalation: Optional[float] = None,
     currency: str = DEFAULT_CURRENCY,
@@ -555,6 +558,12 @@ def _evaluate_projected_design_metrics(
         battery_inverter_own_life=batt_spec.get("inverter_lifetime_years") is not None,
     )
     has_battery = battery_kwh > 0.0
+    # The planner needs a battery that dispatch does not treat as absent.
+    plans_days = not is_pv_only_dispatch(
+        battery_kwh * 1000.0,
+        float(batt_spec.get("max_soc", DEFAULT_MAX_SOC)),
+        float(batt_spec.get("min_soc", DEFAULT_MIN_SOC)),
+    )
     battery_export = has_battery and instructions is not None and instructions.export_soc_floor is not None
     site_limited = storage_export is not None and storage_export.has_site_limit
     site_import_limit_w, site_export_limit_w = (
@@ -633,6 +642,7 @@ def _evaluate_projected_design_metrics(
             initial_carry=initial_carry,
             tariff=tariff,
             instructions=instructions if has_battery else None,
+            day_controller=day_controller if plans_days else None,
             reference_tariff=reference_tariff,
             # A one-design evaluation reports its compile cost, as an App run does.
             observe_jit_per_year=return_tables,
@@ -769,6 +779,8 @@ class _OptimizationTariff:
     currency: str
     tariff: ResolvedTariff | None = None
     instructions: DispatchInstructions | None = None
+    # Plans each day of each design that has a battery, in place of the instructions.
+    day_controller: DailyPersistenceController | None = None
     smart_charging: Dict[str, Any] | None = None
     # The no-system reference tariff and its configured escalation (None:
     # the financials import escalation), and its provenance record.
@@ -799,7 +811,12 @@ class _OptimizationTariff:
 
 
 def _resolve_optimization_tariff(
-    config: dict[str, Any], index: pd.DatetimeIndex, battery_kwh: float, battery_key: str = "battery_kwh"
+    config: dict[str, Any],
+    index: pd.DatetimeIndex,
+    battery_kwh: float,
+    battery_key: str = "battery_kwh",
+    *,
+    execution_backend: str,
 ) -> _OptimizationTariff:
     """Adapt the optimizer's config to the shared tariff and dispatch validation.
 
@@ -807,8 +824,8 @@ def _resolve_optimization_tariff(
     design's for a fixed design, ``constraints.max_battery_kwh`` for a search;
     ``battery_key`` names which, for the error when it is zero.
     The instructions are resolved once, on the tariff's calendar, and replayed
-    every project year, as App does. A candidate without a battery ignores
-    them. A ``[reference_tariff]`` is resolved on the same calendar and
+    every project year, as App does; the daily planner decides anew for each
+    candidate. A candidate without a battery ignores both. A ``[reference_tariff]`` is resolved on the same calendar and
     prices the no-system household of every candidate.
     """
     from breos.app_config import resolve_reference_tariff_spec, resolve_tariff_controls, resolve_tariff_spec
@@ -868,17 +885,24 @@ def _resolve_optimization_tariff(
                 import_price_escalation=effective,
             ),
         }
-    instructions = resolve_instructions(smart_charging, tariff) if smart_charging is not None else None
+    instructions = day_controller = controls_record = None
+    if smart_charging is not None and smart_charging.mode in PLANNER_MODES:
+        assert tariff is not None
+        day_controller = DailyPersistenceController.for_run(
+            smart_charging, tariff, freq=resolution, execution_backend=execution_backend
+        )
+        controls_record = daily_persistence_provenance(smart_charging, tariff)
+    elif smart_charging is not None:
+        instructions = resolve_instructions(smart_charging, tariff)
+        if instructions is not None and tariff is not None:
+            controls_record = smart_charging_provenance(smart_charging, instructions, tariff)
     return _OptimizationTariff(
         tariff=tariff,
         currency=config["currency"],
         export=export,
         instructions=instructions,
-        smart_charging=(
-            smart_charging_provenance(smart_charging, instructions, tariff)
-            if smart_charging is not None and instructions is not None and tariff is not None
-            else None
-        ),
+        day_controller=day_controller,
+        smart_charging=controls_record,
         **reference,
     )
 
@@ -1274,7 +1298,11 @@ class _DesignStudy:
         grid = cast(pd.DatetimeIndex, frames[0].index if frames else weather.index)
         houseload = houseload.to_frame(name="Load") if isinstance(houseload, pd.Series) else houseload
         _require_load_on_weather_steps(tmy_data, grid, houseload, config)
-        pricing = _resolve_optimization_tariff(config, grid, battery_kwh, battery_key)
+        pricing = _resolve_optimization_tariff(
+            config, grid, battery_kwh, battery_key, execution_backend=execution_backend
+        )
+        if frames is not None and pricing.day_controller is not None:
+            raise ValueError("weather_by_year is not supported with smart_charging.mode = 'daily_persistence'")
         years = config["simulation"]["years_projection"]
         if frames is not None and len(frames) != years:
             raise ValueError(f"weather_by_year has {len(frames)} years, expected {years}")
@@ -1477,6 +1505,7 @@ class _DesignStudy:
             ac_output_scale=config["ac_output_scale"],
             tariff=self.pricing.tariff,
             instructions=self.pricing.instructions,
+            day_controller=self.pricing.day_controller,
             reference_tariff=self.pricing.reference_tariff,
             reference_import_price_escalation=self.pricing.reference_import_price_escalation,
             currency=self.pricing.currency,
@@ -2417,11 +2446,15 @@ def _require_pymoo(function: str) -> None:
         ) from _PYMOO_IMPORT_ERROR
 
 
-def _refuse_economic_restart(config: Mapping[str, Any]) -> None:
+def _refuse_unsaved_study(config: Mapping[str, Any]) -> None:
     if config["battery"].get("replacement_decision") == "economic":
         raise ValueError(
             "restart_file cannot save a study with battery.replacement_decision = 'economic'; "
             "use 'threshold', or run it without restart_file"
+        )
+    if uses_daily_planner(config["smart_charging"]):
+        raise ValueError(
+            "restart_file cannot save a study with smart_charging.mode = 'daily_persistence'; run it without restart_file"
         )
 
 
@@ -2570,7 +2603,7 @@ def optimize_system_multi_objective(
 
     n_procs = _worker_count(n_procs)
     if restart_file is not None:
-        _refuse_economic_restart(config)
+        _refuse_unsaved_study(config)
 
     # Before the worker pool exists. An NSGA-II run is long and a missing
     # optional dependency should not surface as a traceback from inside a pool
@@ -2819,6 +2852,7 @@ def extend_search_horizon(
     """
     _require_pymoo("extend_search_horizon")
     config = resolve_optimization_config(config)
+    _refuse_unsaved_study(config)
     n_procs = _worker_count(n_procs)
     if Path(saved_search).resolve() == Path(restart_file).resolve():
         raise ValueError("restart_file must be a different file from saved_search, which an extension only reads")
@@ -3033,7 +3067,7 @@ def evaluate_design_list(
         }
     )
     if restart_file is not None:
-        _refuse_economic_restart(config)
+        _refuse_unsaved_study(config)
     requested_backend = execution_backend
     execution_backend = require_backend(requested_backend)
     problem = SolarDesignProblem(
