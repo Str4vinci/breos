@@ -82,6 +82,10 @@ def read_price_file(path: str) -> PriceSeries:
         raise FileNotFoundError(f"tariff.price_file not found: {path}")
     content = source.read_bytes()
     table = pd.read_csv(io.BytesIO(content), dtype=str, keep_default_na=False, encoding="utf-8-sig")
+    # pandas renames a repeated column, so count the names in the header itself.
+    header = pd.read_csv(io.BytesIO(content), header=None, nrows=1, dtype=str, encoding="utf-8-sig").iloc[0].tolist()
+    if repeated := [name for name in PRICE_FILE_COLUMNS if header.count(name) > 1]:
+        raise ValueError(f"{path} has more than one column {', '.join(repeated)}")
     missing = [name for name in PRICE_FILE_COLUMNS if name not in table.columns]
     if missing:
         raise ValueError(f"{path} has no column {', '.join(missing)}; it needs {', '.join(PRICE_FILE_COLUMNS)}")

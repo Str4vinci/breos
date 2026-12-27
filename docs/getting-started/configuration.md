@@ -1715,6 +1715,7 @@ date,import_price_per_kwh,export_price_per_kwh
   `weather_year = 2025`.
 - `provenance.tariff.price_file` records the hash of the file. `App.revalue` takes
   another file, and simulates the run again when the battery follows the prices.
+  It keeps the prices that the run read: after you edit the file, build a new App.
 - Monte Carlo, the optimizer, energy communities, a vehicle and `--restart-file` do
   not support it yet.
 
