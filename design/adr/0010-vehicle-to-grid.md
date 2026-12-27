@@ -10,6 +10,9 @@
   policy (G2), and the EEG options tied to the market premium (Regulatory
   setting, G3, G5). This revision makes them. V2G adds no gate to 0.8.0.
 - **Date:** 2026-11-14; revised 2026-11-27.
+- **Note, 2026-12-27:** where this record says 0.10 for dynamic prices, a price
+  series for each step, demand response or a planner export objective, read "a
+  later release". None of them is in 0.10.0.
 
 ## Context
 

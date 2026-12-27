@@ -796,8 +796,9 @@ row contains the same energy fields as `monthly` aggregated to a year, plus
 
 ### `financial`
 
-A list of dicts with one row per year (year 0 is the investment row). From
-the quickstart run:
+A list of dicts with one row per year (year 0 is the investment row). From a
+saved run of the quickstart system; your own values depend on the weather and
+the prices:
 
 ```python
 {"year": 0, "balance": -7788.41, "reference": 0.0}
