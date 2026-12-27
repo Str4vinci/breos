@@ -1000,7 +1000,7 @@ oracle.
 - **Unchanged.** The dispatch kernel, the planner's solve, and every
   configuration accepted before; App goldens are bit-identical.
 
-## Amendment 22 (2026-12-27, proposed): one planned target per hour
+### A22. One planned target per hour — Proposed 2026-12-27
 
 A12 gives a civil day one target. `target_interval = "hour"` gives each hour its
 own, planned together at the same midnight.
