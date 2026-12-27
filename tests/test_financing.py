@@ -213,6 +213,8 @@ def test_a_later_refund_can_come_on_top_of_a_loan_for_the_whole_invoice():
     [
         ({"support": Support(amount=100.0, paid_in_years=[11])}, "year 11, after the project of 10 years"),
         ({"support": Support(amount=1100.0)}, "support .* more than the investment"),
+        ({"support": Support(amount=1000.01)}, "support .* more than the investment"),
+        ({"loan": Loan(amount=1000.01, rate=0.02, years=5)}, "together more than"),
         ({"support": Support(share=0.5), "loan": Loan(share=0.6, rate=0.02, years=5)}, "together more than"),
     ],
 )

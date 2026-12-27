@@ -244,13 +244,13 @@ def owner_payments(
     principal = 0.0 if loan is None else loan.principal(investment)
     on_day_one = float(support_paid[0])
     # An amount in whole cents can be above the investment by less than one. It then pays the investment, no more.
-    most = investment + _CENT
-    if support_total > most:
+    most = investment + _CENT - 1e-9
+    if support_total >= most:
         raise ValueError(f"The support ({support_total:.2f}) is more than the investment ({investment:.2f})")
     if support_total > investment:
         support_paid *= investment / support_total
         on_day_one = float(support_paid[0])
-    if on_day_one + principal > most:
+    if on_day_one + principal >= most:
         raise ValueError(
             f"Support on day one ({on_day_one:.2f}) and loan ({principal:.2f}) are together more than "
             f"the investment ({investment:.2f})"
