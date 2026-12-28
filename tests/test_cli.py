@@ -1050,6 +1050,54 @@ def test_a_sweep_knows_the_weather_and_load_files_that_the_config_does_not_name(
     assert "lisbon_tmy_2014_nsrdb.csv" not in files
 
 
+INPUT_FILES_CONFIG = """
+location = "porto"
+start_date = "2026-01-01"
+n_modules = 8
+annual_consumption_kwh = 3500
+load_profile = "custom"
+load_profile_file = "load.csv"
+load_profile_unit = "kWh"
+battery_kwh = 5.0
+battery_temperature = "house.csv"
+
+[vehicle]
+mode = "v1g"
+battery_kwh = 40
+departure_soc = 0.8
+charger_ac_rating_kw = 7.4
+charger_efficiency = 0.94
+battery_cost_per_kwh = 120
+battery_temperature = "car.csv"
+schedule = { file = "trips.csv" }
+"""
+
+
+@pytest.mark.parametrize("command", ["run", "run --dry-run", "montecarlo"])
+@pytest.mark.parametrize("output", ["config.toml", "weather.csv", "load.csv", "house.csv", "car.csv", "trips.csv"])
+def test_run_and_montecarlo_refuse_an_input_file_as_output_before_simulating(
+    monkeypatch, tmp_path, capsys, command, output
+):
+    from breos import montecarlo
+
+    def never(*_args, **_kwargs):
+        raise AssertionError("a simulation ran")
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cli.App, "simulate", never)
+    monkeypatch.setattr(montecarlo, "run_montecarlo", never)
+    for name in ("weather.csv", "load.csv", "house.csv", "car.csv", "trips.csv"):
+        (tmp_path / name).write_text("user data", encoding="utf-8")
+    weather = '\n[montecarlo]\nweather_file = "weather.csv"\n' if command == "montecarlo" else ""
+    top = "" if command == "montecarlo" else 'weather_file = "weather.csv"\n'
+    (tmp_path / "config.toml").write_text(top + INPUT_FILES_CONFIG + weather, encoding="utf-8")
+    before = {path.name: path.read_bytes() for path in tmp_path.iterdir()}
+
+    assert cli.main([*command.split(), "--config", "config.toml", "--output", output]) == 1
+    assert "conflicts with an input" in capsys.readouterr().err
+    assert {path.name: path.read_bytes() for path in tmp_path.iterdir()} == before
+
+
 def test_sweep_resolves_every_grid_point_before_the_first_run(monkeypatch, tmp_path, capsys):
     simulated = []
     monkeypatch.setattr(cli.App, "simulate", lambda self: simulated.append(self))
