@@ -2,6 +2,15 @@
 
 All notable changes to BREOS are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased]
+
+### Fixed
+
+- `InverterSpec.as_app_config()` passes the AC cable and the lifetime to App. It
+  refuses a spec with an efficiency curve, temperature derating, night consumption
+  or `charges_battery=False`, which App takes only in its `inverters` table. It used
+  to drop all of these without a message.
+
 ## [0.10.0] - 2027-01-01
 
 BREOS 0.10.0 sizes and prepares systems on trackers, models used batteries, has

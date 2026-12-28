@@ -154,3 +154,32 @@ def test_startup_can_be_below_the_mppt_window_and_specs_round_trip():
     assert InverterSpec(**asdict(spec)) == spec
     with pytest.raises(FrozenInstanceError):
         spec.nominal_power_w = 5000
+
+
+def test_the_cable_and_lifetime_reach_app():
+    cable = {"length_m": 25, "cross_section_mm2": 4, "phases": 1, "voltage_v": 230}
+    spec = InverterSpec(nominal_power_w=4000, ac_cable=cable, lifetime_years=10)
+    resolved = resolve_app_config(
+        {"location": "porto", "n_modules": 12, "annual_consumption_kwh": 4000, **spec.as_app_config()}
+    )
+    assert resolved.cfg["ac_cable"] == cable
+    assert resolved.ac_cable is not None
+    assert resolved.cfg["inverter_lifetime_years"] == 10
+
+
+@pytest.mark.parametrize(
+    "given",
+    [
+        {"efficiency_curve": {"output_fraction": [0.1, 1.0], "efficiency": [[0.9, 0.96]]}},
+        {"temperature_derating": {"ambient_temp_c": [40, 60], "max_output_fraction": [1.0, 0.8]}},
+        {"night_consumption_w": 5},
+        {"charges_battery": False},
+    ],
+)
+def test_a_value_app_takes_only_in_its_inverters_table_is_not_dropped(given):
+    with pytest.raises(ValueError, match=f"{next(iter(given))}.*'inverters' table"):
+        InverterSpec(nominal_power_w=4000, **given).as_app_config()
+
+
+def test_no_night_consumption_is_not_refused():
+    assert InverterSpec(nominal_power_w=4000, night_consumption_w=0).as_app_config()["inverter_ac_rating_kw"] == 4.0
