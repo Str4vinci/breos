@@ -152,7 +152,8 @@ oversubscribe the CPUs.
 
 ## Repository validation material
 
-`tools/parity/` contains development-only comparison commands for the App,
-Monte Carlo, detailed-versus-summary simulation and instruction scenarios.
+`tools/parity/` contains development-only comparison commands for the App and
+instruction scenarios. The tests compare Monte Carlo studies on both backends and
+the detailed simulation with the summary.
 They do not add generated results, licensed inputs, or another runtime
 implementation to the package.

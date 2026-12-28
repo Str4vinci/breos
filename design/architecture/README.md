@@ -12,7 +12,6 @@ once they ship; git history keeps them.
 | [Numba dispatch backend](numba-dispatch-backend.md) | Current design: bit-identity contract and backend boundaries |
 | [BLAST degradation engine](blast-degradation-engine.md) | Current design, with deferred Monte Carlo and resistance work |
 | [Battery degradation policy](battery-degradation-policy.md) | Active maintainer policy |
-| [String inverter sizing](string-inverter-sizing.md) | Proposed capability |
 
 Use `ROADMAP.md` for public release intent and GitHub issues for active
 discussion. Update user-facing `docs/` only when behavior is implemented and
