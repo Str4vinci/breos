@@ -12,6 +12,9 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 - `breos montecarlo` checks its outputs against the load, battery temperature and
   car trip files before the study. It used to refuse them only after the last run,
   so the results were lost.
+- The battery export margin in `provenance.smart_charging.export_margin_table`, and
+  its warning, use the efficiency stated in `[[inverters]]`. They used the top-level
+  `inverter_efficiency`, 0.96 by default. Energy and money results do not change.
 
 ## [0.10.0] - 2027-01-01
 
