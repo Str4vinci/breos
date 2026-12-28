@@ -79,7 +79,16 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   `BatteryConfig`, `simulate_energy_balance` and the battery of a vehicle keep
   the default `0`.
 
-## [0.10.0] - 2026-12-26
+### Fixed
+
+- `breos run --output` refuses a path that is the config, weather, load, battery
+  temperature or car trip file of the run. It used to write the result over that
+  file.
+- `breos montecarlo` checks its outputs against the load, battery temperature and
+  car trip files before the study. It used to refuse them only after the last run,
+  so the results were lost.
+
+## [0.10.0] - 2027-01-01
 
 BREOS 0.10.0 sizes and prepares systems on trackers, models used batteries, has
 cost presets for 25 European countries and lets long studies continue after an

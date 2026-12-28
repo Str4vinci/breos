@@ -50,7 +50,7 @@ from breos.io import nonfinite_to_none
 from breos.load_profiles import PROFILES, resolve_profile_file
 from breos.meter_files import METER_SOURCES
 from breos.pv_modules import MODULES
-from breos.resources import load_config_json, rlp_resource
+from breos.resources import load_config_json
 from breos.solar import resolve_pvwatts_losses
 from breos.utils import package_version
 
@@ -127,11 +127,16 @@ def _json_text(data: Any, what: str, **kwargs: Any) -> str:
 def _run(args: argparse.Namespace) -> int:
     config = _build_config(args)
     _ignore_unused_runner_sections(config, command="run")
+    if args.output:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")  # The run below gives the same warnings.
+            inputs = _run_input_files(resolve_app_config(config))
+        if args.config is not None:
+            inputs.append(args.config)
+        _check_output_paths(inputs, [args.output], "run output", make_parents=False)
     if args.dry_run:
         return _write_payload(_resolved_config_summary(config), args, "the resolved config")
 
-    if args.output:
-        _check_writable([args.output], make_parents=False)
     app = App(config)
     app.simulate()
     # An undefined metric (an LCOE with no production) is reported as null.
@@ -909,7 +914,6 @@ def _sweep(args: argparse.Namespace) -> int:
 
 def _run_input_files(resolved: ResolvedAppConfig) -> list[Path]:
     """The weather, load, battery temperature, price and car trip files that a run reads."""
-    from breos.vehicle.config import VehicleScheduleSpec
     from breos.weather import _weather_metadata_sidecar_path, parse_weather_filename
 
     cfg = resolved.cfg
@@ -926,7 +930,15 @@ def _run_input_files(resolved: ResolvedAppConfig) -> list[Path]:
         weather = []
     if resolved.smart_charging is not None:
         weather += [Path(path) for path in resolved.smart_charging.forecast_weather_files]
-    files = [*weather, *map(_weather_metadata_sidecar_path, weather)]
+    return [*weather, *map(_weather_metadata_sidecar_path, weather), *_load_and_vehicle_files(resolved)]
+
+
+def _load_and_vehicle_files(resolved: ResolvedAppConfig) -> list[Path]:
+    """The load, battery temperature and car trip files that a run reads."""
+    from breos.vehicle.config import VehicleScheduleSpec
+
+    cfg = resolved.cfg
+    files: list[Path] = []
     try:
         load = resolve_profile_file(
             cfg["load_profile"], cfg["resolution"], cfg["rlp_directory"], cfg["load_profile_file"]
@@ -948,7 +960,9 @@ def _run_input_files(resolved: ResolvedAppConfig) -> list[Path]:
     return files
 
 
-def _check_output_paths(inputs: list[Path], outputs: list[Path], what: str = "Monte Carlo output") -> None:
+def _check_output_paths(
+    inputs: list[Path], outputs: list[Path], what: str = "Monte Carlo output", make_parents: bool = True
+) -> None:
     """Check all destinations before writing any file, including links to existing files."""
     protected = [path.resolve() for path in inputs]
     for output in outputs:
@@ -957,7 +971,7 @@ def _check_output_paths(inputs: list[Path], outputs: list[Path], what: str = "Mo
             if path == other or (path.exists() and other.exists() and path.samefile(other)):
                 raise ValueError(f"{what} {output} conflicts with an input or another output ({other})")
         protected.append(path)
-    _check_writable(outputs)
+    _check_writable(outputs, make_parents)
 
 
 def _check_writable(outputs: list[Path], make_parents: bool = True) -> None:
@@ -1056,6 +1070,9 @@ def _montecarlo(args: argparse.Namespace) -> int:
     sidecar = _weather_metadata_sidecar_path(weather_path)
     if sidecar.exists():
         inputs.append(sidecar)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")  # The study gives the same warnings.
+        inputs += _load_and_vehicle_files(resolve_app_config(config))
     _check_output_paths(inputs, outputs)
     if args.plots:
         # Fail before the run, not after it, when the plots extra is missing.
@@ -1070,18 +1087,7 @@ def _montecarlo(args: argparse.Namespace) -> int:
     metadata = result.provenance.get("runtime_weather", {}).get("metadata", {})
     weather_digest = metadata.get("sha256") or _sha256(weather_path)
     profile = result.provenance.get("load_profile", {})
-    if profile.get("file"):
-        source = rlp_resource(profile["file"]) if profile.get("packaged") else Path(profile["file"])
-        if isinstance(source, Path):
-            inputs.append(source)
-    resolved = result.provenance.get("resolved_config", config)
-    for section in (resolved, resolved.get("vehicle") or {}):
-        temperature = section.get("battery_temperature")
-        if isinstance(temperature, str) and temperature.lower() != "weather":
-            inputs.append(Path(temperature))
-    trips = ((resolved.get("vehicle") or {}).get("schedule") or {}).get("file")
-    if trips is not None:
-        inputs.append(Path(trips))
+    # Links and folders may have changed during a long study.
     _check_output_paths(inputs, outputs)
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
