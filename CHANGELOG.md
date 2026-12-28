@@ -2,6 +2,14 @@
 
 All notable changes to BREOS are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased]
+
+### Fixed
+
+- The battery export margin in `provenance.smart_charging.export_margin_table`, and
+  its warning, use the efficiency stated in `[[inverters]]`. They used the top-level
+  `inverter_efficiency`, 0.96 by default. Energy and money results do not change.
+
 ## [0.10.0] - 2027-01-01
 
 BREOS 0.10.0 sizes and prepares systems on trackers, models used batteries, has

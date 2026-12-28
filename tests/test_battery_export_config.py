@@ -95,3 +95,14 @@ def test_app_reports_the_stationary_margin_at_the_revalued_export_price():
     margin = revalued["provenance"]["smart_charging"]["export_margin_table"][0]
     assert margin["export_price"] == 0.08
     assert margin["margin"] == pytest.approx(0.08 * 0.95 * 0.9 * 0.96 - 0.10)
+
+
+def test_the_margin_uses_the_efficiency_of_the_inverters_table():
+    inverter = {"nominal_power_w": 4000, "inverter_efficiency": 0.8, "mppts": [{}]}
+    strings = {
+        "inverters": [inverter],
+        "pv_strings": [{"inverter": 0, "mppt": 0, "array": 0, "modules": 8}],
+        "electrical_environment": {"min_design_temp_c": -5, "max_ambient_temp_c": 40},
+    }
+    resolved = resolve_app_config(config(TARGET, battery_rte=0.9, n_modules=8, **strings))
+    assert resolved.smart_charging.export_margins[0].margin == pytest.approx(0.22 * 0.95 * 0.9 * 0.8 - 0.10)
