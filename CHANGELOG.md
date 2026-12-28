@@ -18,6 +18,9 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 - The `resolved_config` of a run with `[[inverters]]` can be run again. BREOS accepts
   `inverter_ac_rating_kw` and `inverter_efficiency` beside `[[inverters]]` when they
   equal the values the inverters give, and still refuses other values.
+- The optimizer refuses a grid carbon intensity in `[emissions]` that is negative,
+  not finite or not a number. A negative one gave avoided emissions with the wrong
+  sign.
 
 ## [0.10.0] - 2027-01-01
 

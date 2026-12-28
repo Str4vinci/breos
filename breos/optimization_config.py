@@ -423,7 +423,13 @@ SIMULATION_TABLE = TableSpec(
     },
 )
 INVERTER_TABLE = TableSpec("inverter", keys={"efficiency": number(minimum=0, maximum=1, min_exclusive=True)})
-EMISSIONS_TABLE = TableSpec("emissions", keys={field.name: anything for field in fields(EmissionsParams)})
+EMISSIONS_TABLE = TableSpec(
+    "emissions",
+    keys={
+        field.name: _optional(number(minimum=0)) if field.name.endswith("_gco2_kwh") else anything
+        for field in fields(EmissionsParams)
+    },
+)
 
 # Every table the optimizer reads, by its top-level key. [tariff],
 # [reference_tariff], [smart_charging] and [export] are the App's own tables.
