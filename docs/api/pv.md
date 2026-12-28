@@ -50,7 +50,10 @@ app = App({"location": "porto", "n_modules": 12,
 ```
 
 The adapter supplies the AC rating in kW, clears the sizing ratio, and supplies
-efficiency only when known. The aggregate simulation consumes those values;
+the efficiency, AC cable and lifetime only when known. It refuses a spec with an
+efficiency curve, temperature derating, night consumption or
+`charges_battery=False`, which App takes only in its `inverters` table. The
+aggregate simulation consumes the supplied values;
 the stored DC/MPPT limits do not enable topology validation or per-MPPT
 simulation. Unknown efficiency leaves the engine's existing assumption in place.
 

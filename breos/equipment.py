@@ -2,7 +2,7 @@
 
 The specification stores hardware limits; it does not validate a string topology
 or make the aggregate simulator model individual MPPTs. ``as_app_config`` supplies
-only the AC nameplate and optional efficiency the simulator actually consumes.
+what App's top-level keys take: the AC nameplate, efficiency, AC cable and lifetime.
 """
 
 import math
@@ -267,19 +267,43 @@ class InverterSpec:
         ):
             _ordered(self, lower, upper)
 
-    def as_app_config(self) -> dict[str, float | None]:
+    def as_app_config(self) -> dict[str, Any]:
         """Select this nameplate in App, clearing any previous sizing ratio.
 
         Merge into the caller's configuration before construction. When efficiency
         is unknown, App keeps its existing/default efficiency assumption. DC/MPPT
         limits remain metadata: passing them does not add string-aware simulation.
+
+        Raises:
+            ValueError: If the spec has an efficiency curve, temperature derating,
+                night consumption or ``charges_battery=False``. App takes these only
+                in its ``inverters`` table.
         """
-        config: dict[str, float | None] = {
+        only_in_table = [
+            name
+            for name, given in (
+                ("efficiency_curve", self.efficiency_curve is not None),
+                ("temperature_derating", self.temperature_derating is not None),
+                ("night_consumption_w", bool(self.night_consumption_w)),
+                ("charges_battery", not self.charges_battery),
+            )
+            if given
+        ]
+        if only_in_table:
+            raise ValueError(
+                f"as_app_config cannot pass {', '.join(only_in_table)} to App; describe this inverter in App's "
+                "'inverters' table instead"
+            )
+        config: dict[str, Any] = {
             "inverter_ac_rating_kw": self.nominal_power_w / 1000,
             "inverter_loading_ratio": None,
         }
         if self.inverter_efficiency is not None:
             config["inverter_efficiency"] = self.inverter_efficiency
+        if self.ac_cable is not None:
+            config["ac_cable"] = dict(self.ac_cable)
+        if self.lifetime_years is not None:
+            config["inverter_lifetime_years"] = self.lifetime_years
         return config
 
 

@@ -87,6 +87,10 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 - `breos montecarlo` checks its outputs against the load, battery temperature and
   car trip files before the study. It used to refuse them only after the last run,
   so the results were lost.
+- `InverterSpec.as_app_config()` passes the AC cable and the lifetime to App. It
+  refuses a spec with an efficiency curve, temperature derating, night consumption
+  or `charges_battery=False`, which App takes only in its `inverters` table. It used
+  to drop all of these without a message.
 
 ## [0.10.0] - 2027-01-01
 
