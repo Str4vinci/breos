@@ -2,7 +2,7 @@
 
 All notable changes to BREOS are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
-## [0.10.0] - 2026-12-26
+## [0.10.0] - 2027-01-01
 
 BREOS 0.10.0 sizes and prepares systems on trackers, models used batteries, has
 cost presets for 25 European countries and lets long studies continue after an
