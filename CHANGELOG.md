@@ -9,6 +9,9 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 - The battery export margin in `provenance.smart_charging.export_margin_table`, and
   its warning, use the efficiency stated in `[[inverters]]`. They used the top-level
   `inverter_efficiency`, 0.96 by default. Energy and money results do not change.
+- The `resolved_config` of a run with `[[inverters]]` can be run again. BREOS accepts
+  `inverter_ac_rating_kw` and `inverter_efficiency` beside `[[inverters]]` when they
+  equal the values the inverters give, and still refuses other values.
 
 ## [0.10.0] - 2027-01-01
 
