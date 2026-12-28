@@ -9,8 +9,7 @@
 
 BREOS models PV at the array level. A system has arrays of modules, and one
 inverter AC rating set by `inverter_loading_ratio` or `inverter_ac_rating_kw`
-clips their summed output (`design/architecture/string-inverter-sizing.md`,
-Phase 1). That is enough for sizing and economics, but it says nothing about
+clips their summed output. That is enough for sizing and economics, but it says nothing about
 whether the system can be built. A string that is too long exceeds the DC
 voltage rating on a cold morning. A string that is too short drops out of MPPT
 tracking, or cannot restart the inverter, on a hot afternoon. Too many strings

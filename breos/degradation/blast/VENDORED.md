@@ -84,16 +84,6 @@ No scientific coefficient, equation, or calibration value was intentionally
 changed. The transformed models are checked against the pinned upstream
 BLAST-Lite trajectories in `tests/test_blast_multicondition_parity.py`.
 
-## Derived parity fixture
-
-The fixture is not upstream BLAST-Lite source. It was generated from the
-untransformed model behavior in the local preparation commit
-`b12e8f377a4b8d93901b54300acbbe2a1f987b95` and copied without modification:
-
-| Preparation path at `b12e8f3` | Preparation SHA-256 | BREOS path | BREOS SHA-256 |
-|---|---|---|---|
-| `tests/fixtures/breos_vendoring/blast_golden_soh_100d.json` | `30789eaaf6e27ab92a06e8d69032b069de5fbc7a80011bcee78e18e7bca5624e` | `tests/fixtures/blast/blast_golden_soh_100d.json` | `30789eaaf6e27ab92a06e8d69032b069de5fbc7a80011bcee78e18e7bca5624e` |
-
 The BREOS adapter and runner integration (`breos/degradation/engine.py`,
 `breos/battery.py`, and `breos/runners/app.py`) are original BREOS code and are
 outside this vendored-source table.
