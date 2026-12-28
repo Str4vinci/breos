@@ -447,3 +447,13 @@ def test_a_typo_is_not_steered_to_the_removed_objective_basis():
 def test_the_row_spacing_of_a_study_has_the_limits_of_the_app(gcr):
     with pytest.raises((TypeError, ValueError), match="gcr"):
         resolve_optimization_config({**MINIMAL, "pv": {"tracking": "single_axis"}, "gcr": gcr})
+
+
+@pytest.mark.parametrize("value", [-300, float("nan"), float("inf"), "abc"])
+@pytest.mark.parametrize("kind", ["average_grid", "marginal_grid", "export_displacement"])
+def test_a_grid_intensity_must_be_a_finite_number_of_at_least_zero(kind, value):
+    key = f"{kind}_carbon_intensity_gco2_kwh"
+    with pytest.raises((TypeError, ValueError), match=f"emissions.{key}"):
+        resolve_optimization_config({**MINIMAL, "emissions": {key: value}})
+    resolved = resolve_optimization_config({**MINIMAL, "emissions": {key: 0, "source": "ENTSO-E"}})
+    assert resolved["emissions"] == {key: 0, "source": "ENTSO-E"}
