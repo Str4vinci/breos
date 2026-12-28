@@ -27,20 +27,8 @@ from breos.montecarlo import (
     run_montecarlo,
 )
 from breos.weather import _weather_file_sha256 as _file_sha256
+from tests.test_input_cache import BASE
 from tests.test_input_cache import CHANGES as INPUT_INDEPENDENT_CHANGES
-
-BASE = {
-    "location": "porto",
-    "n_modules": 8,
-    "annual_consumption_kwh": 4000,
-    "start_date": "2025-01-01",
-    "battery_kwh": 5.0,
-    "battery_replacement_cost": 1800.0,
-    "cost_preset": "residential_pt",
-    "emissions_country": "PT",
-    "resolution": "h",
-    "projection_years": 3,
-}
 
 # A custom profile the year cache never reads, so the file need not exist.
 CUSTOM_LOAD = {"load_profile": "custom", "load_profile_file": "profile.csv", "load_profile_unit": "kW"}
@@ -62,7 +50,7 @@ CHANGES = {
 
 
 def _hex(value):
-    """A float as ``float.hex``, so -0.0, 0.0 and every NaN payload stay apart."""
+    """A float as ``float.hex``, so -0.0 and 0.0 stay apart; every NaN reads the same."""
     if isinstance(value, float):
         return "nan" if math.isnan(value) else value.hex()
     return repr(value)

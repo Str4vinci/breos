@@ -13,16 +13,10 @@ from breos.app import App
 from breos.dispatch_instructions import DispatchInstructions
 from breos.montecarlo import MonteCarloSettings, run_montecarlo
 from breos.runners.app import run_app_simulation
+from tests.offline_app import TOU
 
 LISBON = "Europe/Lisbon"
 BASE = {"location": "porto", "n_modules": 8, "annual_consumption_kwh": 4000, "battery_kwh": 5.0, "projection_years": 2}
-TOU = {
-    "schedule": "pt_mainland_2026_daily_bi",
-    "currency": "EUR",
-    "import_prices": {"peak": 0.28, "off_peak": 0.11},
-    "export_prices": {"all": 0.05},
-    "fixed_charge_per_day": 0.25,
-}
 TRI = {
     "schedule": "pt_mainland_2026_daily_tri",
     "currency": "EUR",

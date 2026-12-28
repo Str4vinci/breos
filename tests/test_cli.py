@@ -172,6 +172,7 @@ def test_montecarlo_reports_unknown_setting_before_weather_lookup(tmp_path, caps
         ("n_runs = 2.7", "'montecarlo.n_runs' must be an integer"),
         ('collect_yearly = "no"', "'montecarlo.collect_yearly' must be true or false"),
         ('max_load_scale = "2"', "'montecarlo.max_load_scale' must be a finite number"),
+        ("max_load_scale = inf", "'montecarlo.max_load_scale' must be a finite number"),
         ("n_procs = 0", "'montecarlo.n_procs' must be >= 1"),
         ('load_distribution = "lognormal"', "'montecarlo.load_distribution' must be one of: normal, uniform"),
     ],

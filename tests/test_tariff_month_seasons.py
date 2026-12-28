@@ -620,16 +620,12 @@ def test_daily_persistence_plans_on_the_seasonal_prices(monkeypatch):
     assert planned[7:] == [q1] * 4 + [([0.29], [0.04])] * 3
 
 
-def _revalue(app, changes):
-    return app.revalue(changes)
-
-
 @pytest.mark.usefixtures("_patch_weather")
 def test_revalue_reprices_seasonal_prices_without_simulating_again():
     app = App({**BASE, "tariff": PERIOD_TARIFF})
     app.simulate()
     changes = {"tariff": {"import_prices": SEASON_IMPORT, "export_prices": SEASONAL_TARIFF["export_prices"]}}
-    revalued = _revalue(app, changes)
+    revalued = app.revalue(changes)
     fresh_app = App({**BASE, "tariff": SEASONAL_TARIFF})
     fresh_app.simulate()
     fresh = fresh_app.result()
@@ -646,7 +642,7 @@ def test_revalue_reprices_seasonal_prices_without_simulating_again():
     # longer applies, and this greedy run is priced from its step flows.
     halves = deepcopy(SEASONAL_TARIFF["custom_schedule"])
     halves["seasons"] = {"q1": [1, 2, 3], "q2": [4, 5, 6, 7], "q3": [8, 9], "q4": [10, 11, 12]}
-    moved = _revalue(app, {"tariff": {**changes["tariff"], "custom_schedule": halves}})
+    moved = app.revalue({"tariff": {**changes["tariff"], "custom_schedule": halves}})
     assert moved["provenance"]["revaluation"]["method"] == "repriced_by_step"
     moved_app = App({**BASE, "tariff": {**SEASONAL_TARIFF, "custom_schedule": halves}})
     moved_app.simulate()

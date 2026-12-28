@@ -10,7 +10,7 @@ Floats are written by their ``repr``, which reads back to the same bits.
 It pins calculated outputs and the identifiers that say what was run.
 Descriptive text is left out, so a wording fix does not fail it: warning
 messages, waterfall stage labels, and the BLAST model profile, which is
-registry metadata that ``tests/test_battery_profiles.py`` covers.
+registry metadata.
 
 Many ``App.result()`` fields are rounded for reporting, and storing them
 exactly does not recover the precision the rounding dropped. This is a baseline
@@ -380,10 +380,12 @@ SCENARIOS |= {
 }
 
 
-def synthetic_weather(year: int = 2025) -> pd.DataFrame:
-    """Return the test suite's synthetic hourly year: sinusoidal sun and temperature, UTC."""
-    index = pd.date_range(start=f"{year}-01-01", periods=8760, freq="h", tz="UTC")
-    hour_of_year = np.arange(8760, dtype=float)
+def synthetic_weather(year: int = 2025, freq: str = "h") -> pd.DataFrame:
+    """Return the test suite's synthetic year: sinusoidal sun and temperature, UTC, hourly or 15-minute."""
+    steps_per_hour = 1 if freq == "h" else 4
+    n_steps = 8760 * steps_per_hour
+    index = pd.date_range(start=f"{year}-01-01", periods=n_steps, freq=freq, tz="UTC")
+    hour_of_year = np.arange(n_steps, dtype=float) / steps_per_hour
     day_of_year = hour_of_year / 24.0
     hour_of_day = hour_of_year % 24
     solar_angle = np.clip(np.sin((hour_of_day - 6) / 12 * np.pi), 0, 1)
@@ -391,7 +393,7 @@ def synthetic_weather(year: int = 2025) -> pd.DataFrame:
     ghi = solar_angle * seasonal * 800
     temp_air = 15 + 8 * np.sin((day_of_year - 80) / 365 * 2 * np.pi) + 4 * np.sin((hour_of_day - 14) / 24 * 2 * np.pi)
     return pd.DataFrame(
-        {"ghi": ghi, "dni": ghi * 0.7, "dhi": ghi * 0.3, "temp_air": temp_air, "wind_speed": np.full(8760, 3.0)},
+        {"ghi": ghi, "dni": ghi * 0.7, "dhi": ghi * 0.3, "temp_air": temp_air, "wind_speed": np.full(n_steps, 3.0)},
         index=index,
     )
 

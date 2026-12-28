@@ -154,11 +154,13 @@ def test_the_plan_is_the_cheapest_of_every_schedule(config, efficiency, wear):
 
 
 @pytest.mark.parametrize("steps_per_day", [24, 96])
-def test_python_and_numba_plans_agree_bit_for_bit(steps_per_day):
+@pytest.mark.parametrize("held", [False, True])
+def test_python_and_numba_plans_agree_bit_for_bit(steps_per_day, held):
     pytest.importorskip("numba")
     config = _limited_pack()
     temperature = 8.0 + 10.0 * np.sin(np.arange(3 * steps_per_day) / steps_per_day * 2 * np.pi)
-    problem = _problem(3, config=config, steps_per_day=steps_per_day, temperature_c=temperature, efficiency=0.93)
+    build = _hold_problem if held else _problem
+    problem = build(3, config=config, steps_per_day=steps_per_day, temperature_c=temperature, efficiency=0.93)
     python = solve_daily_targets(problem, initial_energy_wh=900.0, execution_backend="python")
     numba = solve_daily_targets(problem, initial_energy_wh=900.0, execution_backend="numba")
     np.testing.assert_array_equal(python.targets, numba.targets)
@@ -297,19 +299,6 @@ def test_a_held_target_plan_is_what_production_dispatches():
     grid = results["Grid_AC_To_Battery"].to_numpy()[held]
     assert discharge.sum() > 0.0 and grid.sum() > 0.0
     assert not ((discharge > 0.0) & (grid > 0.0)).any()
-
-
-@pytest.mark.parametrize("steps_per_day", [24, 96])
-def test_python_and_numba_plan_a_held_target_alike(steps_per_day):
-    pytest.importorskip("numba")
-    temperature = 8.0 + 10.0 * np.sin(np.arange(3 * steps_per_day) / steps_per_day * 2 * np.pi)
-    problem = _hold_problem(
-        3, config=_limited_pack(), steps_per_day=steps_per_day, temperature_c=temperature, efficiency=0.93
-    )
-    python = solve_daily_targets(problem, initial_energy_wh=900.0, execution_backend="python")
-    numba = solve_daily_targets(problem, initial_energy_wh=900.0, execution_backend="numba")
-    np.testing.assert_array_equal(python.targets, numba.targets)
-    assert (python.objective, python.end_energy_wh) == (numba.objective, numba.end_energy_wh)
 
 
 # --- batched candidates ------------------------------------------------------

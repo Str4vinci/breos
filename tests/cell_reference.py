@@ -144,3 +144,9 @@ class Reference:
 
     def power(self, voltage: np.ndarray) -> float:
         return float(np.max(self.current * voltage))
+
+
+def keep_apart(self, groups, *args):
+    """``ShadedStringCurve._merge_alike`` that merges nothing."""
+    rows = self.mismatched.size
+    return [np.full(rows, float(len(g))) for g in groups], [np.zeros(rows, dtype=bool) for _ in groups]

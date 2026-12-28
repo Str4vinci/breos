@@ -40,16 +40,16 @@ def _spy_on_faiman(monkeypatch):
     return calls
 
 
-def _south_35_dc(weather, loc, pv_params, **kw):
-    """Hourly DC power of one module at 35 degrees tilt, facing south."""
+def _south_35_dc(weather, loc, pv_params, *, n_modules=1, freq="h", **kw):
+    """DC power at 35 degrees tilt, facing south; hourly and one module unless told otherwise."""
     return calculate_pv_production_dc(
         weather_data=weather,
         location=loc,
         tilt=35,
         surface_azimuth=180,
-        n_modules=1,
+        n_modules=n_modules,
         pv_params=pv_params,
-        freq="h",
+        freq=freq,
         **kw,
     )
 
@@ -242,16 +242,9 @@ class TestDcToAc:
 
 
 class TestTiltAndAzimuth:
-    def test_optimal_tilt_northern_hemisphere(self):
-        tilt = estimate_optimal_tilt(41.0)  # Porto latitude
-        assert 20 <= tilt <= 50
-
-    def test_optimal_tilt_equator(self):
-        tilt = estimate_optimal_tilt(0.0)
-        assert 0 <= tilt <= 20
-
-    def test_azimuth_northern_hemisphere(self):
-        assert default_azimuth(41.0) == 180  # South-facing
+    @pytest.mark.parametrize(("latitude", "tilt"), [(10.0, 8.7), (-60.0, 45.0)])
+    def test_optimal_tilt_outside_the_middle_latitudes(self, latitude, tilt):
+        assert estimate_optimal_tilt(latitude) == pytest.approx(tilt)
 
     def test_azimuth_southern_hemisphere(self):
         assert default_azimuth(-37.0) == 0  # North-facing
@@ -306,25 +299,22 @@ class TestPVProduction:
             check_names=False,
         )
 
-    def test_rear_gain_increases_with_albedo(self, synthetic_weather, porto_location):
-        kwargs = dict(
-            weather_data=synthetic_weather.iloc[: 24 * 30],
-            location=porto_location,
-            tilt=35,
-            surface_azimuth=180,
-            n_modules=1,
-            pv_params=get_module("Generic_600W_Bifacial"),
-            freq="h",
-            bifacial_model="infinite_sheds",
-            gcr=0.35,
-            pvrow_height=1.5,
-            pvrow_pitch=6.0,
-        )
+    def test_rear_gain_follows_the_albedo(self, synthetic_weather, porto_location):
+        def rear_gain(albedo):
+            (breakdown,) = calculate_array_breakdowns(
+                synthetic_weather.iloc[: 24 * 30],
+                porto_location,
+                [{"modules": 1, "module": "Generic_600W_Bifacial", "tilt": 35, "azimuth": 180}],
+                albedo=albedo,
+                bifacial_model="infinite_sheds",
+                gcr=0.35,
+                pvrow_height=1.5,
+                pvrow_pitch=6.0,
+            )
+            return breakdown.rear_gain_dc.sum()
 
-        low_albedo = calculate_pv_production_dc(**kwargs, albedo=0.15)
-        high_albedo = calculate_pv_production_dc(**kwargs, albedo=0.65)
-
-        assert high_albedo.sum() > low_albedo.sum()
+        # The rear side sees mostly the ground: 4.3 times the albedo more than doubles its gain.
+        assert rear_gain(0.65) > 2.0 * rear_gain(0.15) > 0
 
     def test_infinite_sheds_requires_bifacial_metadata_and_geometry(self, synthetic_weather, porto_location):
         kwargs = dict(
@@ -453,58 +443,24 @@ class TestPVProduction:
         assert all(np.isfinite(v) for v in params)
 
     def test_more_modules_more_production(self, synthetic_weather, porto_location, pv_params):
-        dc_1 = calculate_pv_production_dc(
-            weather_data=synthetic_weather,
-            location=porto_location,
-            tilt=35,
-            surface_azimuth=180,
-            n_modules=1,
-            pv_params=pv_params,
-            freq="h",
-        )
-        dc_5 = calculate_pv_production_dc(
-            weather_data=synthetic_weather,
-            location=porto_location,
-            tilt=35,
-            surface_azimuth=180,
-            n_modules=5,
-            pv_params=pv_params,
-            freq="h",
-        )
+        dc_1 = _south_35_dc(synthetic_weather, porto_location, pv_params)
+        dc_5 = _south_35_dc(synthetic_weather, porto_location, pv_params, n_modules=5)
         assert dc_5.sum() == pytest.approx(dc_1.sum() * 5, rel=0.001)
 
     def test_loss_overrides_change_production(self, synthetic_weather, porto_location, pv_params):
-        kwargs = dict(
-            weather_data=synthetic_weather,
-            location=porto_location,
-            tilt=35,
-            surface_azimuth=180,
-            n_modules=1,
-            pv_params=pv_params,
-            freq="h",
-        )
-        base = calculate_pv_production_dc(**kwargs)
-        no_shading = calculate_pv_production_dc(**kwargs, loss_overrides={"shading": 0.0})
+        base = _south_35_dc(synthetic_weather, porto_location, pv_params)
+        no_shading = _south_35_dc(synthetic_weather, porto_location, pv_params, loss_overrides={"shading": 0.0})
 
         # Removing the 3% shading loss scales production by 1/0.97
         assert no_shading.sum() == pytest.approx(base.sum() / 0.97, rel=1e-6)
 
     def test_loss_breakdown_final_matches_dc_output(self, synthetic_weather, porto_location, pv_params):
-        kwargs = dict(
-            weather_data=synthetic_weather,
-            location=porto_location,
-            tilt=35,
-            surface_azimuth=180,
-            n_modules=1,
-            pv_params=pv_params,
-            freq="h",
-        )
         (breakdown,) = calculate_array_breakdowns(
             synthetic_weather,
             porto_location,
             [{"modules": 1, "module": "Suntech_STP550S_STC", "tilt": 35, "azimuth": 180}],
         )
-        dc = calculate_pv_production_dc(**kwargs)
+        dc = _south_35_dc(synthetic_weather, porto_location, pv_params)
 
         pd.testing.assert_series_equal(breakdown.dc_after_losses, dc)
         assert breakdown.pvwatts_components_pct["shading"] == 3.0
@@ -530,17 +486,6 @@ def test_night_weather_produces_no_dc_power(porto_location, pv_params, tracking)
 
 
 class TestTracking:
-    def _fixed(self, weather, loc, pv_params, tilt=35):
-        return calculate_pv_production_dc(
-            weather_data=weather,
-            location=loc,
-            tilt=tilt,
-            surface_azimuth=180,
-            n_modules=1,
-            pv_params=pv_params,
-            freq="h",
-        )
-
     def _single(self, weather, loc, pv_params, **kw):
         return calculate_pv_production_dc_tracking(
             weather_data=weather,
@@ -565,7 +510,7 @@ class TestTracking:
 
     def test_dual_geq_single_gt_fixed(self, synthetic_weather, porto_location, pv_params):
         """Energy hierarchy: dual_axis >= single_axis > fixed (no-backtrack, full range)."""
-        fixed = self._fixed(synthetic_weather, porto_location, pv_params)
+        fixed = _south_35_dc(synthetic_weather, porto_location, pv_params)
         single = self._single(synthetic_weather, porto_location, pv_params, backtrack=False, max_angle=90)
         dual = self._dual(synthetic_weather, porto_location, pv_params)
         for dc in (fixed, single, dual):
@@ -652,9 +597,11 @@ class TestMultiArrayTracking:
             arrays=arrays,
             freq="h",
         )
-        assert isinstance(total, pd.Series)
-        assert len(total) == len(synthetic_weather)
-        assert total.sum() > 0
+        alone = [
+            calculate_multi_array_production(synthetic_weather, porto_location, [array], freq="h") for array in arrays
+        ]
+        assert all(array.sum() > 0 for array in alone)
+        pd.testing.assert_series_equal(total, sum(alone), check_names=False)
 
     def test_unknown_tracking_mode_raises(self, synthetic_weather, porto_location):
         arrays = [{"modules": 100, "tracking": "quad_axis"}]
@@ -842,17 +789,7 @@ class TestGroundReflectance:
 
 class TestPerezCoefficients:
     def _perez(self, weather, loc, pv_params, model_perez):
-        return calculate_pv_production_dc(
-            weather_data=weather,
-            location=loc,
-            tilt=35,
-            surface_azimuth=180,
-            n_modules=1,
-            pv_params=pv_params,
-            freq="h",
-            transposition_model="perez",
-            model_perez=model_perez,
-        )
+        return _south_35_dc(weather, loc, pv_params, transposition_model="perez", model_perez=model_perez)
 
     def test_all_perez_sets_resolve(self, synthetic_weather, porto_location, pv_params):
         for model_perez in PEREZ_MODELS:
@@ -883,16 +820,7 @@ class TestPerezCoefficients:
 def test_each_default_is_its_named_value(synthetic_weather, porto_location, pv_params, option_name, value):
     # Leaving an option out must reproduce its named default bit for bit.
     def dc(**kw):
-        return calculate_pv_production_dc(
-            weather_data=synthetic_weather,
-            location=porto_location,
-            tilt=35,
-            surface_azimuth=180,
-            n_modules=1,
-            pv_params=pv_params,
-            freq="h",
-            **kw,
-        )
+        return _south_35_dc(synthetic_weather, porto_location, pv_params, **kw)
 
     pd.testing.assert_series_equal(dc(), dc(**{option_name: value}))
 
@@ -906,16 +834,7 @@ def test_perez_is_silent_on_beam_without_diffuse(synthetic_weather, porto_locati
     weather.loc[noon, "ghi"] = weather.loc[noon, "dni"]
     with warnings.catch_warnings():
         warnings.simplefilter("error", RuntimeWarning)
-        dc = calculate_pv_production_dc(
-            weather_data=weather,
-            location=porto_location,
-            tilt=35,
-            surface_azimuth=180,
-            n_modules=1,
-            pv_params=pv_params,
-            freq="h",
-            transposition_model="perez",
-        )
+        dc = _south_35_dc(weather, porto_location, pv_params, transposition_model="perez")
     assert np.isfinite(dc.to_numpy()).all()
     assert (dc.loc[noon] > 0).all()
 
@@ -959,17 +878,7 @@ class TestModelOptionNames:
         self, synthetic_weather, porto_location, pv_params, option_name, valid_value, invalid_value, message, extra
     ):
         def dc(**option):
-            return calculate_pv_production_dc(
-                weather_data=synthetic_weather,
-                location=porto_location,
-                tilt=35,
-                surface_azimuth=180,
-                n_modules=1,
-                pv_params=pv_params,
-                freq="h",
-                **extra,
-                **option,
-            )
+            return _south_35_dc(synthetic_weather, porto_location, pv_params, **extra, **option)
 
         selected = dc(**{option_name: valid_value})
         pd.testing.assert_series_equal(selected, dc(**{option_name: f" {valid_value.upper()} "}))

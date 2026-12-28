@@ -16,8 +16,9 @@ from breos.app_config import ALLOWED_CONFIG_KEYS, DEFAULTS
 from breos.community import facade
 from breos.community.results import CommunityResult
 from tests.community_conservation import assert_settlement_closure
-from tests.offline_app import FLAT_REFERENCE, TOU, offline, simulate_offline
-from tests.test_community_runner import assert_bits
+from tests.offline_app import FLAT_REFERENCE, TOU, offline_weather, simulate_offline
+from tests.solver_cases import fail_the_first_lit_solve
+from tests.test_community_runner import SHARED, assert_bits
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "configs/examples/community-portugal.toml"
 
@@ -31,8 +32,7 @@ def config():
 
 
 def simulate(config):
-    fetch, weather = offline()
-    with fetch, weather:
+    with offline_weather():
         community = Community(config)
         community.simulate()
     return community
@@ -186,8 +186,7 @@ def test_provenance_matches_app_and_is_sorted_json_safe(config, billing):
     site = next(p for p in config["participants"] if p["id"] == "apt-1")
     payload = {key: value for key, value in site.items() if key not in ("id", "coefficient")}
     shared = community._resolved.community.shared.app_payload()
-    fetch, weather = offline()
-    with fetch, weather:
+    with offline_weather():
         app = App({**shared, **payload})
         app.simulate()
     actual = provenance["sites"]["apt-1"]
@@ -207,28 +206,14 @@ def test_provenance_matches_app_and_is_sorted_json_safe(config, billing):
 
 
 def test_site_provenance_reports_the_sites_own_solver_recoveries(config, monkeypatch):
-    import pvlib
-
-    original = pvlib.pvsystem.max_power_point
-    injected = False
-
-    def forced(*args, method="newton", **kwargs):
-        # The first lit Newton solve fails, so one site's preparation recovers one step.
-        nonlocal injected
-        result = original(*args, method=method, **kwargs)
-        if method == "newton" and not injected:
-            result["p_mp"][np.flatnonzero(np.asarray(args[0]) > 0.1)[0]] = np.nan
-            injected = True
-        return result
-
-    monkeypatch.setattr(pvlib.pvsystem, "max_power_point", forced)
+    failed = fail_the_first_lit_solve(monkeypatch)
     provenance = simulate(config).result().provenance
     recovered = {
         key: site["electrical"]["solver"]["recovered_steps"]
         for key, site in provenance["sites"].items()
         if "electrical" in site
     }
-    assert injected
+    assert failed
     assert max(recovered.values()) == 1
     assert all(count in (0, 1) for count in recovered.values())
 
@@ -236,8 +221,7 @@ def test_site_provenance_reports_the_sites_own_solver_recoveries(config, monkeyp
 def test_rerun_replaces_results_and_input_mutation_does_not_change_run(config, monkeypatch):
     community = Community(config)
     config["participants"].clear()
-    fetch, weather = offline()
-    with fetch, weather:
+    with offline_weather():
         assert community.simulate() is None
         first = community.result()
         community.simulate()
@@ -259,14 +243,9 @@ def test_rerun_replaces_results_and_input_mutation_does_not_change_run(config, m
 def test_azores_missing_midnight_settlement_and_no_sharing_app_parity():
     raw = {
         "community": {
+            **SHARED,
             "location": {"latitude": 37.74, "longitude": -25.67, "timezone": "Atlantic/Azores"},
-            "start_date": "2026-01-01",
-            "resolution": "15min",
             "projection_years": 1,
-            "allocation": "proportional",
-            "shared_energy_price": 0.10,
-            "shared_network_charge": 0.02,
-            "surplus_price": 0.04,
         },
         "participants": [
             {

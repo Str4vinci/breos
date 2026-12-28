@@ -1207,8 +1207,7 @@ def test_a_tracker_design_has_the_pv_output_of_the_array(sunny_inputs, tracker):
     tmy_data, houseload = sunny_inputs
     study = SolarDesignProblem(tmy_data, houseload, {"location": LOCATION, "pv": tracker, "gcr": 0.6}).study
     array = {"modules": 7, "module": study.config["pv"]["module"], **tracker}
-    options = {key: value for key, value in study.model_options.items()}
-    (alone,) = calculate_array_breakdowns(study.weather, study.location, [array], freq="h", **options)
+    (alone,) = calculate_array_breakdowns(study.weather, study.location, [array], freq="h", **study.model_options)
     assert alone.poa_shaded_dc.sum() < alone.poa_global_dc.sum()
     output = study.dc_power(_layout_arrays("tracker", 7, None, None))
     np.testing.assert_array_equal(output.to_numpy(), alone.dc_after_losses.to_numpy())

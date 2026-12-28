@@ -3,7 +3,7 @@
 import pytest
 
 from breos import App
-from tests.offline_app import BASE, CREDIT, FLAT_REFERENCE, TOU, offline, simulate_offline
+from tests.offline_app import BASE, CREDIT, FLAT_REFERENCE, TOU, offline_weather, simulate_offline
 
 FLAT = {
     "currency": "EUR",
@@ -90,8 +90,7 @@ def test_a_network_credit_that_ends_counts_as_zero_afterwards():
 
 def test_revalue_simulates_again_with_a_change_before_or_after():
     plain, changed = simulate_offline(TARIFF_RUN), simulate_offline({**TARIFF_RUN, "tariff_change": _change()})
-    fetch, weather = offline()
-    with fetch, weather:
+    with offline_weather():
         added = plain.revalue({"tariff_change": _change()})
         removed = changed.revalue({"tariff_change": None})
     for revalued, fresh in ((added, changed), (removed, plain)):

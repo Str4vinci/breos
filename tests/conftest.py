@@ -16,6 +16,7 @@ from breos.load_profiles import load_profile
 from breos.pv_modules import get_module
 from breos.solar import PVProductionBreakdown, calculate_pv_production_dc
 from breos.weather import WEATHER_METADATA_KEY, apply_indoor_temperature_model, extract_ambient_temperature
+from tools.generate_app_golden import synthetic_weather as golden_weather
 
 # No test reads or fills the developer's own download cache; the tests of the
 # cache give it a folder of their own.
@@ -82,38 +83,8 @@ def write_instant_at_labels_sidecar(path) -> None:
 
 
 def _build_synthetic_weather(year: int = 2023, freq: str = "h") -> pd.DataFrame:
-    """Build a realistic-ish 1-year weather DataFrame with sinusoidal patterns."""
-    steps_per_hour = 1 if freq == "h" else 4
-    n_steps = 8760 * steps_per_hour
-    index = pd.date_range(
-        start=f"{year}-01-01",
-        periods=n_steps,
-        freq="h" if freq == "h" else "15min",
-        tz="UTC",
-    )
-
-    hour_of_year = np.arange(n_steps, dtype=float) / steps_per_hour
-    day_of_year = hour_of_year / 24.0
-    hour_of_day = hour_of_year % 24
-
-    # Solar pattern: bell curve during daylight, zero at night
-    solar_angle = np.clip(np.sin((hour_of_day - 6) / 12 * np.pi), 0, 1)
-    # Seasonal modulation: summer has more sun
-    seasonal = 0.6 + 0.4 * np.sin((day_of_year - 80) / 365 * 2 * np.pi)
-    ghi = solar_angle * seasonal * 800  # W/m2 peak
-    dni = ghi * 0.7
-    dhi = ghi * 0.3
-
-    # Temperature: seasonal + diurnal
-    temp_air = 15 + 8 * np.sin((day_of_year - 80) / 365 * 2 * np.pi) + 4 * np.sin((hour_of_day - 14) / 24 * 2 * np.pi)
-    wind_speed = np.full(n_steps, 3.0)
-
-    return declare_instant_at_labels(
-        pd.DataFrame(
-            {"ghi": ghi, "dni": dni, "dhi": dhi, "temp_air": temp_air, "wind_speed": wind_speed},
-            index=index,
-        )
-    )
+    """The golden tool's sinusoidal year, declared as instants at their labels."""
+    return declare_instant_at_labels(golden_weather(year, freq))
 
 
 @pytest.fixture

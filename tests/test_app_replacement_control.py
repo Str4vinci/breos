@@ -165,6 +165,35 @@ def _design_inputs():
     return _build_open_meteo_weather(index), pd.DataFrame({"Load": [500.0] * len(index)}, index=index)
 
 
+def _optimizer_app(load, years, **battery):
+    """The simulated App on the design and money of :func:`_optimizer_design`."""
+    app = App(
+        {
+            "location": LOCATION,
+            "n_modules": 4,
+            "annual_consumption_kwh": float(load["Load"].sum() / 1000),
+            "battery_kwh": 5.0,
+            "pv_module": "Suntech_STP550S_STC",
+            "tilt": 30.0,
+            "azimuth": 180.0,
+            "projection_years": years,
+            "resolution": "h",
+            "start_date": "2023-01-01",
+            "costs": OPTIMIZER_COSTS,
+            "inverter_loading_ratio": 1.25,
+            **OPTIMIZER_RATES,
+            "pv_degradation_rate": 0.007,
+            "battery_temperature": 20.0,
+            "battery_indoor_model": {"enabled": False},
+            "execution_backend": "python",
+            "battery_eol_percentage": EVERY_PERIOD_EOL,
+            **{f"battery_{key}": value for key, value in battery.items()},
+        }
+    )
+    app.simulate()
+    return app
+
+
 def _optimizer_design(years, **battery):
     weather, load = _design_inputs()
     config = {
@@ -198,30 +227,7 @@ def _optimizer_design(years, **battery):
 def test_app_and_the_optimizer_apply_the_same_replacement_rule(monkeypatch, battery, replacements):
     weather, load = _design_inputs()
     serve_app_inputs(monkeypatch, weather, load)
-    app = App(
-        {
-            "location": LOCATION,
-            "n_modules": 4,
-            "annual_consumption_kwh": float(load["Load"].sum() / 1000),
-            "battery_kwh": 5.0,
-            "pv_module": "Suntech_STP550S_STC",
-            "tilt": 30.0,
-            "azimuth": 180.0,
-            "projection_years": 2,
-            "resolution": "h",
-            "start_date": "2023-01-01",
-            "costs": OPTIMIZER_COSTS,
-            "inverter_loading_ratio": 1.25,
-            **OPTIMIZER_RATES,
-            "pv_degradation_rate": 0.007,
-            "battery_temperature": 20.0,
-            "battery_indoor_model": {"enabled": False},
-            "execution_backend": "python",
-            "battery_eol_percentage": EVERY_PERIOD_EOL,
-            **{f"battery_{key}": value for key, value in battery.items()},
-        }
-    )
-    app.simulate()
+    app = _optimizer_app(load, 2, **battery)
     result, design = app.result(), _optimizer_design(2, **battery)
 
     assert design.yearly["Replacements"].tolist() == replacements

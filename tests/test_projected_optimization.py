@@ -5,7 +5,6 @@ import pandas as pd
 import pytest
 
 from breos.battery import SimulationSummary
-from breos.economics import DEFAULT_DISCOUNT_RATE, DEFAULT_INFLATION_RATE
 from breos.optimization import (
     _evaluate_projected_design_metrics,
     _summarize_projected_lifetime_metrics,
@@ -14,14 +13,7 @@ from breos.optimization import (
 from breos.projection import _ROW_SUM_COLUMNS
 from breos.pv_modules import get_module
 from tests.conftest import _build_synthetic_weather
-
-# The rates resolve_optimization_config fills in; the private evaluator reads
-# them from the resolved financials rather than defaulting them again.
-_RATES = {
-    "inflation_rate": DEFAULT_INFLATION_RATE,
-    "sell_price_inflation": 0.0,
-    "discount_rate": DEFAULT_DISCOUNT_RATE,
-}
+from tests.test_annual_fec import _RATES
 
 
 def test_lifetime_grid_independence_uses_total_import_and_load():

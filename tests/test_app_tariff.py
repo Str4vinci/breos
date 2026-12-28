@@ -19,16 +19,9 @@ from breos.smart_charging import SmartChargingSpec, resolve_instructions
 from breos.tariffs import ScheduleDefinition
 from tests.backend_parity import BACKENDS
 from tests.controller_cases import run_app_through_controller
-from tests.offline_app import result_fields, revalue_offline, simulate_offline
+from tests.offline_app import FIXED_TARGET, TOU, result_fields, revalue_offline, simulate_offline
 
 BASE = {"location": "porto", "n_modules": 8, "annual_consumption_kwh": 4000, "battery_kwh": 5.0, "projection_years": 3}
-TOU = {
-    "schedule": "pt_mainland_2026_daily_bi",
-    "currency": "EUR",
-    "import_prices": {"peak": 0.28, "off_peak": 0.11},
-    "export_prices": {"all": 0.05},
-    "fixed_charge_per_day": 0.25,
-}
 CUSTOM_SCHEDULE = {
     "identifier": "example_supplier_2023",
     "version": "2023-01",
@@ -258,14 +251,7 @@ def test_a_smart_charging_year_on_another_calendar_names_the_calendar():
         )
 
 
-SMART = {
-    "mode": "fixed_target",
-    "target_usable_fraction": 0.6,
-    "charge_periods": ["off_peak"],
-    "discharge_periods": ["peak"],
-    "grid_charge_efficiency": 0.95,
-    "grid_import_limit_w": 5000,
-}
+SMART = {**FIXED_TARGET, "target_usable_fraction": 0.6, "grid_import_limit_w": 5000}
 
 
 @pytest.mark.usefixtures("_patch_weather")
@@ -469,17 +455,10 @@ def test_custom_schedule_run_records_its_config_and_tariff_provenance():
 
 
 def test_custom_schedule_period_names_drive_smart_charging_validation():
-    smart_charging = {
-        "mode": "fixed_target",
-        "target_usable_fraction": 0.5,
-        "charge_periods": ["off_peak"],
-        "discharge_periods": ["peak"],
-        "grid_charge_efficiency": 0.95,
-    }
-    resolved = resolve_app_config({**BASE, "tariff": CUSTOM_TARIFF, "smart_charging": smart_charging})
+    resolved = resolve_app_config({**BASE, "tariff": CUSTOM_TARIFF, "smart_charging": FIXED_TARGET})
     assert resolved.smart_charging.charge_periods == ("off_peak",)
 
-    invalid = {**smart_charging, "charge_periods": ["night"]}
+    invalid = {**FIXED_TARGET, "charge_periods": ["night"]}
     with pytest.raises(ValueError, match="smart_charging.charge_periods.*night.*example_supplier_2023"):
         App({**BASE, "tariff": CUSTOM_TARIFF, "smart_charging": invalid})
 

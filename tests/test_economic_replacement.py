@@ -19,14 +19,12 @@ import pytest
 from breos import App, optimization
 from breos import projection as projection_module
 from breos.montecarlo import MonteCarloSettings, run_montecarlo
-from breos.optimization import evaluate_projected_design
 from tests.offline_app import TOU, revalue_offline, serve_app_inputs
 from tests.test_app_replacement_control import (
     DESIGN_EOL,
-    LOCATION,
-    OPTIMIZER_COSTS,
-    OPTIMIZER_RATES,
     _design_inputs,
+    _optimizer_app,
+    _optimizer_design,
 )
 from tests.test_terminal_replacement import _app, _mc_config
 from tests.test_vehicle_config import VEHICLE
@@ -142,58 +140,17 @@ def test_the_decision_needs_one_buildings_lifetime(extra, message):
 # -- the projected optimizer ----------------------------------------------------------
 
 
-def _design(decision, replacement_cost=None):
-    weather, load = _design_inputs()
-    battery = {
-        "temperature": 20.0,
-        "indoor_model": {"enabled": False},
-        "eol_percentage": DESIGN_EOL,
-        "replacement_min_remaining_years": 1.0,
-        "replacement_decision": decision,
-    }
-    if replacement_cost is not None:
-        battery["replacement_cost"] = replacement_cost
-    config = {
-        "location": LOCATION,
-        "simulation": {"resolution": "h", "years_projection": 3},
-        "pv": {"module": "Suntech_STP550S_STC", "degradation_rate": 0.007},
-        "battery": battery,
-        "costs": {**OPTIMIZER_COSTS, "dc_ac_ratio": 1.25},
-        "financials": {**OPTIMIZER_RATES, "pv_degradation_rate": 0.007, "project_lifespan": 3},
-    }
-    return evaluate_projected_design(
-        weather, load, config, n_modules=4, battery_kwh=5.0, tilt=30.0, azimuth=180.0, execution_backend="python"
-    )
+def _design(decision):
+    battery = {"eol_percentage": DESIGN_EOL, "replacement_min_remaining_years": 1.0, "replacement_decision": decision}
+    return _optimizer_design(3, **battery)
 
 
 def test_app_and_the_optimizer_decide_alike(monkeypatch):
     weather, load = _design_inputs()
     serve_app_inputs(monkeypatch, weather, load)
-    app = App(
-        {
-            "location": LOCATION,
-            "n_modules": 4,
-            "annual_consumption_kwh": float(load["Load"].sum() / 1000),
-            "battery_kwh": 5.0,
-            "pv_module": "Suntech_STP550S_STC",
-            "tilt": 30.0,
-            "azimuth": 180.0,
-            "projection_years": 3,
-            "resolution": "h",
-            "start_date": "2023-01-01",
-            "costs": OPTIMIZER_COSTS,
-            "inverter_loading_ratio": 1.25,
-            **OPTIMIZER_RATES,
-            "pv_degradation_rate": 0.007,
-            "battery_temperature": 20.0,
-            "battery_indoor_model": {"enabled": False},
-            "execution_backend": "python",
-            "battery_eol_percentage": DESIGN_EOL,
-            "battery_replacement_min_remaining_years": 1.0,
-            "battery_replacement_decision": "economic",
-        }
+    app = _optimizer_app(
+        load, 3, eol_percentage=DESIGN_EOL, replacement_min_remaining_years=1.0, replacement_decision="economic"
     )
-    app.simulate()
     design = _design("economic")
     result = app.result()
     assert result["npv_savings"] == round(design.metrics["Projected_NPV"], 2)

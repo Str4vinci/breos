@@ -11,6 +11,7 @@ pytest.importorskip("pymoo")
 from breos.load_profiles import load_profile  # noqa: E402
 from breos.optimization import SolarDesignProblem, evaluate_projected_design  # noqa: E402
 from tests.backend_parity import BACKENDS, needs_numba  # noqa: E402
+from tests.offline_app import FIXED_TARGET
 
 _CONFIG = {
     "location": {"latitude": 41.15, "longitude": -8.61, "timezone": "UTC"},
@@ -98,13 +99,6 @@ _TARIFF = {
     "export_prices": {"all": 0.03},
     "fixed_charge_per_day": 0.40,
 }
-_FIXED_TARGET = {
-    "mode": "fixed_target",
-    "target_usable_fraction": 0.5,
-    "charge_periods": ["off_peak"],
-    "discharge_periods": ["peak"],
-    "grid_charge_efficiency": 0.95,
-}
 _BLAST = {"degradation_engine": "blast", "blast_model": "nmc_gr_50ah_b1", "enable_resistance_fade": False}
 # The 5 kWh pack charges from the grid and is replaced within three years.
 _FIXED_TARGET_DESIGN = (8, 5.0, 35.0)
@@ -117,7 +111,7 @@ def _fixed_target_config(resolution, engine):
     if engine == "blast":
         config["battery"].update(_BLAST)
     config["tariff"] = deepcopy(_TARIFF)
-    config["smart_charging"] = dict(_FIXED_TARGET)
+    config["smart_charging"] = dict(FIXED_TARGET)
     return config
 
 

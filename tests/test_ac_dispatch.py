@@ -369,9 +369,8 @@ def test_night_draw_counts_against_the_site_limit_before_grid_charge():
 # --- invariants on year-long cases ------------------------------------------
 
 
-def _year(name, freq, backend, **overrides):
+def _year(name, freq, backend):
     pv, load, temp, cfg, sim = build_ac(name, freq)
-    cfg = {**cfg, **overrides}
     config = BatteryConfig(**cfg)
     frame = simulate_energy_balance(
         pv_dc=pv,
@@ -385,7 +384,7 @@ def _year(name, freq, backend, **overrides):
     return frame, config, (pv, load, temp, cfg, sim)
 
 
-def _pv_only(inputs, freq, backend):
+def _pv_only(inputs, freq, backend, **series):
     pv, load, temp, cfg, _sim = inputs
     pv_cfg = {
         key: value
@@ -400,6 +399,7 @@ def _pv_only(inputs, freq, backend):
         freq=freq,
         temperature_series=temp,
         execution_backend=backend,
+        **series,
     )[0]
 
 
@@ -445,23 +445,18 @@ def test_p1_holds_with_a_per_step_curve_row_and_derating(freq, backend):
     cfg = {**cfg, "inverter_conversion": CONVERSION, "ac_output_scale": 0.97}
     rows = pd.Series(np.linspace(0.0, 1.0, len(pv)), index=pv.index)
     derate = pd.Series(np.where(np.arange(len(pv)) % 7 == 0, 0.8, 1.0), index=pv.index)
-    common = dict(
+    series = dict(inverter_ac_derate=derate, inverter_curve_row=rows)
+    config = BatteryConfig(**cfg)
+    frame = simulate_energy_balance(
         pv_dc=pv,
         houseload=load,
+        battery_config=config,
         freq=freq,
         temperature_series=temp,
         execution_backend=backend,
-        inverter_ac_derate=derate,
-        inverter_curve_row=rows,
-    )
-    config = BatteryConfig(**cfg)
-    frame = simulate_energy_balance(battery_config=config, **common)[0]
-    pv_cfg = {
-        k: v for k, v in cfg.items() if k not in ("battery_inverter_ac_capacity_w", "battery_inverter_efficiency")
-    }
-    pv_only = simulate_energy_balance(
-        battery_config=BatteryConfig(**{**pv_cfg, "nominal_energy_wh": 0.0, "coupling": "dc"}), **common
+        **series,
     )[0]
+    pv_only = _pv_only((pv, load, temp, cfg, None), freq, backend, **series)
     for column in (*PV_SIDE, "Inverter_Night_Consumption"):
         np.testing.assert_array_equal(frame[column].to_numpy(), pv_only[column].to_numpy(), err_msg=column)
     assert frame["PV_DC_Curtailed"].sum() > 0.0

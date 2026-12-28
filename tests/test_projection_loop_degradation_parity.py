@@ -18,38 +18,18 @@ import breos.optimization as optimization_module
 from breos.app_config import resolve_app_config
 from breos.app_inputs import PreparedSimulationInputs
 from breos.battery import align_simulation_inputs
-from breos.economics import DEFAULT_DISCOUNT_RATE, DEFAULT_INFLATION_RATE
 from breos.montecarlo import MonteCarloSettings, _simulate_trajectory, _Study
 from breos.runners import app as app_runner
 from tests.conftest import declare_instant_at_labels, lossless_pv_breakdown
-
-# The rates resolve_optimization_config fills in; the private evaluator reads
-# them from the resolved financials rather than defaulting them again.
-_RATES = {
-    "inflation_rate": DEFAULT_INFLATION_RATE,
-    "sell_price_inflation": 0.0,
-    "discount_rate": DEFAULT_DISCOUNT_RATE,
-}
+from tests.test_annual_fec import _RATES
+from tests.test_projection_loop import _inputs
 
 PROJECTION_YEARS = 3
 
 
-def _year_inputs():
-    """One hourly year whose evening discharge runs past midnight."""
-    idx = pd.date_range("2025-01-01 00:00", periods=8760, freq="h", tz="UTC")
-    hour = idx.hour.to_numpy()
-    pv = np.where((hour >= 9) & (hour < 16), 2600.0, 0.0)
-    load = np.where((hour >= 19) | (hour < 3), 700.0, 250.0)
-    return (
-        pd.Series(pv, index=idx),
-        pd.DataFrame({"Load": load}, index=idx),
-        pd.Series(20.0, index=idx),
-    )
-
-
 @pytest.mark.parametrize("eol_percentage", [0.70, 0.99], ids=["no-replacement", "replacement"])
 def test_app_montecarlo_and_projected_optimization_age_the_battery_identically(monkeypatch, eol_percentage):
-    pv, load, temperature = _year_inputs()
+    pv, load, temperature = _inputs()
     resolved = resolve_app_config(
         {
             "location": "porto",

@@ -4,12 +4,11 @@ import json
 import multiprocessing
 import os
 
-import numpy as np
-import pvlib
 import pytest
 
 import breos.montecarlo as mc
 from breos import cli
+from tests.solver_cases import fail_the_first_lit_solve
 from tests.test_montecarlo import _base_config
 
 
@@ -29,22 +28,8 @@ def test_recovery_belongs_to_its_source_weather_year_and_survives_workers(
         n_procs=1 if start_method is None else 2,
     )
     config = {**_base_config(), "battery_kwh": 0.0}
-    original = pvlib.pvsystem.max_power_point
-    injected = False
     fallback_processes = []
-
-    def forced(*args, method="newton", **kwargs):
-        nonlocal injected
-        result = original(*args, method=method, **kwargs)
-        if method == "newton" and not injected:
-            row = np.flatnonzero(np.asarray(args[0]) > 0.1)[0]
-            result["p_mp"][row] = np.nan
-            injected = True
-        elif method == "brentq":
-            fallback_processes.append(os.getpid())
-        return result
-
-    monkeypatch.setattr(pvlib.pvsystem, "max_power_point", forced)
+    failed = fail_the_first_lit_solve(monkeypatch, on_retry=lambda: fallback_processes.append(os.getpid()))
     if start_method is not None:
         monkeypatch.setattr(mc, "Pool", multiprocessing.get_context(start_method).Pool)
         # Python 3.13+ spawn asks for get_start_method(allow_none=True).
@@ -65,7 +50,7 @@ def test_recovery_belongs_to_its_source_weather_year_and_survives_workers(
         },
         "total": {"recovered_steps": 1, "by_stage": {"module_mpp": 1}},
     }
-    assert injected
+    assert failed
     assert fallback_processes == [os.getpid()]
     assert result.solver == expected
     assert result.provenance["solver"] == expected

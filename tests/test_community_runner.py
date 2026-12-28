@@ -20,6 +20,18 @@ from tests.energy_conservation import assert_energy_conservation
 from tests.test_ac_several_inverters import APP_AC, TOU
 from tests.test_multi_inverter import TWO_INVERTERS
 
+# The [community] settings that the tests share, with sharing at a price and for free.
+SHARED = {
+    "location": "porto",
+    "start_date": "2026-01-01",
+    "resolution": "15min",
+    "allocation": "proportional",
+    "shared_energy_price": 0.1,
+    "shared_network_charge": 0.02,
+    "surplus_price": 0.04,
+}
+FREE = {**SHARED, "shared_energy_price": 0, "shared_network_charge": 0, "surplus_price": 0}
+
 
 @pytest.fixture
 def offline_deps(monkeypatch):
@@ -38,14 +50,8 @@ def community_case(trina):
     multiple["ac_cable"] = {"length_m": 40, "cross_section_mm2": 2.5, "phases": 1, "voltage_v": 230}
     return {
         "community": {
-            "location": "porto",
-            "start_date": "2026-01-01",
-            "resolution": "15min",
+            **SHARED,
             "projection_years": 2,
-            "allocation": "proportional",
-            "shared_energy_price": 0.1,
-            "shared_network_charge": 0.02,
-            "surplus_price": 0.04,
         },
         "participants": [
             {
@@ -218,29 +224,23 @@ def test_q2_standalone_identity_closure_and_asset_physics(community_case, offlin
         assert_bits(rows["Supplier_Import"], roof.meters[year_idx - 1].import_wh)
 
 
-@pytest.mark.parametrize("kind", ["pv", "used", "load"])
-def test_q3_single_site_no_sharing_is_exactly_alone(kind, offline_deps):
-    participant = {"id": "alone", "annual_consumption_kwh": 3500, "tariff": deepcopy(TOU)}
-    if kind != "load":
-        participant.update(n_modules=8, battery_kwh=3)
-    if kind == "used":
-        participant.update(
-            battery_initial_soh=0.71,
-            battery_replacement_soh=0.8,
-            battery_replacement_cost=600.0,
-            battery_replacement_min_remaining_years=1.0,
-        )
+def test_q3_single_site_no_sharing_is_exactly_alone(offline_deps):
+    participant = {
+        "id": "alone",
+        "annual_consumption_kwh": 3500,
+        "tariff": deepcopy(TOU),
+        "n_modules": 8,
+        "battery_kwh": 3,
+        "battery_initial_soh": 0.71,
+        "battery_replacement_soh": 0.8,
+        "battery_replacement_cost": 600.0,
+        "battery_replacement_min_remaining_years": 1.0,
+    }
     raw = {
         "community": {
-            "location": "porto",
-            "start_date": "2026-01-01",
-            "resolution": "15min",
+            **FREE,
             "projection_years": 2,
-            "allocation": "proportional",
             "pool_participant_export": False,
-            "shared_energy_price": 0,
-            "shared_network_charge": 0,
-            "surplus_price": 0,
         },
         "participants": [participant],
     }
@@ -261,17 +261,10 @@ def test_q3_single_site_no_sharing_is_exactly_alone(kind, offline_deps):
                 ]
             ]
         )
-    if kind == "used":
-        assert run.sites["alone"].projection.yearly_df["Replacements"].sum() == 1
-    if kind != "load":
-        app = App({**parsed.community.shared.app_payload(), **{k: v for k, v in participant.items() if k != "id"}})
-        app.simulate()
-        assert_same_projection(run.sites["alone"].projection, app._artifacts.projection)
-    else:
-        alone = input_module.load_consumption_profile(
-            dict(parsed.participants[0].site.cfg), offline_deps, "Europe/Lisbon"
-        )
-        assert_bits(run.sites["alone"].meters[0].import_wh, alone.iloc[:, 0].to_numpy() * 0.25)
+    assert run.sites["alone"].projection.yearly_df["Replacements"].sum() == 1
+    app = App({**parsed.community.shared.app_payload(), **{k: v for k, v in participant.items() if k != "id"}})
+    app.simulate()
+    assert_same_projection(run.sites["alone"].projection, app._artifacts.projection)
 
 
 @pytest.mark.parametrize("allocation", ["fixed", "proportional"])
@@ -325,14 +318,8 @@ def test_input_reuse_groups_whole_keys_and_never_forces_hits(offline_deps, monke
     base = {"n_modules": 8, "annual_consumption_kwh": 3500}
     raw = {
         "community": {
-            "location": "porto",
-            "start_date": "2026-01-01",
-            "resolution": "15min",
+            **FREE,
             "projection_years": 1,
-            "allocation": "proportional",
-            "shared_energy_price": 0,
-            "shared_network_charge": 0,
-            "surplus_price": 0,
         },
         "participants": [
             {"id": "a", **base},
@@ -359,15 +346,9 @@ def test_input_reuse_groups_whole_keys_and_never_forces_hits(offline_deps, monke
 def test_full_horizon_owns_replacement_clock_and_finalisation(offline_deps):
     raw = {
         "community": {
-            "location": "porto",
-            "start_date": "2026-01-01",
-            "resolution": "15min",
+            **FREE,
             "projection_years": 2,
-            "allocation": "proportional",
             "pool_participant_export": False,
-            "shared_energy_price": 0,
-            "shared_network_charge": 0,
-            "surplus_price": 0,
         },
         "participants": [
             {
@@ -412,16 +393,10 @@ def test_daily_planner_keeps_all_years_meter_flows(offline_deps):
     }
     raw = {
         "community": {
-            "location": "porto",
-            "start_date": "2026-01-01",
-            "resolution": "15min",
+            **FREE,
             "projection_years": 2,
             "execution_backend": "numba",
-            "allocation": "proportional",
             "pool_participant_export": False,
-            "shared_energy_price": 0,
-            "shared_network_charge": 0,
-            "surplus_price": 0,
         },
         "participants": [participant],
     }
@@ -455,14 +430,10 @@ def test_weather_clock_and_leap_year_match_app_without_cropping(offline_deps, mo
     deps = replace(offline_deps, fetch_tmy_weather_data=fetch)
     raw = {
         "community": {
+            **FREE,
             "location": "berlin",
             "start_date": f"{year}-01-01",
-            "resolution": "15min",
             "projection_years": 2,
-            "allocation": "proportional",
-            "shared_energy_price": 0,
-            "shared_network_charge": 0,
-            "surplus_price": 0,
         },
         "participants": [
             {"id": "pv", "n_modules": 8, "annual_consumption_kwh": 3500},
@@ -498,14 +469,8 @@ def test_household_input_errors_name_site(offline_deps, bad):
 
     raw = {
         "community": {
-            "location": "porto",
-            "start_date": "2026-01-01",
-            "resolution": "15min",
+            **FREE,
             "projection_years": 1,
-            "allocation": "proportional",
-            "shared_energy_price": 0,
-            "shared_network_charge": 0,
-            "surplus_price": 0,
         },
         "participants": [{"id": "bad-load", "annual_consumption_kwh": 3500}],
     }

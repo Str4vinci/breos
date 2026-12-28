@@ -10,7 +10,7 @@ from breos.community.runner import run_community
 from breos.load_profiles import load_meter_readings
 from tests.community_conservation import assert_settlement_closure
 from tests.offline_app import TOU
-from tests.test_community_runner import offline_deps  # noqa: F401
+from tests.test_community_runner import SHARED, offline_deps  # noqa: F401
 
 PRICES = {"electricity_cost": 0.2, "electricity_sold_cost": 0.05, "daily_power_cost": 0.3}
 BUYER = {"id": "buyer", "annual_consumption_kwh": 3000, "costs": PRICES}
@@ -19,14 +19,9 @@ BUYER = {"id": "buyer", "annual_consumption_kwh": 3000, "costs": PRICES}
 def community(*participants, location="porto", **changes):
     return {
         "community": {
+            **SHARED,
             "location": location,
-            "start_date": "2026-01-01",
-            "resolution": "15min",
             "projection_years": 3,
-            "allocation": "proportional",
-            "shared_energy_price": 0.1,
-            "shared_network_charge": 0.02,
-            "surplus_price": 0.04,
             "import_price_escalation": 0.02,
             "sell_price_inflation": 0.01,
             **changes,

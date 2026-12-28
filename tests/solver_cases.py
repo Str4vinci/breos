@@ -3,6 +3,7 @@
 from dataclasses import replace
 
 import numpy as np
+import pvlib
 
 from breos.pv.mismatch import ShadedStringCurve
 from breos.pv.shading import ModuleShading
@@ -77,3 +78,24 @@ def represented(seed, diodes, parallel, breakdown, cases=CASES, step=None, cable
         {"azimuth_deg": azimuth.tolist(), "elevation_deg": [50], "modules": modules}
     ).for_module(diodes, parallel)
     return ShadedStringCurve(shading, parts, scale, len(modules), cable_ohm=cable_ohm)
+
+
+def fail_the_first_lit_solve(monkeypatch, on_retry=lambda: None):
+    """Fail the first lit row of the first Newton maximum-power solve, so one step is recovered.
+
+    Returns the list that holds that row once it has happened; ``on_retry`` runs at each Brent solve.
+    """
+    original = pvlib.pvsystem.max_power_point
+    failed = []
+
+    def forced(*args, method="newton", **kwargs):
+        result = original(*args, method=method, **kwargs)
+        if method == "newton" and not failed:
+            failed.append(np.flatnonzero(np.asarray(args[0]) > 0.1)[0])
+            result["p_mp"][failed[0]] = np.nan
+        elif method == "brentq":
+            on_retry()
+        return result
+
+    monkeypatch.setattr(pvlib.pvsystem, "max_power_point", forced)
+    return failed

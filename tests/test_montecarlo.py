@@ -66,8 +66,6 @@ def test_sample_load_scale_supports_bounded_uniform_distribution():
 
 
 def test_montecarlo_precompute_threads_explicit_battery_temperature(monkeypatch):
-    import breos.montecarlo as mc_module
-
     frame = pd.DataFrame(
         {
             "date": pd.date_range("2021-01-01", periods=2, freq="h"),
@@ -76,9 +74,9 @@ def test_montecarlo_precompute_threads_explicit_battery_temperature(monkeypatch)
     )
     index = pd.date_range("2025-01-01", periods=2, freq="h", tz="UTC")
     captured = {}
-    monkeypatch.setattr(mc_module, "_weather_years", lambda *args, **kwargs: {2021: frame.set_index("date")})
+    monkeypatch.setattr(montecarlo_module, "_weather_years", lambda *args, **kwargs: {2021: frame.set_index("date")})
     monkeypatch.setattr(
-        mc_module,
+        montecarlo_module,
         "build_pv_production_breakdown",
         lambda *args, **kwargs: SimpleNamespace(
             dc_after_losses=pd.Series([0.0, 1.0], index=index), dc_voltage=None, solver_diagnostics=None
@@ -90,7 +88,7 @@ def test_montecarlo_precompute_threads_explicit_battery_temperature(monkeypatch)
         captured["indoor_model"] = kwargs["indoor_model"]
         return pd.Series(25.0, index=index)
 
-    monkeypatch.setattr(mc_module, "build_battery_temperature_series", temperature_builder)
+    monkeypatch.setattr(montecarlo_module, "build_battery_temperature_series", temperature_builder)
     cfg = {
         "resolution": "h",
         "battery_temperature": 25.0,
@@ -294,8 +292,6 @@ def test_run_montecarlo_parallel_workers_preserve_seeded_results(tmp_path, write
 
 def test_run_montecarlo_threads_battery_power_limits(tmp_path, monkeypatch, write_multiyear_weather):
     # Monte Carlo builds its battery through the shared projection builder.
-    import breos.projection as projection_module
-
     weather = write_multiyear_weather(tmp_path / "multi.csv", years=(2021,))
     seen = []
     original = projection_module.BatteryConfig
@@ -515,6 +511,7 @@ def test_run_montecarlo_ignores_a_blank_spare_irradiance_column(tmp_path, write_
         ({"max_load_scale": -1.0}, "max_load_scale must be at least min_load_scale"),
         ({"min_load_scale": 1.2, "max_load_scale": 1.1}, "max_load_scale must be at least min_load_scale"),
         ({"max_load_scale": float("nan")}, "max_load_scale must be a finite number, or None"),
+        ({"max_load_scale": float("inf")}, "max_load_scale must be a finite number, or None"),
         ({"min_load_scale": -0.5}, "min_load_scale must be a finite, non-negative number"),
         ({"min_load_scale": float("nan")}, "min_load_scale must be a finite, non-negative number"),
         ({"load_uncertainty": float("nan")}, "load_uncertainty must be a finite, non-negative number"),

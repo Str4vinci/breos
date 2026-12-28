@@ -10,23 +10,8 @@ import pytest
 from breos import App
 from breos.app_config import resolve_app_config
 from tests.offline_app import simulate_offline
-
-# Fronius Symo GEN24 6.0, technical data, retrieved 2026-10-11:
-# https://www.fronius.com/en-gb/uk/solar-energy/installers-partners/technical-data/all-products/inverters/fronius-symo-gen24/fronius-symo-gen24-6-0
-FRONIUS_GEN24_6 = {
-    "nominal_power_w": 6000,
-    "inverter_efficiency": 0.982,
-    "max_dc_voltage_v": 1000,
-    "max_dc_power_w": 9000,
-    "min_mppt_voltage_v": 80,
-    "max_mppt_voltage_v": 800,
-    "startup_voltage_v": 80,
-    "isc_comparison_factor": 1.0,
-    "mppts": [
-        {"max_input_current_a": 25, "max_short_circuit_current_a": 40, "max_strings": 2},
-        {"max_input_current_a": 12.5, "max_short_circuit_current_a": 20, "max_strings": 1},
-    ],
-}
+from tests.test_string_energy import FRONIUS_GEN24_6, PORTO
+from tests.test_string_energy import stage as _stage
 
 # Huawei SUN2000-4KTL-L1, European datasheet, PDF page 2:
 # https://solar.huawei.com/admin/asset/v1/pro/view/fc2bdc8911d8462dbc1a88dae66314cc.pdf
@@ -43,7 +28,6 @@ HUAWEI_4KTL = {
 }
 
 # The Isc comparison basis was not transcribed; 1 states a direct comparison for these tests.
-PORTO = {"min_design_temp_c": -5, "max_ambient_temp_c": 40}
 
 
 @pytest.fixture
@@ -250,10 +234,6 @@ def _simulated(cfg):
     app = App(cfg)
     app.simulate()
     return app.result()
-
-
-def _stage(result, key):
-    return next((s for s in result["pv_loss_waterfall"]["stages"] if s["key"] == key), None)
 
 
 def test_string_cables_replace_the_flat_wiring_loss(east_west, _patch_weather):

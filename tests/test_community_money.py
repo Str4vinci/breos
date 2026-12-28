@@ -16,7 +16,7 @@ from breos.community.settlement import MeterBalances, settle_meter_balances
 from breos.projection import CarryState, ProjectionRun
 from tests.community_conservation import assert_settlement_closure
 from tests.offline_app import CREDIT, FLAT_REFERENCE, TOU
-from tests.test_community_runner import offline_deps  # noqa: F401
+from tests.test_community_runner import FREE, SHARED, offline_deps  # noqa: F401
 from tests.test_multi_inverter import TWO_INVERTERS
 
 ZERO_PV_COSTS = {
@@ -34,15 +34,9 @@ ZERO_PV_COSTS = {
 def limited_case():
     return {
         "community": {
-            "location": "porto",
-            "start_date": "2026-01-01",
-            "resolution": "15min",
+            **SHARED,
             "projection_years": 2,
-            "allocation": "proportional",
             "pool_participant_export": False,
-            "shared_energy_price": 0.1,
-            "shared_network_charge": 0.02,
-            "surplus_price": 0.04,
             "import_price_escalation": 0.04,
         },
         "participants": [
@@ -58,15 +52,10 @@ def limited_case():
 def tiny_run(*, ownership="external", years=1, pool=True, credit=False, scheduled=False, economics=None, hour=0):
     """K4 arithmetic only: one symbolic quarter-hour per project year."""
     community = {
-        "location": "porto",
-        "start_date": "2026-01-01",
-        "resolution": "15min",
+        **SHARED,
         "projection_years": years,
         "allocation": "fixed",
         "pool_participant_export": pool,
-        "shared_energy_price": 0.1,
-        "shared_network_charge": 0.02,
-        "surplus_price": 0.04,
     }
     if scheduled:
         community.update(schedule=TOU["schedule"], shared_energy_price={"peak": 0.2, "off_peak": 0.1})
@@ -286,15 +275,9 @@ def test_participant_alone_equals_app_exactly(equipment, billing, offline_deps):
         participant["tariff"]["annual_network_credit"] = deepcopy(CREDIT)
     raw = {
         "community": {
-            "location": "porto",
-            "start_date": "2026-01-01",
-            "resolution": "15min",
+            **SHARED,
             "projection_years": 3,
-            "allocation": "proportional",
             "pool_participant_export": False,
-            "shared_energy_price": 0.1,
-            "shared_network_charge": 0.02,
-            "surplus_price": 0.04,
             "inflation_rate": 0.03,
             "import_price_escalation": 0.04,
             "om_escalation": 0.01,
@@ -348,15 +331,9 @@ def test_load_only_uses_apps_no_system_billing_exactly(billing, offline_deps):
         participant["reference_tariff"] = deepcopy(FLAT_REFERENCE)
     raw = {
         "community": {
-            "location": "porto",
-            "start_date": "2026-01-01",
-            "resolution": "15min",
+            **FREE,
             "projection_years": 2,
-            "allocation": "proportional",
             "pool_participant_export": False,
-            "shared_energy_price": 0,
-            "shared_network_charge": 0,
-            "surplus_price": 0,
             "import_price_escalation": 0.04,
             "discount_rate": 0.06,
         },
@@ -542,14 +519,8 @@ def test_site_limits_preserve_settlement_closure(limited_case, allocation, pool,
 def test_retention_reordering_and_battery_pooling_without_battery_export_are_bit_identical(offline_deps, trina):
     raw = {
         "community": {
-            "location": "porto",
-            "start_date": "2026-01-01",
-            "resolution": "15min",
+            **SHARED,
             "projection_years": 3,
-            "allocation": "proportional",
-            "shared_energy_price": 0.1,
-            "shared_network_charge": 0.02,
-            "surplus_price": 0.04,
         },
         "participants": [
             {"id": "z", "annual_consumption_kwh": 3500, "n_modules": 8, "tariff": deepcopy(TOU)},
@@ -609,15 +580,9 @@ def test_retention_reordering_and_battery_pooling_without_battery_export_are_bit
 def test_participant_export_sold_once_and_assets_pay_tariff_imports(pool, offline_deps, trina):
     raw = {
         "community": {
-            "location": "porto",
-            "start_date": "2026-01-01",
-            "resolution": "15min",
+            **SHARED,
             "projection_years": 2,
-            "allocation": "proportional",
             "pool_participant_export": pool,
-            "shared_energy_price": 0.10,
-            "shared_network_charge": 0.02,
-            "surplus_price": 0.04,
         },
         "participants": [
             {"id": "producer", "n_modules": 20, "annual_consumption_kwh": 1000, "tariff": deepcopy(TOU)},
@@ -764,14 +729,9 @@ def test_community_battery_export_is_priced_once(pool_pv, pool_battery, limited_
 def test_network_credit_includes_supplier_fixed_part_but_excludes_shared_network(offline_deps):
     raw = {
         "community": {
-            "location": "porto",
-            "start_date": "2026-01-01",
-            "resolution": "15min",
+            **SHARED,
             "projection_years": 2,
-            "allocation": "proportional",
-            "shared_energy_price": 0.1,
             "shared_network_charge": 100,
-            "surplus_price": 0.04,
         },
         "participants": [
             {

@@ -34,7 +34,7 @@ def _resolved(**overrides):
     )
 
 
-def _run(resolved, *, summary, has_battery=True):
+def _run(resolved, *, summary=False, has_battery=True, instructions=None):
     pv, load, temperature = _inputs()
     # As Monte Carlo aligns them: a PV-only year has no battery temperature.
     aligned = align_simulation_inputs(pv, load, temperature if has_battery else None, freq="h")
@@ -51,7 +51,13 @@ def _run(resolved, *, summary, has_battery=True):
         )
 
     return run_projection(
-        resolved.cfg, resolved, YEARS, year_inputs, has_battery=has_battery, execution_backend="python"
+        resolved.cfg,
+        resolved,
+        YEARS,
+        year_inputs,
+        has_battery=has_battery,
+        execution_backend="python",
+        instructions=instructions,
     )
 
 

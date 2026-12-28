@@ -9,7 +9,7 @@ import pytest
 
 from breos import cli
 from breos.app import App
-from breos.app_inputs import input_configuration_key, resample_hourly_weather
+from breos.app_inputs import resample_hourly_weather
 from breos.montecarlo import MonteCarloSettings, run_montecarlo
 
 # The weather CSVs these tests write carry no metadata sidecar, so the sun
@@ -215,15 +215,6 @@ def test_cli_weather_file_flag_replaces_a_config_files_weather_source(tmp_path):
 
     assert built["weather_file"] == "inputs/tmy.csv"
     assert "weather_source" not in built
-
-
-def test_two_weather_files_are_two_input_configurations(inputs, synthetic_weather):
-    synthetic_weather.to_csv(inputs / "other.csv")
-
-    first = input_configuration_key({**BASE, "weather_file": "inputs/site_weather.csv"})
-    second = input_configuration_key({**BASE, "weather_file": "inputs/other.csv"})
-
-    assert first != second
 
 
 def test_revalue_refuses_a_new_weather_file(inputs, synthetic_weather):

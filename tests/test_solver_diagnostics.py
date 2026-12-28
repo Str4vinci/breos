@@ -12,7 +12,7 @@ from breos.pv import _solver
 from breos.pv.mismatch import _part_voltage
 from breos.pv_modules import get_module
 from breos.solar import _get_cec_params
-from tests.solver_cases import represented
+from tests.solver_cases import fail_the_first_lit_solve, represented
 from tests.test_module_shading import CHIMNEY, _module_shaded_config
 from tests.test_string_energy import _breakdown, _inverter, _setup
 
@@ -147,25 +147,13 @@ def test_app_records_recovery_and_retains_it_when_inputs_are_reused(monkeypatch,
     cfg = {**_module_shaded_config("Generic_400W", CHIMNEY), "projection_years": 1, "resolution": "h"}
     expected = App(cfg)
     expected.simulate()
-    original = pvlib.pvsystem.max_power_point
-    injected = False
-
-    def forced(*args, method="newton", **kwargs):
-        nonlocal injected
-        result = original(*args, method=method, **kwargs)
-        if method == "newton" and not injected:
-            row = np.flatnonzero(np.asarray(args[0]) > 0.1)[0]
-            result["p_mp"][row] = np.nan
-            injected = True
-        return result
-
-    monkeypatch.setattr(pvlib.pvsystem, "max_power_point", forced)
+    failed = fail_the_first_lit_solve(monkeypatch)
     with reuse_prepared_inputs():
         recovered = App(cfg)
         recovered.simulate()
         repeated = App(cfg)
         repeated.simulate()
-    assert injected
+    assert failed
     assert recovered.result()["electrical"]["solver"] == {"recovered_steps": 1, "by_stage": {"module_mpp": 1}}
     assert repeated.result()["electrical"]["solver"] == recovered.result()["electrical"]["solver"]
     assert recovered.result()["pv_dc_generation_kwh"] == expected.result()["pv_dc_generation_kwh"]

@@ -23,6 +23,13 @@ TOU = {
     "export_prices": {"all": 0.05},
     "fixed_charge_per_day": 0.25,
 }
+FIXED_TARGET = {
+    "mode": "fixed_target",
+    "target_usable_fraction": 0.5,
+    "charge_periods": ["off_peak"],
+    "discharge_periods": ["peak"],
+    "grid_charge_efficiency": 0.95,
+}
 # No-system reference tariffs (#339): flat, on the bundled daily bi-hourly
 # schedule, and on a custom schedule with quarterly month seasons.
 FLAT_REFERENCE = {"currency": "EUR", "import_prices": {"all": 0.30}, "fixed_charge_per_day": 0.40}
@@ -66,25 +73,25 @@ CREDIT = {
 }
 
 
-def offline():
-    """The weather fetch and file load patched to the golden synthetic weather."""
-    return (
+@contextmanager
+def offline_weather():
+    """The weather fetch and file load patched to the golden synthetic weather for the block."""
+    with (
         mock.patch("breos.app.fetch_tmy_weather_data", _fake_fetch),
         mock.patch("breos.app.load_weather", lambda **_kwargs: None),
-    )
+    ):
+        yield
 
 
 def simulate_offline(config) -> App:
-    fetch, weather = offline()
-    with fetch, weather:
+    with offline_weather():
         app = App(config)
         app.simulate()
     return app
 
 
 def revalue_offline(app, changes):
-    fetch, weather = offline()
-    with fetch, weather:
+    with offline_weather():
         return app.revalue(changes)
 
 
@@ -111,14 +118,6 @@ def evaluate_pv_design(weather, load, config):
     return optimization.evaluate_projected_design(
         weather, load, config, n_modules=4, battery_kwh=0.0, tilt=30.0, azimuth=180.0
     )
-
-
-@contextmanager
-def offline_weather():
-    """The weather fetch and file load patched to the golden synthetic weather for the block."""
-    fetch, weather = offline()
-    with fetch, weather:
-        yield
 
 
 def serve_app_inputs(monkeypatch, weather, load):

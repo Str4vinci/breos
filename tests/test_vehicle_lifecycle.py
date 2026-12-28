@@ -6,14 +6,14 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from breos.battery import BatteryConfig, _simulate_core
+from breos.battery import BatteryConfig
 from breos.degradation.protocol import DegradationStep
 from breos.projection import CarryState, ProjectionYear, project_years
 from breos.vehicle import VehicleCarry, VehicleSchedule, resolve_vehicle_schedule
 from tests.backend_parity import BACKENDS, assert_frames_bit_equal
-from tests.energy_conservation import assert_energy_conservation, assert_vehicle_conservation
 from tests.offline_app import SCENARIOS, simulate_offline
 from tests.test_vehicle_away import AWAY, timeline
+from tests.test_vehicle_away import run as run_vehicle
 from tests.test_vehicle_dispatch import vehicle
 
 
@@ -77,25 +77,9 @@ def inputs(freq, days=3):
     return pv, load, temp
 
 
-def run(cfg, resolved, backend, *, carry=None, battery=None, pv=None, load=None, temp=None, **kwargs):
-    idx, hours = resolved.index, resolved.hours_per_step
-    battery = battery or BatteryConfig(nominal_energy_wh=0.0)
-    core = _simulate_core(
-        pv_dc=pd.Series(0.0, index=idx) if pv is None else pv,
-        houseload=pd.DataFrame({"Load": 0.0}, index=idx) if load is None else load,
-        temperature_series=pd.Series(25.0, index=idx) if temp is None else temp,
-        freq="h" if hours == 1.0 else "15min",
-        battery_config=battery,
-        vehicle_config=cfg,
-        vehicle_schedule=resolved,
-        vehicle_carry=carry,
-        execution_backend=backend,
-        **kwargs,
-    )
-    frame = core.buffers.to_frame(core.rng)
-    assert_energy_conservation(frame, battery)
-    assert_vehicle_conservation(frame, cfg, hours, schedule=resolved, initial_carry=carry)
-    return core, frame
+def run(cfg, resolved, backend, *, pv=0.0, load=None, temp=25.0, **kwargs):
+    load_w = 0.0 if load is None else load["Load"]
+    return run_vehicle(resolved, cfg, backend, pv_w=pv, load_w=load_w, temp=temp, **kwargs)
 
 
 @pytest.mark.parametrize("backend", BACKENDS)

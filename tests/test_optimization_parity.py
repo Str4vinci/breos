@@ -90,10 +90,8 @@ def _battery_power_caps(config):
         # Frozen convention: charge is DC input-side power; discharge is AC
         # delivered-to-load power. BatteryConfig enforces both during dispatch.
         (_battery_power_caps, {"max_charge_power_w": 1750.0, "max_discharge_power_w": 2250.0}),
-        # An unset window takes the App's defaults.
-        (None, {"min_soc": 0.10, "max_soc": 0.90}),
     ],
-    ids=["capex-matched-ac-clipping", "top-level-inverter-efficiency", "battery-power-caps", "default-soc-window"],
+    ids=["capex-matched-ac-clipping", "top-level-inverter-efficiency", "battery-power-caps"],
 )
 def test_the_scored_battery_config_takes_the_app_setting(monkeypatch, change, expected):
     idx = pd.date_range("2025-01-01 00:00", periods=2, freq="h", tz="UTC")

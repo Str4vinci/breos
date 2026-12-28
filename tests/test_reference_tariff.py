@@ -31,7 +31,7 @@ from tests.offline_app import (
     TOU_REFERENCE,
     assert_fields_close,
     evaluate_pv_design,
-    offline,
+    offline_weather,
     result_fields,
     revalue_offline,
     simulate_offline,
@@ -41,8 +41,7 @@ LISBON = "Europe/Lisbon"
 
 
 def _artifacts(config):
-    fetch, weather = offline()
-    with fetch, weather:
+    with offline_weather():
         app = App(config)
         return run_app_simulation(app._resolved, app._runtime_dependencies())
 

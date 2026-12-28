@@ -19,7 +19,7 @@ from breos.app_inputs import (
     prepare_simulation_inputs,
 )
 from breos.economics import default_amount_cost_keys
-from tests.offline_app import offline_weather
+from tests.offline_app import FIXED_TARGET, offline_weather
 from tests.test_vehicle_config import VEHICLE
 from tools.generate_app_golden import _fake_fetch
 
@@ -40,13 +40,6 @@ TOU = {
     "currency": "EUR",
     "import_prices": {"peak": 0.28, "off_peak": 0.11},
     "export_prices": {"all": 0.05},
-}
-FIXED_TARGET = {
-    "mode": "fixed_target",
-    "target_usable_fraction": 0.5,
-    "charge_periods": ["off_peak"],
-    "discharge_periods": ["peak"],
-    "grid_charge_efficiency": 0.95,
 }
 
 # One change per input-independent key, with the companions some need. The

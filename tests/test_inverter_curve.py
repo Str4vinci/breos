@@ -3,6 +3,7 @@
 import math
 import sys
 import warnings
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -504,20 +505,14 @@ def test_a_pv_only_run_draws_the_night_consumption_where_there_is_no_pv():
     pv, load, _, _, _ = build("discharge_limited", "h")
     config = BatteryConfig(nominal_energy_wh=0.0, inverter_ac_capacity_w=NAMEPLATE)
     runs = {
-        name: simulate_energy_balance(pv_dc=pv, houseload=load, battery_config=replace_conversion(config, conversion))[
-            0
-        ]
+        name: simulate_energy_balance(
+            pv_dc=pv, houseload=load, battery_config=replace(config, inverter_conversion=conversion)
+        )[0]
         for name, conversion in (("plain", NO_CONVERSION), ("drawn", InverterConversion(night_consumption_w=4.0)))
     }
     expected = np.where(runs["drawn"]["PV_DC"] <= 0, 4.0, 0.0)
     np.testing.assert_array_equal(runs["drawn"]["Inverter_Night_Consumption"], expected)
     np.testing.assert_allclose(runs["drawn"]["Import_From_Grid"] - runs["plain"]["Import_From_Grid"], expected)
-
-
-def replace_conversion(config: BatteryConfig, conversion: InverterConversion) -> BatteryConfig:
-    from dataclasses import replace
-
-    return replace(config, inverter_conversion=conversion)
 
 
 def test_night_consumption_is_validated():

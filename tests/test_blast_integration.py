@@ -1,9 +1,4 @@
-"""End-to-end BLAST integration tests through the real dispatch and runner.
-
-These exercise ``simulate_energy_balance`` and ``run_app_simulation`` with real
-BLAST degradation (no mocked degradation model), covering sub-hourly resolution,
-multi-replacement projections, and split/continuous threading equivalence.
-"""
+"""A BLAST pack whose health rises above nameplate, through the real App runner."""
 
 from __future__ import annotations
 
@@ -19,25 +14,6 @@ from breos.degradation.validation import BlastAgingHorizonWarning, BlastExperime
 from breos.runners import app as app_runner
 from tests.conftest import lossless_pv_breakdown
 from tests.project_year_runs import keep_every_frame, record_project_years
-
-# ---------------------------------------------------------------------------
-# Test 2: BLAST at 15-minute resolution
-# ---------------------------------------------------------------------------
-
-
-# ---------------------------------------------------------------------------
-# Test 3: multiple replacements through run_app_simulation
-# ---------------------------------------------------------------------------
-
-
-# ---------------------------------------------------------------------------
-# Test 4: varying-profile split/thread equivalence
-# ---------------------------------------------------------------------------
-
-
-# ---------------------------------------------------------------------------
-# Test: a capacity-gain model whose health rises above nameplate
-# ---------------------------------------------------------------------------
 
 
 def test_blast_capacity_gain_above_nameplate_carries_into_the_next_year(monkeypatch):

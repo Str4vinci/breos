@@ -22,7 +22,6 @@ FIXED = {
     "charge_periods": ["off_peak"],
     "discharge_periods": ["peak"],
 }
-PLANNER = {"mode": "daily_persistence", "charge_periods": ["off_peak"], "discharge_periods": ["peak"]}
 
 
 def eligible_ac(flags, freq="h", rich=False):
@@ -89,9 +88,8 @@ def test_the_key_must_be_true_or_false(trina, bad):
     [
         ({"battery_coupling": "dc"}, "AC-coupled battery"),
         ({"electrical_fidelity": "aggregate"}, "electrical_fidelity = 'string'"),
-        ({"tariff": TOU, "smart_charging": PLANNER}, "plans with"),
     ],
-    ids=["dc-coupled", "aggregate", "planner"],
+    ids=["dc-coupled", "aggregate"],
 )
 def test_unsupported_setups_are_refused(trina, extra, message):
     with pytest.raises(ValueError, match=message):

@@ -17,19 +17,18 @@ import pandas as pd
 import pytest
 
 from breos.app_config import resolve_app_config
-from breos.battery import BatteryConfig, align_simulation_inputs
+from breos.battery import BatteryConfig
 from breos.economics import replacement_booking_time
 from breos.optimization_config import resolve_optimization_config
-from breos.projection import ProjectionYear, project_years
 from tests.test_terminal_replacement import (
     EVERY_PERIOD_EOL,
     _app,
     _assert_same_run,
-    _inputs,
     _replaced_steps,
     _require_numba,
     _run,
 )
+from tests.test_terminal_replacement import _project as _project_years
 
 # Three hourly days stand for one project year, as in the terminal-guard tests.
 YEAR_STEPS = 72
@@ -53,35 +52,8 @@ def test_python_and_numba_skip_the_same_swaps(freq):
 # -- the projection ------------------------------------------------------------------
 
 
-def _project(
-    minimum: float,
-    *,
-    years: int = 3,
-    eol: float = EVERY_PERIOD_EOL,
-    allow: bool = True,
-    aligned: bool = False,
-    backend: str = "python",
-):
-    pv, load, temperature = _inputs(YEAR_STEPS)
-    year_aligned = align_simulation_inputs(pv, load, temperature, freq="h") if aligned else None
-
-    def year_inputs(_year_idx):
-        if year_aligned is not None:
-            return ProjectionYear(1.0, aligned=year_aligned)
-        return ProjectionYear(1.0, pv_dc=pv, houseload=load, temperature_series=temperature)
-
-    def battery(soh_pct):
-        return BatteryConfig(
-            nominal_energy_wh=5000.0,
-            initial_soh=soh_pct,
-            eol_percentage=eol,
-            allow_terminal_replacement=allow,
-            replacement_min_remaining_years=minimum,
-        )
-
-    return project_years(
-        years, year_inputs, battery_config=battery, freq="h", has_battery=True, execution_backend=backend
-    )
+def _project(minimum: float, **options):
+    return _project_years(replacement_min_remaining_years=minimum, **options)
 
 
 @pytest.mark.parametrize("minimum", [0.25, 0.5, 1.0, 1.5, 2.0, 2.9, 3.0, 4.0])

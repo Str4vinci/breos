@@ -6,7 +6,6 @@ import numpy as np
 import pandas as pd
 import pytest
 
-import breos.battery as battery_module
 from breos._dispatch import lfp_capacity_factor
 from breos.battery import (
     BatteryConfig,
@@ -592,18 +591,9 @@ class TestAgingClockAndContinuation:
 
 
 def _resistance_run(**kwargs):
-    index = pd.date_range("2025-01-01", periods=48, freq="h", tz="UTC")
-    config = battery_module.BatteryConfig(
-        nominal_energy_wh=5000.0, enable_resistance_fade=True, initial_resistance_growth=0.3
-    )
-    results, *_ = battery_module.simulate_energy_balance(
-        pv_dc=pd.Series(3000.0 * (index.hour.isin(range(9, 16))), index=index),
-        houseload=pd.DataFrame({"Load": 600.0}, index=index),
-        battery_config=config,
-        freq="h",
-        **kwargs,
-    )
-    return results
+    hour = np.arange(48) % 24
+    config = BatteryConfig(nominal_energy_wh=5000.0, enable_resistance_fade=True, initial_resistance_growth=0.3)
+    return _simulate(np.where((hour >= 9) & (hour < 16), 3000.0, 0.0), 600.0, config, temperature=None, **kwargs)[0]
 
 
 def test_a_carried_zero_resistance_growth_is_used():

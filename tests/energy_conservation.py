@@ -302,8 +302,6 @@ def assert_vehicle_conservation(
     initial_energy_wh: float | None = None,
     initial_pv_origin_wh: float = 0.0,
     initial_grid_origin_wh: float = 0.0,
-    initial_away_origin_wh: float = 0.0,
-    initial_plugged: bool | None = None,
     atol: float = 1e-7,
 ) -> None:
     """ADR 0005 identities 3–11, including home/away transitions, with ADR 0010's export.
@@ -319,6 +317,7 @@ def assert_vehicle_conservation(
     assert np.isfinite(results[list(columns)].to_numpy()).all(), "non-finite vehicle ledger"
     col = results.__getitem__
     capacity = vehicle_config.battery_kwh * 1000.0
+    initial_away_origin_wh, initial_plugged = 0.0, None
     if initial_carry is not None:
         initial_energy_wh = initial_carry.energy_wh
         initial_pv_origin_wh = initial_carry.pv_origin_energy_wh

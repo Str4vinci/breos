@@ -35,13 +35,13 @@ def timeline(index, plugged, first=None, park=None, second=None):
     )
 
 
-def run(resolved, cfg, backend, *, carry=None, battery=None, pv_w=0.0, load_w=0.0, **kwargs):
+def run(resolved, cfg, backend, *, carry=None, battery=None, pv_w=0.0, load_w=0.0, temp=25.0, **kwargs):
     index = resolved.index
     battery = battery or BatteryConfig(nominal_energy_wh=0.0)
     core = _simulate_core(
         pv_dc=pd.Series(pv_w, index=index),
         houseload=pd.DataFrame({"Load": load_w}, index=index),
-        temperature_series=pd.Series(25.0, index=index),
+        temperature_series=pd.Series(temp, index=index),
         freq="h" if resolved.hours_per_step == 1.0 else "15min",
         battery_config=battery,
         vehicle_config=cfg,

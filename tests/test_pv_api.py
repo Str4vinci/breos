@@ -25,25 +25,11 @@ def test_empty_multi_array_system_is_zero_on_the_same_grid(synthetic_weather, sy
     assert (empty == 0.0).all()
 
 
-def _grid_or_error(weather, arrays):
-    try:
-        return calculate_multi_array_production(weather, _LOCATION, arrays, freq="15min").index
-    except ValueError as exc:
-        return type(exc)
-
-
-def test_empty_multi_array_system_treats_a_resolution_mismatch_like_a_non_empty_one(synthetic_weather):
-    # The empty result used to keep the weather's own index, so hourly weather
-    # at freq="15min" gave hourly zeros next to quarter-hour production. The
-    # empty path now prepares the weather the same way, so it returns the same
-    # grid, or raises the same error once mismatched weather is refused.
-    empty = _grid_or_error(synthetic_weather, [{"modules": 0}])
-    one = _grid_or_error(synthetic_weather, [{"modules": 2}])
-
-    if isinstance(one, pd.DatetimeIndex):
-        assert empty.equals(one)
-    else:
-        assert empty is one
+def test_a_resolution_mismatch_is_refused_with_and_without_modules(synthetic_weather):
+    # An empty system once kept the weather's hourly index at freq="15min".
+    for modules in (0, 2):
+        with pytest.raises(ValueError, match="must step evenly"):
+            calculate_multi_array_production(synthetic_weather, _LOCATION, [{"modules": modules}], freq="15min")
 
 
 def test_ac_production_keeps_its_positional_parameters(synthetic_weather, pv_params):

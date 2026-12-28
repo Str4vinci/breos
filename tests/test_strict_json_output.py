@@ -192,23 +192,6 @@ def test_montecarlo_provenance_and_json_write_nonfinite_statistics_as_null(monke
         assert record["currency"] == "EUR"
 
 
-def test_montecarlo_cli_rejects_an_infinite_max_load_scale(tmp_path, capsys):
-    config = _montecarlo_config(tmp_path, "max_load_scale = inf")
-
-    assert cli.main(["montecarlo", "--config", str(config), "--output", str(tmp_path / "out.csv"), "--json"]) == 1
-
-    err = capsys.readouterr().err
-    # The [montecarlo] table refuses it before the run, as run_montecarlo does for a Python caller.
-    assert "'montecarlo.max_load_scale' must be a finite number" in err
-    assert not (tmp_path / "out.provenance.json").exists()
-
-
-@pytest.mark.parametrize("bound", [float("inf"), float("-inf"), float("nan")])
-def test_montecarlo_settings_refuse_a_nonfinite_max_load_scale(tmp_path, bound):
-    with pytest.raises(ValueError, match="max_load_scale must be a finite number, or None"):
-        MonteCarloSettings(weather_file=str(tmp_path / "unused.csv"), n_runs=1, max_load_scale=bound)
-
-
 def test_run_montecarlo_accepts_an_unbounded_max_load_scale(tmp_path, write_multiyear_weather):
     weather = write_multiyear_weather(tmp_path / "multi.csv", years=(2021,))
     settings = MonteCarloSettings(weather_file=str(weather), n_runs=1, years_per_run=1, seed=0, max_load_scale=None)

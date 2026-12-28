@@ -13,7 +13,6 @@ from breos.solar import (
     TRANSPOSITION_MODELS,
     _extract_irradiance,
     calculate_multi_array_production,
-    calculate_pv_production_dc,
     calculate_pv_production_dc_tracking,
 )
 from breos.weather import (
@@ -23,19 +22,7 @@ from breos.weather import (
     resample_to_15min,
     validate_weather_irradiance,
 )
-
-
-def _dc(weather, location, pv_params, freq="h", **kwargs):
-    return calculate_pv_production_dc(
-        weather_data=weather,
-        location=location,
-        tilt=35,
-        surface_azimuth=180,
-        n_modules=1,
-        pv_params=pv_params,
-        freq=freq,
-        **kwargs,
-    )
+from tests.test_solar import _south_35_dc as _dc
 
 
 def test_weather_with_a_missing_month_raises(synthetic_weather, porto_location, pv_params):

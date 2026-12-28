@@ -7,18 +7,17 @@ import numpy as np
 import pvlib
 import pytest
 
+from breos import App
 from breos.app_config import resolve_app_config
-from breos.electrical import PVString, _curves_power, _CurveSource
+from breos.electrical import PVString, _curves_power, _CurveSource, _sources_open_circuit
 from breos.pv.mismatch import ShadedStringCurve
 from breos.pv.shading import ModuleShading
 from breos.pv_modules import MODULES, get_module
 from breos.solar import IrradianceParts
+from tests.cell_reference import keep_apart
+from tests.cell_reference import table as _table
 
 STEPS = 3
-
-
-def _table(value: float) -> list[list[float]]:
-    return [[value]]
 
 
 def _shading(modules: list[dict], diodes: int = 3, parallel: int = 2, **extra) -> ModuleShading:
@@ -316,8 +315,6 @@ def _module_shaded_config(trina: str, first_module: list[list[float]]) -> dict:
 
 
 def test_app_reports_the_mismatch_stage_and_each_string(trina, _patch_weather):
-    from breos import App
-
     config = _module_shaded_config(trina, CHIMNEY)
     resolved = resolve_app_config(config)
     assert resolved.cfg["pv_loss_overrides"]["shading"] == 0.0
@@ -341,8 +338,6 @@ def test_app_reports_the_mismatch_stage_and_each_string(trina, _patch_weather):
 
 
 def test_tracker_rows_shade_modules_that_have_their_own_shading(trina, _patch_weather):
-    from breos import App
-
     def dc(gcr: float, module_shading: bool) -> float:
         config = _module_shaded_config(trina, CLEAR)
         config["pv_arrays"][0].update(tracking="single_axis", backtrack=False, gcr=gcr)
@@ -361,8 +356,6 @@ def test_tracker_rows_shade_modules_that_have_their_own_shading(trina, _patch_we
 
 
 def test_all_clear_modules_match_the_unshaded_string_run(trina, _patch_weather):
-    from breos import App
-
     shaded = _module_shaded_config(trina, CLEAR)
     plain = json.loads(json.dumps(shaded))
     for string in plain["pv_strings"]:
@@ -377,8 +370,6 @@ def test_all_clear_modules_match_the_unshaded_string_run(trina, _patch_weather):
 
 
 def test_differently_shaded_strings_on_one_input_report_the_parallel_mismatch(trina, _patch_weather):
-    from breos import App
-
     split = _module_shaded_config(trina, CHIMNEY)
     together = json.loads(json.dumps(split))
     together["pv_strings"][1]["mppt"] = 0
@@ -441,8 +432,6 @@ def test_a_negative_perez_sky_term_is_clipped_per_module():
 
 
 def test_parallel_strings_open_circuit_where_their_signed_currents_cancel():
-    from breos.electrical import _sources_open_circuit
-
     bright = _curve([LIT] * 8)
     dim = _curve([{"beam_shaded_fraction": _table(0.9)}] * 8)
     voltage = _sources_open_circuit([_CurveSource(bright), _CurveSource(dim)])
@@ -565,8 +554,6 @@ def test_reusing_the_brightest_substring_matches_solving_each():
 
 
 def test_the_dc_balances_with_cables_limits_and_module_shading(trina, _patch_weather):
-    from breos import App
-
     config = _module_shaded_config(trina, CHIMNEY)
     for string in config["pv_strings"]:
         string.update(cable_length_m=40, cable_cross_section_mm2=4)
@@ -596,8 +583,6 @@ def _exact_current(curve: ShadedStringCurve, voltage: float) -> float:
 
 
 def test_a_mismatched_string_draws_current_above_its_open_circuit():
-    from breos.electrical import _sources_open_circuit
-
     clear = _curve([LIT] * 8)
     dim = _curve([{"beam_shaded_fraction": _table(0.9)}] * 7 + [{"beam_shaded_fraction": _table(0.8)}])
     assert dim.mismatched.size == STEPS
@@ -745,11 +730,7 @@ def test_substrings_lit_alike_on_a_step_are_solved_once(monkeypatch):
     weights = [s.weight for s in merged._substrings]
     assert any((w == 0).all() for w in weights) and any((w == 2).all() for w in weights)
 
-    def unmerged(self, groups, *args):
-        rows = self.mismatched.size
-        return [np.full(rows, float(len(g))) for g in groups], [np.zeros(rows, dtype=bool) for _ in groups]
-
-    monkeypatch.setattr(ShadedStringCurve, "_merge_alike", unmerged)
+    monkeypatch.setattr(ShadedStringCurve, "_merge_alike", keep_apart)
     each = _curve(modules)
     np.testing.assert_allclose(merged.mpp_bare, each.mpp_bare, rtol=1e-12)
     np.testing.assert_allclose(merged.v_oc, each.v_oc, rtol=1e-12)
@@ -873,7 +854,6 @@ def test_limits_on_parallel_strings_hold_on_their_exact_curves():
 
 
 def test_pv_stages_carry_the_string_losses_and_the_shaded_irradiance(trina, _patch_weather):
-    from breos import App
     from tests.test_app_timeseries import assert_stages_telescope
 
     config = _module_shaded_config(trina, CHIMNEY)

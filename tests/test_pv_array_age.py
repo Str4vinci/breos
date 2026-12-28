@@ -15,7 +15,7 @@ from breos.community.config import parse_community_config
 from breos.community.runner import run_community
 from breos.montecarlo import build_year_cache, run_montecarlo
 from breos.solar import _combined_age_pct
-from tests.test_community_runner import assert_same_projection, offline_deps  # noqa: F401
+from tests.test_community_runner import FREE, assert_same_projection, offline_deps  # noqa: F401
 from tests.test_montecarlo_year_cache import BASE as MC_BASE
 from tests.test_montecarlo_year_cache import _result_bits, _settings
 from tests.test_multi_inverter import EAST, TWO_INVERTERS, WEST
@@ -193,14 +193,8 @@ def test_a_community_site_with_an_old_array_runs_as_alone(trina, offline_deps): 
     participant = {"id": "home", "annual_consumption_kwh": 3500, "pv_arrays": [EAST, aged(WEST, 10)]}
     raw = {
         "community": {
-            "location": "porto",
-            "start_date": "2026-01-01",
-            "resolution": "15min",
+            **FREE,
             "projection_years": 2,
-            "allocation": "proportional",
-            "shared_energy_price": 0,
-            "shared_network_charge": 0,
-            "surplus_price": 0,
         },
         "participants": [participant],
     }

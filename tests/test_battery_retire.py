@@ -20,10 +20,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from breos.battery import BatteryConfig, EndOfLifeEvent, align_simulation_inputs, simulate_energy_balance
+from breos.battery import BatteryConfig, simulate_energy_balance
 from breos.dispatch_instructions import DispatchInstructions
-from breos.projection import ProjectionYear, project_years
-from tests.test_replacement_min_remaining_years import YEAR_STEPS
+from tests.test_end_of_life_events import _events
 from tests.test_terminal_replacement import (
     EVERY_PERIOD_EOL,
     _app,
@@ -33,6 +32,7 @@ from tests.test_terminal_replacement import (
     _require_numba,
     _run,
 )
+from tests.test_terminal_replacement import _project as _project_years
 
 # Flows a retired step shares with the PV-only system, by results column.
 PV_ONLY_COLUMNS = (
@@ -88,10 +88,6 @@ FILL_OFF_PEAK = {
     "discharge_periods": ["peak"],
     "grid_charge_efficiency": 0.9,
 }
-
-
-def _events(run) -> tuple[EndOfLifeEvent, ...]:
-    return tuple(EndOfLifeEvent.from_record(record) for record in run[4].attrs["end_of_life_events"])
 
 
 def _pv_only(n_steps: int, freq: str = "h"):
@@ -189,33 +185,8 @@ def test_a_retired_battery_ignores_grid_charging_instructions():
 # -- the projection ------------------------------------------------------------------
 
 
-def _project(action: str, *, aligned: bool = False, backend: str = "python", instructions=None, battery_kwh=5.0):
-    pv, load, temperature = _inputs(YEAR_STEPS)
-    year_aligned = align_simulation_inputs(pv, load, temperature, freq="h") if aligned else None
-
-    def year_inputs(_year_idx):
-        if year_aligned is not None:
-            return ProjectionYear(1.0, aligned=year_aligned)
-        return ProjectionYear(1.0, pv_dc=pv, houseload=load, temperature_series=temperature)
-
-    def battery(soh_pct):
-        return BatteryConfig(
-            nominal_energy_wh=battery_kwh * 1000.0,
-            initial_soh=soh_pct,
-            eol_percentage=EVERY_PERIOD_EOL,
-            replacement_min_remaining_years=1.5,
-            skipped_replacement_action=action,
-        )
-
-    return project_years(
-        3,
-        year_inputs,
-        battery_config=battery,
-        freq="h",
-        has_battery=battery_kwh > 0,
-        execution_backend=backend,
-        instructions=instructions,
-    )
+def _project(action: str, **options):
+    return _project_years(replacement_min_remaining_years=1.5, skipped_replacement_action=action, **options)
 
 
 def test_a_retired_battery_stays_off_in_the_later_years():

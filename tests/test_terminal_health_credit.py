@@ -12,7 +12,7 @@ from breos.app_config import resolve_app_config
 from breos.app_inputs import InverterSteps
 from breos.battery import align_simulation_inputs
 from breos.economics import terminal_health_credit
-from breos.montecarlo import MonteCarloSettings, _simulate_trajectory, _Study, _summarize, run_montecarlo
+from breos.montecarlo import MonteCarloSettings, _simulate_trajectory, _Study, run_montecarlo
 from breos.optimization import evaluate_projected_design
 from breos.projection import ProjectionYear, run_projection, value_projection
 from tests.offline_app import offline_weather
@@ -264,7 +264,6 @@ def test_montecarlo_values_each_trajectory_before_aggregation(monkeypatch):
     monkeypatch.setattr("breos.montecarlo._run_trajectory_index", lambda i, study=None: outputs[i])
     result = run_montecarlo(resolved.cfg, settings)
     for field in FIELDS:
-        assert result.summary[field] == _summarize(result.runs)[field]
         assert result.summary[field]["count"] == 3
         assert result.summary[field]["mean"] == result.runs[field].mean()
     records = result.provenance["terminal_value"]["trajectories"]

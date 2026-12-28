@@ -181,7 +181,8 @@ def test_python_and_numba_skip_the_same_swap(freq, tail, engine):
 # -- the shared projection -----------------------------------------------------------
 
 
-def _project(allow: bool, *, aligned: bool = False, years: int = 3, eol: float = EVERY_PERIOD_EOL):
+def _project(*, aligned: bool = False, years: int = 3, battery_kwh=5.0, backend="python", instructions=None, **config):
+    """``years`` project years of three hourly days each, ``config`` going to ``BatteryConfig``."""
     pv, load, temperature = _inputs(72)
     year_aligned = align_simulation_inputs(pv, load, temperature, freq="h") if aligned else None
 
@@ -191,21 +192,24 @@ def _project(allow: bool, *, aligned: bool = False, years: int = 3, eol: float =
         return ProjectionYear(1.0, pv_dc=pv, houseload=load, temperature_series=temperature)
 
     def battery(soh_pct):
-        return BatteryConfig(
-            nominal_energy_wh=5000.0,
-            initial_soh=soh_pct,
-            eol_percentage=eol,
-            allow_terminal_replacement=allow,
-        )
+        settings = {"eol_percentage": EVERY_PERIOD_EOL, **config}
+        return BatteryConfig(nominal_energy_wh=battery_kwh * 1000.0, initial_soh=soh_pct, **settings)
 
     return project_years(
-        years, year_inputs, battery_config=battery, freq="h", has_battery=True, execution_backend="python"
+        years,
+        year_inputs,
+        battery_config=battery,
+        freq="h",
+        has_battery=battery_kwh > 0,
+        execution_backend=backend,
+        instructions=instructions,
     )
 
 
 @pytest.mark.parametrize("aligned", [False, True], ids=["frames", "summary"])
 def test_the_projection_applies_the_policy_to_its_final_year_only(aligned):
-    default, guarded = _project(True, aligned=aligned), _project(False, aligned=aligned)
+    default = _project(aligned=aligned)
+    guarded = _project(aligned=aligned, allow_terminal_replacement=False)
     assert default.yearly_df["Replacements"].tolist() == [3, 3, 3]
     assert guarded.yearly_df["Replacement_Steps"].tolist() == ["23;47;71", "23;47;71", "23;47"]
     # Each earlier year's close still swaps, and the next year inherits that pack.

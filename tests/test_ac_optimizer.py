@@ -26,15 +26,7 @@ TARIFF = {
 }
 
 
-def test_dc_is_the_default_and_resolving_twice_changes_nothing():
-    resolved = resolve_optimization_config(LOCATION)
-    battery = resolved["battery"]
-    assert battery["coupling"] == "dc"
-    assert (battery["inverter_ac_rating_kw"], battery["inverter_kw_per_kwh"], battery["inverter_efficiency"]) == (
-        None,
-        None,
-        None,
-    )
+def test_resolving_an_ac_study_twice_changes_nothing():
     ac = resolve_optimization_config(AC)
     assert resolve_optimization_config(ac) == ac
 

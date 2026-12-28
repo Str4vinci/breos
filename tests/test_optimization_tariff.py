@@ -13,7 +13,7 @@ from breos.load_profiles import load_profile
 from breos.result_schema import RESULT_SCHEMA_VERSION
 from breos.utils import package_version
 from tests.conftest import declare_instant_at_labels
-from tests.offline_app import MONTH_REFERENCE, serve_app_inputs
+from tests.offline_app import FIXED_TARGET, MONTH_REFERENCE, serve_app_inputs
 
 TARIFF = {
     "schedule": "pt_mainland_2026_daily_bi",
@@ -21,13 +21,6 @@ TARIFF = {
     "import_prices": {"peak": 0.50, "off_peak": 0.10},
     "export_prices": {"all": 0.03},
     "fixed_charge_per_day": 0.40,
-}
-FIXED_TARGET = {
-    "mode": "fixed_target",
-    "target_usable_fraction": 0.5,
-    "charge_periods": ["off_peak"],
-    "discharge_periods": ["peak"],
-    "grid_charge_efficiency": 0.95,
 }
 PLANNER = {**{k: v for k, v in FIXED_TARGET.items() if k != "target_usable_fraction"}, "mode": "daily_persistence"}
 BATTERY_EXPORT = {"mode": "discharge_only", "discharge_periods": ["peak"], "export_periods": ["peak"]}

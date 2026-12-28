@@ -16,6 +16,7 @@ from breos.app import App
 from breos.pv_modules import MODULES
 from tests.backend_parity import needs_numba
 from tests.conftest import _patch_tmy_weather
+from tests.test_montecarlo_restart import _records
 
 NATIVE = """battery_eol_percentage = 0.98
 battery_replacement_min_remaining_years = 2.0
@@ -121,12 +122,6 @@ def sweep(tmp_path, capsys):
         return output.read_bytes(), json.loads(capsys.readouterr().out)
 
     return run
-
-
-def _records(path):
-    """Each simulated run in the file, packed: every bit of its yearly values and states, before any rounding."""
-    with sqlite3.connect(path) as connection:
-        return dict(connection.execute("SELECT name, content FROM records"))
 
 
 def test_a_whole_number_in_the_end_of_life_rule_continues_the_same_sweep(sweep):

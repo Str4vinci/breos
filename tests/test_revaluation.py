@@ -10,6 +10,7 @@ from breos.pv_modules import MODULES, get_module
 from tests.offline_app import (
     BASE,
     CREDIT,
+    FIXED_TARGET,
     FLAT_REFERENCE,
     MONTH_REFERENCE,
     TOU,
@@ -23,14 +24,7 @@ from tests.offline_app import (
 from tests.test_tariff_month_seasons import SEASONAL_TARIFF
 from tools.generate_app_golden import SCENARIOS
 
-SMART = {
-    "mode": "fixed_target",
-    "target_usable_fraction": 0.6,
-    "charge_periods": ["off_peak"],
-    "discharge_periods": ["peak"],
-    "grid_charge_efficiency": 0.95,
-    "grid_import_limit_w": 5000,
-}
+SMART = {**FIXED_TARGET, "target_usable_fraction": 0.6, "grid_import_limit_w": 5000}
 FLAT_CHANGES = {
     "costs": {"storage_cost_per_kwh": 250.0, "electricity_cost": 0.31},
     "discount_rate": 0.05,

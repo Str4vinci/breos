@@ -1,52 +1,22 @@
 """The yield factors on the AC and DC side, and the projected weather sequence.
 
-Both exist for PV-bias scenarios. Two properties carry every result that
-depends on them: the default reproduces prior behaviour exactly, and the
-compiled backend reproduces the Python reference exactly when the scale is
-active. The golden outputs pin the default; the 1.0 case of the
-multiplicative tests below compares it with an omitted scale, and the
-backend parity is asserted here.
-
-The scale is applied *after* the part-load curve and every inverter limit, so
-it corrects modelled AC delivery without moving the clipping threshold or the
-part-load ratio. Those invariances are asserted too, because folding the factor
-into ``inverter_efficiency`` instead would silently break them.
-
-The factor is an in-dispatch derate rather than a post-processing multiplier:
-it is applied inside the conversion the dispatcher calls, so the reachable AC
-ceiling and the battery discharge decisions respond to it. The ceiling test
-below asserts exactly that, and it is the reason the factor is not simply
-applied to a finished result series.
-
-Landing after the nameplate limit is also what bounds the factor to ``(0, 1]``.
-Above 1 the inverter would deliver more than its nameplate and more AC than the
-DC entering it, so the reported conversion loss would pin at zero and the AC
-ledger would stop balancing. An under-predicting model is corrected on the DC
-side with ``dc_output_scale``, which stays unbounded above because clipping and
-the part-load ratio respond to it. Both invariants are asserted below.
-
-While the derate is active the reported conversion loss covers the whole
-DC-to-AC shortfall, not the converter's own loss alone. The invariant asserted
-here is that it stays non-negative and equals the real difference.
+``ac_output_scale`` is applied inside the dispatch, after the part-load curve
+and every inverter limit, so it moves neither the clipping threshold nor the
+part-load ratio. That is also why it is bounded to ``(0, 1]``: above 1 the
+inverter would deliver more than its nameplate. A model that predicts too
+little is corrected on the DC side with ``dc_output_scale``.
 """
 
 from __future__ import annotations
-
-import sys
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pytest
 
 from breos.battery import BatteryConfig, simulate_energy_balance
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "parity"))
-
-from harness import FREQ, build  # noqa: E402
-
-from tests.backend_parity import assert_frames_bit_equal  # noqa: E402
+from tests.backend_parity import assert_frames_bit_equal
 from tests.conftest import _build_open_meteo_weather, declare_instant_at_labels
+from tools.parity.harness import FREQ, build
 
 
 def _simulate(scenario: str, backend: str, scale: float):
@@ -147,8 +117,6 @@ def _frames(periods: int, load_w: float = 500.0):
 
 
 class TestUnlimitedInverterAndOptimizer:
-    """The two paths the original patch left the scale out of."""
-
     @staticmethod
     def _infinite_public_run(backend: str, *, with_battery: bool, scale: float):
         index = pd.date_range("2025-01-01", periods=3, freq="h", tz="UTC")

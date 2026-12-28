@@ -103,9 +103,6 @@ def test_sigmoid_state_holds_when_asymptote_shrinks_below_state():
     dy = BatteryDegradationModel._update_sigmoid_state(y0=y0, dx=10.0, y_inf=y_inf, k=1e-3, p=1.0)
 
     assert dy == 0.0
-    # The regression: the old guard would have returned y_inf - y0 = -0.01.
-    assert dy != pytest.approx(y_inf - y0)
-    assert dy >= 0.0
 
 
 def test_sigmoid_state_overshoot_lands_at_but_not_beyond_asymptote():
@@ -114,7 +111,6 @@ def test_sigmoid_state_overshoot_lands_at_but_not_beyond_asymptote():
     dy = BatteryDegradationModel._update_sigmoid_state(y0=y0, dx=1e9, y_inf=y_inf, k=1e-3, p=1.0)
 
     assert dy == pytest.approx(y_inf - y0)
-    assert y0 + dy == pytest.approx(y_inf)
     assert y0 + dy <= y_inf + 1e-12
 
 
@@ -127,13 +123,11 @@ def test_power_states_cannot_cross_trajectory_domain():
     """
     # Power state: k < 0 while the accumulated state is positive.
     dy_power = BatteryDegradationModel._update_power_state(y0=1.0, dx=1.0, k=-2.0, p=0.5)
-    assert np.isfinite(dy_power)
     assert 1.0 + dy_power == pytest.approx(0.0)
     assert 1.0 + dy_power >= 0.0
 
     # Power-B state: negative exponent drives a positive state toward zero.
     dy_power_b = BatteryDegradationModel._update_power_B_state(y0=1.0, dx=1.0, k=2.0, p=-0.5)
-    assert np.isfinite(dy_power_b)
     assert 1.0 + dy_power_b == pytest.approx(0.0)
     assert 1.0 + dy_power_b >= 0.0
 
@@ -144,7 +138,7 @@ def test_power_states_cannot_cross_trajectory_domain():
 
 @pytest.mark.parametrize("key", ["lfp_gr_250ah_prismatic", "nmc111_gr_sanyo_2ah"])
 def test_engine_snapshot_holds_the_newest_values_the_model_would_hold(key):
-    from breos.degradation.engine import BLAST_MODEL_CLASSES, BlastEngine, build_endpoint_day
+    from breos.degradation.engine import build_endpoint_day
 
     engine = BlastEngine(key)
     reference = BLAST_MODEL_CLASSES[key]()

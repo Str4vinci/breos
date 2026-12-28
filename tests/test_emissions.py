@@ -30,9 +30,10 @@ class TestCO2Projection:
         year = _last_year(params, 10.0, 6.0, grid_shift_kwh=-1.0)
         # (10 - 6 - 1) kWh * 100 g/kWh
         assert year["CO2_Avoided_SelfConsumed_kg"] == pytest.approx(0.3)
+        assert year["CO2_Avoided_CI_gCO2_kWh"] == 100.0
 
-    def test_the_duplicate_grid_intensity_column_is_gone(self):
-        params = EmissionsParams(average_grid_carbon_intensity_gco2_kwh=100.0)
-        projection = calculate_co2_projection(np.array([10.0]), np.array([6.0]), params)
-        assert "Grid_CI_gCO2_kWh" not in projection.columns
-        assert projection["CO2_Avoided_CI_gCO2_kWh"].tolist() == [100.0]
+    def test_export_factor_falls_back_to_avoided_grid_factor(self):
+        params = EmissionsParams(marginal_grid_carbon_intensity_gco2_kwh=300.0)
+        year = _last_year(params, 10.0, 6.0)
+        assert year["CO2_Avoided_Export_kg"] == pytest.approx(1.8)
+        assert params.average_intensity_gco2_kwh == 300.0

@@ -9,7 +9,7 @@ import pytest
 from breos import App
 from breos.app_config import resolve_app_config
 from breos.price_file import read_price_file
-from tests.offline_app import BASE, TOU, offline, simulate_offline
+from tests.offline_app import BASE, TOU, offline_weather, simulate_offline
 
 PLANNED = {"mode": "daily_persistence", "grid_charge_efficiency": 0.95}
 
@@ -106,12 +106,11 @@ def test_revalue_gives_the_numbers_of_a_new_run(tmp_path, price_file, smart):
         (base, {"reference_tariff": reference}),
         (base, {"discount_rate": 0.07}),
     ]
-    fetch, weather = offline()
     for config, change in cases:
         merged = {**config, **change}
         if "tariff" in change:
             merged["tariff"] = {**config["tariff"], **change["tariff"]}
-        with fetch, weather:
+        with offline_weather():
             revalued = simulate_offline(config).revalue(change)
         assert revalued["npv_savings"] == pytest.approx(simulate_offline(merged).result()["npv_savings"], abs=0.011), (
             change

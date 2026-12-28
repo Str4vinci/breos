@@ -375,14 +375,6 @@ def test_a_gap_does_not_change_the_step():
     np.testing.assert_allclose(_closure_residual(result, "mid-interval"), 0.0, atol=1e-9)
 
 
-def test_non_finite_ghi_is_left_for_the_input_checks():
-    weather = _ghi_only(_clear_sky_year())
-    weather.iloc[100, weather.columns.get_loc("ghi")] = -np.inf
-    result = decompose_ghi(weather, PORTO)
-    assert result.ghi.iloc[100] == -np.inf
-    assert np.isnan(result.dni.iloc[100]) and np.isnan(result.dhi.iloc[100])
-
-
 def test_dirindex_falls_back_to_dirint_where_its_clear_sky_reference_vanishes():
     weather = _overcast_low_sun_year()
     sun = PORTO.get_solarposition(weather.index)
@@ -464,7 +456,8 @@ def test_daytime_infinite_ghi_raises_no_floating_point_error():
     weather.iloc[noon, weather.columns.get_loc("ghi")] = -np.inf
     with np.errstate(all="raise"):
         result = decompose_ghi(weather, PORTO, "erbs_driesse", solar_position="interval-start")
-    assert np.isnan(result.dni.iloc[noon])
+    assert result.ghi.iloc[noon] == -np.inf  # left for the input checks
+    assert np.isnan(result.dni.iloc[noon]) and np.isnan(result.dhi.iloc[noon])
 
 
 def test_optimizer_accepts_right_labelled_rows_in_any_order():

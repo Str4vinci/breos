@@ -4,20 +4,13 @@ import pandas as pd
 import pytest
 
 from breos.dispatch_instructions import DispatchInstructions
-from tests.offline_app import TOU
+from tests.offline_app import FIXED_TARGET, TOU
 from tools.oracles.daily_target_dp import run_daily_target_oracle
 from tools.oracles.lp_bound import run_lp_bound
 from tools.oracles.replay import prepare_replay, replay_instructions
 
 BASE = {"location": "porto", "n_modules": 8, "annual_consumption_kwh": 4000, "battery_kwh": 5.0, "projection_years": 1}
-FIXED = {
-    "mode": "fixed_target",
-    "target_usable_fraction": 0.5,
-    "charge_periods": ["off_peak"],
-    "discharge_periods": ["peak"],
-    "grid_charge_efficiency": 0.95,
-    "grid_import_limit_w": 5000,
-}
+FIXED = {**FIXED_TARGET, "grid_import_limit_w": 5000}
 
 pytestmark = [
     pytest.mark.usefixtures("_patch_weather"),

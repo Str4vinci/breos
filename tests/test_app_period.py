@@ -25,6 +25,7 @@ from breos.montecarlo import MonteCarloSettings, build_year_cache, run_montecarl
 from breos.optimization_config import resolve_optimization_config
 from tests.conftest import INSTANT_AT_LABELS
 from tests.controller_cases import run_app_through_controller
+from tests.offline_app import TOU
 from tools.generate_app_golden import synthetic_weather
 
 BASE = {
@@ -38,13 +39,6 @@ BASE = {
 }
 JUNE_WEEK = {"start": "2025-06-01", "end": "2025-06-08"}
 LISBON = "Europe/Lisbon"
-TOU = {
-    "schedule": "pt_mainland_2026_daily_bi",
-    "currency": "EUR",
-    "import_prices": {"peak": 0.28, "off_peak": 0.11},
-    "export_prices": {"all": 0.05},
-    "fixed_charge_per_day": 0.25,
-}
 # Every per-step flow of a PV-only run: with no battery state, each step
 # depends on its own inputs only.
 FLOWS = ("PV_DC", "PV_Production", "PV_AC_To_Load", "PV_AC_Export", "PV_DC_Curtailed", "Houseload", "Import_From_Grid")

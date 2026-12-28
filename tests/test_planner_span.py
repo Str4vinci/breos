@@ -8,20 +8,11 @@ import pytest
 from breos import _daily_targets, _planner_span
 from breos._controller import _ControllerSession
 from breos._planner_span import PlannerSpan
-from breos.smart_charging import SmartChargingSpec
 from breos.utils import get_hours_per_step
 from tests.backend_parity import needs_numba
 from tests.controller_cases import FREQS, _battery, _core, _scenario, _steps_per_day
+from tests.test_daily_persistence import SPEC
 
-SPEC = SmartChargingSpec(
-    mode="daily_persistence",
-    charge_periods=("off_peak",),
-    discharge_periods=("peak", "mid"),
-    grid_charge_efficiency=0.95,
-    grid_import_limit_w=6000.0,
-    target_levels=5,
-    soc_states=7,
-)
 DAYS = 24
 
 

@@ -4,7 +4,7 @@
 decide one target per charge window, at the window's start, held until the
 next window starts. These tests cover the window definition, the decision
 the controller makes inside a civil day, the weekly cycle, DST, the A2 year
-seam, held floors, and provenance. The civil-day default is covered in
+seam, and provenance. The civil-day default is covered in
 ``tests/test_daily_persistence.py``.
 """
 
@@ -24,22 +24,14 @@ from breos.dispatch_instructions import DispatchInstructions
 from breos.smart_charging import SmartChargingSpec
 from breos.tariffs import resolve_tariff
 from breos.utils import get_hours_per_step
-from tests.controller_cases import FREQS, _core, _project, _require, _scenario, _steps_per_day
+from tests.controller_cases import FREQS, _core, _project, _Recording, _require, _scenario, _steps_per_day
 from tests.offline_app import TOU, simulate_offline
 from tests.test_daily_persistence import ALWAYS, BASE, COARSE, DAILY, WINDOW, _planner_calls
+from tests.test_daily_persistence import SPEC as DAY_SPEC
 
 WINDOWED = {"decision_boundary": "charge_window_start"}
 # Off-peak 22:00-07:00 local: every charge window crosses midnight.
-SPEC = SmartChargingSpec(
-    mode="daily_persistence",
-    charge_periods=("off_peak",),
-    discharge_periods=("peak", "mid"),
-    grid_charge_efficiency=0.95,
-    grid_import_limit_w=6000.0,
-    target_levels=3,
-    soc_states=3,
-    decision_boundary="charge_window_start",
-)
+SPEC = dataclasses.replace(DAY_SPEC, target_levels=3, soc_states=3, decision_boundary="charge_window_start")
 
 
 def _night_scenario(start: str, periods: int, freq: str, zone: str, **kwargs):
@@ -53,23 +45,9 @@ def _night_scenario(start: str, periods: int, freq: str, zone: str, **kwargs):
     return dataclasses.replace(scenario, tariff=resolved, load=scenario.load + 1500.0)
 
 
-class _Recording:
-    """Wraps a controller, keeping every input and decision, and forwarding its decision starts."""
-
-    def __init__(self, inner: DailyPersistenceController) -> None:
-        self.inner = inner
-        self.tariff_horizon_days = inner.tariff_horizon_days
-        self.days: list = []
-        self.decisions: list = []
-
+class _WindowRecording(_Recording):
     def decision_starts(self, tariff):
         return self.inner.decision_starts(tariff)
-
-    def decide_day(self, day, policy_state):
-        decision = self.inner.decide_day(day, policy_state)
-        self.days.append(day)
-        self.decisions.append(decision)
-        return decision
 
 
 def _controller(freq: str, backend: str = "python", spec: SmartChargingSpec = SPEC) -> DailyPersistenceController:
@@ -108,7 +86,7 @@ def test_a_window_must_end_somewhere():
 def test_each_window_takes_one_target_decided_at_its_start(freq):
     steps_per_day = _steps_per_day(freq)
     scenario = _night_scenario("2025-01-06T00:00Z", 6 * steps_per_day, freq, "Europe/Lisbon")
-    recording = _Recording(_controller(freq))
+    recording = _WindowRecording(_controller(freq))
     run = _core(scenario, "python", controller=recording)
     executed = run.controller_instructions
     labels = np.asarray(scenario.tariff.period_labels)
@@ -150,7 +128,7 @@ def test_a_window_decision_never_sees_its_own_window():
     pv.iloc[start:] = 0.0
     load.iloc[start:] = load.iloc[start:] + 2000.0
     changed = dataclasses.replace(scenario, pv=pv, load=load)
-    seen, seen_changed = _Recording(_controller("h")), _Recording(_controller("h"))
+    seen, seen_changed = _WindowRecording(_controller("h")), _WindowRecording(_controller("h"))
     _core(scenario, "python", controller=seen)
     _core(changed, "python", controller=seen_changed)
     # Every decision up to and including the one at 22:00 on day 2 is the same.
@@ -161,7 +139,7 @@ def test_a_window_decision_never_sees_its_own_window():
 
 def test_the_forecast_repeats_the_local_day_before_the_decision(monkeypatch):
     scenario = _night_scenario("2025-01-06T00:00Z", 5 * 24, "h", "Europe/Lisbon")
-    recording = _Recording(_controller("h"))
+    recording = _WindowRecording(_controller("h"))
     calls = _planner_calls(monkeypatch)
     _core(scenario, "python", controller=recording)
     planned = [day for day in recording.days if day.decision_start and day.last_complete_observed_day]
@@ -184,7 +162,7 @@ def test_the_forecast_repeats_the_local_day_before_the_decision(monkeypatch):
 def test_windows_keep_their_wall_clock_start_across_dst(monkeypatch, start, short):
     zone = "Europe/Lisbon"
     scenario = _night_scenario(start, 7 * 24, "h", zone)
-    recording = _Recording(_controller("h"))
+    recording = _WindowRecording(_controller("h"))
     calls = _planner_calls(monkeypatch)
     run = _core(scenario, "python", controller=recording)
     hours = scenario.pv.index.tz_convert(zone).hour
@@ -209,7 +187,7 @@ def test_a_window_across_the_year_seam_keeps_one_target(zone):
     _require("numba")
     n_steps = 365 * 24
     scenario = _night_scenario("2023-01-01T00:00Z", n_steps, "h", zone)
-    recording = _Recording(_controller("h", "numba"))
+    recording = _WindowRecording(_controller("h", "numba"))
     run, _years = _project(scenario, "numba", 2, controller=recording)
     executed = run.controller_instructions
     assert len(executed) == 2 * n_steps

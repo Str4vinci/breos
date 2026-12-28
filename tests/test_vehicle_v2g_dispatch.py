@@ -11,10 +11,11 @@ from breos._dispatch import _vehicle_charge_ahead, _vehicle_charge_steps_ahead
 from breos.battery import BatteryConfig, _simulate_core
 from breos.dispatch_instructions import DispatchInstructions
 from breos.tariffs import TariffPrices, TariffSchedule, resolve_tariff
-from breos.vehicle import VehicleCarry, VehicleConfig, VehicleSchedule
+from breos.vehicle import VehicleCarry, VehicleSchedule
 from tests.backend_parity import BACKENDS, assert_frames_bit_equal
 from tests.energy_conservation import assert_energy_conservation, assert_vehicle_conservation
 from tests.test_vehicle_dispatch import stationary
+from tests.test_vehicle_dispatch import vehicle as home_vehicle
 
 pytestmark = pytest.mark.usefixtures("vehicle_full_health")
 
@@ -26,27 +27,10 @@ REL = 1e-9
 
 
 def vehicle(mode="v2g", **overrides):
-    settings = dict(
-        mode=mode,
-        battery_kwh=40.0,
-        departure_soc=0.8,
-        min_soc=0.1,
-        max_soc=1.0,
-        v2h_min_soc=0.3,
-        charger_ac_rating_kw=7.4,
-        charger_efficiency=0.95,
-        charge_efficiency=0.95,
-        discharge_efficiency=0.95,
-        battery_cost_per_kwh=120.0,
-        charger_cost=2500.0,
-        enable_replacement=False,
-        charge_periods=("off_peak",),
-        discharge_periods=("peak",),
-        schedule={key: {"arrive": "18:00", "depart": "08:00", "trip_kwh": 9.0} for key in ("weekday", "weekend")},
-    )
+    settings = dict(v2h_min_soc=0.3, charge_periods=("off_peak",), discharge_periods=("peak",))
     if mode == "v2g":
         settings.update(v2g_min_soc=0.5, export_periods=("peak",), v2g_cost=0.0)
-    return VehicleConfig(**(settings | overrides))
+    return home_vehicle(mode, **(settings | overrides))
 
 
 def run(

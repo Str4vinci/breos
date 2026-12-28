@@ -19,6 +19,7 @@ from tests.cell_reference import (
     breos_entry,
     breos_power,
     half,
+    keep_apart,
     landscape,
     parts,
     portrait,
@@ -287,11 +288,7 @@ def test_merging_alike_substrings_leaves_the_half_sections_and_the_grid_as_they_
     merged = ShadedStringCurve(shading.for_module(3, 2), steps, two, 3)
     assert any((s.weight == 0).any() for s in merged._substrings)
 
-    def unmerged(self, groups, *args):
-        rows = self.mismatched.size
-        return [np.full(rows, float(len(g))) for g in groups], [np.zeros(rows, dtype=bool) for _ in groups]
-
-    monkeypatch.setattr(ShadedStringCurve, "_merge_alike", unmerged)
+    monkeypatch.setattr(ShadedStringCurve, "_merge_alike", keep_apart)
     each = ShadedStringCurve(shading.for_module(3, 2), steps, two, 3)
     np.testing.assert_array_equal(merged._table_i, each._table_i)
     query, everything = np.full((2, 1), 125.0), np.ones(2, dtype=bool)
@@ -317,10 +314,6 @@ def test_substrings_whose_chains_are_concentrated_differently_are_not_merged(mon
     shaded = [s for s in merged._substrings if s.section is not None]
     assert len(shaded) == 2 and all(s.weight[1] == 1 for s in shaded)
 
-    def unmerged(self, groups, *args):
-        rows = self.mismatched.size
-        return [np.full(rows, float(len(g))) for g in groups], [np.zeros(rows, dtype=bool) for _ in groups]
-
-    monkeypatch.setattr(ShadedStringCurve, "_merge_alike", unmerged)
+    monkeypatch.setattr(ShadedStringCurve, "_merge_alike", keep_apart)
     each = ShadedStringCurve(shading.for_module(3, 2), steps, two, 3)
     np.testing.assert_allclose(merged.mpp_bare, each.mpp_bare, rtol=1e-12)

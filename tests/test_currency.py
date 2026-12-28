@@ -16,7 +16,7 @@ from breos.economics import default_amount_cost_keys, find_payback_year_interpol
 from breos.montecarlo import MonteCarloSettings, run_montecarlo
 from breos.optimization_config import resolve_optimization_config
 from tests.conftest import declare_instant_at_labels
-from tests.offline_app import offline, result_fields
+from tests.offline_app import FIXED_TARGET, offline_weather, result_fields
 from tools.generate_app_golden import SCENARIOS
 from tools.parity.app_parity import flatten
 
@@ -68,13 +68,6 @@ REFERENCE = {
         "network_fixed_per_year": 39.70,
         "network_import_prices": {"all": 0.0888},
     },
-}
-FIXED_TARGET = {
-    "mode": "fixed_target",
-    "target_usable_fraction": 0.5,
-    "charge_periods": ["off_peak"],
-    "discharge_periods": ["peak"],
-    "grid_charge_efficiency": 0.95,
 }
 TARIFF_RUN = {
     **BASE,
@@ -141,8 +134,7 @@ def _scaled_config(config, factor, currency):
 
 
 def _run(config):
-    weather_patch, load_patch = offline()
-    with weather_patch, load_patch:
+    with offline_weather():
         app = App(config)
         app.simulate()
     return app
@@ -246,8 +238,7 @@ def test_scaling_every_money_input_scales_every_money_output(config, request):
 def test_revalue_moves_a_run_to_another_currency():
     base = _run(BASE)
     scaled = _scaled_config(BASE, K, "JPY")
-    weather_patch, load_patch = offline()
-    with weather_patch, load_patch:
+    with offline_weather():
         revalued = base.revalue({"currency": "JPY", "costs": scaled["costs"]})
         with pytest.raises(ValueError, match=r"The run is in JPY, but electricity_cost"):
             base.revalue({"currency": "JPY", "costs": {"electricity_cost": None}})
@@ -268,8 +259,7 @@ def test_revalue_into_another_currency_restates_every_cost():
     costs = {**EUR_COSTS, "land_cost": 0.0}
     base = _run({**BASE, "projection_years": 2, "cost_preset": "residential_pt", "costs": costs})
     usd = {key: value * K for key, value in costs.items() if key != "land_cost"}
-    weather_patch, load_patch = offline()
-    with weather_patch, load_patch:
+    with offline_weather():
         # A new label alone would report the EUR amounts as USD.
         with pytest.raises(ValueError, match=r"cost_preset 'residential_pt' is priced in EUR, but the run is in USD"):
             base.revalue({"currency": "USD"})
@@ -298,8 +288,7 @@ def test_revalue_removes_the_costs_table_set_to_none():
     # The currency check tells users to set a table to None to remove it.
     config = {**BASE, "projection_years": 2}
     base = _run(config)
-    weather_patch, load_patch = offline()
-    with weather_patch, load_patch:
+    with offline_weather():
         revalued = base.revalue({"costs": None})
     fresh = _run({key: value for key, value in config.items() if key != "costs"})
 
@@ -313,8 +302,7 @@ def test_revalue_back_to_the_default_currency_removes_the_old_costs():
     # The removed JPY costs were still counted as kept in the old currency.
     scaled = _scaled_config({**BASE, "projection_years": 2}, K, "JPY")
     base = _run(scaled)
-    weather_patch, load_patch = offline()
-    with weather_patch, load_patch:
+    with offline_weather():
         revalued = base.revalue({"currency": None, "costs": None})
     fresh = _run({key: value for key, value in scaled.items() if key not in ("costs", "currency")})
 
@@ -329,8 +317,7 @@ def test_revalue_checks_a_scalar_set_to_none_whether_the_run_stated_it_or_not(st
     else:
         config.pop("discount_rate", None)
     base = _run(config)
-    weather_patch, load_patch = offline()
-    with weather_patch, load_patch, pytest.raises((TypeError, ValueError), match="discount_rate"):
+    with offline_weather(), pytest.raises((TypeError, ValueError), match="discount_rate"):
         base.revalue({"discount_rate": None})
 
 
@@ -348,8 +335,7 @@ def test_revalue_into_another_currency_restates_every_tariff_amount():
     base = _run(config)
     usd = _scaled_config(config, K, "USD")
     credit = ("amount_per_year", "network_fixed_per_year", "network_import_prices")
-    weather_patch, load_patch = offline()
-    with weather_patch, load_patch:
+    with offline_weather():
         # Only the labels change: every tariff and reference amount would be EUR read as USD.
         with pytest.raises(ValueError) as error:
             base.revalue(
@@ -405,8 +391,7 @@ def test_revalue_by_the_tariff_currency_alone_restates_every_tariff_amount():
     config = {**TARIFF_RUN, "projection_years": 2, "smart_charging": None, "reference_tariff": None}
     base = _run(config)
     usd = _scaled_config(config, K, "USD")
-    weather_patch, load_patch = offline()
-    with weather_patch, load_patch:
+    with offline_weather():
         with pytest.raises(
             ValueError,
             match=r"from EUR to USD, but support, loan\.amount, tariff\.import_prices, .* are amounts in EUR",
@@ -420,8 +405,7 @@ def test_revalue_by_the_tariff_currency_alone_restates_every_tariff_amount():
 def test_revalue_back_to_the_default_currency_restates_every_cost():
     config = {**BASE, "projection_years": 2}
     base = _run(_scaled_config(config, K, "JPY"))
-    weather_patch, load_patch = offline()
-    with weather_patch, load_patch:
+    with offline_weather():
         with pytest.raises(ValueError, match=r"from JPY to EUR, but costs\.\w+, .* are amounts in JPY"):
             base.revalue({"currency": None})
         revalued = base.revalue({"currency": None, "costs": EUR_COSTS})
@@ -436,8 +420,7 @@ def test_revalue_back_to_the_default_currency_restates_every_cost():
 def test_revalue_refuses_a_currency_change_under_a_wear_cost(planner_run):
     base = deepcopy(planner_run)
     scaled = _scaled_config(PLANNER_RUN, K, "JPY")
-    weather_patch, load_patch = offline()
-    with weather_patch, load_patch:
+    with offline_weather():
         with pytest.raises(ValueError, match=r"smart_charging\.wear_cost_per_kwh \(0\.02\) is in EUR, and revalue"):
             base.revalue(
                 {key: scaled[key] for key in ("currency", "costs", "tariff", "reference_tariff", "support", "loan")}
@@ -641,8 +624,7 @@ def test_sweep_and_monte_carlo_csvs_name_the_currency(tmp_path, write_multiyear_
         encoding="utf-8",
     )
     output = tmp_path / "sweep.csv"
-    weather_patch, load_patch = offline()
-    with weather_patch, load_patch:
+    with offline_weather():
         assert cli.main(["sweep", "--config", str(config), "--output", str(output)]) == 0
     with output.open(encoding="utf-8") as handle:
         assert {row["currency"] for row in csv.DictReader(handle)} == {"JPY"}

@@ -19,6 +19,7 @@ from tests.energy_conservation import assert_energy_conservation, assert_vehicle
 from tests.offline_app import (
     BASE,
     CREDIT,
+    FIXED_TARGET,
     FLAT_REFERENCE,
     TOU,
     TOU_REFERENCE,
@@ -333,14 +334,7 @@ def test_optional_reference_household(mode, reference):
         assert result["vehicle_benefit"]["reference_mode"] == reference
 
 
-SMART = {
-    "mode": "fixed_target",
-    "target_usable_fraction": 0.95,
-    "charge_periods": ["off_peak"],
-    "discharge_periods": ["peak"],
-    "grid_charge_efficiency": 0.95,
-    "grid_import_limit_w": 1200,
-}
+SMART = {**FIXED_TARGET, "target_usable_fraction": 0.95, "grid_import_limit_w": 1200}
 
 
 @pytest.mark.parametrize("penalty", [None, 0.0, 0.6])

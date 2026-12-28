@@ -259,15 +259,7 @@ def test_two_project_years_carry_the_battery_and_discharge_only_runs(
     assert rows == pv_only["pv_loss_waterfall"]["inverter"]["inverters"]
 
 
-def test_fixed_target_runs_and_the_planner_is_refused_beside_several_inverters(trina, _patch_weather):
-    fixed = {
-        "mode": "fixed_target",
-        "target_usable_fraction": 0.5,
-        "charge_periods": ["off_peak"],
-        "discharge_periods": ["peak"],
-    }
-    frame, _ = timeseries({**TWO_INVERTERS, **APP_AC, "tariff": TOU, "smart_charging": fixed})
-    assert frame["Grid_AC_To_Battery"].sum() > 0.0
+def test_the_planner_is_refused_beside_several_inverters(trina):
     for mode in ("daily_persistence", " DAILY_PERSISTENCE "):
         planner = {"mode": mode, "charge_periods": ["off_peak"], "discharge_periods": ["peak"]}
         with pytest.raises(ValueError, match="plans with one PV inverter, not 2"):

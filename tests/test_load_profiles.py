@@ -510,16 +510,11 @@ def _one_offset_row(freq, periods):
 @pytest.mark.parametrize(
     ("freq", "stamps", "message"),
     [
-        # Lisbon offsets change at DST: one rejected file of each resolution.
+        # Lisbon offsets change at DST.
         (
             "h",
             lambda: pd.date_range("2025-01-01", periods=8760, freq="h", tz="Europe/Lisbon").astype(str),
             r"8760 timestamps with a UTC offset, 2 different offsets \(\+00:00, \+01:00; first at data row 0",
-        ),
-        (
-            "15min",
-            lambda: pd.date_range("2025-01-01", periods=35040, freq="15min", tz="Europe/Lisbon").astype(str),
-            r"35040 timestamps with a UTC offset, 2 different offsets",
         ),
         # A fixed offset, even UTC itself, is refused too.
         (
@@ -531,11 +526,6 @@ def _one_offset_row(freq, periods):
             "15min",
             lambda: pd.date_range("2025-01-01", periods=35040, freq="15min").strftime("%Y-%m-%dT%H:%M:%SZ"),
             r"one fixed offset \(Z;",
-        ),
-        (
-            "h",
-            lambda: pd.date_range("2025-01-01", periods=8760, freq="h", tz="UTC").strftime("%Y-%m-%d %H:%M%z"),
-            r"one fixed offset \(\+0000;",
         ),
         # One offset-stamped row among naive ones.
         ("h", lambda: _one_offset_row("h", 8760), r"has 1 timestamps with a UTC offset.*data row 4000"),

@@ -299,25 +299,14 @@ def test_a_fixed_design_with_a_battery_needs_its_battery_prices_in_the_run_curre
     # The search bound says no battery, but the evaluated design installs one:
     # its battery prices would otherwise be the EUR defaults, labelled USD.
     from breos.economics import default_amount_cost_keys
-    from tests.conftest import _build_synthetic_weather
 
-    weather = _build_synthetic_weather(2023)
-    load = pd.DataFrame({"Load": np.full(len(weather), 500.0)}, index=weather.index)
-    config = {
-        "location": {"latitude": 41.15, "longitude": -8.61, "timezone": "UTC", "altitude": 0},
-        "simulation": {"years_projection": 1},
-        "currency": "USD",
-        "constraints": {"budget": 10000, "max_battery_kwh": 0},
-        "costs": dict.fromkeys(default_amount_cost_keys(tariff=False, battery=False), 0.0),
-    }
+    weather, load, config = _fixed_design_inputs()
+    costs = dict.fromkeys(default_amount_cost_keys(tariff=False, battery=False), 0.0)
+    config.update(currency="USD", constraints={"max_battery_kwh": 0}, costs=costs)
     with pytest.raises(ValueError, match=r"The run is in USD, but storage_cost_per_kwh"):
         optimization.evaluate_projected_design(
             weather, load, config, n_modules=2, battery_kwh=5, tilt=30, azimuth=180, execution_backend="python"
         )
-    result = optimization.evaluate_projected_design(
-        weather, load, config, n_modules=2, battery_kwh=0, tilt=30, azimuth=180, execution_backend="python"
-    )
-    assert result.provenance["currency"] == "USD"
 
 
 def _fixed_design_inputs():

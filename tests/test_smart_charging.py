@@ -4,6 +4,7 @@ import pytest
 
 from breos.app import App
 from breos.smart_charging import SmartChargingSpec
+from tests.offline_app import FIXED_TARGET
 
 BASE = {"location": "porto", "n_modules": 8, "annual_consumption_kwh": 4000, "battery_kwh": 5.0, "projection_years": 3}
 TOU = {
@@ -12,14 +13,7 @@ TOU = {
     "import_prices": {"peak": 0.28, "off_peak": 0.11},
     "export_prices": {"all": 0.05},
 }
-FIXED = {
-    "mode": "fixed_target",
-    "target_usable_fraction": 0.5,
-    "charge_periods": ["off_peak"],
-    "discharge_periods": ["peak"],
-    "grid_charge_efficiency": 0.95,
-    "grid_import_limit_w": 5000,
-}
+FIXED = {**FIXED_TARGET, "grid_import_limit_w": 5000}
 
 
 def _app(smart_charging, **extra):
@@ -31,45 +25,39 @@ def _without(table, *keys):
 
 
 @pytest.mark.parametrize(
-    ("table", "extra", "error", "message"),
+    ("table", "extra", "message"),
     [
         (
             {**FIXED, "target_usable_fraction": 50},
             {},
-            ValueError,
             r"'smart_charging\.target_usable_fraction' must be between 0 and 1",
         ),
         (
             {**FIXED, "charge_periods": ["night"]},
             {},
-            ValueError,
             r"'smart_charging\.charge_periods' has period\(s\) night that schedule 'pt_mainland_2026_daily_bi' "
             r"does not have\. Its periods: off_peak, peak\.",
         ),
         (
             {**FIXED, "discharge_periods": ["peak", "off_peak"]},
             {},
-            ValueError,
             r"'smart_charging\.charge_periods' and 'smart_charging\.discharge_periods' share off_peak; "
             r"every step either charges or discharges;",
         ),
         (
             _without(FIXED, "grid_charge_efficiency"),
             {},
-            ValueError,
             r"'smart_charging' needs smart_charging\.grid_charge_efficiency for mode = 'fixed_target'",
         ),
         (
             {**FIXED, "grid_charge_efficiency": 1.05},
             {},
-            ValueError,
             r"'smart_charging\.grid_charge_efficiency' must be between 0 and 1 \(exclusive of the lower bound\)",
         ),
         *(
             (
                 {"mode": "discharge_only", "discharge_periods": ["peak"], key: value},
                 {},
-                ValueError,
                 rf"'discharge_only' does not take smart_charging\.{key}: it never charges from the grid",
             )
             for key, value in (("target_usable_fraction", 0.5), ("grid_import_limit_w", 5000))
@@ -77,19 +65,17 @@ def _without(table, *keys):
         (
             FIXED,
             {"tariff": None},
-            ValueError,
             r"'smart_charging\.mode' = 'fixed_target' needs a \[tariff\]",
         ),
         (
             FIXED,
             {"battery_kwh": 0.0},
-            ValueError,
             r"'smart_charging\.mode' = 'fixed_target' needs a battery; set battery_kwh > 0",
         ),
     ],
 )
-def test_smart_charging_config_is_checked_at_construction(table, extra, error, message):
-    with pytest.raises(error, match=message):
+def test_smart_charging_config_is_checked_at_construction(table, extra, message):
+    with pytest.raises(ValueError, match=message):
         _app(table, **extra)
 
 

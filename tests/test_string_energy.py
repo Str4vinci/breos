@@ -209,6 +209,7 @@ def test_the_operating_point_is_the_best_one_the_limits_allow(v_min, v_max, curr
             "MPPT 0 of inverter 0 has no max_input_current_a",
         ),
         ({"inverters": [{**FRONIUS_GEN24_6, "min_mppt_voltage_v": None}]}, "no min_mppt_voltage_v"),
+        ({"inverters": [{**FRONIUS_GEN24_6, "startup_voltage_v": None}]}, "no startup_voltage_v"),
     ],
 )
 def test_string_energy_refuses_what_it_cannot_model(modules, change, message):
@@ -263,10 +264,7 @@ def _inverter(*mppts, **limits):
 
 
 def _module_current(breakdown, step, voltage):
-    op = breakdown.module_operating
-    params = [np.asarray(p)[step] for p in (op.photocurrent, op.saturation_current, op.resistance_series)]
-    params += [np.asarray(op.resistance_shunt)[step], np.asarray(op.n_ns_vth)[step]]
-    return pvlib.pvsystem.i_from_v(voltage, *params)
+    return pvlib.pvsystem.i_from_v(voltage, *_params(breakdown, step))
 
 
 def test_an_input_and_the_inverter_deliver_at_most_their_usable_dc_power():
@@ -423,17 +421,6 @@ def _params(breakdown, step):
         np.asarray(p)[step]
         for p in (op.photocurrent, op.saturation_current, op.resistance_series, op.resistance_shunt, op.n_ns_vth)
     ]
-
-
-def test_string_energy_needs_the_start_up_voltage(modules):
-    with pytest.raises(ValueError, match="no startup_voltage_v"):
-        resolve_app_config(
-            {
-                **EAST_WEST,
-                "inverters": [{**FRONIUS_GEN24_6, "startup_voltage_v": None}],
-                "electrical_fidelity": "string",
-            }
-        )
 
 
 def test_app_parallels_two_arrays_on_one_input(modules, _patch_weather):

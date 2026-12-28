@@ -220,17 +220,21 @@ def test_night_draw_is_kept_on_grid_and_taken_from_pv_before_vehicle(backend, fr
     assert_vehicle_conservation(frame, cfg, hours, initial_energy_wh=20000.0)
 
 
-@pytest.mark.parametrize("backend", BACKENDS)
-def test_periods_and_v2h_floor(backend):
-    index = pd.date_range("2025-06-01", periods=4, freq="h", tz="UTC")
-    labels = ["off_peak", "peak", "off_peak", "peak"]
-    tariff = resolve_tariff(
+def two_period_tariff(labels):
+    index = pd.date_range("2025-06-01", periods=len(labels), freq="h", tz="UTC")
+    return resolve_tariff(
         index,
         labels,
         TariffSchedule("test", "1", "UTC", "daily", ("peak", "off_peak")),
         TariffPrices("EUR", {"peak": 0.3, "off_peak": 0.1}, {"all": 0.0}),
         timezone="UTC",
     )
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_periods_and_v2h_floor(backend):
+    labels = ["off_peak", "peak", "off_peak", "peak"]
+    tariff = two_period_tariff(labels)
     cfg = vehicle(charge_periods=("off_peak",), discharge_periods=("peak",), v2h_min_soc=0.79)
     frame = run_home(
         [0.0] * 4, [3000.0] * 4, 20000.0, [20, 19, 18, 17], backend=backend, vehicle_config=cfg, vehicle_tariff=tariff
@@ -242,14 +246,7 @@ def test_periods_and_v2h_floor(backend):
 
 
 def run_tou(labels, energy, backend="python", *, charge_periods=("off_peak",)):
-    index = pd.date_range("2025-06-01", periods=len(labels), freq="h", tz="UTC")
-    tariff = resolve_tariff(
-        index,
-        labels,
-        TariffSchedule("test", "1", "UTC", "daily", ("peak", "off_peak")),
-        TariffPrices("EUR", {"peak": 0.3, "off_peak": 0.1}, {"all": 0.0}),
-        timezone="UTC",
-    )
+    tariff = two_period_tariff(labels)
     cfg = vehicle(charge_periods=charge_periods, discharge_periods=("peak",))
     n = len(labels)
     countdown = list(range(n, 0, -1))
@@ -344,14 +341,7 @@ def test_pv_stopping_target_and_capacity_ceiling(backend, mode, expected):
 
 @pytest.mark.parametrize("backend", BACKENDS)
 def test_deadline_overrides_charge_period_and_counts_house_import(backend):
-    index = pd.date_range("2025-06-01", periods=1, freq="h", tz="UTC")
-    tariff = resolve_tariff(
-        index,
-        ["peak"],
-        TariffSchedule("test", "1", "UTC", "daily", ("peak", "off_peak")),
-        TariffPrices("EUR", {"all": 0.3}, {"all": 0.0}),
-        timezone="UTC",
-    )
+    tariff = two_period_tariff(["peak"])
     cfg = vehicle(charge_periods=("off_peak",))
     frame = run_home(
         [0.0],

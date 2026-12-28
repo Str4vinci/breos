@@ -114,7 +114,7 @@ def test_an_app_run_uses_nasa_records_its_choice_and_downloads_once(nasa):
     config = {**APP, "weather_provider": "nasa-power"}
     app = App(config)
     app.simulate()
-    weather = app.result()["provenance"]["weather"] if callable(app.result) else app.result["provenance"]["weather"]
+    weather = app.result()["provenance"]["weather"]
     assert weather["source"] == "NASA_POWER"
     assert weather["horizon"]["status"] == "not_applied"
     assert weather["year_selection"]["months"] == {str(month): ORDINARY for month in range(1, 13)}

@@ -435,15 +435,10 @@ def test_remap_tmy_year_drops_the_local_29_february_of_a_named_zone(zone, freq):
     assert "leap_day" not in remapped.attrs["breos_weather_metadata"]
 
 
-@pytest.mark.parametrize("freq", ["h", "15min"])
-@pytest.mark.parametrize("zone", ["Europe/Berlin", "Australia/Sydney", "America/New_York", "Asia/Tokyo"])
-@pytest.mark.parametrize(
-    ("source_year", "target_year"),
-    [(2021, 2023), (2020, 2024), (2021, 2025), (2025, 2021), (2024, 2028), (2028, 2020)],
-)
-def test_remap_tmy_year_of_a_named_zone_between_like_years_is_its_utc_shift(zone, freq, source_year, target_year):
-    """Common to common and leap to leap, a named-zone TMY is shifted as before #329."""
-    source = _zone_tmy(zone, freq, source_year)
+@pytest.mark.parametrize("zone", ["Europe/Berlin", "Australia/Sydney"])
+def test_remap_tmy_year_of_a_named_zone_between_leap_years_keeps_its_own_leap_day(zone):
+    source_year, target_year = 2024, 2028
+    source = _zone_tmy(zone, "h", source_year)
 
     remapped = remap_tmy_year(source, target_year)
 

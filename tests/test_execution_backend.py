@@ -6,19 +6,7 @@ import pandas as pd
 import pytest
 
 from breos.montecarlo import MonteCarloSettings, run_montecarlo
-
-
-def _base_config():
-    return {
-        "location": "porto",
-        "n_modules": 6,
-        "annual_consumption_kwh": 4000,
-        "battery_kwh": 5.0,
-        "cost_preset": "residential_pt",
-        "emissions_country": "PT",
-        "resolution": "h",
-        "projection_years": 2,
-    }
+from tests.test_montecarlo import _base_config
 
 
 def test_both_backends_agree_on_a_seeded_study(tmp_path, write_multiyear_weather):

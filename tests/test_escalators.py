@@ -8,33 +8,17 @@ from breos import App, optimization
 from breos.economics import cost_analysis_projection, projection_rates_record
 from breos.optimization_config import resolve_optimization_config
 from tests.offline_app import offline_weather
+from tests.test_year_row_money import COSTS
+from tests.test_year_row_money import _rows as _year_rows
 from tools.generate_app_golden import SCENARIOS
 
-COSTS = {
-    "total_initial_cost": 6000.0,
-    "electricity_cost": 0.21,
-    "electricity_sold_cost": 0.05,
-    "daily_power_cost": 0.30,
-    "annual_operation_cost": 40.0,
-    "replacement_cost_each": 1500.0,
-}
 YEARS = 5
 
 
 def _rows():
-    return pd.DataFrame(
-        {
-            "Year": np.arange(1, YEARS + 1),
-            "Load_kWh": [4000.0] * YEARS,
-            "PV_Production_kWh": [3000.0] * YEARS,
-            "Import_kWh": [2100.0] * YEARS,
-            "Export_kWh": [900.0] * YEARS,
-            "PV_Degradation_Factor": [1.0] * YEARS,
-            "Replacement_Cost": [0.0, 0.0, 1500.0, 0.0, 0.0],
-            "Replacement_Year_Fraction": [np.nan, np.nan, 0.5, np.nan, np.nan],
-            "Simulated_Hours": [8760.0] * YEARS,
-        }
-    )
+    rows = _year_rows([8760.0] * YEARS)
+    rows.loc[2, ["Replacement_Cost", "Replacement_Year_Fraction"]] = [1500.0, 0.5]
+    return rows
 
 
 def _project(**rates):

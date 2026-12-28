@@ -295,22 +295,9 @@ def test_fetched_right_labelled_file_keeps_its_last_year(monkeypatch, tmp_path):
     assert last["shortwave_radiation"].iloc[-1] == midnight_mean
 
 
-def _write_right_labelled_file_without_trailing_midnight(tmp_path):
-    path = tmp_path / "historical.csv"
-    dates = pd.date_range("2022-01-01 00:00", "2024-12-31 23:00", freq="h")
-    pd.DataFrame({"date": dates, "shortwave_radiation": 0.0}).to_csv(path, index=False)
-    digest = hashlib.sha256(path.read_bytes()).hexdigest()
-    sidecar = {
-        "schema_version": 1,
-        "weather_sha256": digest,
-        "breos_weather_metadata": {"radiation_time_basis": "interval_mean", "timestamp_label_basis": "right"},
-    }
-    Path(f"{path}.metadata.json").write_text(json.dumps(sidecar))
-    return path
-
-
 def test_preload_weather_by_year_warns_about_the_years_it_skips(tmp_path, caplog):
-    path = _write_right_labelled_file_without_trailing_midnight(tmp_path)
+    starts = pd.date_range("2021-12-31 23:00", "2024-12-31 22:00", freq="h")
+    path = _right_labelled_years(tmp_path / "historical.csv", starts)
 
     with caplog.at_level("WARNING", logger="breos.weather"):
         by_year = preload_weather_by_year(str(path), target_year=2025)
@@ -705,13 +692,8 @@ def test_fetch_tmy_without_sample_year_keeps_original_index(monkeypatch):
 
 
 def test_fetch_tmy_with_missing_new_year_midnight(monkeypatch):
-    captured = {}
-
-    def fake_get_pvgis_tmy(*args, **kwargs):
-        captured.update(kwargs)
-        return pd.DataFrame({"ghi": [0.0]}, index=pd.DatetimeIndex(["1990-01-01T05:00Z"])), {}
-
-    monkeypatch.setattr("breos.weather.pvlib.iotools.get_pvgis_tmy", fake_get_pvgis_tmy)
+    tmy = pd.DataFrame({"ghi": [0.0]}, index=pd.DatetimeIndex(["1990-01-01T05:00Z"]))
+    captured = _install_fake_pvgis_tmy(monkeypatch, tmy)
 
     weather, _metadata = fetch_tmy_weather_data(-12.05, -77.04, sample_year=1990, timezone="America/Lima")
 
@@ -721,18 +703,12 @@ def test_fetch_tmy_with_missing_new_year_midnight(monkeypatch):
 
 
 def test_fetch_tmy_rejects_fractional_hour_timezone_before_request(monkeypatch):
-    requested = False
-
-    def fake_get_pvgis_tmy(*args, **kwargs):
-        nonlocal requested
-        requested = True
-
-    monkeypatch.setattr("breos.weather.pvlib.iotools.get_pvgis_tmy", fake_get_pvgis_tmy)
+    captured = _install_fake_pvgis_tmy(monkeypatch, None)
 
     with pytest.raises(ValueError, match="fractional-hour timezone"):
         fetch_tmy_weather_data(22.57, 88.36, sample_year=2025, timezone="Asia/Kolkata")
 
-    assert requested is False
+    assert captured == {}
 
 
 _VALIDATION_WEATHER = Path(__file__).resolve().parents[1] / "validation" / "data" / "weather"
@@ -946,20 +922,13 @@ def _hourly_year_csv(path, stamps, *, leading_row_numbers=False):
     return path
 
 
-@pytest.mark.parametrize("stamp_format", ["%d/%m/%Y %H:%M", "%d/%m/%Y %H:%M:%S"])
-def test_read_weather_csv_reads_day_first_timestamps(tmp_path, stamp_format):
-    index = pd.date_range("2023-01-01", "2023-12-31 23:00", freq="h")
-    path = _hourly_year_csv(tmp_path / "dayfirst.csv", index.strftime(stamp_format))
-
-    read = read_weather_csv(path).index
-    pd.testing.assert_index_equal(read, index.as_unit(read.unit), check_names=False)
-
-
 @pytest.mark.parametrize(
     "stamp_format",
     [
         "%d.%m.%Y %H:%M",
         "%d-%m-%Y %H:%M",
+        "%d/%m/%Y %H:%M",
+        "%d/%m/%Y %H:%M:%S",
         "%d/%m/%y %H:%M",
         "%d/%m/%Y %I:%M %p",
         "%m/%d/%Y %H:%M",

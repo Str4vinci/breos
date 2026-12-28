@@ -39,7 +39,7 @@ from tests.controller_cases import (
     _scenario,
     _steps_per_day,
 )
-from tests.offline_app import TOU, offline, simulate_offline
+from tests.offline_app import TOU, offline_weather, simulate_offline
 
 # A coarse planner grid keeps the rolling solves cheap; the policy is the same.
 SPEC = SmartChargingSpec(
@@ -330,8 +330,7 @@ def test_monte_carlo_refuses_the_daily_mode(tmp_path, write_multiyear_weather):
 
 def test_revalue_simulates_again_when_the_planner_prices_change():
     app = simulate_offline({**WINDOW, "period": JANUARY, "smart_charging": {**DAILY, **COARSE}})
-    fetch, weather = offline()
-    with fetch, weather:
+    with offline_weather():
         priced = app.revalue({"tariff": {"import_prices": {"peak": 0.45, "off_peak": 0.06}}})
         exported = app.revalue({"tariff": {"export_prices": {"all": 0.2}}})
         fixed = app.revalue({"tariff": {"fixed_charge_per_day": 0.5}})

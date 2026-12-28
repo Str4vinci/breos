@@ -86,10 +86,8 @@ class _Scenario:
         return len(self.pv)
 
 
-def _scenario(start: str, periods: int, freq: str, zone: str, *, index_tz=None, seed: int = 7) -> _Scenario:
+def _scenario(start: str, periods: int, freq: str, zone: str, *, seed: int = 7) -> _Scenario:
     index = pd.date_range(start, periods=periods, freq=freq, tz="UTC")
-    if index_tz is not None:
-        index = index.tz_convert(index_tz)
     rng = np.random.default_rng(seed)
     utc = index.tz_convert("UTC")
     hour = utc.hour.to_numpy() + utc.minute.to_numpy() / 60.0
@@ -146,7 +144,7 @@ class _Recording:
         return decision
 
 
-def _core(scenario: _Scenario, backend: str, *, controller=None, battery=None, replay_seam=False, **kwargs):
+def _core(scenario: _Scenario, backend: str, *, controller=None, battery=None, **kwargs):
     return _simulate_core(
         pv_dc=scenario.pv,
         houseload=scenario.load,
@@ -157,12 +155,11 @@ def _core(scenario: _Scenario, backend: str, *, controller=None, battery=None, r
         dispatch_instructions=None if controller is not None else scenario.instructions,
         day_controller=controller,
         controller_tariff=scenario.tariff if controller is not None else None,
-        replay_seam=replay_seam,
         **kwargs,
     )
 
 
-def _project(scenario: _Scenario, backend: str, years: int, *, controller=None, replay_seam=True):
+def _project(scenario: _Scenario, backend: str, years: int, *, controller):
     """Run ``years`` replayed years, returning the run and every year's frame and controller carry."""
     with pytest.MonkeyPatch.context() as patch:
         runs = record_project_years(patch)
@@ -176,9 +173,8 @@ def _project(scenario: _Scenario, backend: str, years: int, *, controller=None, 
             has_battery=True,
             execution_backend=backend,
             tariff=scenario.tariff,
-            instructions=None if controller is not None else scenario.instructions,
             day_controller=controller,
-            replay_seam=replay_seam,
+            replay_seam=True,
         )
     assert len(runs) == years
     return run, [(year.results_df, year.controller_carry) for year in runs]
