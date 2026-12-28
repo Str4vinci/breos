@@ -2,6 +2,14 @@
 
 All notable changes to BREOS are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased]
+
+### Fixed
+
+- The optimizer refuses a grid carbon intensity in `[emissions]` that is negative,
+  not finite or not a number. A negative one gave avoided emissions with the wrong
+  sign.
+
 ## [0.10.0] - 2027-01-01
 
 BREOS 0.10.0 sizes and prepares systems on trackers, models used batteries, has
