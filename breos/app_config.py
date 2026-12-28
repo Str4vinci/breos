@@ -2317,17 +2317,35 @@ def _electrical_inputs(
     return tuple(inverters), strings, environment
 
 
+def _nameplate_efficiency(inverters: Sequence[InverterSpec]) -> float | None:
+    """The nameplate-weighted mean efficiency, as the aggregate model has one inverter; None when none states one."""
+    known = [(i.nominal_power_w, i.inverter_efficiency) for i in inverters if i.inverter_efficiency is not None]
+    if not known:
+        return None
+    if len(known) < len(inverters):
+        raise ValueError("Give every entry of 'inverters' an inverter_efficiency, or none")
+    return sum(p * e for p, e in known) / sum(p for p, _ in known)
+
+
 def _check_electrical_sizing(config: Mapping[str, Any]) -> None:
-    """Specified inverters size the AC side; refuse the keys that would size it twice."""
+    """Specified inverters size the AC side; refuse the keys that would size it differently.
+
+    A result's ``resolved_config`` records the rating and efficiency that its inverters imply,
+    and must replay, so the same values are accepted.
+    """
     if config.get("inverters") is None:
         return
-    for key in ("inverter_ac_rating_kw", "inverter_loading_ratio"):
-        if config.get(key) is not None:
-            raise ValueError(f"'inverters' sets the AC rating from their nameplates; remove '{key}'")
-    entries = config["inverters"] if isinstance(config["inverters"], (list, tuple)) else ()
-    if config.get("inverter_efficiency") is not None and any(
-        isinstance(entry, Mapping) and entry.get("inverter_efficiency") is not None for entry in entries
-    ):
+    if config.get("inverter_loading_ratio") is not None:
+        raise ValueError("'inverters' sets the AC rating from their nameplates; remove 'inverter_loading_ratio'")
+    rating, efficiency = config.get("inverter_ac_rating_kw"), config.get("inverter_efficiency")
+    if rating is None and efficiency is None:
+        return
+    electrical = _electrical_inputs(config)
+    assert electrical is not None
+    if rating is not None and rating != sum(inverter.nominal_power_w for inverter in electrical[0]) / 1000:
+        raise ValueError("'inverters' sets the AC rating from their nameplates; remove 'inverter_ac_rating_kw'")
+    stated = _nameplate_efficiency(electrical[0])
+    if efficiency is not None and stated is not None and efficiency != stated:
         raise ValueError("'inverters' set their own efficiency; remove 'inverter_efficiency'")
 
 
@@ -2473,7 +2491,11 @@ def resolve_tariff_controls(
             efficiency = battery_rte * cfg["battery_inverter_efficiency"] ** 2
         else:
             assert smart_charging.grid_charge_efficiency is not None
-            efficiency = battery_rte * smart_charging.grid_charge_efficiency * cfg["inverter_efficiency"]
+            # [[inverters]] replace the top-level efficiency, but only later in the resolution.
+            electrical = _electrical_inputs(cfg)
+            stated = None if electrical is None else _nameplate_efficiency(electrical[0])
+            inverter_efficiency = cfg["inverter_efficiency"] if stated is None else stated
+            efficiency = battery_rte * smart_charging.grid_charge_efficiency * inverter_efficiency
         margins = storage_export_margins(
             tariff_spec, export, smart_charging.export_periods, smart_charging.charge_periods, efficiency
         )
@@ -4430,13 +4452,9 @@ def resolve_app_config(config: dict[str, Any], *, horizon: int | None = None) ->
             cfg["pv_loss_overrides"] = {**overrides, "shading": 0.0}
     if electrical is not None:
         cfg["inverter_ac_rating_kw"] = sum(inverter.nominal_power_w for inverter in electrical.inverters) / 1000
-        rated = [(i.nominal_power_w, i.inverter_efficiency) for i in electrical.inverters]
-        known = [(power, efficiency) for power, efficiency in rated if efficiency is not None]
-        if len(known) == len(rated):
-            # The nameplate-weighted mean, as the aggregate model has one inverter.
-            cfg["inverter_efficiency"] = sum(p * e for p, e in known) / sum(p for p, _ in known)
-        elif known:
-            raise ValueError("Give every entry of 'inverters' an inverter_efficiency, or none")
+        stated_efficiency = _nameplate_efficiency(electrical.inverters)
+        if stated_efficiency is not None:
+            cfg["inverter_efficiency"] = stated_efficiency
     ac_capacity_w: float | None
     if cfg["inverter_ac_rating_kw"] is not None:
         ac_capacity_w = float(cfg["inverter_ac_rating_kw"]) * 1000
