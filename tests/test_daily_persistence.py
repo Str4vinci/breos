@@ -80,10 +80,6 @@ def _controller(freq: str, backend: str, spec: SmartChargingSpec = SPEC) -> Dail
     return DailyPersistenceController(spec, get_hours_per_step(freq), backend)
 
 
-def _without(table, *keys):
-    return {key: value for key, value in table.items() if key not in keys}
-
-
 def _planner_calls(monkeypatch):
     """Record every rolling solve: the problem, its keyword arguments, and the plan."""
     calls: list[tuple[object, dict, object]] = []
@@ -102,39 +98,33 @@ def _planner_calls(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("table", "extra", "error", "message"),
+    ("table", "message"),
     [
         (
             {**DAILY, "target_usable_fraction": 0.5},
-            {},
-            ValueError,
             r"'smart_charging\.mode' = 'daily_persistence' does not take smart_charging\.target_usable_fraction: "
             r"the planner chooses each day's target",
         ),
         (
             {**FIXED, "forecast_horizon_days": 2},
-            {},
-            ValueError,
             r"'smart_charging\.mode' = 'fixed_target' does not take smart_charging\.forecast_horizon_days",
         ),
         (
             {**FIXED, "wear_cost_per_kwh": 0.05},
-            {},
-            ValueError,
             r"'smart_charging\.mode' = 'fixed_target' does not take smart_charging\.wear_cost_per_kwh",
         ),
     ],
 )
-def test_the_daily_mode_is_checked_before_any_input_is_prepared(table, extra, error, message):
+def test_the_daily_mode_is_checked_before_any_input_is_prepared(table, message):
     def no_inputs(*_args, **_kwargs):
         raise AssertionError("the configuration was not checked before inputs were prepared")
 
     with (
         mock.patch("breos.app.fetch_tmy_weather_data", no_inputs),
         mock.patch("breos.app.load_weather", no_inputs),
-        pytest.raises(error, match=message),
+        pytest.raises(ValueError, match=message),
     ):
-        App({**BASE, **extra, "smart_charging": table})
+        App({**BASE, "smart_charging": table})
 
 
 # -- causality and warm start ---------------------------------------------------

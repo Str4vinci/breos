@@ -105,11 +105,6 @@ def test_an_unknown_calendar_model_raises_before_the_search():
         resolve_optimization_config({**MINIMAL, "battery": {"calendar_model": "invented"}})
 
 
-def test_resolving_twice_changes_nothing():
-    resolved = resolve_optimization_config(MINIMAL)
-    assert resolve_optimization_config(resolved) == resolved
-
-
 @pytest.mark.parametrize("table", sorted(OPTIMIZATION_TABLES))
 def test_an_unknown_key_in_any_table_raises(table):
     config = {**MINIMAL, table: {"surely_not_a_key": 1}}

@@ -158,8 +158,6 @@ def test_string_peak_convergence(diodes, parallel, breakdown):
         exact = curve._terminal_voltage(current / curve.scale, np.arange(CASES), True)
         np.testing.assert_allclose(exact[lit], voltage[lit], rtol=TOL, atol=1e-6)
         reference = string_reference(curve, *limits)
-        gap = (reference - production) / np.maximum(reference, 1.0)
-        print(f"string {diodes, parallel, breakdown} {limits}: worst gap={gap.max():.9g}; excess={-gap.min():.9g}")
         np.testing.assert_allclose(
             production,
             reference,
@@ -182,8 +180,6 @@ def test_parallel_peak_convergence(diodes, parallel, breakdown):
         assert np.all(each[:, lit] <= limits[3] + 1e-7)
         np.testing.assert_allclose(production[lit], (voltage * each.sum(axis=0))[lit], rtol=TOL, atol=1e-6)
         reference = parallel_reference(sources, *limits)
-        gap = (reference - production) / np.maximum(reference, 1.0)
-        print(f"parallel {diodes, parallel, breakdown} {limits}: worst gap={gap.max():.9g}; excess={-gap.min():.9g}")
         np.testing.assert_allclose(
             production,
             reference,

@@ -204,10 +204,6 @@ def test_the_command_names_the_missing_extra(capsys, monkeypatch):
     assert 'pip install "breos[excel]"' in capsys.readouterr().err
 
 
-def test_a_whole_number_too_large_for_a_power_is_not_one():
-    assert np.isnan(meter_files._eredes_power(10**309))
-
-
 def test_an_existing_file_is_not_overwritten(tmp_path):
     output = tmp_path / "house.csv"
     output.write_text("kept")

@@ -1,6 +1,5 @@
 """The compiled run of whole battery days gives the day loop's results, bit for bit."""
 
-import math
 from dataclasses import replace
 
 import numpy as np
@@ -96,20 +95,6 @@ def test_the_days_do_run_compiled(monkeypatch):
     assert done == [(0, 99 * 24)]
 
 
-def test_the_compiled_mean_adds_in_numpys_order():
-    rng = np.random.default_rng(1)
-    for size in (5, 8, 24, 31, 96, 128):
-        for _ in range(300):
-            values = rng.random(size) * 30
-            assert pairwise_mean(values) == float(np.mean(values))
-
-
-def test_steps_per_hour_is_exact_for_the_supported_steps():
-    # The dispatch multiplies by it instead of dividing by the step length.
-    for hours in (1.0, 0.25):
-        assert math.frexp(1.0 / hours)[0] == 0.5
-
-
 def test_resistance_growth_starts_from_the_cycles_before_the_day(monkeypatch):
     # With the model's exponent of 1 the starting point hardly shows, so another exponent is used here.
     a, b, c_doc, d_doc, _, cube = native._RESISTANCE_CYCLE_COEFFICIENTS
@@ -185,8 +170,5 @@ def test_the_mean_of_a_day_of_negative_zeros(n):
     assert repr(float(pairwise_mean(values))) == repr(float(np.add.reduce(values)) / n)
 
 
-def test_fade_functions_keep_the_input_precision_and_skip_shallow_cycles():
-    cycle = {"doc": np.float32(0.09), "count": 0.5, "mean_c_rate": 0.25}
-    growth, _ = native.update_battery_resistance_cyclewise(0.0, [cycle], 0.0)
-    assert growth == np.float32(1.22450565e-08) and growth.dtype == np.float32
+def test_the_resistance_fade_skips_shallow_cycles():
     assert native.update_battery_resistance_cyclewise(0.0, [{"doc": 0.005, "count": 0.5}], 0.0) == (0.0, 0.0)

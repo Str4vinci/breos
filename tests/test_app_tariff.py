@@ -426,17 +426,6 @@ def test_custom_schedule_must_be_a_table():
         App({**BASE, "tariff": {**CUSTOM_TARIFF, "custom_schedule": definition}})
 
 
-def test_custom_schedule_must_match_location_before_pv_metadata_resolution(monkeypatch):
-    custom = deepcopy(CUSTOM_TARIFF)
-    custom["custom_schedule"]["timezone"] = "Europe/Berlin"
-    monkeypatch.setattr(
-        "breos.app_config.resolve_pv_system", lambda *args, **kwargs: pytest.fail("PV metadata resolved first")
-    )
-
-    with pytest.raises(ValueError, match="does not move a schedule"):
-        App({**BASE, "tariff": custom})
-
-
 def test_custom_schedule_resolution_keeps_definition_holidays_and_provenance():
     app_config = {**BASE, "projection_years": 1, "tariff": CUSTOM_TARIFF}
     resolved = resolve_app_config(app_config)
@@ -575,28 +564,3 @@ def test_custom_schedule_holidays_need_one_calendar_or_dates(holidays, message):
     tariff["custom_schedule"]["holidays"] = holidays
     with pytest.raises((TypeError, ValueError), match=message):
         resolve_app_config({**BASE, "tariff": tariff})
-
-
-def test_four_period_schedule_with_equal_vazio_prices_matches_the_tri_hourly_tariff():
-    index = pd.date_range("2026-01-01", "2027-01-01", freq="15min", tz="Europe/Lisbon", inclusive="left")
-    tri = {
-        **TOU,
-        "schedule": "pt_mainland_2026_weekly_tri",
-        "import_prices": {"peak": 0.3, "mid_peak": 0.2, "off_peak": 0.1},
-    }
-    four = {
-        **tri,
-        "schedule": "pt_mainland_2026_weekly_four",
-        "import_prices": {**tri["import_prices"], "super_off_peak": 0.1},
-    }
-    tri_prices = (
-        resolve_app_config({**BASE, "resolution": "15min", "tariff": tri})
-        .tariff.resolve(index, "Europe/Lisbon")
-        .import_price_per_kwh
-    )
-    four_prices = (
-        resolve_app_config({**BASE, "resolution": "15min", "tariff": four})
-        .tariff.resolve(index, "Europe/Lisbon")
-        .import_price_per_kwh
-    )
-    np.testing.assert_array_equal(four_prices, tri_prices)

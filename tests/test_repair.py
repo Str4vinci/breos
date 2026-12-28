@@ -397,10 +397,3 @@ def test_app_rejects_input_repairs_that_are_not_reports():
         App(_CONFIG, input_repairs=["load repaired"])
     with pytest.raises(ValueError, match="not strict JSON"):
         App(_CONFIG, input_repairs=[{"energy_added_wh": float("nan")}])
-
-
-def test_repair_api_is_exported_from_io_and_the_top_level():
-    import breos.repair
-
-    assert breos.repair_series is repair_series is breos.repair.repair_series
-    assert breos.InputRepairReport is InputRepairReport

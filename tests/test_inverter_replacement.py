@@ -6,7 +6,6 @@ import pytest
 
 from breos import optimization
 from breos.app_config import build_costs_dict, inverter_lifetime_arguments, resolve_app_config
-from breos.cli import _SWEEP_PRICE_KEYS
 from breos.economics import CostParams, calculate_costs, cost_analysis_projection, inverter_replacement_years
 from tests.offline_app import BASE, assert_fields_close, result_fields, revalue_offline, simulate_offline
 from tests.test_community_money import assert_closure, price_community, tiny_run
@@ -95,10 +94,6 @@ def test_the_config_takes_whole_years_or_never(given, resolved):
     assert resolve_app_config({**BASE, "inverter_lifetime_years": given}).cfg["inverter_lifetime_years"] == resolved
 
 
-def test_the_default_life_is_15_years():
-    assert resolve_app_config(BASE).cfg["inverter_lifetime_years"] == 15
-
-
 @pytest.mark.parametrize("value", [0, -3, 12.5, True, "always", "Never", None, float("inf")])
 def test_the_config_refuses_other_lifetimes(value):
     with pytest.raises((TypeError, ValueError), match="'inverter_lifetime_years' must be a whole number of years"):
@@ -117,8 +112,6 @@ def test_revalue_and_a_fresh_run_agree_on_a_new_lifetime():
     assert revalued["provenance"]["economics"]["inverter_lifetime_years"] == 1
     paid = [row["cost_inverter_replacement"] > 0 for row in revalued["financial"][1:]]
     assert paid == [True] * swaps + [False]
-    # A sweep over the lifetime re-prices one simulation too.
-    assert "inverter_lifetime_years" in _SWEEP_PRICE_KEYS
 
 
 @pytest.mark.parametrize("ownership", ["external", {"a": 0.7, "b": 0.3}])
@@ -230,7 +223,6 @@ def test_revalue_moves_the_battery_inverter_to_its_own_life():
     assert_fields_close(result_fields(revalued), result_fields(fresh), rel=1e-12)
     saved = result["battery_replacement_cost_t0_prices"] - revalued["battery_replacement_cost_t0_prices"]
     assert saved == pytest.approx(300.0 * result["battery_replacements"])
-    assert "battery_inverter_lifetime_years" in _SWEEP_PRICE_KEYS
 
 
 def test_a_configured_battery_price_stays_whole_beside_an_inverter_with_its_own_life():

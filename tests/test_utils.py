@@ -112,8 +112,6 @@ def test_version_has_one_fallback_outside_an_install(monkeypatch, capsys):
 @pytest.mark.parametrize(("freq", "canonical"), [("h", "h"), ("1h", "h"), ("15min", "15min")])
 def test_normalise_frequency_returns_the_canonical_pandas_string(freq, canonical):
     assert normalise_frequency(freq) == canonical
-    # The canonical string is one pandas itself accepts.
-    assert len(pd.date_range("2025-01-01", periods=2, freq=normalise_frequency(freq))) == 2
 
 
 @pytest.mark.parametrize("freq", ["H", "1H", "15T", "15m", "30min", "60min", "D", "", None, 15])

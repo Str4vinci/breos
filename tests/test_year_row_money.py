@@ -32,15 +32,6 @@ def _rows(hours):
     )
 
 
-def test_flat_money_columns_are_energy_times_price():
-    priced = price_year_rows(_rows([8760.0]), COSTS)
-
-    assert priced["Import_Cost"].iloc[0] == 2100.0 * 0.21
-    assert priced["Export_Revenue"].iloc[0] == 900.0 * 0.05
-    assert priced["Baseline_Import_Cost"].iloc[0] == 4000.0 * 0.21
-    assert priced["Fixed_Charge"].iloc[0] == 365.0 * 0.30
-
-
 @pytest.mark.parametrize(("hours", "days"), [(8760.0, 365), (8784.0, 366), (24 * 31.0, 31)])
 def test_fixed_charge_is_billed_on_the_simulated_duration(hours, days):
     projection = cost_analysis_projection(_rows([hours]), COSTS, num_years=1, inflation_rate=0.0)

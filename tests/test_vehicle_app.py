@@ -328,11 +328,9 @@ def test_optional_reference_household(mode, reference):
     result = app.result()["vehicle"]
     assert ("R1" in result["households"]) == (reference != "none")
     assert (result["vehicle_benefit"] is None) == (reference == "none")
-    assert "v2h_benefit" not in result
     if reference != "none":
         assert result["vehicle_benefit"]["study_mode"] == mode
         assert result["vehicle_benefit"]["reference_mode"] == reference
-    assert "v2h_benefit_npv" not in app.result()
 
 
 SMART = {

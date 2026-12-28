@@ -459,19 +459,6 @@ def _rows(pv: pd.Series) -> pd.Series:
     return pd.Series(np.where(pv.index.hour < 12, 0.0, 2.0), index=pv.index)
 
 
-def _night_run(backend: str, *, conversion, rows: bool = False):
-    pv, load, temp, cfg, _ = build("discharge_limited", "h")
-    return simulate_energy_balance(
-        pv_dc=pv,
-        houseload=load,
-        battery_config=BatteryConfig(**{**cfg, "inverter_conversion": conversion}),
-        freq="h",
-        temperature_series=temp,
-        execution_backend=backend,
-        inverter_curve_row=_rows(pv) if rows else None,
-    )[0]
-
-
 def test_a_row_series_holding_the_conversions_row_changes_no_bit():
     pv, load, temp, cfg, _ = build("discharge_limited", "h")
     conversion = _conversion(1.3, cable_k=2e-6)
@@ -490,16 +477,16 @@ def test_a_row_series_holding_the_conversions_row_changes_no_bit():
 
 
 def test_each_steps_row_moves_the_conversion():
-    fixed = _night_run("python", conversion=_conversion(1.0))
-    moving = _night_run("python", conversion=_conversion(1.0), rows=True)
+    fixed = _battery_run("python", conversion=_conversion(1.0))
+    moving = _battery_run("python", conversion=_conversion(1.0), rows=True)
     # Rows 0 and 2 are both below the middle row's efficiency at every point.
     assert moving["Inverter_Loss"].sum() > fixed["Inverter_Loss"].sum()
 
 
 def test_the_inverter_draws_its_night_consumption_from_the_grid_while_it_converts_nothing():
     night = InverterConversion(night_consumption_w=6.0)
-    plain = _night_run("python", conversion=NO_CONVERSION)
-    drawn = _night_run("python", conversion=night)
+    plain = _battery_run("python", conversion=NO_CONVERSION)
+    drawn = _battery_run("python", conversion=night)
     idle = (drawn["PV_DC"] <= 0) & (drawn["Battery_Charge_Input"] <= 0) & (drawn["Battery_Discharge_DC"] <= 0)
     assert idle.any() and not idle.all()
     np.testing.assert_array_equal(drawn["Inverter_Night_Consumption"], np.where(idle, 6.0, 0.0))

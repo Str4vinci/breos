@@ -17,10 +17,10 @@ import pandas as pd
 import pytest
 
 from breos.app_config import resolve_app_config
-from breos.battery import BatteryConfig, align_simulation_inputs, simulate_energy_balance
+from breos.battery import BatteryConfig, align_simulation_inputs
 from breos.economics import replacement_booking_time
 from breos.optimization_config import resolve_optimization_config
-from breos.projection import CarryState, ProjectionYear, project_years
+from breos.projection import ProjectionYear, project_years
 from tests.test_terminal_replacement import (
     EVERY_PERIOD_EOL,
     _app,
@@ -82,27 +82,6 @@ def _project(
     return project_years(
         years, year_inputs, battery_config=battery, freq="h", has_battery=True, execution_backend=backend
     )
-
-
-def _late_last_year_eol() -> tuple[float, list[float]]:
-    """A threshold first crossed at the close of the last year's second day, and the unreplaced SOH by close."""
-    soh: list[float] = []
-    pv, load, temperature = _inputs(YEAR_STEPS)
-    carry = CarryState()
-    for year in range(3):
-        run = simulate_energy_balance(
-            pv_dc=pv,
-            houseload=load,
-            temperature_series=temperature,
-            battery_config=BatteryConfig(nominal_energy_wh=5000.0, initial_soh=carry.soh_pct, enable_replacement=False),
-            freq="h",
-            return_degradation_state=True,
-            finalize_degradation=year == 2,
-            **carry.simulation_kwargs(),
-        )
-        carry = carry.after_frames(run[0], run[4], run[5], has_battery=True)
-        soh.extend(run[4]["SOH"].tolist())
-    return (soh[-3] + soh[-2]) / 200.0, soh
 
 
 @pytest.mark.parametrize("minimum", [0.25, 0.5, 1.0, 1.5, 2.0, 2.9, 3.0, 4.0])

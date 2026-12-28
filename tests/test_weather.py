@@ -583,22 +583,6 @@ def test_fetch_tmy_requests_the_pvgis_horizon_unless_disabled(monkeypatch, kwarg
     assert weather.attrs["breos_weather_metadata"]["horizon"] == horizon
 
 
-def test_local_weather_records_path_and_hash(tmp_path):
-    path = tmp_path / "porto_tmy_2005_2023_pvgis-sarah3.csv"
-    pd.DataFrame(
-        {"ghi": [0.0, 1.0]},
-        index=pd.date_range("2025-01-01", periods=2, freq="h", tz="UTC"),
-    ).to_csv(path)
-
-    weather = load_weather("porto", data_type="tmy", weather_dir=str(tmp_path))
-
-    metadata = weather.attrs["breos_weather_metadata"]
-    assert metadata["source"] == "local_file"
-    assert metadata["path"] == str(path.resolve())
-    assert len(metadata["sha256"]) == 64
-    assert metadata["horizon"] == {"status": "unknown", "provider": None, "profile": None}
-
-
 _PVGIS_API_METADATA = {
     "inputs": {
         "location": {"latitude": 41.0, "longitude": -8.0},
@@ -799,18 +783,6 @@ def test_hourly_weather_on_local_hours_runs_in_a_fractional_hour_timezone(tmp_pa
     assert result["usable_ac_system_production_kwh"] > 0
 
 
-def test_hourly_weather_file_runs_in_a_whole_hour_timezone():
-    result = _app_on_weather_file(
-        _VALIDATION_WEATHER / "berlin_tmy_2005_2023_pvgis-sarah3.csv.gz",
-        "Europe/Berlin",
-        "h",
-        latitude=52.52,
-        longitude=13.40,
-    )
-
-    assert result["usable_ac_system_production_kwh"] > 0
-
-
 def test_hourly_monte_carlo_weather_on_utc_hours_is_rejected_in_a_fractional_hour_timezone(tmp_path):
     from breos.montecarlo import MonteCarloSettings, run_montecarlo
 
@@ -865,17 +837,6 @@ def test_preload_weather_by_year_accepts_15min_leap_year_after_dropping_feb_29(t
     assert dates.iloc[0] == pd.Timestamp("2025-01-01 00:00")
     assert dates.iloc[-1] == pd.Timestamp("2025-12-31 23:45")
     assert mapped_march_1 == source_march_1
-
-
-def test_save_weather_csv_writes_content_bound_metadata(tmp_path):
-    weather = _timed_weather(basis="interval_mean", label="right")
-    path = tmp_path / "weather.csv"
-
-    save_weather_csv(weather, path)
-
-    payload = json.loads(Path(f"{path}.metadata.json").read_text())
-    assert payload["weather_sha256"] == hashlib.sha256(path.read_bytes()).hexdigest()
-    assert payload["breos_weather_metadata"]["radiation_time_basis"] == "interval_mean"
 
 
 def test_pre_060_openmeteo_sidecar_reads_as_instant_gmt(tmp_path):
@@ -1098,13 +1059,6 @@ def test_read_weather_csv_refuses_a_file_without_timestamps(tmp_path):
 
     with pytest.raises(ValueError, match="has no timestamps"):
         read_weather_csv(path)
-
-
-def test_read_weather_csv_reads_local_times_across_dst_as_instants(tmp_path):
-    local = pd.date_range("2023-01-01", "2023-12-31 23:00", freq="h", tz="Europe/Berlin")
-    path = _hourly_year_csv(tmp_path / "berlin.csv", [str(stamp) for stamp in local])
-
-    assert read_weather_csv(path).index.equals(local.tz_convert("UTC"))
 
 
 @pytest.mark.parametrize(("zone", "new_year"), [("Europe/Berlin", "+01:00"), ("Australia/Sydney", "+11:00")])

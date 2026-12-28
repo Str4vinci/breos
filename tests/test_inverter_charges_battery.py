@@ -76,15 +76,6 @@ def mixed(**extra):
     return cfg
 
 
-def test_an_app_run_charges_only_from_the_charging_inverter(trina, _patch_weather):
-    every, _ = timeseries({**TWO_INVERTERS, **APP_AC})
-    frame, result = timeseries(mixed())
-    for column in PV_SIDE:
-        np.testing.assert_array_equal(frame[column].to_numpy(), every[column].to_numpy(), err_msg=column)
-    assert 0.0 < frame["PV_AC_To_Battery"].sum() < every["PV_AC_To_Battery"].sum()
-    assert result["provenance"]["resolved_config"]["inverters"][1]["charges_battery"] is False
-
-
 @pytest.mark.parametrize("bad", [0, 1, "false", None])
 def test_the_key_must_be_true_or_false(trina, bad):
     cfg = mixed()
@@ -150,9 +141,6 @@ def test_an_inverter_with_no_strings_does_not_count_as_charging(trina):
     cfg["inverters"].append({**cfg["inverters"][0], "charges_battery": True})
     with pytest.raises(ValueError, match="No connected inverter"):
         resolve_app_config(cfg)
-
-
-# --- review follow-ups ----------------------------------------------------------
 
 
 def one_step(pv_w, shares, flags, backend, *, target=0.9, energy_wh=1000.0, limit=math.inf):

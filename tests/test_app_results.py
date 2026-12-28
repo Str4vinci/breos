@@ -48,7 +48,6 @@ def test_monthly_rows_group_on_the_local_calendar_east_of_utc(tz):
     assert rows[0]["usable_ac_system_production_kwh"] == 744.0
     assert rows[-1]["usable_ac_system_production_kwh"] == 744.0
     assert sum(row["usable_ac_system_production_kwh"] for row in rows) == pytest.approx(8760.0)
-    assert all("pv_kwh" not in row for row in rows)
     assert all(row["grid_import_kwh"] == row["consumption_kwh"] - row["self_consumption_kwh"] for row in rows)
     assert all(
         row["usable_ac_system_production_kwh"]

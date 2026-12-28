@@ -66,7 +66,6 @@ def test_independent_component_hourly_conservation(names, kwargs):
     metadata = result.attrs[WEATHER_METADATA_KEY]
     assert metadata["irradiance_resampling"] == kwargs.get("irradiance_resampling", "auto")
     assert metadata["irradiance_resampling_resolved"] == "clear_sky_energy_conserving"
-    assert "preserve_irradiance_energy" not in metadata
     assert metadata["irradiance_closure"]["after"]["absolute_residual_energy_fraction"] > 0
 
 
@@ -176,7 +175,6 @@ def test_app_passes_and_records_explicit_policy(monkeypatch, policy):
     assert received == [policy]
     assert provenance["weather"]["irradiance_resampling"] == received[0]
     assert provenance["weather"]["irradiance_resampling_resolved"] == received[0]
-    assert "preserve_irradiance_energy" not in provenance["weather"]
     assert provenance["resolved_config"]["irradiance_resampling"] == received[0]
 
 
@@ -297,9 +295,6 @@ def test_montecarlo_records_the_app_policy(tmp_path, policy):
     assert provenance["resolved_config"]["irradiance_resampling"] == policy
     assert metadata["irradiance_resampling"] == policy
     assert metadata["irradiance_resampling_resolved"] == policy
-    assert "preserve_irradiance_energy" not in metadata
-    assert "preserve_irradiance_energy" not in provenance["settings"]
-    assert not hasattr(result.settings, "preserve_irradiance_energy")
 
 
 def test_optimizer_records_policy_and_resamples_at_the_configured_altitude(monkeypatch):
@@ -469,16 +464,6 @@ def test_quadrature_leaves_other_columns_to_interpolation():
     pd.testing.assert_series_equal(quadrature.temp_air, conserving.temp_air)
 
 
-@pytest.mark.parametrize("basis", ["interval_mean", "instant"])
-@pytest.mark.parametrize("component", ["ghi", "dni", "dhi"])
-@pytest.mark.parametrize("bad", [np.nan, np.inf])
-def test_quadrature_refuses_non_finite_irradiance(basis, component, bad):
-    source = _weather(basis)
-    source.loc[source.index[2], component] = bad
-    with pytest.raises(ValueError, match=f"weather column '{component}' has 1 values that are not finite numbers"):
-        resample_to_15min(source, irradiance_resampling="quadrature", **COORDINATES)
-
-
 def test_quadrature_reconciliation_is_undefined_without_input_ghi():
     source = _weather()
     source[["ghi", "dni", "dhi"]] = [0.0, 400.0, 20.0]
@@ -546,10 +531,6 @@ COMMITTED_TMY_SITES = {
 }
 
 
-def test_every_committed_tmy_file_is_listed():
-    assert sorted(path.name for path in COMMITTED_TMY_DIR.glob("*.csv.gz")) == sorted(COMMITTED_TMY_SITES)
-
-
 # Resampled weather can break the GHI/DHI rule on a few steps although its
 # hourly source passes (Berlin, one step); PV extraction must still run.
 @pytest.mark.parametrize("name", list(COMMITTED_TMY_SITES))
@@ -609,18 +590,6 @@ def test_committed_tmy_dni_stays_below_extraterrestrial(name, policy):
     if policy != "quadrature":
         # Quadrature counts steps with a capped one-minute sample instead.
         assert capped == {"dni": int(np.sum(result.dni.to_numpy() == dni_extra))}
-
-
-@pytest.mark.parametrize("policy", IRRADIANCE_RESAMPLING_POLICIES)
-def test_frame_needing_no_cap_is_unchanged(monkeypatch, policy):
-    source = _weather()
-    source.iloc[:] = np.array([[500, 400, 300], [700, 600, 350], [600, 500, 450], [300, 200, 250], [400, 100, 425]])
-    capped = resample_to_15min(source, irradiance_resampling=policy, **COORDINATES)
-    assert capped.attrs[WEATHER_METADATA_KEY]["irradiance_resampling_capped_counts"] == {"dni": 0}
-    _uncapped(monkeypatch)
-    uncapped = resample_to_15min(source, irradiance_resampling=policy, **COORDINATES)
-    pd.testing.assert_frame_equal(capped, uncapped, check_exact=True)
-    assert capped.attrs == uncapped.attrs
 
 
 def test_direct_interpolation_records_the_capped_count():

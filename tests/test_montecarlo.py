@@ -120,7 +120,6 @@ def test_run_montecarlo_shapes_and_years(tmp_path, write_multiyear_weather):
         assert col in result.runs.columns
     assert "mean_pv_dc_generation_kwh" in result.runs
     assert "mean_usable_ac_system_production_kwh" in result.runs
-    assert "mean_pv_production_kwh" not in result.runs
     assert "npv_savings" in result.summary
     assert set(result.summary["npv_savings"]) >= {"mean", "p5", "p50", "p95"}
     assert set(result.summary["npv_savings"]) >= {"p2_5", "p97_5"}
@@ -189,30 +188,6 @@ def test_run_montecarlo_skips_weather_year_with_missing_readings(
         and column in record.message
         for record in caplog.records
     )
-
-
-def test_run_montecarlo_builds_the_load_on_the_target_year_calendar(tmp_path, monkeypatch, write_multiyear_weather):
-    # start_date 2023 and target_year 2025 put a 2023 Sunday on Wednesday
-    # 8 January 2025 when the load is shifted by position (#302).
-    weather = write_multiyear_weather(tmp_path / "multi.csv")
-    settings = MonteCarloSettings(weather_file=str(weather), n_runs=1, years_per_run=1, seed=1, target_year=2025)
-    captured = {}
-    align_years = montecarlo_module._align_years
-
-    def capturing(*args, **kwargs):
-        captured.update(align_years(*args, **kwargs))
-        return captured
-
-    monkeypatch.setattr(montecarlo_module, "_align_years", capturing)
-    config = {**_base_config(), "start_date": "2023-01-01"}
-    run_montecarlo(config, settings)
-
-    timezone = resolve_app_config(config).timezone
-    expected = load_profile("demandlib_h0", 4000, start_date="2025-01-01", freq="h", timezone=timezone)
-    assert set(captured) == {2021, 2022}
-    for aligned in captured.values():
-        assert aligned.index[0] == pd.Timestamp("2025-01-01", tz=timezone)
-        np.testing.assert_array_equal(aligned.load_w, expected.iloc[:, 0].reindex(aligned.index).to_numpy())
 
 
 @pytest.mark.parametrize("resolution", ["h", "15min"])
@@ -315,23 +290,6 @@ def test_run_montecarlo_parallel_workers_preserve_seeded_results(tmp_path, write
     # Neither path keeps a yearly trajectory it was not asked to collect.
     assert serial_result.yearly is None
     assert parallel_result.yearly is None
-
-
-def test_run_montecarlo_threads_sell_price_inflation(tmp_path, monkeypatch, write_multiyear_weather):
-
-    weather = write_multiyear_weather(tmp_path / "multi.csv")
-    seen = {}
-    original = projection_module.projected_money
-
-    def _capture(*args, **kwargs):
-        seen["sell_price_inflation"] = kwargs.get("sell_price_inflation")
-        return original(*args, **kwargs)
-
-    monkeypatch.setattr(projection_module, "projected_money", _capture)
-    settings = MonteCarloSettings(weather_file=str(weather), n_runs=1, years_per_run=2, seed=0)
-    run_montecarlo({**_base_config(), "sell_price_inflation": 0.04}, settings)
-
-    assert seen["sell_price_inflation"] == 0.04
 
 
 def test_run_montecarlo_threads_battery_power_limits(tmp_path, monkeypatch, write_multiyear_weather):

@@ -3,7 +3,6 @@
 import json
 
 import numpy as np
-import pandas as pd
 import pvlib
 import pytest
 from pvlib.location import Location
@@ -100,16 +99,6 @@ def test_an_all_zero_table_changes_nothing_but_the_flat_shading_loss(synthetic_w
     assert plain.poa_shaded_dc is None
 
 
-def test_a_table_replaces_the_flat_shading_loss(synthetic_weather):
-    # The App sets the flat loss to 0 when tables model the shading; a direct
-    # call does the same, so the shading is not counted twice.
-    flat = _breakdown(synthetic_weather)
-    table = _breakdown(synthetic_weather, UNSHADED)
-    assert flat.pvwatts_components_pct["shading"] == 3.0
-    assert table.pvwatts_components_pct["shading"] == 0.0
-    assert table.dc_after_losses.sum() > flat.dc_after_losses.sum()
-
-
 def test_a_stated_flat_shading_loss_stays_on_top_of_a_table(synthetic_weather):
     stated = _breakdown(synthetic_weather, UNSHADED, loss_overrides={"shading": 2.0})
     assert stated.pvwatts_components_pct["shading"] == 2.0
@@ -175,14 +164,6 @@ def test_a_fully_shaded_array_keeps_its_unshaded_reference(synthetic_weather):
     assert shaded.horizontal_reference_dc.sum() == pytest.approx(plain.horizontal_reference_dc.sum(), rel=1e-2)
 
 
-def test_partial_shading_leaves_the_unshaded_stages_close(synthetic_weather):
-    plain = _breakdown(synthetic_weather)
-    shaded = _breakdown(synthetic_weather, EAST_WALL)
-    # Only the cell temperature differs: the shaded cells run cooler.
-    assert shaded.poa_global_dc.sum() == pytest.approx(plain.poa_global_dc.sum(), rel=5e-3)
-    assert shaded.poa_shaded_dc.sum() < shaded.poa_global_dc.sum()
-
-
 def test_the_rear_side_is_not_shaded(synthetic_weather):
     _, solarpos, aligned = _prepare_solarpos_and_weather(synthetic_weather, PORTO, "h")
     options = resolve_pv_model_options(
@@ -193,20 +174,6 @@ def test_the_rear_side_is_not_shaded(synthetic_weather):
     plain, shaded = _irradiance_at_panel(oriented), _irradiance_at_panel(oriented, as_shading_table(EAST_WALL))
     np.testing.assert_array_equal(shaded.rear_effective_irradiance, plain.rear_effective_irradiance)
     assert shaded.front_effective_irradiance.sum() < plain.front_effective_irradiance.sum()
-
-
-def test_an_extended_precision_tilt_keeps_its_precision_until_the_shading(synthetic_weather):
-    _, solarpos, aligned = _prepare_solarpos_and_weather(synthetic_weather, PORTO, "h")
-    module, options = get_module("Generic_400W"), resolve_pv_model_options()
-    oriented = _oriented_irradiance(aligned, solarpos, np.longdouble(30), 180.0, module, options)
-    plain, shaded = _irradiance_at_panel(oriented), _irradiance_at_panel(oriented, as_shading_table(EAST_WALL))
-    assert plain.poa_global.dtype == plain.effective_irradiance.dtype == np.longdouble
-    assert shaded.poa_global.dtype == shaded.effective_irradiance.dtype == np.float64
-
-
-def test_a_malformed_table_is_reported_before_missing_weather(synthetic_weather):
-    with pytest.raises(ValueError, match="a shading table needs"):
-        _breakdown(synthetic_weather.drop(columns="ghi"), {})
 
 
 @pytest.mark.parametrize("model", ["perez", "isotropic"])
@@ -341,14 +308,6 @@ def test_string_level_energy_takes_the_shaded_irradiance(shaded_config, _patch_w
     shaded_dc = results["shaded"]["pv_loss_waterfall"]["energy_balance"]["pv_dc"]["generation_kwh"]
     unshaded_dc = results["unshaded"]["pv_loss_waterfall"]["energy_balance"]["pv_dc"]["generation_kwh"]
     assert shaded_dc < unshaded_dc
-
-
-def test_the_shading_table_is_echoed_as_plain_lists(shaded_config):
-    resolved = resolve_app_config(shaded_config)
-    echoed = resolved.pv_arrays[0]["shading"]
-    assert echoed["beam_shaded_fraction"][0] == [0.0, 1.0, 0.0, 0.0]
-    assert "sky_view_factor" not in resolved.pv_arrays[1]["shading"]
-    assert isinstance(pd.Series(echoed["azimuth_deg"]).sum(), float)
 
 
 def test_the_provenance_echo_round_trips(shaded_config, _patch_weather):

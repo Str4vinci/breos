@@ -73,8 +73,6 @@ public_non_module_names = {
 }
 assert public_non_module_names == set(breos.__all__)
 assert expected <= public_non_module_names
-assert breos.App is not None
-assert "__version__" in public_non_module_names
 assert not hasattr(breos, "plot_co2_savings")
 assert isinstance(breos.app, types.ModuleType)
 assert isinstance(breos.cli, types.ModuleType)

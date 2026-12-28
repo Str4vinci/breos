@@ -39,19 +39,6 @@ def _write_epw(path, days=3):
     return clear
 
 
-def test_epw_records_left_labelled_interval_means(tmp_path):
-    path = tmp_path / "porto.epw"
-    _write_epw(path)
-
-    weather = read_epw_file(str(path))
-    metadata = weather.attrs["breos_weather_metadata"]
-
-    assert metadata["radiation_time_basis"] == "interval_mean"
-    assert metadata["timestamp_label_basis"] == "left"
-    # pvlib labels the hour ending at 01:00 as 00:00.
-    assert weather.index[0] == pd.Timestamp("2025-06-01 00:00", tz="UTC")
-
-
 def test_15min_epw_keeps_the_basis_and_resampling_provenance(tmp_path):
     path = tmp_path / "porto.epw"
     _write_epw(path)

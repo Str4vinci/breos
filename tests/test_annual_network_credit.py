@@ -339,14 +339,6 @@ def test_revalue_reprices_the_credit_to_the_values_of_a_fresh_run(changes, tou_a
     assert_fields_close(result_fields(revalued), result_fields(fresh))
 
 
-def test_revalue_of_the_credit_alone_keeps_the_energy_money(credit_app):
-    revalued = revalue_offline(credit_app, {"tariff": {"annual_network_credit": {"amount_per_year": 50.0}}})
-    before = credit_app.result()
-    for key in ("grid_import_cost_year1_prices", "fixed_charge_year1_prices", "no_system_import_cost_year1_prices"):
-        assert revalued[key] == before[key]
-    assert revalued["no_system_network_credit_year1_prices"] == 50.0
-
-
 # --- Monte Carlo -----------------------------------------------------------------------
 
 

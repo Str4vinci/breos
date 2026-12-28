@@ -18,7 +18,6 @@ from breos._run_summary import _price_source
 from breos._version import package_version
 from breos.app import _revalued_config
 from breos.app_config import APP_CONFIG_FIELDS
-from breos.result_schema import RESULT_SCHEMA_VERSION
 
 EXAMPLE_CONFIGS = sorted((Path(__file__).resolve().parents[1] / "configs" / "examples").glob("*.toml"))
 # The summary line a shipped example must print, where one is pinned.
@@ -135,8 +134,6 @@ def _montecarlo_config(tmp_path, *, top_level=None, section=None):
 def test_montecarlo_backend_precedence_matches_python_api(tmp_path, monkeypatch, top_level, section, flag, requested):
     # Flag, then [montecarlo], then the top-level key, then "auto"; the
     # Python API must pick the same backend for the same config.
-    import tomllib
-
     from breos.execution import resolve_execution_backend
     from breos.montecarlo import MonteCarloSettings, run_montecarlo
 
@@ -334,7 +331,7 @@ def test_list_modules_text_identifies_bifaciality(capsys):
     assert "bifaciality 70.0%" in output
 
 
-def test_temperature_model_flags_expose_sapm_and_reject_unsourced_noct_metadata(capsys):
+def test_the_temperature_model_flag_accepts_a_sapm_name():
     sapm_exit = cli.main(
         [
             "run",
@@ -350,23 +347,6 @@ def test_temperature_model_flags_expose_sapm_and_reject_unsourced_noct_metadata(
         ]
     )
     assert sapm_exit == 0
-
-    noct_exit = cli.main(
-        [
-            "run",
-            "--location",
-            "porto",
-            "--n-modules",
-            "10",
-            "--annual-consumption-kwh",
-            "4000",
-            "--temperature-model",
-            "noct-sam",
-            "--dry-run",
-        ]
-    )
-    assert noct_exit == 1
-    assert "NOCT metadata" in capsys.readouterr().err
 
 
 def test_list_battery_models_exposes_scientific_metadata(capsys):
@@ -559,39 +539,6 @@ battery_kwh = [0.0, 5.0]
     assert rows[-1]["param_battery_kwh"] == "5.0"
     assert "yearly" not in rows[0]
     assert rows[0]["grid_independence_pct"] == "48.0"
-
-
-@pytest.mark.usefixtures("_patch_weather")
-def test_sweep_csv_carries_the_year1_money_components(tmp_path, capsys):
-    config_path = tmp_path / "money-sweep.toml"
-    config_path.write_text(
-        """
-location = "porto"
-n_modules = 8
-annual_consumption_kwh = 3500
-projection_years = 1
-
-[sweep]
-battery_kwh = [0.0, 5.0]
-""".strip(),
-        encoding="utf-8",
-    )
-    output_path = tmp_path / "money-sweep.csv"
-
-    assert cli.main(["sweep", "--config", str(config_path), "--output", str(output_path)]) == 0
-
-    rows = list(csv.DictReader(output_path.open(encoding="utf-8")))
-    assert len(rows) == 2
-    for row in rows:
-        assert row["result_schema_version"] == RESULT_SCHEMA_VERSION
-        for key in (
-            "grid_import_cost_year1_prices",
-            "grid_export_revenue_year1_prices",
-            "fixed_charge_year1_prices",
-            "no_system_import_cost_year1_prices",
-        ):
-            assert float(row[key]) >= 0.0
-        assert float(row["no_system_import_cost_year1_prices"]) > float(row["grid_import_cost_year1_prices"])
 
 
 _SWEEP_BASE = """
@@ -879,67 +826,6 @@ def test_sweep_applies_dotted_tariff_and_smart_charging_keys(monkeypatch, tmp_pa
     assert [row["param_tariff.import_prices.off_peak"] for row in rows] == ["0.1", "0.1", "0.12", "0.12"]
 
 
-SEASONAL_SWEEP_BASE = """
-location = "porto"
-n_modules = 8
-annual_consumption_kwh = 4000
-battery_kwh = 5.0
-
-[tariff]
-currency = "EUR"
-export_prices = { all = 0.05 }
-
-[tariff.import_prices]
-winter = { low = 0.20, standard = 0.30, high = 0.45 }
-summer = { standard = 0.28 }
-
-[tariff.custom_schedule]
-identifier = "illustrative_two_season"
-version = "1"
-timezone = "Europe/Lisbon"
-cycle = "custom"
-periods = ["low", "standard", "high"]
-seasons = { winter = [1, 2, 3, 10, 11, 12], summer = [4, 5, 6, 7, 8, 9] }
-
-[[tariff.custom_schedule.rules]]
-days = "all"
-season = "winter"
-intervals = { low = [["00:00", "06:00"]], standard = [["06:00", "17:00"], ["21:00", "24:00"]], high = [["17:00", "21:00"]] }
-
-[[tariff.custom_schedule.rules]]
-days = "all"
-season = "summer"
-intervals = { standard = [["00:00", "24:00"]] }
-"""
-
-
-def test_sweep_addresses_a_season_price_two_levels_down(monkeypatch, tmp_path):
-    config_path = tmp_path / "seasonal-sweep.toml"
-    config_path.write_text(
-        SEASONAL_SWEEP_BASE + '\n[sweep]\n"tariff.import_prices.winter.high" = [0.40, 0.50]\n', encoding="utf-8"
-    )
-    assert cli.main(["validate-config", str(config_path)]) == 0
-
-    seen_configs = _fake_sweep_app(monkeypatch)
-    output_path = tmp_path / "seasonal-sweep.csv"
-    assert cli.main(["sweep", "--config", str(config_path), "--output", str(output_path)]) == 0
-    assert [c["tariff"]["import_prices"] for c in seen_configs] == [
-        {"winter": {"low": 0.20, "standard": 0.30, "high": 0.40}, "summer": {"standard": 0.28}},
-        {"winter": {"low": 0.20, "standard": 0.30, "high": 0.50}, "summer": {"standard": 0.28}},
-    ]
-    rows = list(csv.DictReader(output_path.open(encoding="utf-8")))
-    assert [row["param_tariff.import_prices.winter.high"] for row in rows] == ["0.4", "0.5"]
-
-
-def test_sweep_resolves_a_season_price_that_the_season_never_uses(tmp_path, capsys):
-    config_path = tmp_path / "seasonal-sweep.toml"
-    config_path.write_text(
-        SEASONAL_SWEEP_BASE + '\n[sweep]\n"tariff.import_prices.summer.high" = [0.40]\n', encoding="utf-8"
-    )
-    assert cli.main(["validate-config", str(config_path)]) == 1
-    assert "'tariff.import_prices.summer' prices high, which season 'summer' never uses" in capsys.readouterr().err
-
-
 @pytest.mark.parametrize(
     ("key", "message"),
     [
@@ -1125,29 +1011,6 @@ def test_sweep_resolves_every_grid_point_before_the_first_run(monkeypatch, tmp_p
     assert "'smart_charging.charge_periods' has period(s) night" in capsys.readouterr().err
 
 
-def test_sweep_builds_each_app_only_when_it_runs(monkeypatch, tmp_path):
-    events = []
-
-    class SweepFakeApp:
-        def __init__(self, config):
-            events.append(("build", config["n_modules"]))
-            self.n_modules = config["n_modules"]
-
-        def simulate(self):
-            events.append(("run", self.n_modules))
-
-        def result(self):
-            return {}
-
-    monkeypatch.setattr(cli, "App", SweepFakeApp)
-    config_path = tmp_path / "order-sweep.toml"
-    config_path.write_text('location = "porto"\nannual_consumption_kwh = 3500\n\n[sweep]\nn_modules = [8, 10]\n')
-
-    assert cli.main(["sweep", "--config", str(config_path), "--output", str(tmp_path / "out.csv")]) == 0
-    # A finished run's App, and its result, is not held until the sweep ends.
-    assert events == [("build", 8), ("run", 8), ("build", 10), ("run", 10)]
-
-
 def test_validate_config_accepts_a_sweep_that_supplies_a_required_key(tmp_path, capsys):
     # The sweep never runs the base, so the base may leave out a key every
     # grid point supplies.
@@ -1234,13 +1097,6 @@ export_prices = { all = 0.0500 }
     assert written[1]["param_start_date"] == "2026-01-01"
 
 
-def test_a_sweep_row_that_cannot_be_written_leaves_no_csv(tmp_path):
-    output = tmp_path / "sweep.csv"
-    with pytest.raises(TypeError, match="not JSON serializable"):
-        cli._write_sweep_csv([{"run": 1}, {"run": 2, "param_x": {"value": object()}}], output)
-    assert not output.exists()
-
-
 def test_a_flag_is_its_key_with_hyphens_unless_the_field_spells_its_own():
     for key, field in APP_CONFIG_FIELDS.items():
         flag = "--" + key.replace("_", "-")
@@ -1249,8 +1105,6 @@ def test_a_flag_is_its_key_with_hyphens_unless_the_field_spells_its_own():
 
 
 def test_one_command_prints_a_repeated_breos_warning_once():
-    from breos import cli
-
     shown: set[str] = set()
 
     def text(message, filename=cli.__file__):

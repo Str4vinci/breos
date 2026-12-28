@@ -6,7 +6,6 @@ from dataclasses import replace
 import pytest
 
 from breos.electrical import (
-    BIFACIAL_REAR_IRRADIANCE_RATIO,
     DEFAULT_CONDUCTOR_TEMP_C,
     MOUNTING_TEMPERATURE_RISE_C,
     ArrayMounting,
@@ -95,8 +94,6 @@ def codes(check, severity=None):
 
 def test_judgement_constants_are_pinned():
     assert MOUNTING_TEMPERATURE_RISE_C == {"flush": 30.0, "tilted_rack": 25.0, "ground_mount": 20.0}
-    assert BIFACIAL_REAR_IRRADIANCE_RATIO == 0.135
-    assert (PORTO.cold_cell_c, PORTO.cold_operating_cell_c, PORTO.hot_cell_c) == (-5, 20, 65)
 
 
 def test_a_buildable_design_passes():
@@ -168,7 +165,6 @@ def test_asymmetric_inputs_apply_their_own_limits():
 
 
 def test_design_isc_uses_the_hot_cell_and_the_manufacturer_factor():
-    hot_isc = 13.8 * (1 + 40 * 0.045 / 100)
     arrays = [(JINKO_440, 20)]
     strings = [PVString(0, 0, 0, 10, parallel=2)]
     assert "isc_above_mppt_limit" not in codes(check_topology(arrays, [FRONIUS_GEN24_6], strings, PORTO))
@@ -180,10 +176,6 @@ def test_design_isc_uses_the_hot_cell_and_the_manufacturer_factor():
     # The factor applies to STC Isc: 1.5 * 13.8 A is above the hot-cell 14.05 A.
     assert finding.value == pytest.approx(1.5 * 2 * 13.8)
     assert (finding.limit, finding.unit, finding.limit_field) == (40, "A", "max_short_circuit_current_a")
-    # With a factor of 1 the hot-cell Isc is the larger.
-    plain = check_topology(arrays, [replace(FRONIUS_GEN24_6, isc_comparison_factor=1.0)], strings, PORTO)
-    assert "isc_above_mppt_limit" not in codes(plain)
-    assert hot_isc > 13.8
 
 
 def test_a_bifacial_module_adds_rear_current():

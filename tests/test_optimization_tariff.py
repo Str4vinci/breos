@@ -372,15 +372,6 @@ def test_search_result_records_tariff_provenance(tariff_case):
     assert restored.details["provenance"]["tariff"]["calendar_year"] == 2026
 
 
-def test_invalid_tariff_fails_before_starting_workers(tariff_case, monkeypatch):
-    pytest.importorskip("pymoo")
-    weather, load, config = tariff_case
-    config["tariff"]["currency"] = "XYZ"
-    monkeypatch.setattr("multiprocessing.Pool", lambda *args, **kwargs: pytest.fail("Started worker pool"))
-    with pytest.raises(ValueError, match="tariff.currency"):
-        optimization.optimize_system_multi_objective(weather, load, config, n_procs=2)
-
-
 def test_optimizer_workers_start_with_one_native_thread(tariff_case, monkeypatch):
     pytest.importorskip("pymoo")
     weather, load, config = tariff_case

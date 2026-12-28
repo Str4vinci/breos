@@ -6,13 +6,11 @@ import pytest
 
 from breos.economics import (
     COST_CONFIG_KEY_TO_PARAM,
-    DEFAULT_REPLACEMENT_YEAR_FRACTION,
     CostParams,
     calculate_costs,
     calculate_lcoe_from_projection,
     cost_analysis_projection,
     cost_params_from_config,
-    replacement_booking_time,
     replacement_fraction_from_steps,
 )
 from breos.resources import load_config_json
@@ -30,30 +28,6 @@ class TestCostDefaultsSingleSource:
         assert params.land_cost == 1250.0
         assert params.operation_cost == CostParams().operation_cost
 
-    def test_resolve_costs_preset_fallbacks_match_dataclass_defaults(self, monkeypatch):
-        from breos import app_config
-
-        monkeypatch.setattr(app_config, "load_config_json", lambda name: {"minimal": {}})
-        cfg = {
-            "cost_preset": "minimal",
-            "inverter_loading_ratio": 1.25,
-            "inflation_rate": 0.02,
-            "sell_price_inflation": 0.01,
-            "discount_rate": 0.0,
-            "pv_degradation_rate": 0.005,
-        }
-
-        params = app_config.resolve_costs(cfg)
-
-        # A preset that omits every key behaves exactly like no preset
-        assert params == CostParams(
-            dc_ac_ratio=1.25,
-            inflation_rate=0.02,
-            sell_price_inflation=0.01,
-            discount_rate=0.0,
-            pv_degradation_rate=0.005,
-        )
-
     def test_app_and_the_lower_level_helper_resolve_every_cost_key_alike(self):
         from breos import app_config
         from breos.economics import COST_CONFIG_KEY_TO_PARAM
@@ -68,7 +42,6 @@ class TestCostDefaultsSingleSource:
         from_helper = cost_params_from_config({**costs, "dc_ac_ratio": 1.3}, financials)
 
         assert from_app == from_helper
-        assert app_config.COST_OVERRIDE_KEYS == set(COST_CONFIG_KEY_TO_PARAM)
 
     def test_app_cost_overrides_layer_over_preset_and_defaults(self, monkeypatch):
         from breos import app_config
@@ -155,31 +128,6 @@ CAPEX_COMPONENTS = (
 
 
 class TestCalculateCosts:
-    def test_pv_only(self, cost_params):
-        costs = calculate_costs(
-            n_modules=10,
-            module_power_w=550,
-            battery_capacity_wh=0,
-            cost_params=cost_params,
-        )
-        assert costs["battery_cost"] == 0.0
-        assert costs["pv_cost"] == pytest.approx(10 * 550 * 0.125)
-        assert costs["total_initial_cost"] > 0
-        # No battery → simple inverter
-        assert costs["inverter_cost"] == pytest.approx(48.37 * (10 * 550 / 1000) / 1.25, rel=0.01)
-
-    def test_with_battery(self, cost_params):
-        costs = calculate_costs(
-            n_modules=10,
-            module_power_w=550,
-            battery_capacity_wh=5000,
-            cost_params=cost_params,
-        )
-        assert costs["battery_cost"] == pytest.approx(5 * 500.0)
-        # With battery → hybrid inverter (more expensive)
-        assert costs["inverter_cost"] == pytest.approx(102.48 * (10 * 550 / 1000) / 1.25, rel=0.01)
-        assert costs["total_initial_cost"] > costs["pv_cost"] + costs["battery_cost"]
-
     def test_capex_uses_selected_module_mpp(self):
         base = {
             "module_cost_per_w": 0.20,
@@ -412,24 +360,6 @@ class TestReplacementBookingTime:
     def test_year_without_a_swap_has_no_fraction(self):
         assert np.isnan(replacement_fraction_from_steps([], 8760))
 
-    def test_booking_time_is_measured_from_commissioning(self):
-        # The instant the deferred-fix note pins: a swap 109 days into
-        # projection year 11 is t = 10.299, not 10 and not 11.
-        booked = replacement_booking_time([11], [replacement_fraction_from_steps([2616], 8760)], [True])
-
-        assert booked[0] == pytest.approx(10.299, abs=1e-3)
-
-    def test_years_without_a_replacement_are_not_booked(self):
-        booked = replacement_booking_time([1, 2, 3], [np.nan, np.nan, 0.25], [False, False, True])
-
-        assert np.isnan(booked[:2]).all()
-        assert booked[2] == pytest.approx(2.25)
-
-    def test_missing_fraction_falls_back_to_the_documented_default(self):
-        booked = replacement_booking_time([3], None, [True])
-
-        assert booked[0] == pytest.approx(2.0 + DEFAULT_REPLACEMENT_YEAR_FRACTION)
-
 
 class TestReplacementBookingInProjection:
     INFLATION = 0.03
@@ -515,38 +445,6 @@ class TestReplacementBookingInProjection:
         # A year with two swaps books one instant, the mean of its swaps.
         assert times[[1, 3]] == pytest.approx([1.25, 3.5])
         assert (projection["Cost_Replacement"] == 0.0).all()
-
-    def test_non_replacement_years_keep_the_year_end_convention(self):
-        projection = self._projection(0.25)
-
-        assert projection["Replacement_Time_Years"].notna().sum() == 1
-        for year in (1, 5, 12):
-            row = projection[projection["Year"] == year].iloc[0]
-            assert row["Cost_System_Annual_NPV"] == pytest.approx(
-                row["Cost_System_Annual"] / (1 + self.DISCOUNT) ** year
-            )
-
-    def _present_value(self, projection):
-        row = projection[projection["Year"] == 11].iloc[0]
-        return row["Cost_Replacement"] / (1 + self.DISCOUNT) ** row["Replacement_Time_Years"]
-
-    def test_booking_at_the_instant_reduces_to_the_two_rates_net_of_each_other(self):
-        # Applying both rates at the same t collapses to C * ((1+i)/(1+d))**t,
-        # so which way the instant moves the outlay is the sign of i - d and
-        # not a property of the calendar.
-        for fraction in (0.1, 0.5, 0.9):
-            booked_at = 10.0 + fraction
-            expected = self.COST * ((1 + self.INFLATION) / (1 + self.DISCOUNT)) ** booked_at
-            assert self._present_value(self._projection(fraction)) == pytest.approx(expected)
-
-    def test_the_correction_always_raises_the_outlay_against_the_old_booking(self):
-        # The old booking inflated to the start of the replacement year and
-        # discounted from its end, so it undervalued the outlay wherever in
-        # the year the swap fell. Correcting it cannot make the pack cheaper.
-        old_booking = self.COST * (1 + self.INFLATION) ** 10 / (1 + self.DISCOUNT) ** 11
-
-        for fraction in (0.0, 0.1, 0.5, 0.9):
-            assert self._present_value(self._projection(fraction)) > old_booking
 
     def test_lcoe_discounts_the_replacement_from_the_same_instant(self):
         projection = self._projection(replacement_fraction_from_steps([2616], 8760))

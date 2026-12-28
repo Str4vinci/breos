@@ -92,9 +92,6 @@ def _one_target_per_window(executed: DispatchInstructions, charge: np.ndarray) -
     return targets
 
 
-# -- what a window is -------------------------------------------------------------
-
-
 # -- configuration ------------------------------------------------------------------
 
 

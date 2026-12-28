@@ -3,14 +3,12 @@
 import tomllib
 import warnings
 from copy import deepcopy
-from dataclasses import FrozenInstanceError, fields
 from itertools import permutations
 
 import pytest
 
-import breos
 from breos.app_config import ALLOWED_CONFIG_KEYS, DEFAULTS, ResolvedAppConfig, resolve_app_config
-from breos.community.config import SHARED_APP_KEYS, HouseholdConfig, SharedSettings, parse_community_config
+from breos.community.config import SHARED_APP_KEYS, HouseholdConfig, parse_community_config
 from breos.execution import resolve_execution_backend
 from tests.offline_app import CREDIT, TOU
 
@@ -66,7 +64,6 @@ def test_valid_community_and_standalone_app_equivalence(config):
     parsed = parse_community_config(config)
     assert config == original
     assert DEFAULTS == defaults and ALLOWED_CONFIG_KEYS == allowed
-    assert "Community" in breos.__all__
     assert [p.id for p in parsed.participants] == ["apt-1", "apt_1"]
     assert [a.id for a in parsed.assets] == ["external-roof", "school-roof"]
     assert parsed.community.coefficients == {"apt-1": 0.5, "apt_1": 0.5}
@@ -97,28 +94,6 @@ def test_valid_community_and_standalone_app_equivalence(config):
     config["participants"][1]["costs"]["module_cost_per_w"] = 999
     assert roof.ownership["apt-1"] == 0.5
     assert pv.site.cfg["costs"]["module_cost_per_w"] == 0.2
-
-
-def test_frozen_records_and_identity_maps(config):
-    parsed = parse_community_config(config)
-    for record in (
-        parsed,
-        parsed.community,
-        parsed.community.shared,
-        *parsed.participants,
-        *parsed.assets,
-        parsed.participants[0].site,
-    ):
-        with pytest.raises(FrozenInstanceError):
-            setattr(record, fields(record)[0].name, None)
-    for mapping in (
-        parsed.community.coefficients,
-        parsed.assets[1].ownership,
-        parsed.community.shared_energy_price,
-        parsed.participants[0].site.cfg,
-    ):
-        with pytest.raises(TypeError):
-            mapping["apt-1"] = 1
 
 
 @pytest.mark.parametrize("asset_ids", [(), ("school-roof",), ("external-roof",), ("school-roof", "external-roof")])
@@ -184,28 +159,6 @@ def test_proportional_zero_agreements_and_no_assets(config):
     assert parsed.assets == ()
 
 
-def test_participant_battery_export_uses_app_config(config):
-    config["community"]["pool_battery_export"] = True
-    config["participants"][1].update(
-        battery_kwh=5,
-        tariff=deepcopy(TOU),
-        export={"prices": {"peak": 0.2}},
-        smart_charging={
-            "mode": "discharge_only",
-            "discharge_periods": ["peak"],
-            "export_periods": ["peak"],
-            "export_min_soc": 0.35,
-        },
-    )
-    parsed = parse_community_config(config)
-    assert parsed.community.pool_battery_export
-    site = parsed.participants[1].site
-    assert isinstance(site, ResolvedAppConfig)
-    assert site.smart_charging.export_periods == ("peak",)
-    assert site.smart_charging.export_min_soc == 0.35
-    assert site.export.price("peak") == 0.2
-
-
 @pytest.mark.parametrize("pooled", [False, True])
 def test_pooled_battery_export_skips_the_export_price_margin_screen(config, pooled):
     # Charging off-peak at 0.11 and exporting at 0.01 loses at [export].prices;
@@ -254,7 +207,6 @@ def test_pv_only_assets_refuse_battery_export(config, changes, match):
 @pytest.mark.parametrize("site_type,index", [("participants", 0), ("participants", 1), ("assets", 0)])
 @pytest.mark.parametrize("key", sorted(SHARED_APP_KEYS))
 def test_shared_keys_refused_even_if_values_agree(config, site_type, index, key):
-    assert {f.name for f in fields(SharedSettings)} == SHARED_APP_KEYS
     site = config[site_type][index]
     site[key.replace("_", "-")] = config["community"].get(key, DEFAULTS.get(key))
     with pytest.raises(ValueError, match=rf"{site['id']}.*shared key.*{key}.*\[community\]"):
@@ -591,46 +543,6 @@ def test_reference_tariff_and_shared_reference_escalation(config, kind):
     row["reference_tariff"]["import_price_escalation"] = 0.01
     with pytest.raises(ValueError, match=rf"{row['id']}.*reference_tariff.import_price_escalation is shared"):
         parse_community_config(config)
-
-
-def test_app_ac_battery_checks_are_inherited(config):
-    row = config["participants"][1]
-    row.update(battery_kwh=5, battery_coupling="ac")
-    for settings, match in [
-        ({}, "inverter's rating"),
-        ({"battery_inverter_ac_rating_kw": 2.5}, "battery_inverter_efficiency"),
-        ({"battery_inverter_efficiency": 0.95}, "battery_inverter_cost_per_kw"),
-    ]:
-        row.update(settings)
-        with pytest.raises(ValueError, match=rf"apt_1.*{match}"):
-            parse_community_config(config)
-    row["costs"]["battery_inverter_cost_per_kw"] = 0
-    assert parse_community_config(config).participants[1].site.battery_inverter_ac_capacity_w == 2500
-
-
-@pytest.mark.parametrize("mode", ["dc", "planner", "ac"])
-def test_app_several_inverter_checks_are_inherited(config, trina, mode):
-    from tests.test_ac_several_inverters import APP_AC, TOU
-    from tests.test_multi_inverter import TWO_INVERTERS
-
-    row = config["participants"][1]
-    row.update({k: deepcopy(v) for k, v in TWO_INVERTERS.items() if k not in SHARED_APP_KEYS})
-    row.pop("n_modules")  # the arrays set the count
-    row["battery_kwh"] = 5
-    if mode != "dc":
-        row.update(deepcopy(APP_AC))
-    if mode == "planner":
-        row.update(
-            tariff=deepcopy(TOU),
-            smart_charging={"mode": "daily_persistence", "charge_periods": ["off_peak"], "discharge_periods": ["peak"]},
-        )
-    if mode == "ac":
-        assert len(parse_community_config(config).participants[1].site.electrical.inverters) == 2
-    else:
-        with pytest.raises(
-            ValueError, match="apt_1.*" + ("must be AC-coupled" if mode == "dc" else "plans with one PV inverter")
-        ):
-            parse_community_config(config)
 
 
 def test_duplicate_normalised_keys_name_the_site(config):

@@ -411,8 +411,6 @@ def test_a_perfect_forecast_plans_before_the_first_complete_day_is_observed(site
     [("2023-01-14", "2023-01-15", 1), ("2023-01-14", "2023-01-17", 1), ("2023-01-15", "2023-01-17", 0)],
 )
 def test_standalone_weekend_window_uses_the_preceding_tariff_step(site, start, end, decisions):
-    from tests.offline_app import CUSTOM_SCHEDULE
-
     rules = [
         {
             "days": "weekday",
@@ -516,9 +514,6 @@ def test_satellite_weather_joins_irradiance_and_reanalysis(monkeypatch, tmp_path
 
 
 def test_a_year_the_archive_does_not_cover_is_refused(monkeypatch):
-    captured: dict = {}
-    _install_fake_openmeteo(monkeypatch, captured)
-
     def gappy(url, params, fields, year):
         index = pd.date_range(f"{year}-01-01 01:00", f"{year + 1}-01-01", freq="h")
         frame = pd.DataFrame({name: 1.0 for name in fields}, index=index)

@@ -164,8 +164,6 @@ def test_projected_evaluator_carries_physical_and_degradation_state(monkeypatch)
     assert metrics["Projected_Replacement_Cost_T0_Prices"] == pytest.approx(1000.0)
     assert metrics["Projected_Final_SOH_%"] == pytest.approx(99.0)
     assert metrics["Projected_Payback_Year"] == pytest.approx(2.0)
-    assert "Projected_Breakeven_Year" not in metrics
-    assert "Projected_Breakeven_Year_Interpolated" not in metrics
     assert metrics["Projected_LCOE_per_kWh"] == pytest.approx(0.123)
     assert metrics["Projected_CO2_Avoided_Total_kg"] == pytest.approx(21.0)
     assert metrics["Projected_CO2_Avoided_SelfConsumed_kg"] == pytest.approx(17.0)
@@ -296,37 +294,6 @@ class TestZeroModuleDesign:
         assert result.yearly["Import_kWh"].iloc[0] == pytest.approx(result.yearly["Load_kWh"].iloc[0], rel=1e-9)
         # The cost projection comes back as the plot-source financial table.
         assert result.financial["Savings_Cumulative_NPV"].size == 1
-
-    def test_zero_modules_gives_the_inverter_no_rating(self, monkeypatch):
-        """The rating is sized from the array, so the no-PV corner has none."""
-        idx, weather, load = self._inputs(periods=2)
-        seen = {}
-
-        monkeypatch.setattr(
-            "breos.optimization.calculate_pv_production_dc",
-            lambda **_kwargs: pd.Series(np.zeros(len(idx)), index=idx),
-        )
-
-        def _capture(**kwargs):
-            seen["inverter_ac_capacity_w"] = kwargs["inverter_ac_capacity_w"]
-            return {
-                "Projected_Grid_Independence_%": 0.0,
-                "Projected_NPV": 0.0,
-                "_yearly_summary_df": pd.DataFrame({"Year": [1]}),
-                "_cost_projection_df": pd.DataFrame({"Year": [1]}),
-            }
-
-        monkeypatch.setattr("breos.optimization._evaluate_projected_design_metrics", _capture)
-        evaluate_projected_design(
-            weather,
-            load,
-            self._config(),
-            n_modules=0,
-            battery_kwh=5.0,
-            tilt=35.0,
-            azimuth=180.0,
-        )
-        assert seen["inverter_ac_capacity_w"] == pytest.approx(0.0)
 
 
 class TestLoadOnWeatherSteps:

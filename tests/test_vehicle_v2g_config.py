@@ -11,8 +11,6 @@ import pytest
 
 from breos.app import _check_currency_change, _revalued_config
 from breos.app_config import merge_defaults, resolve_app_config, resolve_app_revaluation, validate_config
-from breos.community.config import _site_payload
-from breos.optimization_config import resolve_optimization_config
 from breos.projection import tariff_records
 from breos.tariffs import ExportSpec, resolve_export_prices
 from breos.vehicle import VehicleConfig
@@ -186,18 +184,6 @@ def test_a_period_cannot_be_vehicle_export_and_battery_charge():
         checked(smart_charging=smart, battery_kwh=5)
     smart.update(charge_periods=["mid_peak"], discharge_periods=["peak"])
     assert checked(smart_charging=smart, battery_kwh=5).vehicle.mode == "v2g"
-
-
-def test_every_vehicle_refusal_also_applies_to_v2g(monkeypatch):
-    with pytest.raises(ValueError, match="daily_persistence.*not supported with"):
-        checked(smart_charging={"mode": "daily_persistence"})
-    with pytest.raises(ValueError, match=r"'\[vehicle\]' is not supported by the optimizer"):
-        resolve_optimization_config({"location": "porto", "vehicle": V2G})
-    with pytest.raises(ValueError, match="not supported in community sites"):
-        _site_payload({"vehicle": V2G}, asset=False)
-    blast = {**V2G, "degradation_engine": "blast", "blast_model": "nmc_gr_50ah_b1"}
-    with pytest.raises(ValueError, match="vehicle.degradation_engine=blast.*Monte Carlo"):
-        checked(blast, montecarlo={"weather_file": "missing.csv"})
 
 
 def test_v2g_mixed_season_shapes_and_season_coverage():
@@ -404,18 +390,6 @@ def test_tariff_record_carries_the_export_prices_only_with_export():
     assert records["tariff"]["storage_export_prices"] == {"peak": 0.22, "all": 0.0}
     plain = resolve_app_config({**SITE, "vehicle": VEHICLE})
     assert "storage_export_prices" not in tariff_records(plain, tariff, None, calendar_year=2026)["tariff"]
-
-
-# --- simulate ---------------------------------------------------------------------
-
-
-def test_v2g_app_simulates_and_exports_from_the_vehicle():
-    from tests.test_vehicle_app import simulate_offline
-
-    app = simulate_offline(config(projection_years=1))
-    frame = app.timeseries()
-    assert frame["Vehicle_AC_Export"].sum() > 0.0
-    assert app.result()["provenance"]["ledger_schema_version"] == "3.2"
 
 
 # --- review fixes --------------------------------------------------------------

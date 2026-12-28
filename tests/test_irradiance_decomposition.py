@@ -118,13 +118,6 @@ def test_model_names_are_normalised():
     pd.testing.assert_frame_equal(decompose_ghi(weather, PORTO, " DIRINT "), decompose_ghi(weather, PORTO, "dirint"))
 
 
-def test_open_meteo_ghi_name_is_read():
-    weather = _ghi_only(_clear_sky_year()).rename(columns={"ghi": "shortwave_radiation"})
-    result = decompose_ghi(weather, PORTO)
-    assert result.attrs[WEATHER_METADATA_KEY]["irradiance_decomposition"]["source_variable"] == "shortwave_radiation"
-    assert result.dni.max() > 300
-
-
 def test_the_input_is_not_mutated_and_metadata_is_recorded():
     weather = _ghi_only(_clear_sky_year())
     weather.attrs[WEATHER_METADATA_KEY] = {"source": "logger"}

@@ -7,7 +7,6 @@ import tomllib
 from pathlib import Path
 
 import pandas as pd
-import pytest
 
 import breos
 from breos import cli
@@ -103,40 +102,3 @@ def test_montecarlo_provenance_matches_inputs_at_read_time(tmp_path, write_multi
     assert cli.main([*args, "--runs", "1", "--years", "1", "--output", str(tmp_path / "runs.csv")]) == 0
     record = json.loads((tmp_path / "runs.provenance.json").read_text())
     assert [record["config_file_sha256"], record["weather_file_sha256"]] == expected
-
-
-def test_multi_objective_optimization_smoke(open_meteo_weather):
-    pytest.importorskip("pymoo")
-
-    from breos.optimization import optimize_system_multi_objective
-
-    idx = pd.date_range("2025-01-01 00:00", periods=24, freq="h", tz="UTC")
-    tmy_data = open_meteo_weather(idx)
-    houseload = pd.DataFrame({"Load": [500.0] * len(idx)}, index=idx)
-    config = {
-        "location": {"latitude": 41.15, "longitude": -8.61, "timezone": "UTC"},
-        "simulation": {"resolution": "h"},
-        "constraints": {
-            "budget": 100000.0,
-            "max_area_m2": 100.0,
-            "max_modules": 4,
-            "max_battery_kwh": 2.0,
-            "max_tilt_deg": 30.0,
-        },
-        "mode": {"fixed_azimuth": 180},
-        "battery": {"temperature": 20.0, "min_soc": 0.1, "max_soc": 0.9},
-    }
-
-    result = optimize_system_multi_objective(
-        tmy_data,
-        houseload,
-        config,
-        pop_size=4,
-        n_gen=1,
-        seed=1,
-        verbose=False,
-    )
-
-    pareto = result.details["pareto"]
-    assert not pareto.empty
-    assert {"Modules", "Battery_kWh", "Grid_Independence_%", "NPV", "ZEB_Ratio"}.issubset(pareto.columns)

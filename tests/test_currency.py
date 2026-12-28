@@ -551,11 +551,6 @@ def test_a_tariff_in_another_currency_is_refused():
         resolve_app_config({**BASE, "currency": "USD", "costs": USD_COSTS, "reference_tariff": REFERENCE})
 
 
-def test_a_eur_preset_is_never_relabelled():
-    with pytest.raises(ValueError, match=r"cost_preset 'residential_pt' is priced in EUR, but the run is in USD"):
-        resolve_app_config({**BASE, "currency": "USD", "costs": USD_COSTS, "cost_preset": "residential_pt"})
-
-
 def _named_defaults(message, currency):
     match = re.fullmatch(
         rf"The run is in {currency}, but (.+) would come from the built-in EUR defaults\. BREOS does not convert "
@@ -600,7 +595,6 @@ def test_a_non_eur_run_names_every_default_it_would_inherit():
 
 
 def test_eur_runs_keep_inheriting_the_defaults_and_presets():
-    assert resolve_app_config({**BASE, "costs": {}}).currency == "EUR"
     assert (
         resolve_app_config({**BASE, "costs": {}, "cost_preset": "residential_de", "currency": "EUR"}).currency == "EUR"
     )

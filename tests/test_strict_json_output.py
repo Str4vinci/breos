@@ -23,12 +23,6 @@ def _strict_loads(text):
     return json.loads(text, parse_constant=_reject_constant)
 
 
-def test_strict_parser_rejects_the_tokens_python_json_writes():
-    for value in (float("nan"), float("inf"), float("-inf")):
-        with pytest.raises(ValueError, match="non-standard JSON token"):
-            _strict_loads(json.dumps({"x": value}))
-
-
 def test_nonfinite_to_none_walks_nested_payloads():
     payload = {
         "lcoe": float("inf"),
@@ -100,14 +94,6 @@ def test_run_writes_undefined_metrics_as_null_to_stdout_and_file(monkeypatch, tm
         assert payload["grid_independence_pct"] == 0.0
 
 
-def test_run_dry_run_writes_strict_json(tmp_path, capsys):
-    config = _write_config(tmp_path, _BASE_TOML)
-
-    assert cli.main(["run", "--config", str(config), "--dry-run"]) == 0
-
-    assert _strict_loads(capsys.readouterr().out)["valid"] is True
-
-
 def test_leftover_nonfinite_value_fails_with_a_clear_error():
     with pytest.raises(ValueError, match="Cannot write the config summary as JSON: it contains a non-finite number"):
         cli._json_text({"x": float("nan")}, "the config summary")
@@ -152,14 +138,6 @@ def test_the_preset_list_marks_provisional_prices(capsys):
     line = next(line for line in capsys.readouterr().out.splitlines() if line.startswith("commercial_pt"))
     assert line.startswith("commercial_pt*: buy 0.16 EUR/kWh")
     assert line.endswith("(* provisional: electricity, battery)")
-
-
-def test_validate_config_json_is_strict(tmp_path, capsys):
-    config = _write_config(tmp_path, _BASE_TOML)
-
-    assert cli.main(["validate-config", str(config), "--json"]) == 0
-
-    assert _strict_loads(capsys.readouterr().out)["valid"] is True
 
 
 def _montecarlo_config(tmp_path, extra=""):

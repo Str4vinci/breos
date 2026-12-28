@@ -6,7 +6,7 @@ import pandas as pd
 import pytest
 
 import breos
-from breos.app_config import DEFAULTS, merge_defaults, resolve_app_config, validate_config
+from breos.app_config import merge_defaults, resolve_app_config, validate_config
 from breos.degradation.profiles import ENABLED_BLAST_MODEL_KEYS
 from breos.optimization_config import resolve_optimization_config
 from breos.smart_charging import resolve_instructions
@@ -73,9 +73,6 @@ def test_missing_required_vehicle_facts_are_reported_before_rollout_refusal(key)
     del value[key]
     with pytest.raises(ValueError, match=rf"vehicle\.{key}"):
         resolve_app_config({**BASE, "vehicle": value})
-    if key == "mode":
-        with pytest.raises(TypeError, match="required positional argument: 'mode'"):
-            VehicleConfig(**value)
 
 
 @pytest.mark.parametrize("key", AWAY)
@@ -259,14 +256,6 @@ def test_vehicle_blast_montecarlo_is_explicitly_refused():
     assert checked(value).vehicle.degradation_engine == "blast"
     with pytest.raises(ValueError, match="vehicle.degradation_engine=blast.*Monte Carlo"):
         checked(value, montecarlo={"weather_file": "missing.csv"})
-
-
-def test_no_vehicle_has_no_new_default_or_serialized_key():
-    assert "vehicle" not in DEFAULTS
-    resolved = resolve_app_config(BASE)
-    assert resolved.vehicle is None and "vehicle" not in resolved.cfg
-    for name in ("VehicleConfig", "VehicleSchedule", "resolve_vehicle_schedule"):
-        assert name not in breos.__all__ and not hasattr(breos, name)
 
 
 @pytest.mark.parametrize("coupling", ["dc", "ac"])

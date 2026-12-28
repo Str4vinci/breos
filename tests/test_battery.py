@@ -240,21 +240,6 @@ class TestSimulateEnergyBalance:
         emax_cold = 10000 * config.max_soc * lfp_capacity_factor(0.0)
         assert results_df["Battery_Energy"].iloc[-1] <= emax_cold + 1e-9
 
-    @staticmethod
-    def _cycling_kwargs(**overrides):
-        """Three days of daytime charging and evening discharge, returning state."""
-        idx = pd.date_range("2025-01-01 00:00", periods=72, freq="h", tz="UTC")
-        hour = idx.hour.to_numpy()
-        kwargs = dict(
-            pv_dc=pd.Series(np.where((hour >= 9) & (hour < 16), 2400.0, 0.0), index=idx),
-            houseload=pd.DataFrame({"Load": np.where((hour >= 18) | (hour < 2), 800.0, 200.0)}, index=idx),
-            battery_config=BatteryConfig(nominal_energy_wh=5000, standby_loss_wh=0.0, enable_replacement=False),
-            freq="h",
-            temperature_series=pd.Series(25.0, index=idx),
-            return_degradation_state=True,
-        )
-        return {**kwargs, **overrides}
-
     def test_native_trailing_partial_period_counts_cycles_and_calendar_time(self):
         idx = pd.date_range("2025-01-01 00:00", periods=30, freq="h", tz="UTC")
         pv_values = np.zeros(len(idx))

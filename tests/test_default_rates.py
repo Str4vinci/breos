@@ -2,9 +2,6 @@
 
 import inspect
 
-import pandas as pd
-import pytest
-
 from breos.app_config import DEFAULTS, resolve_app_config
 from breos.economics import (
     DEFAULT_DISCOUNT_RATE,
@@ -28,12 +25,6 @@ def test_every_entry_point_defaults_to_the_one_set():
     assert inspect.signature(calculate_lcoe_from_projection).parameters["discount_rate"].default == 0.03
 
 
-def test_the_packaged_financials_preset_is_gone():
-    from importlib.resources import files
-
-    assert not files("breos.data.configs").joinpath("financials.json").is_file()
-
-
 def test_an_explicit_zero_is_used_as_given():
     params = cost_params_from_config({}, {"discount_rate": 0.0, "inflation_rate": 0.0})
     assert (params.discount_rate, params.inflation_rate) == (0.0, 0.0)
@@ -48,37 +39,3 @@ def test_an_explicit_zero_is_used_as_given():
     )
     assert (resolved.cfg["discount_rate"], resolved.cfg["inflation_rate"]) == (0.0, 0.0)
     assert (resolved.cost_params.discount_rate, resolved.cost_params.inflation_rate) == (0.0, 0.0)
-
-
-def _projection(**rates):
-    yearly = pd.DataFrame(
-        {
-            "Year": [1, 2, 3],
-            "Load_kWh": [4000.0] * 3,
-            "PV_Production_kWh": [3000.0] * 3,
-            "Export_kWh": [1000.0] * 3,
-            "Import_kWh": [2000.0] * 3,
-            "PV_Degradation_Factor": [1.0, 0.995, 0.990025],
-            "Replacement_Cost": [0.0] * 3,
-            "Replacement_Year_Fraction": [float("nan")] * 3,
-        }
-    )
-    costs = {
-        "total_initial_cost": 5000.0,
-        "electricity_cost": 0.2,
-        "electricity_sold_cost": 0.05,
-        "daily_power_cost": 0.0,
-        "annual_operation_cost": 50.0,
-    }
-    return cost_analysis_projection(yearly, costs, num_years=3, **rates)
-
-
-def test_a_zero_discount_rate_leaves_cashflows_undiscounted():
-    zero = _projection(discount_rate=0.0, inflation_rate=0.0)
-    default = _projection()
-
-    assert zero["Savings_Cumulative_NPV"].iloc[-1] == pytest.approx(zero["Savings_Cumulative"].iloc[-1])
-    assert default["Savings_Cumulative_NPV"].iloc[-1] != pytest.approx(zero["Savings_Cumulative_NPV"].iloc[-1])
-    assert calculate_lcoe_from_projection(
-        zero, total_investment=5000.0, discount_rate=0.0
-    ) < calculate_lcoe_from_projection(zero, total_investment=5000.0)

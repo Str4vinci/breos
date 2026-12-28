@@ -30,9 +30,6 @@ def _without(table, *keys):
     return {key: value for key, value in table.items() if key not in keys}
 
 
-# --- [smart_charging] validation --------------------------------------------
-
-
 @pytest.mark.parametrize(
     ("table", "extra", "error", "message"),
     [
@@ -103,24 +100,6 @@ def test_disabled_needs_neither_a_tariff_nor_a_battery():
     assert App(BASE)._resolved.smart_charging is None
 
 
-# --- App runs ----------------------------------------------------------------
-
-
-def _record_app_artifacts(monkeypatch):
-    import breos.app as app_module
-
-    artifacts = []
-    run_app = app_module.run_app_simulation
-
-    def record(*args):
-        result = run_app(*args)
-        artifacts.append(result)
-        return result
-
-    monkeypatch.setattr(app_module, "run_app_simulation", record)
-    return artifacts
-
-
 @pytest.mark.usefixtures("_patch_weather")
 def test_a_fixed_target_app_run_pays_for_its_grid_charging():
     greedy = App({**BASE, "tariff": TOU, "emissions_country": "PT"})
@@ -147,9 +126,6 @@ def test_a_fixed_target_app_run_pays_for_its_grid_charging():
     assert charged["co2_avoided_self_consumption_year1_kg"] == pytest.approx(
         (charged["self_consumption_kwh"] + shift) * ci / 1000, abs=0.05
     )
-
-
-# --- The fixed-target controller ---------------------------------------------
 
 
 def test_monte_carlo_runs_fixed_target_charging(tmp_path, write_multiyear_weather):

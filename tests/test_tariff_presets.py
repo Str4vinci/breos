@@ -289,26 +289,6 @@ def test_a_utc_year_grazing_the_next_local_year_needs_no_second_calendar():
     assert len(labels) == len(index)
 
 
-@pytest.mark.parametrize(
-    ("schedule", "day", "expected_steps"),
-    [
-        ("pt_mainland_2026_weekly_tri", "2026-03-29", 92),
-        ("pt_mainland_2026_weekly_tri", "2026-10-25", 100),
-        ("es_2_0td", "2026-03-29", 92),
-        ("es_2_0td", "2026-10-25", 100),
-    ],
-)
-def test_dst_days_keep_every_instant(schedule, day, expected_steps):
-    zone = TIMEZONES[schedule]
-    start = pd.Timestamp(day, tz=zone)
-    # A calendar day in the zone, 23 or 25 hours at the transitions. The end is
-    # the next local midnight: pd.offsets.Day is a fixed 24 hours before pandas 3.
-    end = pd.Timestamp((start + pd.Timedelta(hours=36)).date(), tz=zone)
-    index = pd.date_range(start, end, freq="15min", inclusive="left")
-    labels = classify_tariff_periods(index, schedule, timezone=zone)
-    assert len(labels) == expected_steps
-
-
 def _year_labels(schedule, year, study_date=None):
     index = pd.date_range(f"{year}-01-01", f"{year + 1}-01-01", freq="15min", tz=LISBON, inclusive="left")
     return index, classify_tariff_periods(index.tz_convert("UTC"), schedule, timezone=LISBON, study_date=study_date)

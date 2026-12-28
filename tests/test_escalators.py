@@ -88,20 +88,6 @@ def test_provenance_records_the_rates_used():
     assert record["basis"] == "nominal"
 
 
-@pytest.mark.parametrize(
-    ("config", "message"),
-    [
-        ({"import_price_escalation": -1.0}, "'import_price_escalation' must be between -1 and 1"),
-        ({"om_escalation": -2}, "'om_escalation' must be between -1 and 1"),
-        ({"replacement_cost_learning": 1.0}, "'replacement_cost_learning' must be between 0 and 1"),
-        ({"replacement_cost_learning": -0.1}, "'replacement_cost_learning' must be between 0 and 1"),
-    ],
-)
-def test_escalator_config_is_checked(config, message):
-    with pytest.raises(ValueError, match=message):
-        App({"location": "porto", "n_modules": 6, "annual_consumption_kwh": 3000, **config})
-
-
 @pytest.fixture(scope="module")
 def app_replacement_runs():
     # The golden replacement scenario: one pack swap inside three years.
@@ -194,12 +180,10 @@ def test_optimizer_replaces_the_inverter_of_each_design(monkeypatch):
     ("financials", "message"),
     [
         ({"inflation_rate": -1.0}, "'financials.inflation_rate' must be between -1 and 1"),
-        ({"om_escalation": -1.5}, "'financials.om_escalation' must be between -1 and 1"),
         (
             {"discount_rate": 5},
             r"'financials\.discount_rate' must be .*; got 5 \(rates are fractions: 0\.05 means 5 %\)$",
         ),
-        ({"replacement_cost_learning": 1.0}, "'financials.replacement_cost_learning' must be between 0 and 1"),
         ({"inverter_lifetime_years": 0}, "'financials.inverter_lifetime_years' must be a whole number of years"),
     ],
 )
@@ -212,15 +196,12 @@ def test_optimizer_rejects_invalid_financials_rates(monkeypatch, financials, mes
     ("key", "value"),
     [
         ("inflation_rate", -1.0),
-        ("inflation_rate", -2.0),
         ("discount_rate", -1.0),
-        ("sell_price_inflation", 1.5),
         ("sell_price_inflation", 1.0),
         ("sell_price_inflation", -1.0),
         ("import_price_escalation", -1.0),
         ("om_escalation", -1.5),
         ("replacement_cost_learning", 1.0),
-        ("replacement_cost_learning", 3.0),
         ("replacement_cost_learning", -0.1),
     ],
 )

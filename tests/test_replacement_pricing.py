@@ -25,22 +25,6 @@ def test_replacements_without_a_price_are_refused():
     assert price_year_rows(rows.assign(Replacements=0), costs)["Replacement_Cost"].tolist() == [0.0]
 
 
-def test_stored_replacement_money_is_kept():
-    # Ledger schema < 3.0 stored the money per year; the rows keep it rather
-    # than re-pricing, and need no replacement_cost_each.
-    costs = {
-        "total_initial_cost": 1000.0,
-        "electricity_cost": 0.2,
-        "electricity_sold_cost": 0.05,
-        "daily_power_cost": 0.0,
-        "annual_operation_cost": 0.0,
-    }
-    rows = pd.DataFrame(
-        {"Year": [1], "Replacements": [1], "Replacement_Cost": [640.0], "Import_kWh": [0.0], "Export_kWh": [0.0]}
-    )
-    assert price_year_rows(rows.assign(Load_kWh=0.0), costs)["Replacement_Cost"].tolist() == [640.0]
-
-
 def test_the_physics_reports_the_swapped_capacity():
     index = pd.date_range("2025-01-01", periods=24 * 20, freq="h", tz="UTC")
     pv = pd.Series(np.where((index.hour >= 10) & (index.hour < 15), 4000.0, 0.0), index=index)

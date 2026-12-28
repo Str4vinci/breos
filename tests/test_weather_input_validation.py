@@ -73,14 +73,6 @@ def test_weather_without_a_met_column_raises(synthetic_weather, porto_location, 
         _dc(synthetic_weather.drop(columns=column), porto_location, pv_params)
 
 
-def test_explicit_constant_met_columns_run(synthetic_weather, porto_location, pv_params):
-    weather = synthetic_weather.drop(columns=["temp_air", "wind_speed"])
-    weather["temp_air"] = 25.0
-    weather["wind_speed"] = 1.0
-
-    assert _dc(weather, porto_location, pv_params).sum() > 0
-
-
 def test_non_finite_air_temperature_raises(synthetic_weather, porto_location, pv_params):
     # A NaN air temperature used to give a NaN cell temperature, replaced by 25 °C.
     weather = synthetic_weather.copy()

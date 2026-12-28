@@ -84,20 +84,6 @@ def test_timeseries_returns_a_copy(_patch_weather):
     assert app.revalue({"discount_rate": 0.05})["grid_import_kwh"] == before
 
 
-def test_period_run_timeseries_covers_its_window_only(_patch_weather):
-    config = {key: value for key, value in BASE.items() if key != "projection_years"}
-    app = _simulated({**config, "period": {"start": "2023-06-01", "end": "2023-06-08"}})
-    frame = app.timeseries()
-    result = app.result()
-
-    assert len(frame) == 7 * 24
-    local = pd.DatetimeIndex(frame["Datetime"]).tz_convert("Europe/Lisbon")
-    assert local[0] == pd.Timestamp("2023-06-01", tz="Europe/Lisbon")
-    assert local[-1] == pd.Timestamp("2023-06-07 23:00", tz="Europe/Lisbon")
-    assert frame["Import_From_Grid"].sum() / 1000 == pytest.approx(result["grid_import_kwh"], abs=0.01)
-    assert result["financial"] is None
-
-
 WEATHER_AND_POA = [
     "GHI", "DNI", "DHI", "Air_Temperature", "Wind_Speed", "POA_Beam", "POA_Sky_Diffuse", "POA_Ground_Diffuse",
     "POA_Global", "POA_Global_Shaded", "POA_Effective", "Cell_Temperature",

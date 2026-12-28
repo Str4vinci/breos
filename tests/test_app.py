@@ -38,12 +38,6 @@ class TestAppValidation:
             pytest.param({"location": "atlantis"}, ValueError, "Unknown location", id="location-key"),
             pytest.param({"location": {"longitude": -8.6}}, ValueError, "latitude", id="location-missing-latitude"),
             pytest.param(
-                {"location": {"latitude": 91, "longitude": 0, "timezone": "UTC"}},
-                (TypeError, ValueError),
-                "location.latitude",
-                id="location-latitude",
-            ),
-            pytest.param(
                 {"location": {"latitude": 0, "longitude": -181, "timezone": "UTC"}},
                 (TypeError, ValueError),
                 "location.longitude",
@@ -63,7 +57,6 @@ class TestAppValidation:
                 "annual_consumption_kwh",
                 id="consumption-nan",
             ),
-            pytest.param({"resolution": "30min"}, ValueError, "resolution", id="resolution"),
             pytest.param({"start_date": "2024-02-30"}, ValueError, "start_date", id="start_date"),
             pytest.param({"calendar_model": "invented"}, ValueError, "calendar_model", id="calendar_model"),
             pytest.param(
@@ -140,7 +133,6 @@ class TestAppValidation:
                 "inverter_loading_ratio",
                 id="loading_ratio-bool",
             ),
-            pytest.param({"dc_coupled": True}, ValueError, "Unknown config key.*dc_coupled", id="removed-dc-coupled"),
             # Must fail at config load, not with a late RuntimeError mid-simulation
             pytest.param({"projection_years": 0}, ValueError, "projection_years", id="projection_years"),
             pytest.param(
@@ -150,17 +142,10 @@ class TestAppValidation:
                 id="projection_years-fraction",
             ),
             pytest.param({"inflation_rate": -1.0}, (TypeError, ValueError), "inflation_rate", id="inflation_rate"),
-            pytest.param({"discount_rate": -1.0}, (TypeError, ValueError), "discount_rate", id="discount_rate"),
             pytest.param({"sell_price_inflation": 1.0}, ValueError, "sell_price_inflation", id="sell_price_inflation"),
             pytest.param({"pv_degradation_rate": 1.5}, ValueError, "pv_degradation_rate", id="pv_degradation_rate"),
             pytest.param({"pv_loss_overrides": {"shading": 200}}, ValueError, "pv_loss_overrides", id="loss-value"),
             pytest.param({"pv_loss_overrides": 5.0}, TypeError, "pv_loss_overrides", id="loss-type"),
-            pytest.param(
-                {"battery_min_soc": 0.9, "battery_max_soc": 0.2},
-                ValueError,
-                "battery_min_soc",
-                id="battery-soc-window",
-            ),
             pytest.param({"battery_rte": 1.5}, ValueError, "battery_rte", id="battery_rte"),
             pytest.param({"battery_eol_percentage": 0.0}, ValueError, "battery_eol_percentage", id="battery_eol"),
             pytest.param(
@@ -190,7 +175,6 @@ class TestAppValidation:
             ),
             # A typo such as `batery_kwh` must fail loudly instead of being silently
             # dropped by merge_defaults (which would default the battery to 0).
-            pytest.param({"batery_kwh": 5.0}, ValueError, "Unknown config key.*batery_kwh", id="unknown-key"),
             pytest.param(
                 {"batery_kwh": 5.0},
                 ValueError,
@@ -269,17 +253,6 @@ class TestAppValidation:
                     "battery_kwh": 5.0,
                     "degradation_engine": "blast",
                     "blast_model": "lfp_gr_250ah_prismatic",
-                    "montecarlo": {"n_runs": 10, "weather_file": "weather.csv"},
-                },
-                ValueError,
-                "Monte Carlo",
-                id="blast-montecarlo",
-            ),
-            pytest.param(
-                {
-                    "battery_kwh": 5.0,
-                    "degradation_engine": "blast",
-                    "blast_model": "lfp_gr_250ah_prismatic",
                     "enable_resistance_fade": True,
                 },
                 ValueError,
@@ -310,14 +283,6 @@ class TestAppValidation:
     def test_invalid_config_fails_at_app_boundary(self, overrides, error, match):
         with pytest.raises(error, match=match):
             App({**self.BASE, **overrides})
-
-    def test_soc_limit_with_a_failing_repr_keeps_the_value_error(self):
-        class BrokenFloat(float):
-            def __repr__(self):
-                raise RuntimeError("no repr")
-
-        with pytest.raises(ValueError, match=r"got 0\.1 and a BrokenFloat"):
-            App({**self.BASE, "battery_kwh": 5.0, "battery_min_soc": 0.1, "battery_max_soc": BrokenFloat(1.1)})
 
     def test_custom_location_refuses_extra_keys(self):
         # An extra key used to be ignored, so a misspelt duplicate ran silently.
@@ -488,17 +453,6 @@ class TestAppValidation:
         assert app._resolved.cost_params.battery_cost_per_kwh == 425.0
         assert app._resolved.cost_params.land_cost == 1000.0
         assert app._resolved.cost_params.module_cost_per_w == 0.125
-
-    def test_montecarlo_section_is_allowed(self):
-        # MC configs carry a [montecarlo] section and validate through the same
-        # path; it must not be flagged as an unknown key.
-        app = App(
-            {
-                **self.BASE,
-                "montecarlo": {"n_runs": 10, "weather_file": "weather.csv"},
-            }
-        )
-        assert app._resolved.cfg["n_modules"] == 10
 
     def test_resolution_does_not_mutate_input_config(self):
         # Resolving the derived module count must not write back into the

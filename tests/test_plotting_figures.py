@@ -140,7 +140,7 @@ def _pareto() -> pd.DataFrame:
     return frame
 
 
-def _waterfall(bifacial_enabled=None, rear_gain_kwh: float = 0.0) -> dict:
+def _waterfall() -> dict:
     stages = [
         {"key": "horizontal_reference_dc", "label": "Horizontal reference", "energy_kwh": 1200.0},
         {
@@ -153,22 +153,19 @@ def _waterfall(bifacial_enabled=None, rear_gain_kwh: float = 0.0) -> dict:
         {
             "key": "bifacial_rear_gain",
             "label": "Bifacial rear gain",
-            "energy_kwh": 1300.0 + rear_gain_kwh,
-            "delta_kwh": rear_gain_kwh,
-            "delta_pct_of_previous": rear_gain_kwh / 13.0,
+            "energy_kwh": 1300.0,
+            "delta_kwh": 0.0,
+            "delta_pct_of_previous": 0.0,
         },
         {
             "key": "temperature",
             "label": "Cell temperature",
             "energy_kwh": 1200.0,
-            "delta_kwh": -100.0 - rear_gain_kwh,
+            "delta_kwh": -100.0,
             "delta_pct_of_previous": -7.7,
         },
     ]
-    waterfall = {"stages": stages}
-    if bifacial_enabled is not None:
-        waterfall["bifacial"] = {"enabled": bifacial_enabled}
-    return waterfall
+    return {"stages": stages}
 
 
 _HISTORICAL = {2021: _build_synthetic_weather(2021), 2022: _build_synthetic_weather(2022)}
@@ -339,7 +336,6 @@ def test_the_annual_savings_bars_leave_the_investment_out(nominal):
     projection["Cost_System_Annual_NPV"] = [400.0, 450.0, 450.0]
     if nominal:
         projection = projection.rename(columns=lambda name: name.removesuffix("_NPV"))
-    projection.attrs.update(total_investment=5000.0, currency="EUR")
     figure = plotting.plot_breakeven(projection)["breakeven_annual"]
     heights = [bar.get_height() for bar in figure.axes[0].patches]
     assert heights == pytest.approx([600.0, 550.0, 550.0])

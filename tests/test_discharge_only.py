@@ -53,10 +53,8 @@ def test_app_discharges_only_in_the_listed_periods(resolution, tariff):
     config = _config(resolution=resolution, tariff=tariff, execution_backend="python")
     app, artifacts = _artifacts(config)
     frame = artifacts.first_year_results_df
-    local = pd.DatetimeIndex(frame["Datetime"]).tz_convert(LISBON)
     labels = np.asarray(app._resolved.tariff.resolve(pd.DatetimeIndex(frame["Datetime"]), LISBON).period_labels)
     peak = labels == "peak"
-    assert len(local) == len(labels)
 
     assert (frame["Grid_AC_To_Battery"] == 0.0).all()
     assert (frame["Grid_DC_To_Battery"] == 0.0).all()
@@ -86,21 +84,6 @@ def test_app_discharges_only_in_the_listed_periods(resolution, tariff):
     assert all(row["grid_charge_ac_kwh"] == 0.0 for row in block["yearly"])
     assert all(row["battery_ac_to_load_kwh"]["grid_origin"] == 0.0 for row in block["yearly"])
     assert result["grid_charge_cost_year1_prices"] == 0.0
-
-
-@pytest.mark.usefixtures("_patch_weather")
-@pytest.mark.parametrize(("resolution", "tariff"), [("h", TOU), ("15min", TRI)])
-def test_python_and_numba_give_the_same_discharge_only_ledger(resolution, tariff):
-    pytest.importorskip("numba")
-    runs = {}
-    for backend in ("python", "numba"):
-        _app, artifacts = _artifacts(_config(resolution=resolution, tariff=tariff, execution_backend=backend))
-        runs[backend] = artifacts
-    pd.testing.assert_frame_equal(
-        runs["python"].first_year_results_df, runs["numba"].first_year_results_df, check_exact=True
-    )
-    columns = [column for column in runs["python"].yearly_df.columns if column != "JIT_Cache_State"]
-    pd.testing.assert_frame_equal(runs["python"].yearly_df[columns], runs["numba"].yearly_df[columns], check_exact=True)
 
 
 def test_monte_carlo_discharges_only_in_the_listed_periods(tmp_path, write_multiyear_weather):

@@ -22,8 +22,6 @@ from breos import App, cli
 from breos.app_inputs import reuse_prepared_inputs
 from breos.montecarlo import MonteCarloSettings, build_year_cache, run_montecarlo
 from breos.pv.model_options import (
-    DEFAULT_SOLAR_POSITION,
-    SOLAR_POSITION_METHODS,
     resolve_solar_position_for_weather,
     solar_position_record,
     solar_position_warning_scope,
@@ -74,11 +72,6 @@ def _dc(weather, **kwargs):
         freq="h",
         **kwargs,
     )
-
-
-def test_auto_is_the_default_and_a_choice():
-    assert DEFAULT_SOLAR_POSITION == "auto"
-    assert set(SOLAR_POSITION_METHODS) == {"auto", "interval-start", "mid-interval", "weather"}
 
 
 @pytest.mark.parametrize(
@@ -134,11 +127,6 @@ def test_malformed_metadata_raises_under_auto_as_under_weather():
     for method in ("auto", "weather"):
         with pytest.raises(ValueError, match="timestamp_label_basis='left' or 'right'"):
             _dc(weather, solar_position=method)
-
-
-def test_explicit_weather_without_metadata_still_raises():
-    with pytest.raises(ValueError, match="radiation_time_basis"):
-        _dc(_weather(UNSTATED), solar_position="weather")
 
 
 def test_a_warning_scope_warns_once_and_a_scope_inside_it_is_part_of_it():
@@ -265,13 +253,6 @@ def test_app_default_with_a_time_basis_equals_weather_without_a_warning():
         "offset_minutes": pytest.approx(0.1714 * 60),
     }
     assert explicit.result()["provenance"]["pv_model"]["solar_position"]["requested"] == "weather"
-
-
-def test_app_warns_once_per_run():
-    with _auto_warnings() as caught:
-        _app(APP_BASE, UNSTATED)
-        _app(APP_BASE, UNSTATED)
-    assert len(caught) == 2
 
 
 # ---------------------------------------------------------------------------

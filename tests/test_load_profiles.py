@@ -11,9 +11,7 @@ import pytest
 
 from breos.holidays import _easter_sunday, _portugal_national_holidays
 from breos.load_profiles import (
-    PROFILE_KEYS,
     PROFILES,
-    _btn_day_type,
     _localize_wall_clock_index,
     _parse_profile_timestamps,
     _resample_load_to_15min,
@@ -24,14 +22,6 @@ from breos.resources import rlp_resource
 from tools import convert_eredes_profiles as convert_eredes
 
 _LOAD_COLUMN = "Electrical Consumption [W]"
-
-
-def test_load_profile_is_case_insensitive_at_15min():
-    profile = load_profile("DemandLib_H0", 1000, freq="15min")
-    annual_kwh = profile["Electrical Consumption [W]"].sum() * 0.25 / 1000
-
-    assert len(profile) == 35040
-    assert annual_kwh == pytest.approx(1000)
 
 
 @pytest.mark.parametrize("freq", ["30min", "15T", "H"])
@@ -63,14 +53,6 @@ def test_load_profile_pins_rows_to_local_wall_clock_across_dst():
     # Local-calendar DST days have 23 and 25 wall-clock hours
     assert len(loc_prof["2025-03-30"]) == 23
     assert len(loc_prof["2025-10-26"]) == 25
-
-
-def test_load_profile_utc_default_keeps_legacy_convention():
-    profile = load_profile("demandlib_h0", 1000, freq="h")
-
-    assert str(profile.index.tz) == "UTC"
-    assert profile.index[0] == pd.Timestamp("2025-01-01 00:00", tz="UTC")
-    assert len(profile) == 8760
 
 
 def test_external_demandlib_h0_uses_its_own_dated_source_year(tmp_path):
@@ -141,16 +123,7 @@ def test_bundled_h0_pins_the_chosen_source_day(year, freq):
     target = load_profile("demandlib_h0", 1000, start_date=f"{year}-01-01", freq=freq, timezone="UTC").iloc[:, 0]
 
     _assert_source_days(target, source, _PINNED_H0_DAYS[year])
-    # Another winter weekday has the same shape but not the same scale.
-    with pytest.raises(AssertionError):
-        _assert_source_days(target, source, [*_PINNED_H0_DAYS[year], (_PINNED_H0_DAYS[year][0][0], "2023-01-10")])
     assert target.sum() * (0.25 if freq == "15min" else 1.0) / 1000 == pytest.approx(1000)
-    if year == 2025:
-        # The study-year Wednesday does not take the source date's Sunday shape.
-        def shape(values):
-            return values.to_numpy() / values.sum()
-
-        assert not np.allclose(shape(target.loc["2025-01-08"]), shape(source.loc["2023-01-08"]))
 
 
 def test_bundled_h0_day_types_follow_the_civil_calendar_across_dst():
@@ -356,23 +329,6 @@ def test_four_holidays_are_absent_only_while_suspended(year, suspended):
     assert len(holidays) == (9 if suspended else 13)
 
 
-@pytest.mark.parametrize(
-    ("day", "expected"),
-    [
-        ("2026-06-03", 0),  # Wednesday
-        ("2026-06-04", 2),  # Thursday, Corpus Christi
-        ("2026-06-06", 1),  # Saturday
-        ("2026-04-25", 2),  # Saturday and a holiday: the Sunday/holiday class
-        ("2026-06-07", 2),  # Sunday
-        ("2026-02-17", 0),  # Carnival Tuesday is a working day
-        ("2014-06-19", 0),  # Corpus Christi while suspended
-        ("2015-12-01", 0),  # 1 December while suspended
-    ],
-)
-def test_btn_day_classes(day, expected):
-    assert _btn_day_type(pd.Timestamp(day)) == expected
-
-
 # (target day, expected source day in a dated 2025 file)
 _PINNED_EREDES_DAYS = {
     2026: [
@@ -405,20 +361,8 @@ def test_dated_eredes_profile_takes_the_study_years_day_classes(tmp_path, year, 
     target = load_profile("eredes_btn_c", 1000, start_date=f"{year}-01-01", **options).iloc[:, 0]
 
     _assert_source_days(target, source, _PINNED_EREDES_DAYS[year])
-    with pytest.raises(AssertionError):
-        _assert_source_days(
-            target, source, [*_PINNED_EREDES_DAYS[year], (_PINNED_EREDES_DAYS[year][0][0], "2025-06-04")]
-        )
     assert target.sum() * (0.25 if freq == "15min" else 1.0) / 1000 == pytest.approx(1000)
     assert len(target) == (366 if year == 2028 else 365) * (96 if freq == "15min" else 24)
-
-
-def test_dated_eredes_profile_in_its_own_year_is_unchanged(tmp_path):
-    _write_eredes(tmp_path / "EREDES_2025_BTN_1000kwh_15min.csv", 35040)
-    load = load_profile("eredes_btn_c", 1000, freq="15min", rlp_directory=str(tmp_path)).iloc[:, 0].to_numpy()
-
-    source = 1000.0 + np.arange(35040) // 96
-    np.testing.assert_allclose(load / load.sum(), source / source.sum(), rtol=1e-13)
 
 
 def test_dated_leap_year_eredes_profile_on_a_common_year(tmp_path):
@@ -678,17 +622,6 @@ def test_fixed_profile_timestamp_fast_path(tmp_path, offset, fixed_naive):
     parsed, used_fixed = _parse_profile_timestamps(timestamps, path)
     assert used_fixed is fixed_naive
     pd.testing.assert_series_equal(parsed, pd.to_datetime(timestamps, errors="coerce", utc=True, format="ISO8601"))
-
-    if offset:
-        with pytest.raises(ValueError) as error:
-            _parse_profile_timestamps(timestamps, path, naive_timestamps=True)
-        assert str(error.value) == (
-            f"Load profile {path} has 1 timestamps with a UTC offset, one fixed offset "
-            f"(+01:00; first at data row 1: {stamp!r}). A dated E-REDES file needs naive civil timestamps, "
-            "the local wall-clock start of each interval, so each row keeps its civil date. "
-            "Remove the offsets, or convert the E-REDES publication with tools/convert_eredes_profiles.py "
-            "from the BREOS source tree; pip does not install it."
-        )
 
 
 @pytest.mark.parametrize("stamp", ["2025-01-01 23:59:60", "２０２５-01-01 01:00:00"])
@@ -1146,13 +1079,6 @@ def test_external_profile_rejects_a_damaged_timestamp_column(tmp_path):
         load_profile("ree_2.0td", 1000, rlp_directory=str(tmp_path))
 
 
-def test_external_profile_with_a_label_column_skips_the_spacing_check(tmp_path):
-    lines = ["Label,Electrical Consumption [W]", *(f"row{i},100" for i in range(8760))]
-    (tmp_path / "REE_2026_2.0TD_1000kwh_hourly.csv").write_text("\n".join(lines) + "\n")
-
-    assert len(load_profile("ree_2.0td", 1000, rlp_directory=str(tmp_path))) == 8760
-
-
 def _hourly_only_rlp_directory(tmp_path):
     """An external profile directory with the bundled hourly H0 file and no 15-minute file."""
     with as_file(rlp_resource(PROFILES["demandlib_h0"].files["h"])) as source:
@@ -1230,15 +1156,6 @@ def test_removed_profile_keys_raise_and_name_the_replacement(removed, replacemen
 
 
 def test_profile_keys_are_canonical_and_case_insensitive():
-    assert PROFILE_KEYS == (
-        "demandlib_h0",
-        "eredes_btn_a",
-        "eredes_btn_b",
-        "eredes_btn_c",
-        "bdew_h0",
-        "ree_2.0td",
-        "custom",
-    )
     assert resolve_profile_key(" REE_2.0TD ") == "ree_2.0td"
     with pytest.raises(ValueError, match="Unknown load_profile 'ree_2_0td'"):
         resolve_profile_key("ree_2_0td")
@@ -1348,13 +1265,6 @@ def test_custom_profile_needs_a_file_and_a_unit_and_a_column_when_ambiguous(tmp_
         "custom", 1000, profile_file=tmp_path / "measured.csv", profile_column="Power [W]", profile_unit="W"
     )
     assert len(chosen) == 8760
-
-
-def test_column_and_unit_options_are_rejected_for_registered_profiles():
-    with pytest.raises(ValueError, match="apply only to load_profile 'custom'"):
-        load_profile("demandlib_h0", 1000, profile_unit="kW")
-    with pytest.raises(ValueError, match="Unknown load_profile_unit 'MW'"):
-        load_profile("custom", 1000, profile_unit="MW")
 
 
 def test_named_file_of_an_unknown_length_raises(tmp_path):

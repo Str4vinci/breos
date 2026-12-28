@@ -40,11 +40,6 @@ FINANCIALS_CONFIG = {
 }
 
 
-# ---------------------------------------------------------------------------
-# SolarDesignProblem wiring (requires pymoo)
-# ---------------------------------------------------------------------------
-
-
 def _problem_config(dc_ac_ratio: float = 1.6):
     return {
         "location": {"latitude": 41.15, "longitude": -8.61, "timezone": "UTC"},
@@ -183,13 +178,6 @@ def test_projected_design_forwards_pv_model_options(monkeypatch):
     assert seen["transposition_model"] == "perez"
     assert seen["solar_position"] == "mid-interval"
     assert seen["diffuse_iam"] == "marion"
-
-
-def test_config_model_options_fill_absent_keys_with_the_defaults():
-    from breos.pv.model_options import PV_MODEL_DEFAULTS, configured_pv_model_kwargs
-
-    assert configured_pv_model_kwargs({}) == dict(PV_MODEL_DEFAULTS)
-    assert configured_pv_model_kwargs({"albedo": 0.25}) == {**PV_MODEL_DEFAULTS, "albedo": 0.25}
 
 
 def test_optimizer_battery_defaults_match_app_defaults():

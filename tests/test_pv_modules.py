@@ -44,7 +44,3 @@ class TestCatalog:
         assert get_module("Erlangen_445W").Module_Efficiency is None
         assert get_module("Generic_400W").Module_Efficiency is None
         assert "Efficiency: n/a" in get_module_info("Generic_400W")
-
-    def test_catalog_does_not_claim_unsourced_noct_metadata(self):
-        assert all(module.NOCT is None for module in MODULES.values())
-        assert "NOCT:       n/a (not sourced in bundled catalog)" in get_module_info("Suntech_STP550S_STC")

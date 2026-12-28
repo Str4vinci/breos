@@ -70,7 +70,6 @@ def test_negative_module_count_raises(synthetic_weather):
 
 
 def test_ac_production_forwards_loss_overrides(synthetic_weather, pv_params):
-    # The AC wrapper was the one entry point without loss_overrides.
     kwargs = dict(weather_data=synthetic_weather, location=_LOCATION, tilt=35, surface_azimuth=180, n_modules=4)
     overrides = {"soiling": 0.0, "shading": 0.0}
 

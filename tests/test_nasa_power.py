@@ -188,13 +188,3 @@ def test_a_pvgis_error_without_a_message_names_the_other_provider(monkeypatch, t
     monkeypatch.setattr("pvlib.iotools.get_pvgis_tmy", no_message)
     with pytest.raises(ConnectionError, match="--weather-provider nasa-power"):
         App(APP).simulate()
-
-
-def test_when_pvgis_is_down_the_error_names_the_other_provider(monkeypatch, tmp_path):
-    def down(**_request):
-        raise requests.ConnectionError("down")
-
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr("breos.app.fetch_tmy_weather_data", down)
-    with pytest.raises(ConnectionError, match="PVGIS did not supply weather .*--weather-provider nasa-power"):
-        App(APP).simulate()

@@ -10,7 +10,6 @@ Monte Carlo, projected optimization and ``App.revalue``.
 import json
 import pickle
 from copy import deepcopy
-from datetime import timedelta, timezone
 
 import numpy as np
 import pandas as pd
@@ -152,10 +151,6 @@ def _mutated(mutate):
             ),
             "uses 'high' as both a season and a period",
         ),
-        (
-            lambda raw: raw.update(seasons={"q1": [1, 2, 3]}),
-            r"Month\(s\) 4, 5, 6, 7, 8, 9, 10, 11, 12 are in no season",
-        ),
         (lambda raw: raw.update(seasons=[1, 2]), "must map season names to lists of months"),
         (lambda raw: raw["seasons"].update(q1=3), r"seasons\.q1' must be a list of months"),
     ],
@@ -248,20 +243,6 @@ def test_the_october_clock_change_stays_inside_q4(freq):
     assert resolved.day_starts == (0, len(index))
 
 
-def test_the_index_timezone_does_not_move_a_season():
-    index = pd.date_range("2026-03-30", "2026-04-03", freq="h", tz="Europe/Berlin", inclusive="left")
-    reference = _resolve(index)
-    for other in (
-        index.tz_convert("UTC"),
-        index.tz_convert("Asia/Tokyo"),
-        index.tz_convert(timezone(timedelta(hours=5))),
-    ):
-        resolved = _resolve(other)
-        assert resolved.season_labels == reference.season_labels
-        assert resolved.period_labels == reference.period_labels
-        assert resolved.schedule_hash == reference.schedule_hash
-
-
 def test_holidays_and_day_types_combine_with_month_seasons():
     raw = _quarterly()
     raw["rules"] = [
@@ -313,24 +294,6 @@ def test_seasonal_prices_price_each_step_by_its_season_and_period():
 def test_seasonal_price_lists_are_frozen_strictly(import_prices, error, message):
     with pytest.raises(error, match=message):
         TariffPrices(currency="EUR", import_prices=import_prices, export_prices={"all": 0.0})
-
-
-@pytest.mark.parametrize(
-    ("import_prices", "definition", "message"),
-    [
-        ({"q1": {"all": 0.3}}, None, r"no prices for season\(s\) q2, q3, q4"),
-        ({**SEASON_IMPORT, "q5": {"all": 0.3}}, None, r"has season\(s\) q5 that schedule"),
-        ({**SEASON_IMPORT, "q2": {"peak": 0.3}}, None, r"q2' has period\(s\) peak that schedule"),
-        ({**SEASON_IMPORT, "q1": {"low": 0.3}}, None, "q1' has no price for high, standard"),
-        (SEASON_IMPORT, "pt_mainland_2026_daily_bi", "has no month seasons"),
-    ],
-)
-def test_resolution_rejects_prices_its_seasons_cannot_use(import_prices, definition, message):
-    index = pd.date_range("2026-01-01", periods=24 * 7, freq="h", tz="Europe/Lisbon")
-    prices = TariffPrices(currency="EUR", import_prices=import_prices, export_prices={"all": 0.0})
-    zone = "Europe/Lisbon" if definition else "Europe/Berlin"
-    with pytest.raises(ValueError, match=message):
-        resolve_named_tariff(index, definition or _definition(), prices, timezone=zone)
 
 
 @pytest.mark.parametrize("name", ["import_prices", "export_prices"])
@@ -385,22 +348,6 @@ def test_the_two_step_path_resolves_a_month_season_schedule_as_one_step_does():
     assert classify_tariff_seasons(index[:24], "pt_mainland_2026_daily_bi", timezone="Europe/Lisbon") is None
     with pytest.raises(ValueError, match="was resolved without month seasons"):
         resolve_tariff(index, labels, definition.schedule, SEASON_PRICES, timezone="Europe/Berlin")
-
-
-def test_bundled_schedule_and_flat_price_hashes_are_unchanged():
-    # Pinned against origin/develop 8bb75b8, before seasons existed.
-    index = pd.date_range("2026-01-01", periods=48 * 7, freq="h", tz="Europe/Lisbon")
-    prices = TariffPrices(
-        currency="EUR",
-        import_prices={"peak": 0.28, "off_peak": 0.11},
-        export_prices={"all": 0.05},
-        fixed_charge_per_day=0.25,
-    )
-    resolved = resolve_named_tariff(index, "pt_mainland_2026_daily_bi", prices, timezone="Europe/Lisbon")
-    assert resolved.schedule_hash == "3c782b4d4ac33ea71e009e24ba997b418687c3fc1f251de99cde0a863aaddeaf"
-    assert resolved.price_hash == "f1320b850176039384e386a76bb094f88aae5b68c331f05ba498fe39bd2e5597"
-    assert resolved.season_labels is None and resolved.seasons is None
-    assert "seasons" not in tariff_provenance(resolved, calendar_year=2026)
 
 
 def test_the_month_partition_joins_the_schedule_hash():

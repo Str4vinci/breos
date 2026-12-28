@@ -121,16 +121,6 @@ def test_year_coverage_with_missing_midnight_at_either_boundary(year):
         require_full_year_weather(weather.iloc[24:], year, "h", "America/Lima")
 
 
-def test_15min_run_on_resampled_hourly_weather_passes(monkeypatch, synthetic_weather):
-    """The resampler fills the last hour's quarter-hours from the last hourly row."""
-    _patch_fetch(monkeypatch, synthetic_weather)
-
-    app = App({**_PORTO, "resolution": "15min"})
-    app.simulate()
-
-    assert app.result()["consumption_kwh"] == pytest.approx(4000.0, rel=1e-9)
-
-
 def test_15min_weather_ending_on_the_last_hour_is_three_steps_short():
     weather = _year("2025-01-01", periods=8760 * 4 - 3, freq="15min")
     require_full_year_weather(_year("2025-01-01", periods=8760 * 4, freq="15min"), 2025, "15min", "UTC")

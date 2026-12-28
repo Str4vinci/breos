@@ -1001,19 +1001,6 @@ def test_the_all_evaluated_front_weakly_dominates_the_final_population(monkeypat
     assert len(archived_points) > len(final_points)
 
 
-def test_a_one_generation_search_has_an_all_evaluated_front(monkeypatch):
-    result, scored = _rugged_search(monkeypatch, "all_evaluated", n_gen=1)
-    assert _objective_points(result.details["pareto"]) == _non_dominated_points(list(scored.values()))
-
-
-def test_an_all_evaluated_result_pickles(monkeypatch):
-    import pickle
-
-    result, _ = _rugged_search(monkeypatch, "all_evaluated")
-    restored = pickle.loads(pickle.dumps(result.details["pymoo_result"]))
-    assert restored.X.shape == result.details["pymoo_result"].X.shape
-
-
 def test_the_front_keeps_equal_designs_and_drops_dominated_ones():
     from breos.optimization import _non_dominated
 

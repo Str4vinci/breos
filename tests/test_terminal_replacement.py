@@ -12,13 +12,11 @@ its swap is skipped. All three default to true, which changes nothing.
 from __future__ import annotations
 
 from dataclasses import replace
-from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
 import pytest
 
-import breos.projection as projection_module
 from breos import App
 from breos.app_config import resolve_app_config
 from breos.battery import (
@@ -33,7 +31,6 @@ from tests.controller_cases import (
     _steps_per_day,
 )
 from tests.offline_app import offline_weather
-from tests.project_year_runs import record_project_years
 
 # A threshold this close to full health is crossed when any period closes,
 # including the first period of a fresh pack, so every close replaces.
@@ -72,7 +69,7 @@ def _inputs(n_steps: int, freq: str = "h"):
     return pv, load, pd.Series(22.0, index=idx)
 
 
-def _run(n_steps: int, freq: str = "h", *, backend: str = "python", engine=None, finalize=True, **config):
+def _run(n_steps: int, freq: str = "h", *, backend: str = "python", engine=None, **config):
     pv, load, temperature = _inputs(n_steps, freq)
     return simulate_energy_balance(
         pv_dc=pv,
@@ -82,7 +79,6 @@ def _run(n_steps: int, freq: str = "h", *, backend: str = "python", engine=None,
         temperature_series=temperature,
         execution_backend=backend,
         return_degradation_state=True,
-        finalize_degradation=finalize,
         **(engine or {}),
     )
 
@@ -185,7 +181,7 @@ def test_python_and_numba_skip_the_same_swap(freq, tail, engine):
 # -- the shared projection -----------------------------------------------------------
 
 
-def _project(allow: bool, *, aligned: bool = False, years: int = 3, eol: float = EVERY_PERIOD_EOL, record=None):
+def _project(allow: bool, *, aligned: bool = False, years: int = 3, eol: float = EVERY_PERIOD_EOL):
     pv, load, temperature = _inputs(72)
     year_aligned = align_simulation_inputs(pv, load, temperature, freq="h") if aligned else None
 
@@ -195,38 +191,16 @@ def _project(allow: bool, *, aligned: bool = False, years: int = 3, eol: float =
         return ProjectionYear(1.0, pv_dc=pv, houseload=load, temperature_series=temperature)
 
     def battery(soh_pct):
-        config = BatteryConfig(
+        return BatteryConfig(
             nominal_energy_wh=5000.0,
             initial_soh=soh_pct,
             eol_percentage=eol,
             allow_terminal_replacement=allow,
         )
-        if record is not None:
-            record.append(config)
-        return config
 
     return project_years(
         years, year_inputs, battery_config=battery, freq="h", has_battery=True, execution_backend="python"
     )
-
-
-def _recorded_years(monkeypatch, aligned: bool) -> list:
-    """A list each project year's run is appended to; each has the year's ``kwargs``."""
-    if not aligned:
-        return record_project_years(monkeypatch)
-    years: list[SimpleNamespace] = []
-    real = projection_module.simulate_energy_balance_summary
-
-    def recording(**kwargs):
-        years.append(SimpleNamespace(kwargs=kwargs))
-        return real(**kwargs)
-
-    monkeypatch.setattr(projection_module, "simulate_energy_balance_summary", recording)
-    return years
-
-
-def _permissions(years: list) -> list[bool]:
-    return [year.kwargs["battery_config"].allow_terminal_replacement for year in years]
 
 
 @pytest.mark.parametrize("aligned", [False, True], ids=["frames", "summary"])

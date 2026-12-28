@@ -840,17 +840,6 @@ def test_settlement_rows_out_of_site_order_are_refused():
         run_community(run.config, retain_settlement_frames=True, settle_later_years=False)
 
 
-def test_a_retained_year_on_other_intervals_gets_its_own_prices():
-    run = tiny_run(years=2, scheduled=True, hour=0)
-    evening = tiny_run(years=2, scheduled=True, hour=19).settlements[2]
-    mixed = replace(run, settlements={1: run.settlements[1], 2: evening})
-    priced = price_community(mixed, retain_year_frames=True)
-    own = price_settlement(mixed, 2, evening).ledger
-    pd.testing.assert_frame_equal(priced.ledgers[2], own, check_exact=True)
-    first = priced.ledgers[1]["Shared_Energy_Payment"].sum()
-    assert priced.ledgers[2]["Shared_Energy_Payment"].sum() != first
-
-
 def test_grid_charge_cost_covers_only_the_import_left_after_sharing(limited_case, offline_deps):
     # The battery charges in the daytime period, when the shared roof covers most of the import (#631).
     del limited_case["participants"][0]["export"]

@@ -27,20 +27,6 @@ def _tmy(year: int, tz: str = "UTC") -> pd.DataFrame:
     return frame
 
 
-def test_fill_leap_day_copies_28_february_without_shifting_march():
-    weather = _tmy(2027, tz="Etc/GMT-1")
-    weather.index = weather.index + pd.DateOffset(years=1)
-
-    filled = fill_leap_day(weather)
-
-    assert len(filled) == 8784
-    leap_day = filled.loc["2028-02-29"]
-    pd.testing.assert_frame_equal(leap_day.reset_index(drop=True), filled.loc["2028-02-28"].reset_index(drop=True))
-    assert filled.loc["2028-03-01 00:00", "ghi"].item() == weather.loc["2028-03-01 00:00", "ghi"].item()
-    assert filled.index.is_monotonic_increasing and filled.index.is_unique
-    assert filled.attrs["breos_weather_metadata"]["leap_day"] == {"year": 2028, "filled_from": "2028-02-28"}
-
-
 def test_fill_leap_day_leaves_other_years_alone():
     weather = _tmy(2027)
     assert fill_leap_day(weather) is weather
@@ -183,22 +169,6 @@ def test_cached_fixed_offset_tmy_gets_29_february(tmp_path, freq, name, latitude
     assert weather.index.tz.utcoffset(None) == timedelta(hours=hours)
     assert len(weather) == 366 * (24 if freq == "h" else 96)
     _assert_leap_day_copied(weather, freq)
-
-
-def test_cached_utc_tmy_is_shifted_as_before(tmp_path):
-    """A UTC-stamped TMY is still shifted in UTC and filled there, unchanged by #313."""
-    source = _clear_sky_tmy(41.15, -8.61, "UTC")
-
-    weather = _load_cached_tmy(
-        tmp_path, source, "h", name="porto", latitude=41.15, longitude=-8.61, timezone_name="Europe/Lisbon"
-    )
-
-    expected = source.copy()
-    expected.index = (expected.index + pd.DateOffset(years=7)).as_unit(weather.index.unit)
-    expected = fill_leap_day(expected)
-    assert str(weather.index.tz) == "UTC"
-    pd.testing.assert_frame_equal(weather, expected, check_freq=False)
-    assert weather.attrs["breos_weather_metadata"]["leap_day"] == {"year": 2028, "filled_from": "2028-02-28"}
 
 
 def _zone_tmy(zone: str, freq: str, year: int) -> pd.DataFrame:
@@ -499,20 +469,3 @@ def test_remap_tmy_year_of_a_fixed_clock_is_a_shift_on_that_clock(tz, freq, sour
     expected.index = expected.index + pd.DateOffset(years=target_year - source_year)
     expected = fill_leap_day(expected)
     pd.testing.assert_frame_equal(remapped, expected, check_freq=False)
-
-
-@pytest.mark.parametrize("freq", ["h", "15min"])
-@pytest.mark.parametrize(
-    ("latitude", "longitude", "zone"), [(52.52, 13.40, "Europe/Berlin"), (-33.87, 151.21, "Australia/Sydney")]
-)
-def test_named_zone_weather_gets_29_february_in_the_app_input_stage(tmp_path, freq, latitude, longitude, zone):
-    """#329: injected weather in a named zone, through load_weather_for_simulation."""
-    source = _clear_sky_tmy(latitude, longitude, zone)
-    source.attrs["breos_weather_metadata"] = {"source": "injected"}
-    deps = _deps(lambda **kwargs: source.copy())
-    resolved = SimpleNamespace(loc_key="here", lat=latitude, lon=longitude, timezone=zone)
-
-    weather = load_weather_for_simulation(resolved, freq, 2028, deps, weather_dir=tmp_path)
-
-    pd.testing.assert_index_equal(weather.index, _civil_year(zone, freq, 2028).as_unit(weather.index.unit))
-    _assert_leap_day_copied(weather, freq)

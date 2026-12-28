@@ -76,7 +76,6 @@ def test_dark_parts_keep_their_iv_curve_without_recovery_counts():
 
 def test_half_cells_inherit_the_module_floor_without_a_second_threshold(monkeypatch):
     import breos.pv.mismatch as mismatch
-    from tests.test_module_shading import _shading
 
     reference = _get_cec_params(get_module("Generic_400W"))[0]
     parts = replace(_parts(beam=1.1e-6, sky=0.0, other=0.0), temp_cell=np.full(3, 25.0))
@@ -97,58 +96,31 @@ def test_half_cells_inherit_the_module_floor_without_a_second_threshold(monkeypa
 
 
 @pytest.mark.parametrize("layout", LAYOUTS)
-def test_represented_curves_are_robust_from_darkness_to_full_light(monkeypatch, layout):
-    import tests.solver_cases as convergence
-
-    original = convergence.IrradianceParts
-    active_scale = 1.0
-
-    def scaled(**parts):
-        for key in ("beam", "circumsolar", "sky", "other"):
-            parts[key] = np.asarray(parts[key]) * active_scale
-        return original(**parts)
-
-    monkeypatch.setattr(convergence, "IrradianceParts", scaled)
+def test_represented_curves_are_robust_from_darkness_to_full_light(layout):
     previous = np.zeros(2)
-    worst_decrease = 0.0
-    recovered = 0
     for active_scale in SCALES:
         diagnostics = _solver.SolverDiagnostics()
         with _solver.solver_scope(diagnostics=diagnostics):
-            curve = represented(SEED, *layout, cases=2)
+            curve = represented(SEED, *layout, cases=2, light=active_scale)
         power = curve.mpp
         assert np.all(np.isfinite(power)) and np.all(power >= 0.0)
-        decrease = float(np.max(previous - power))
-        worst_decrease = max(worst_decrease, decrease)
         assert np.all(power >= previous - 1e-12 - 1e-10 * np.abs(previous)), (layout, active_scale, previous, power)
         if active_scale <= 1e-10:
             np.testing.assert_array_equal(power, 0.0)
             assert diagnostics.result() == {"recovered_steps": 0, "by_stage": {}}
-        recovered += diagnostics.result()["recovered_steps"]
         previous = power.copy()
-    print(f"layout={layout}: 62 steps, worst decrease={worst_decrease:.9g} W, recovered lit steps={recovered}")
 
 
 @pytest.mark.parametrize("path", ["single", "parallel_arrays", "parallel_curves"])
-def test_array_and_parallel_inputs_are_robust_across_the_dark_floor(monkeypatch, path):
-    import tests.solver_cases as convergence
-
-    original = convergence.IrradianceParts
-    active_scale = 1.0
-
-    def scaled(**parts):
-        for key in ("beam", "circumsolar", "sky", "other"):
-            parts[key] = np.asarray(parts[key]) * active_scale
-        return original(**parts)
-
-    monkeypatch.setattr(convergence, "IrradianceParts", scaled)
+def test_array_and_parallel_inputs_are_robust_across_the_dark_floor(path):
     previous = np.zeros(2)
-    recovered = 0
     for active_scale in SCALES:
         diagnostics = _solver.SolverDiagnostics()
         with _solver.solver_scope(diagnostics=diagnostics):
             if path == "parallel_curves":
-                sources = [_CurveSource(represented(SEED + j, 3, 2, -3.0, cases=2)) for j in range(2)]
+                sources = [
+                    _CurveSource(represented(SEED + j, 3, 2, -3.0, cases=2, light=active_scale)) for j in range(2)
+                ]
                 power = _curves_power(sources, 0.0, np.inf, np.inf, np.inf)[1]
             else:
                 arrays = [
@@ -168,9 +140,7 @@ def test_array_and_parallel_inputs_are_robust_across_the_dark_floor(monkeypatch,
         if active_scale <= 1e-10:
             np.testing.assert_array_equal(power, 0.0)
             assert diagnostics.result() == {"recovered_steps": 0, "by_stage": {}}
-        recovered += diagnostics.result()["recovered_steps"]
         previous = power.copy()
-    print(f"path={path}: 62 steps, recovered lit steps={recovered}")
 
 
 def test_dark_iv_bracketing_with_finite_shunt_is_physical_and_not_a_recovery(monkeypatch):
@@ -216,7 +186,6 @@ def _mixed_light_input(irradiance, path, startup=0.0):
 def test_a_dark_parallel_string_loads_the_lit_string_without_blocking_startup(path, startup):
     energy = _mixed_light_input([0.0, 0.999e-6, 1.001e-6], path, startup)
     power = energy.dc.to_numpy()
-    print(f"path={path}, startup={startup:g}: {power}")
     assert np.all(power > 2200.0)
     np.testing.assert_allclose(power, power[-1], rtol=1e-6)
     # Both branches carry current at the shared MPP, including the dark one.
@@ -235,7 +204,6 @@ def test_one_parallel_string_can_sweep_from_darkness_while_the_other_stays_lit(p
     # at most 2e-8 W here. Allow 1e-10 relative for that and search roundoff.
     assert np.all(np.diff(power) >= -1e-10 * power[:-1]), (irradiance, power)
     np.testing.assert_allclose(power[irradiance <= 1.001e-6], power[0], rtol=1e-6)
-    print(f"path={path}: {len(power)} steps, largest decrease={max(0.0, -np.diff(power).min()):.9g} W")
 
 
 def test_a_dark_string_keeps_its_static_current_losses_and_cable_resistance():

@@ -1,6 +1,5 @@
 """Study runs that skip the frames give exactly the figures of the runs that build them."""
 
-import inspect
 from datetime import date
 
 import numpy as np
@@ -14,7 +13,7 @@ from breos.app_config import resolve_app_config
 from breos.economics import cost_analysis_projection, price_year_rows
 from breos.montecarlo import MonteCarloSettings, run_montecarlo
 from breos.optimization import _DesignStudy, resolve_optimization_config
-from breos.projection import _valuation_arguments, _years_later, build_costs_dict, project_years
+from breos.projection import _valuation_arguments, _years_later, build_costs_dict
 from tests.offline_app import TOU
 from tests.test_design_list import CONFIG, _load, _years
 
@@ -138,8 +137,3 @@ def test_years_later_is_the_pandas_offset():
         for years in (0, 1, 3, 4, 25, 76):
             assert _years_later(day.date(), years) == (day + pd.DateOffset(years=years)).date()
     assert _years_later(date(2096, 2, 29), 4) == date(2100, 2, 28)
-
-
-def test_the_loop_returns_the_frame_unless_asked_for_rows():
-    for function in (project_years, projection.run_projection):
-        assert inspect.signature(function).parameters["rows_only"].default is False

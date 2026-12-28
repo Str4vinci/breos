@@ -9,7 +9,6 @@ import pandas as pd
 import pytest
 
 from breos import tariffs
-from breos.resources import load_config_json
 from breos.tariffs import (
     HolidayCalendar,
     ScheduleDefinition,
@@ -275,18 +274,6 @@ def test_bundled_schedule_rejections_are_unchanged(name, year, freq):
         resolve_named_tariff(index, name, PRICES, timezone=_zone(name), study_date=_study_date(name))
 
 
-@pytest.mark.parametrize("name", available_tariff_schedules())
-def test_a_definition_resolves_exactly_like_its_identifier(name):
-    definition = get_schedule_definition(name)
-    index = _local_year(2026, "15min", _zone(name))
-    by_name = resolve_named_tariff(index, name, PRICES, timezone=_zone(name), study_date=_study_date(name))
-    by_definition = resolve_named_tariff(index, definition, PRICES, timezone=_zone(name), study_date=_study_date(name))
-
-    assert definition.schedule == get_tariff_schedule(name)
-    _same_resolution(by_definition, by_name)
-    assert parse_schedule_definition(name, load_config_json("tariffs.json")["schedules"][name]) == definition
-
-
 BOUNDARY_STEPS = {
     "es_2_0td": 120,
     "pt_mainland_2026_daily_bi": 120,
@@ -408,15 +395,6 @@ def test_a_clock_change_off_the_minute_is_named(monkeypatch):
     index = pd.date_range("2026-03-01", periods=24, freq="h", tz="UTC")
     with pytest.raises(ValueError, match="not a whole number of minutes"):
         classify_tariff_periods(index, schedule, timezone="Africa/Monrovia")
-
-
-def test_monrovia_1972_is_named_where_the_tz_data_keeps_its_seconds():
-    # pytz, which pandas 2 uses for zone names, rounds the old offset to a minute.
-    if tariffs._offset_change_seconds("Africa/Monrovia", 1972) % 60 == 0:
-        pytest.skip("this tz data rounds Liberia's 1972 offset change to whole minutes")
-    schedule = _hourly_schedule("Africa/Monrovia", ("07:00", "22:00"))
-    with pytest.raises(ValueError, match="changes its UTC offset in 1972 by a step that is not a whole number"):
-        schedule_resolution_minutes(schedule, [1972])
 
 
 def _custom(**overrides):

@@ -8,7 +8,6 @@ import numpy as np
 import pandas as pd
 import pytest
 
-import breos
 import breos.app_inputs as input_module
 import breos.projection as projection_module
 from breos import App
@@ -129,7 +128,6 @@ def assert_same_projection(actual, expected, year_frames=None):
 def test_q2_standalone_identity_closure_and_asset_physics(community_case, offline_deps, monkeypatch):
     parsed = parse_community_config(community_case)
     run = run_community(parsed, deps=offline_deps, retain_site_frames=True, retain_settlement_frames=True)
-    assert "Community" in breos.__all__
     assert tuple(run.sites) == ("ac", "dc", "load", "multi", "multi-ac", "roof")
     assert tuple(run.settlements) == (1, 2)
     assert run.provenance["settlement_schema_version"] == "1.1"
@@ -358,7 +356,7 @@ def test_input_reuse_groups_whole_keys_and_never_forces_hits(offline_deps, monke
     assert not np.shares_memory(run.sites["a"].meters[0].import_wh, run.sites["c"].meters[0].import_wh)
 
 
-def test_full_horizon_owns_replacement_clock_and_finalisation(offline_deps, monkeypatch):
+def test_full_horizon_owns_replacement_clock_and_finalisation(offline_deps):
     raw = {
         "community": {
             "location": "porto",
@@ -383,17 +381,8 @@ def test_full_horizon_owns_replacement_clock_and_finalisation(offline_deps, monk
             }
         ],
     }
-    calls = []
-    actual = projection_module.project_years
-
-    def record(years, *args, **kwargs):
-        calls.append((years, kwargs["record_priced_flows"]))
-        return actual(years, *args, **kwargs)
-
-    monkeypatch.setattr(projection_module, "project_years", record)
     parsed = parse_community_config(raw)
     run = run_community(parsed, deps=offline_deps, retain_site_frames=True, retain_settlement_frames=True)
-    assert calls == [(2, True)]
     app = App(
         {**parsed.community.shared.app_payload(), **{k: v for k, v in raw["participants"][0].items() if k != "id"}}
     )

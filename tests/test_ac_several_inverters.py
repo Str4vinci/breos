@@ -272,9 +272,3 @@ def test_fixed_target_runs_and_the_planner_is_refused_beside_several_inverters(t
         planner = {"mode": mode, "charge_periods": ["off_peak"], "discharge_periods": ["peak"]}
         with pytest.raises(ValueError, match="plans with one PV inverter, not 2"):
             resolve_app_config({**TWO_INVERTERS, **APP_AC, "tariff": TOU, "smart_charging": planner})
-
-
-def test_app_refuses_a_dc_battery_beside_several_inverters(trina):
-    with pytest.raises(ValueError, match="a battery beside 2 inverters must be AC-coupled"):
-        resolve_app_config({**TWO_INVERTERS, "battery_kwh": 5.0})
-    App({**TWO_INVERTERS, **APP_AC})

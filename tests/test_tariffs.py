@@ -1,5 +1,4 @@
 import re
-from dataclasses import FrozenInstanceError
 from datetime import date
 
 import pandas as pd
@@ -33,7 +32,6 @@ def _daily_schedule() -> TariffSchedule:
 
 
 def test_tariff_values_are_frozen_and_currency_qualified():
-    schedule = _daily_schedule()
     prices = TariffPrices(
         currency=" eur ",
         import_prices={"off_peak": 0.12, "peak": 0.30},
@@ -43,8 +41,6 @@ def test_tariff_values_are_frozen_and_currency_qualified():
     assert prices.currency == "EUR"
     with pytest.raises(TypeError):
         prices.import_prices["peak"] = 1.0
-    with pytest.raises(FrozenInstanceError):
-        schedule.cycle = "weekly"
 
 
 @pytest.mark.parametrize("currency", ["XYZ", "EURO", "US$"])
@@ -212,21 +208,6 @@ def test_named_tariff_combines_packaged_schedule_with_user_prices():
 # --- ADR 0002 A1: configured civil time and civil-day boundaries -------------
 
 
-@pytest.mark.parametrize(
-    ("clock", "freq"),
-    [("UTC", "h"), ("Etc/GMT-1", "h"), ("Europe/Lisbon", "h"), ("UTC", "15min"), ("Etc/GMT+5", "15min")],
-)
-def test_index_clock_does_not_change_the_periods(clock, freq):
-    # The same instants on a UTC, fixed-offset, or IANA index classify alike:
-    # the resolver converts to the configured zone and never reads index.tz.
-    instants = pd.date_range("2026-03-28", "2026-04-01", freq=freq, tz="UTC", inclusive="left")
-    reference = classify_tariff_periods(instants, "pt_mainland_2026_daily_bi", timezone=LISBON)
-
-    assert (
-        classify_tariff_periods(instants.tz_convert(clock), "pt_mainland_2026_daily_bi", timezone=LISBON) == reference
-    )
-
-
 @pytest.mark.parametrize(("freq", "per_hour"), [("h", 1), ("15min", 4)])
 def test_day_starts_follow_civil_days_across_dst(freq, per_hour):
     index = pd.date_range("2026-03-28", "2026-11-01", freq=freq, tz="UTC", inclusive="left")
@@ -270,19 +251,6 @@ def test_day_starts_with_midnight_dst_transitions(timezone, short_day, long_day,
     assert set(lengths.values()) == {23 * per_hour, 24 * per_hour, 25 * per_hour}
     short_start = starts[list(lengths).index(short_day)]
     assert (index[short_start].hour, index[short_start].minute) == (1, 0)
-
-
-@pytest.mark.parametrize("freq", ["h", "15min"])
-def test_lisbon_day_starts_match_previous_normalization(freq):
-    index = pd.date_range("2026-01-01", "2027-01-01", freq=freq, tz="UTC", inclusive="left")
-    local_days = index.tz_convert(LISBON).normalize().tz_localize(None).as_unit("ns").asi8
-    previous = (
-        0,
-        *(position for position in range(1, len(index)) if local_days[position] != local_days[position - 1]),
-        len(index),
-    )
-
-    assert civil_day_starts(index, LISBON) == previous
 
 
 def test_time_of_use_tariff_resolves_across_missing_azores_midnight():

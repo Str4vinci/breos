@@ -76,21 +76,6 @@ def test_at_one_voltage_it_gives_the_tabled_curve_s_current(monkeypatch):
             call()
 
 
-def test_a_non_finite_diode_parameter_is_refused(monkeypatch):
-    from breos.solar import IrradianceParts
-
-    known = IrradianceParts.diode_parameters
-
-    def broken(self, *args):
-        photo, saturation, series, shunt, diode = known(self, *args)
-        return photo, saturation * np.nan, series, shunt, diode
-
-    monkeypatch.setattr(IrradianceParts, "diode_parameters", broken)
-    monkeypatch.setattr(ShadedStringCurve, "_uniform_curve", lambda self: None)
-    with pytest.raises(ValueError, match="non-finite diode parameters at module_shading"):
-        _pair(monkeypatch, 7, 3, 1, backends=(True,))
-
-
 def test_a_non_finite_parameter_is_reported_at_its_own_step(monkeypatch):
     from breos.solar import IrradianceParts
 

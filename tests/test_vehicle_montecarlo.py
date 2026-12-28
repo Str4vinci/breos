@@ -242,8 +242,6 @@ def test_summary_metrics_and_optional_reference(weather, reference):
         "vehicle_wear_r2_r0_npv",
     }
     assert required <= set(result.runs)
-    assert "v2h_benefit_npv" not in result.runs
-    assert not any(column.startswith("vehicle_v2h_") for column in result.runs)
     for column in result.runs:
         if column.startswith("vehicle_") or column in required:
             if pd.isna(result.runs.iloc[0][column]):

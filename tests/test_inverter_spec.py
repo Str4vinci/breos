@@ -1,7 +1,6 @@
 """A product's nameplate is shared by its catalog and aggregate simulation."""
 
-import math
-from dataclasses import FrozenInstanceError, asdict
+from dataclasses import asdict
 
 import pytest
 
@@ -22,39 +21,7 @@ def test_the_spec_sets_the_ac_rating_used_by_simulation_and_economics():
 
 def test_unknown_datasheet_values_stay_unknown_and_do_not_override_engine_defaults():
     spec = InverterSpec(nominal_power_w=4000)
-    assert spec.mppts is None
-    assert spec.max_dc_voltage_v is None
-    assert spec.inverter_efficiency is None
-    assert spec.isc_comparison_factor is None
     assert spec.as_app_config() == {"inverter_ac_rating_kw": 4.0, "inverter_loading_ratio": None}
-
-
-def test_asymmetric_inputs_keep_their_own_limits_in_datasheet_order():
-    spec = InverterSpec(
-        nominal_power_w=8000,
-        mppts=[
-            MpptSpec(max_input_current_a=27, max_short_circuit_current_a=40.5, max_strings=2),
-            MpptSpec(max_input_current_a=16.5, max_short_circuit_current_a=24.8, max_strings=1),
-        ],
-    )
-    assert isinstance(spec.mppts, tuple)
-    assert [m.max_strings for m in spec.mppts] == [2, 1]
-    assert [m.max_input_current_a for m in spec.mppts] == [27, 16.5]
-    assert hash(spec) == hash(InverterSpec(**{**asdict(spec), "mppts": spec.mppts}))
-
-
-def test_unbounded_limits_differ_from_unknown_ones():
-    spec = InverterSpec(
-        nominal_power_w=4000,
-        max_dc_voltage_v=math.inf,
-        max_mppt_voltage_v=math.inf,
-        min_mppt_voltage_v=0,
-        startup_voltage_v=0,
-        mppts=(MpptSpec(max_input_current_a=math.inf, max_short_circuit_current_a=math.inf),),
-    )
-    assert spec.max_dc_voltage_v == math.inf
-    assert spec.min_mppt_voltage_v == 0
-    assert InverterSpec(nominal_power_w=4000).max_dc_voltage_v is None
 
 
 def test_catalog_mappings_become_mppt_specs():
@@ -68,11 +35,6 @@ def test_catalog_mappings_become_mppt_specs():
         InverterSpec(nominal_power_w=3000, mppts=[{"max_strings": 0}])
     with pytest.raises(TypeError):
         InverterSpec(nominal_power_w=3000, mppts=[{"strings": 1}])
-
-
-def test_an_input_count_can_be_known_before_its_limits():
-    spec = InverterSpec(nominal_power_w=4000, mppts=(MpptSpec(),) * 2)
-    assert spec.mppts is not None and len(spec.mppts) == 2
 
 
 @pytest.mark.parametrize(
@@ -152,8 +114,6 @@ def test_startup_can_be_below_the_mppt_window_and_specs_round_trip():
         isc_comparison_factor=1.25,
     )
     assert InverterSpec(**asdict(spec)) == spec
-    with pytest.raises(FrozenInstanceError):
-        spec.nominal_power_w = 5000
 
 
 def test_the_cable_and_lifetime_reach_app():

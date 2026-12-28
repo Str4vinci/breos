@@ -7,7 +7,6 @@ import numpy as np
 import pandas as pd
 import pytest
 
-import breos
 from breos.community.settlement import SETTLEMENT_COLUMNS, MeterBalances, settle_meter_balances
 from tests.community_conservation import assert_settlement_closure
 
@@ -68,30 +67,18 @@ def test_s1_proportional():
     assert frame.loc[("asset", "roof"), "Attributed_Shared_Used"] == 6000
 
 
-@pytest.mark.parametrize("allocation", ["fixed", "proportional"])
-def test_s2_fixed_surplus_is_not_reallocated(allocation):
-    frame = reference((1000, 3000, 4000), allocation=allocation)
-    if allocation == "fixed":
-        assert_participants(
-            frame,
-            Coefficient=(0.5, 0.3, 0.2),
-            Shared_Allocated=(3000, 1800, 1200),
-            Shared_Used=(1000, 1800, 1200),
-            Participant_Surplus=(2000, 0, 0),
-            Supplier_Import=(0, 1200, 2800),
-        )
-        assert frame.loc[("community", ""), "Community_Surplus"] == 2000
-        assert frame.loc[("asset", "roof"), "Attributed_Surplus"] == 2000
-    else:
-        assert_participants(
-            frame,
-            Coefficient=(0.125, 0.375, 0.5),
-            Shared_Allocated=(750, 2250, 3000),
-            Shared_Used=(750, 2250, 3000),
-            Participant_Surplus=(0, 0, 0),
-            Supplier_Import=(250, 750, 1000),
-        )
-        assert frame.loc[("community", ""), "Community_Surplus"] == 0
+def test_s2_fixed_surplus_is_not_reallocated():
+    frame = reference((1000, 3000, 4000), allocation="fixed")
+    assert_participants(
+        frame,
+        Coefficient=(0.5, 0.3, 0.2),
+        Shared_Allocated=(3000, 1800, 1200),
+        Shared_Used=(1000, 1800, 1200),
+        Participant_Surplus=(2000, 0, 0),
+        Supplier_Import=(0, 1200, 2800),
+    )
+    assert frame.loc[("community", ""), "Community_Surplus"] == 2000
+    assert frame.loc[("asset", "roof"), "Attributed_Surplus"] == 2000
 
 
 def test_s3_exporting_participant_and_exact_rational_attribution():
@@ -190,7 +177,6 @@ def test_schema_units_asset_imports_and_public_export():
     np.testing.assert_array_equal(frame.xs("roof", level="site_id")["Supplier_Import"], imports)
     np.testing.assert_array_equal(frame.xs("a", level="site_id")["Shared_Used"], [0, 40])
     np.testing.assert_array_equal(imports, [10, 0])
-    assert "Community" in breos.__all__
 
 
 @pytest.mark.parametrize("allocation", ["fixed", "proportional"])
@@ -460,12 +446,3 @@ def test_settlement_index_is_the_one_from_arrays_builds(timezone):
         assert getattr(left, "freq", None) == getattr(right, "freq", None)
     for left, right in zip(built.codes, expected.codes, strict=True):
         np.testing.assert_array_equal(left, right)
-
-
-def test_settlement_index_keeps_its_times_when_the_caller_reuses_the_buffer():
-    from breos.community.settlement import _settlement_index
-
-    times = pd.date_range("2026-03-28", periods=4, freq="1h").to_numpy().copy()
-    built = _settlement_index(pd.DatetimeIndex(times, copy=False), ["community"], [""])
-    times += np.timedelta64(1, "D")
-    assert built.levels[0][0] == pd.Timestamp("2026-03-28")

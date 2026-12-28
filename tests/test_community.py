@@ -42,11 +42,8 @@ def simulate(config):
 def test_lifecycle_and_public_surface(config, method):
     community = Community(config)
     assert breos.Community is Community and "Community" in breos.__all__
-    assert "CommunityResult" not in breos.__all__  # App has no exported result type either.
     with pytest.raises(RuntimeError, match=rf"^Call simulate\(\) before {method}\(\)\.$"):
         getattr(community, method)()
-    for unsupported in ("revalue", "montecarlo", "optimize", "summary", "to_dict"):
-        assert not hasattr(community, unsupported)
     with pytest.raises(TypeError, match="table/mapping"):
         Community(EXAMPLE)
 
@@ -107,8 +104,6 @@ def test_example_offline_closure_and_result_fields(config, monkeypatch):
     pd.testing.assert_series_equal(
         result.shared_coverage_of_import, result.yearly["Shared_Used_Total_Wh"] / imported, check_names=False
     )
-    assert not hasattr(result, "coverage")
-    assert not hasattr(result, "summary") and not hasattr(result, "to_dict")
     ledger.iloc[:, :] = 0
     ledger.attrs["project_year"] = 99
     assert community.settlement()["Shared_Used"].sum() > 0

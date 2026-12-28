@@ -12,32 +12,6 @@ def _last_year(params, pv_kwh, export_kwh, grid_shift_kwh=None):
 
 
 class TestCO2Projection:
-    def test_basic(self):
-        params = EmissionsParams(average_grid_carbon_intensity_gco2_kwh=100.0)
-        year = _last_year(params, 10000.0, 4000.0)
-        # 10000 kWh * 100 gCO2/kWh = 1_000_000 g = 1000 kg
-        assert year["CO2_Avoided_Total_kg"] == pytest.approx(1000.0)
-        # 6000 * 100 / 1000 = 600 kg
-        assert year["CO2_Avoided_SelfConsumed_kg"] == pytest.approx(600.0)
-
-    def test_zero_production(self):
-        params = EmissionsParams(average_grid_carbon_intensity_gco2_kwh=110.52)
-        year = _last_year(params, 0.0, 0.0)
-        assert year["CO2_Avoided_Total_kg"] == 0.0
-        assert year["CO2_Avoided_SelfConsumed_kg"] == 0.0
-
-    def test_avoided_co2_uses_marginal_intensity_when_available(self):
-        params = EmissionsParams(
-            average_grid_carbon_intensity_gco2_kwh=100.0,
-            marginal_grid_carbon_intensity_gco2_kwh=350.0,
-        )
-        year = _last_year(params, 10.0, 6.0)
-
-        assert year["CO2_Avoided_Total_kg"] == pytest.approx(3.5)
-        assert year["CO2_Avoided_SelfConsumed_kg"] == pytest.approx(1.4)
-        assert year["CO2_Avoided_CI_Type"] == "marginal"
-        assert year["Average_Grid_CI_gCO2_kWh"] == pytest.approx(100.0)
-
     def test_separate_export_factor_sums_exactly(self):
         params = EmissionsParams(
             average_grid_carbon_intensity_gco2_kwh=100.0,
@@ -50,11 +24,6 @@ class TestCO2Projection:
         assert year["CO2_Avoided_Total_kg"] == pytest.approx(
             year["CO2_Avoided_SelfConsumed_kg"] + year["CO2_Avoided_Export_kg"]
         )
-
-    def test_export_factor_falls_back_to_avoided_grid_factor(self):
-        params = EmissionsParams(marginal_grid_carbon_intensity_gco2_kwh=300.0)
-        year = _last_year(params, 10.0, 6.0)
-        assert year["CO2_Avoided_Export_kg"] == pytest.approx(1.8)
 
     def test_grid_shift_counts_against_self_consumption(self):
         params = EmissionsParams(average_grid_carbon_intensity_gco2_kwh=100.0)

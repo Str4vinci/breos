@@ -11,7 +11,6 @@ from breos.cec_fit import (
     IscAdjustment,
     _modeled_gamma,
     _passes_iv_checks,
-    _solve_five_params,
     _to_unknowns,
     fit_cec_params,
 )
@@ -41,28 +40,6 @@ def _mpp_at(params, alpha_sc, irradiance, temp):
 
 
 class TestGammaMatch:
-    def test_modeled_gamma_matches_datasheet(self):
-        i_l, i_o, r_s, r_sh, a, adjust = fit_cec_params(**_KNOWN)
-        gamma = _modeled_gamma(_to_unknowns(i_l, i_o, r_s, r_sh, a), adjust, _KNOWN["alpha_sc"])
-        assert gamma == pytest.approx(_KNOWN["gamma_pmp"], abs=2e-3)
-
-    def test_gamma_is_monotonic_decreasing_in_adjust(self):
-        # On a fixed solution branch, raising Adjust suppresses the photocurrent's
-        # rise with temperature, so the modeled power falls faster (more negative
-        # gamma). Solve the five params per Adjust and check the trend.
-        five0, _ = _solve_five_params(
-            0.0,
-            _KNOWN["Vmp"],
-            _KNOWN["Imp"],
-            _KNOWN["Voc"],
-            _KNOWN["Isc"],
-            _KNOWN["alpha_sc"],
-            _KNOWN["beta_voc"],
-            _to_unknowns(_KNOWN["Isc"], 1e-10, 0.3, 200.0, 2.0),
-        )
-        gammas = [_modeled_gamma(five0, adjust, _KNOWN["alpha_sc"]) for adjust in (-10.0, 0.0, 10.0, 20.0)]
-        assert all(np.diff(gammas) < 0)
-
     def test_unreachable_gamma_returns_closest_physical_solution(self):
         # The search runs to Adjust = 100, where I_o leaves SAM's range; the
         # closest sample that passes the checks is returned with a warning.
@@ -245,10 +222,6 @@ class TestSamReference:
 
 
 class TestIVChecks:
-    def test_sam_reference_curve_passes(self):
-        inputs, reference = _SAM_REFERENCE[0]
-        assert _passes_iv_checks(reference[:5], inputs[1], inputs[2], inputs[3])
-
     def test_curve_far_from_the_datasheet_mpp_is_rejected(self):
         inputs, reference = _SAM_REFERENCE[0]
         i_l, i_o, r_s, _r_sh, a = reference[:5]

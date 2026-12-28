@@ -42,18 +42,6 @@ def test_app_rejects_profile_config_at_construction(config, message):
 
 
 @pytest.mark.usefixtures("_patch_weather")
-def test_app_records_the_bundled_profile_in_provenance():
-    app = App(BASE)
-    app.simulate()
-    provenance = app.result()["provenance"]
-
-    assert provenance["resolved_config"]["load_profile"] == "demandlib_h0"
-    assert provenance["load_profile"]["key"] == "demandlib_h0"
-    assert provenance["load_profile"]["file"] == "h0SLP_demandlib_1000kwh_hourly.csv"
-    assert provenance["load_profile"]["packaged"] is True
-
-
-@pytest.mark.usefixtures("_patch_weather")
 def test_app_runs_a_custom_profile_and_records_its_file(tmp_path):
     _write_measured(tmp_path / "meter.csv")
     config = {

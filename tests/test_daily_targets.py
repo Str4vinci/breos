@@ -220,9 +220,6 @@ def test_the_refill_is_priced_where_the_battery_may_grid_charge():
     assert idle.terminal_cost == pytest.approx((4500.0 - idle.end_energy_wh) / 1000 * 0.02 / 0.95, rel=1e-12)
 
 
-# --- instructions, civil days and horizons ----------------------------------------
-
-
 # --- the wear cost ------------------------------------------------------------
 
 

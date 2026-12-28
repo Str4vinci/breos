@@ -1,7 +1,4 @@
-"""Represented shaded-string curves shared by the solver tests.
-
-Tests that scale the light patch ``IrradianceParts`` on this module.
-"""
+"""Represented shaded-string curves shared by the solver tests."""
 
 from dataclasses import replace
 
@@ -17,7 +14,7 @@ CASES = 16
 LAYOUTS = [(3, 1, None), (3, 2, -3.0), (2, 2, -5.5), (6, 1, -15.0)]
 
 
-def represented(seed, diodes, parallel, breakdown, cases=CASES, step=None, cable_ohm=0.2):
+def represented(seed, diodes, parallel, breakdown, cases=CASES, step=None, cable_ohm=0.2, light=1.0):
     rng = np.random.default_rng(seed)
     module = replace(
         get_module("Generic_400W"),
@@ -28,9 +25,9 @@ def represented(seed, diodes, parallel, breakdown, cases=CASES, step=None, cable
     azimuth = np.arange(cases) * 360 / cases
     one = np.ones(cases)
     parts = IrradianceParts(
-        beam=rng.uniform(300, 1100, cases),
+        beam=rng.uniform(300, 1100, cases) * light,
         circumsolar=one * 0,
-        sky=rng.choice([0.0, 5.0, 80.0], cases),
+        sky=rng.choice([0.0, 5.0, 80.0], cases) * light,
         other=one * 0,
         temp_cell=rng.uniform(-10, 65, cases),
         sun_azimuth=azimuth,

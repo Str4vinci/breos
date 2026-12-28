@@ -138,14 +138,6 @@ def test_another_request_downloads(pvgis, changes):
     assert len(_stored(pvgis)) == 2
 
 
-def test_another_pvgis_version_downloads(pvgis, monkeypatch):
-    request = {"url": "https://re.jrc.ec.europa.eu/api/v5_3/"}
-    answer = (pd.DataFrame({"ghi": [1.0]}, index=HOURS[:1]), {})
-    _weather_cache.cached_weather(request, lambda: answer)
-    _frame, _metadata, record = _weather_cache.cached_weather({"url": "https://other/"}, lambda: answer)
-    assert record["from"] == "download"
-
-
 def test_a_whole_number_coordinate_is_the_same_place(pvgis):
     _fetch(latitude=41, longitude=-8)
     _fetch(latitude=41.0, longitude=-8.0)

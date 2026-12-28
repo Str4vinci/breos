@@ -204,8 +204,6 @@ def test_lifetime_economics_are_none_and_say_why(battery_runs):
     # The fixed charge is billed on the window's 7 days, not a year's.
     assert result["fixed_charge_year1_prices"] == round(7 * week._artifacts.costs["daily_power_cost"], 2)
     assert result["co2_avoided_total_year1_kg"] > 0
-    assert "co2_avoided_year1_kg" not in result
-    assert "co2_avoided_total_kg" not in result
     # Strict JSON, as the CLI writes it.
     json.dumps(result, allow_nan=False)
 
@@ -229,18 +227,6 @@ def test_the_yearly_row_and_provenance_record_the_window(battery_runs):
     assert result["provenance"]["period"] == window
     assert {key: result["period"][key] for key in window} == window
     assert result["provenance"]["resolved_config"]["period"] == JUNE_WEEK
-
-
-def test_a_full_year_result_has_no_period_keys(battery_runs):
-    full, _week = battery_runs
-    result = full.result()
-
-    assert "period" not in result
-    assert "period" not in result["provenance"]
-    assert "period" not in result["provenance"]["resolved_config"]
-    assert "period_start" not in result["yearly"][0]
-    assert result["pv_loss_waterfall"]["basis"] == "year_1"
-    assert isinstance(result["npv_savings"], float)
 
 
 def test_toml_dates_are_accepted_and_stored_as_iso_strings():

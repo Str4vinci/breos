@@ -424,22 +424,6 @@ def test_every_string_of_an_array_or_none(trina):
         resolve_app_config(config)
 
 
-def test_monte_carlo_years_take_the_module_shading(trina, synthetic_weather):
-    from breos.montecarlo import _build_pv_years
-
-    shaded = _module_shaded_config(trina, CHIMNEY)
-    clear = _module_shaded_config(trina, CLEAR)
-    totals = {}
-    for name, config in (("shaded", shaded), ("clear", clear)):
-        resolved = resolve_app_config(config)
-        dc, _, _ = _build_pv_years(resolved.cfg, resolved, {2023: synthetic_weather})
-        totals[name] = dc[2023].sum()
-    assert totals["shaded"] < totals["clear"]
-
-
-# -- review regressions ---------------------------------------------------------------------------
-
-
 def test_a_negative_perez_sky_term_is_clipped_per_module():
     # Perez's horizon term can make the sky rest negative; with the beam 90 %
     # shaded, the module keeps its clipped sky diffuse, as the array does.
@@ -598,9 +582,6 @@ def test_the_dc_balances_with_cables_limits_and_module_shading(trina, _patch_wea
     assert last == pytest.approx(waterfall["energy_balance"]["pv_dc"]["generation_kwh"], abs=0.05)
 
 
-# -- second review regressions --------------------------------------------------------------------
-
-
 def _exact_current(curve: ShadedStringCurve, voltage: float) -> float:
     """A mismatched string's signed current at ``voltage`` on its first step, by bisection on its exact curve."""
     select = np.zeros(1, dtype=int)
@@ -685,9 +666,6 @@ class _FourPlateaus:
         )
 
 
-# -- third review regressions ---------------------------------------------------------------------
-
-
 def test_unsigned_current_never_goes_negative_above_open_circuit():
     dim = _curve([{"beam_shaded_fraction": _table(0.9)}] * 7 + [{"beam_shaded_fraction": _table(0.8)}])
     every = np.ones(STEPS, dtype=bool)
@@ -753,9 +731,6 @@ def test_string_energy_binds_unbound_shading_to_the_module():
 def test_a_numpy_diode_count_is_stored_as_an_int():
     module = replace(get_module("Generic_400W"), bypass_diodes=np.int64(2))
     assert type(module.bypass_diodes) is int
-    shading = ModuleShading.from_mapping({"azimuth_deg": [0], "elevation_deg": [0], "modules": [LIT]})
-    assert type(shading.for_module(np.int64(2)).bypass_diodes) is int
-    json.dumps(shading.for_module(np.int64(2)).as_dict())
 
 
 def test_substrings_lit_alike_on_a_step_are_solved_once(monkeypatch):

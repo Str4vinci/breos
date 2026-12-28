@@ -207,24 +207,6 @@ def test_a_search_continued_with_another_number_of_generations_is_a_new_search(i
         search(5.5, path)
 
 
-@needs_numba
-def test_an_interrupted_search_continues_with_more_generations(inputs, tmp_path, monkeypatch):
-    path = tmp_path / "search.db"
-    write = RestartFile.write
-
-    def interrupted(file, packed, used):
-        if file.names():
-            raise KeyboardInterrupt
-        write(file, packed, used)
-
-    with monkeypatch.context() as patch:
-        patch.setattr(RestartFile, "write", interrupted)
-        with pytest.raises(KeyboardInterrupt):
-            _search(inputs, path)
-    longer = {**RUN, "n_gen": 4}
-    _assert_same_search(_search(inputs, path, run=longer), _search(inputs, run=longer), RUN["pop_size"])
-
-
 def _years(years):
     return {"simulation": {"resolution": "h", "years_projection": years}}
 

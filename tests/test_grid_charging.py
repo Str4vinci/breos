@@ -72,9 +72,6 @@ def _window(config, temperature_c=25.0):
     return config.nominal_energy_wh * config.min_soc * f_cap, config.nominal_energy_wh * config.max_soc * f_cap
 
 
-# --- no-op instructions ---------------------------------------------------
-
-
 # --- conservation and origins under grid charging --------------------------
 
 

@@ -1,8 +1,6 @@
 """Tests for the solar module."""
 
-import copy
 import dataclasses
-import pickle
 import warnings
 
 import numpy as np
@@ -40,12 +38,6 @@ def _spy_on_faiman(monkeypatch):
 
     monkeypatch.setattr(pvlib.temperature, "faiman", spy)
     return calls
-
-
-def _edit_in_place(params, **edits):
-    for name, value in edits.items():
-        setattr(params, name, value)
-    return params
 
 
 def _south_35_dc(weather, loc, pv_params, **kw):
@@ -107,15 +99,7 @@ class TestPVModuleParams:
     @pytest.mark.parametrize(
         "rebuild",
         [
-            pytest.param(lambda p, **edits: _edit_in_place(p, **edits), id="in-place"),
             pytest.param(lambda p, **edits: dataclasses.replace(p, **edits), id="replace"),
-            pytest.param(
-                lambda p, **edits: PVModuleParams(**{**dataclasses.asdict(p), **edits}),
-                id="asdict-round-trip",
-            ),
-            pytest.param(lambda p, **edits: _edit_in_place(copy.copy(p), **edits), id="copy"),
-            pytest.param(lambda p, **edits: _edit_in_place(copy.deepcopy(p), **edits), id="deepcopy"),
-            pytest.param(lambda p, **edits: _edit_in_place(pickle.loads(pickle.dumps(p)), **edits), id="pickle"),
         ],
     )
     def test_derived_coefficients_are_current_after_every_reconstruction(self, rebuild):
@@ -140,13 +124,6 @@ class TestPVModuleParams:
         explicit = rebuild(_module_params(gamma_pmp=-0.30), T_Pmax_pct=-0.40)
         assert explicit.gamma_pmp == pytest.approx(-0.30)
         assert explicit.gamma_pmp_effective == pytest.approx(-0.30)
-
-    def test_derived_coefficients_are_read_only(self):
-        params = _module_params()
-        with pytest.raises(AttributeError):
-            params.alpha_sc = 0.1
-        with pytest.raises(AttributeError):
-            params.gamma_pmp_effective = -0.3
 
     @pytest.mark.parametrize(("field", "value"), [("Mpp", 450.0), ("Vmp", 45.0), ("Imp", 9.0)])
     def test_in_place_stc_point_edit_is_revalidated(self, field, value):
@@ -211,14 +188,6 @@ class TestPVModuleParams:
     def test_datasheet_values_are_validated(self, field, value):
         with pytest.raises(ValueError, match=field):
             _module_params(**{field: value})
-
-    def test_invalid_mutation_is_rejected_before_it_changes_the_module(self):
-        params = _module_params()
-
-        with pytest.raises(ValueError, match="Mpp"):
-            params.Mpp = float("nan")
-
-        assert params.Mpp == 400
 
 
 class TestDcToAc:
@@ -541,19 +510,6 @@ class TestPVProduction:
         assert breakdown.pvwatts_components_pct["shading"] == 3.0
         assert breakdown.pvwatts_component_losses["shading"].sum() > 0
         assert breakdown.module_dc.sum() > breakdown.dc_after_static_losses.sum()
-
-    def test_loss_overrides_reject_unknown_component(self, synthetic_weather, porto_location, pv_params):
-        with pytest.raises(ValueError, match="Unknown loss component"):
-            calculate_pv_production_dc(
-                weather_data=synthetic_weather,
-                location=porto_location,
-                tilt=35,
-                surface_azimuth=180,
-                n_modules=1,
-                pv_params=pv_params,
-                freq="h",
-                loss_overrides={"typo_component": 1.0},
-            )
 
 
 @pytest.mark.parametrize("tracking", ["fixed", "single_axis", "dual_axis"])

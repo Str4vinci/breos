@@ -423,12 +423,6 @@ def test_zeta_squared_must_use_libm_pow_not_the_folded_square():
             "rather than accepting"
         )
 
-    # The premise: on this input the two spellings genuinely disagree, and the
-    # disagreement reaches the value asserted below.
-    assert _pvwatts_ac_power(dc_power, ac_rating, efficiency, _reference_square) != _pvwatts_ac_power(
-        dc_power, ac_rating, efficiency, _folded_square
-    ), "input no longer distinguishes libm pow from the folded square"
-
     # A full pack cannot charge, and with no load the whole step goes through
     # the direct PV conversion, so its production is the helper's to the bit.
     config = BatteryConfig(

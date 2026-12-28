@@ -20,21 +20,12 @@ Two layers:
 """
 
 import json
-import sys
 from pathlib import Path
 
 import pytest
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
-VALIDATION_DIR = PROJECT_ROOT / "validation"
+VALIDATION_DIR = Path(__file__).resolve().parents[1] / "validation"
 BASELINE_PATH = VALIDATION_DIR / "baselines" / "breos_baseline.json"
-
-if str(PROJECT_ROOT) not in sys.path:
-    sys.path.insert(0, str(PROJECT_ROOT))
-
-pytestmark = pytest.mark.skipif(
-    not BASELINE_PATH.exists(), reason="validation baseline not present (see validation/README.md)"
-)
 
 REGRESSION_RTOL = 1e-3  # 0.1% — cross-platform numerical headroom, catches real drift
 MONTHLY_ABS_FLOOR_KWH = 0.5  # winter months are small; don't turn noise into failures
@@ -47,17 +38,14 @@ def _load_json(path):
         return json.load(f)
 
 
-if BASELINE_PATH.exists():
-    _BASELINE = _load_json(BASELINE_PATH)
-    _CASES = [
-        (key, model)
-        for key, entry in _BASELINE["locations"].items()
-        for model in entry["models"]
-        if (VALIDATION_DIR / "data" / "weather" / entry["weather_file"]).exists()
-    ]
-    _KEYS = sorted({key for key, _ in _CASES})
-else:  # pragma: no cover - guarded by pytestmark
-    _BASELINE, _CASES, _KEYS = None, [], []
+_BASELINE = _load_json(BASELINE_PATH)
+_CASES = [
+    (key, model)
+    for key, entry in _BASELINE["locations"].items()
+    for model in entry["models"]
+    if (VALIDATION_DIR / "data" / "weather" / entry["weather_file"]).exists()
+]
+_KEYS = sorted({key for key, _ in _CASES})
 
 _RESULT_CACHE = {}
 _POA_CACHE = {}

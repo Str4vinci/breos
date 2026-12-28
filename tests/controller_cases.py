@@ -13,7 +13,6 @@ import pandas as pd
 import pytest
 
 from breos._controller import ControllerDayDecision, ControllerDayInput
-from breos._dispatch import _ROW_COLUMNS
 from breos.battery import BatteryConfig, _simulate_core
 from breos.dispatch_instructions import DispatchInstructions
 from breos.projection import ProjectionYear, project_years
@@ -161,17 +160,6 @@ def _core(scenario: _Scenario, backend: str, *, controller=None, battery=None, r
         replay_seam=replay_seam,
         **kwargs,
     )
-
-
-def _assert_same_run(static, adapted) -> None:
-    for row, name in enumerate(_ROW_COLUMNS):
-        assert np.array_equal(static.buffers.matrix[row], adapted.buffers.matrix[row]), name
-    assert np.array_equal(static.buffers.replaced, adapted.buffers.replaced)
-    assert np.array_equal(static.buffers.replaced_capacity, adapted.buffers.replaced_capacity)
-    pd.testing.assert_frame_equal(
-        pd.DataFrame(static.degradation_tracking), pd.DataFrame(adapted.degradation_tracking), check_exact=True
-    )
-    assert static.aging == adapted.aging
 
 
 def _project(scenario: _Scenario, backend: str, years: int, *, controller=None, replay_seam=True):

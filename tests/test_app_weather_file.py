@@ -89,14 +89,6 @@ def test_weather_file_wins_over_the_cache(inputs, synthetic_weather):
     assert named["usable_ac_system_production_kwh"] > cached["usable_ac_system_production_kwh"]
 
 
-def test_weather_file_serves_a_coordinate_location(inputs):
-    location = {"latitude": 41.15, "longitude": -8.63, "timezone": "Europe/Lisbon"}
-
-    result = _run({**BASE, "location": location, "weather_file": "inputs/site_weather.csv"})
-
-    assert result["provenance"]["weather"]["path"] == str((inputs / "site_weather.csv").resolve())
-
-
 def test_a_compressed_weather_file_keeps_its_sidecar_metadata(tmp_path, monkeypatch, no_fetch):
     target = tmp_path / "porto.csv.gz"
     target.write_bytes(COMMITTED_TMY.read_bytes())

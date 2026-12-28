@@ -23,7 +23,6 @@ def test_arrays_inherit_top_level_tracking(_patch_weather):
     one_array = _dc_kwh({**SINGLE_AXIS, "pv_arrays": [{"modules": 10}]})
     fixed = _dc_kwh({"n_modules": 10})
 
-    # On develop the array ran fixed-tilt, matching `fixed`.
     assert one_array == pytest.approx(top_level, rel=1e-12)
     assert one_array != pytest.approx(fixed, rel=1e-3)
 
@@ -32,7 +31,6 @@ def test_arrays_inherit_top_level_tracker_geometry(_patch_weather):
     narrow = _dc_kwh({**SINGLE_AXIS, "pv_arrays": [{"modules": 10, "tracking": "single_axis"}]})
     default_angle = _dc_kwh({"pv_arrays": [{"modules": 10, "tracking": "single_axis"}]})
 
-    # On develop the array ignored the top-level 20 degree limit and used 60.
     assert narrow == pytest.approx(_dc_kwh({**SINGLE_AXIS, "n_modules": 10}), rel=1e-12)
     assert narrow != pytest.approx(default_angle, rel=1e-3)
 

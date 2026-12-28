@@ -12,8 +12,6 @@ from pvlib.location import Location
 
 from breos import tariffs
 from breos.battery import BatteryConfig
-from breos.economics import CostParams
-from breos.emissions import EmissionsParams
 from breos.load_profiles import load_profile
 from breos.pv_modules import get_module
 from breos.solar import PVProductionBreakdown, calculate_pv_production_dc
@@ -184,11 +182,6 @@ def write_multiyear_weather():
     return _write_multiyear_weather
 
 
-# ---------------------------------------------------------------------------
-# Stubbed projection year (optimizer wiring tests)
-# ---------------------------------------------------------------------------
-
-
 def _stub_projection_balance(monkeypatch, index, captured=None, **columns):
     """Replace the projection loop's summary run with a fixed per-step ledger.
 
@@ -209,8 +202,6 @@ def _stub_projection_balance(monkeypatch, index, captured=None, **columns):
             "Battery_Energy_End",
             "Battery_PV_Origin_Energy_End",
             "Battery_Grid_Origin_Energy_End",
-            "Battery_Replaced",
-            "Battery_Replaced_Capacity_Wh",
         ],
     )
     for name, values in columns.items():
@@ -249,29 +240,14 @@ def _stub_projection_balance(monkeypatch, index, captured=None, **columns):
     return frame
 
 
-# ---------------------------------------------------------------------------
-# Location
-# ---------------------------------------------------------------------------
-
-
 @pytest.fixture
 def porto_location():
     return Location(41.1579, -8.6291, tz="Europe/Lisbon")
 
 
-# ---------------------------------------------------------------------------
-# PV module
-# ---------------------------------------------------------------------------
-
-
 @pytest.fixture
 def pv_params():
     return get_module("Suntech_STP550S_STC")
-
-
-# ---------------------------------------------------------------------------
-# Load profile
-# ---------------------------------------------------------------------------
 
 
 @pytest.fixture
@@ -283,11 +259,6 @@ def sample_load():
         freq="h",
         timezone="UTC",
     )
-
-
-# ---------------------------------------------------------------------------
-# PV DC production (1 module, hourly, synthetic weather)
-# ---------------------------------------------------------------------------
 
 
 @pytest.fixture
@@ -303,69 +274,15 @@ def dc_production(synthetic_weather, porto_location, pv_params):
     )
 
 
-# ---------------------------------------------------------------------------
-# Battery config
-# ---------------------------------------------------------------------------
-
-
 @pytest.fixture
 def battery_config():
     return BatteryConfig(nominal_energy_wh=5000)
-
-
-# ---------------------------------------------------------------------------
-# Temperature series
-# ---------------------------------------------------------------------------
 
 
 @pytest.fixture
 def temperature_series(synthetic_weather):
     ambient = extract_ambient_temperature(synthetic_weather)
     return apply_indoor_temperature_model(ambient)
-
-
-# ---------------------------------------------------------------------------
-# Cost params (residential_pt style)
-# ---------------------------------------------------------------------------
-
-
-@pytest.fixture
-def cost_params():
-    return CostParams(
-        electricity_cost=0.2582,
-        electricity_sold_cost=0.04,
-        module_cost_per_w=0.125,
-        battery_cost_per_kwh=500.0,
-        dc_ac_ratio=1.25,
-        inverter_cost_per_kw=102.48,
-        inverter_cost_per_kw_nobatt=48.37,
-        installation_cost_per_module=350.0,
-        battery_installation_cost=350.0,
-        maintenance_cost_per_panel=10.0,
-        other_cost_per_module=50.0,
-        inflation_rate=0.02,
-        discount_rate=0.03,
-        pv_degradation_rate=0.005,
-    )
-
-
-# ---------------------------------------------------------------------------
-# Emissions params
-# ---------------------------------------------------------------------------
-
-
-@pytest.fixture
-def emissions_params():
-    return EmissionsParams(
-        average_grid_carbon_intensity_gco2_kwh=127.91,
-        year=2025,
-        country="Portugal",
-    )
-
-
-# ---------------------------------------------------------------------------
-# Helper: monkeypatch weather for App tests
-# ---------------------------------------------------------------------------
 
 
 def _patch_tmy_weather(monkeypatch, synthetic_weather):
@@ -393,11 +310,6 @@ def _patch_tmy_weather(monkeypatch, synthetic_weather):
 def _patch_weather(monkeypatch, synthetic_weather):
     """Monkeypatch fetch_tmy_weather_data so App tests never hit the network."""
     _patch_tmy_weather(monkeypatch, synthetic_weather)
-
-
-# ---------------------------------------------------------------------------
-# Guard: App must not fetch weather
-# ---------------------------------------------------------------------------
 
 
 @pytest.fixture
@@ -451,11 +363,6 @@ def small_mc_settings(tmp_path):
 
     weather = _write_multiyear_weather(tmp_path / "multi.csv")
     return MonteCarloSettings(weather_file=str(weather), n_runs=2, years_per_run=2, seed=3, collect_yearly=True)
-
-
-# ---------------------------------------------------------------------------
-# Sourced module datasheets in the catalog
-# ---------------------------------------------------------------------------
 
 
 @pytest.fixture

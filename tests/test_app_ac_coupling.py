@@ -131,9 +131,6 @@ def test_battery_replacement_cost_must_be_a_finite_non_negative_number(value):
         _resolve(battery_kwh=5, battery_replacement_cost=value)
 
 
-# --- results -----------------------------------------------------------------
-
-
 # --- currency and revaluation ------------------------------------------------
 
 
