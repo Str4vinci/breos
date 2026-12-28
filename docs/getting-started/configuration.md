@@ -978,7 +978,9 @@ mounting differs.
 The inverters replace `inverter_loading_ratio` and `inverter_ac_rating_kw`:
 the AC rating is the sum of `nominal_power_w`. When every inverter sets
 `inverter_efficiency`, their nameplate-weighted mean replaces the top-level
-`inverter_efficiency`. Modules may set `T_Vmp_pct` and `Max_System_Voltage`
+`inverter_efficiency`. A top-level value beside `inverters` is accepted only
+when it equals the value they give, so that the `resolved_config` of a result can
+be run again. Modules may set `T_Vmp_pct` and `Max_System_Voltage`
 (see {py:class}`~breos.pv_modules.PVModuleParams`). The check derives an
 unpublished Vmp coefficient from `T_Pmax_pct - T_Isc_pct`, and reports a
 missing module voltage rating.
