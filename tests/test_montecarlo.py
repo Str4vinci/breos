@@ -1,5 +1,6 @@
 """Tests for the Monte Carlo runner (weather + demand resampling)."""
 
+import json
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -582,7 +583,7 @@ def test_montecarlo_cli_labels_conditional_payback_statistics(monkeypatch, tmp_p
     weather = tmp_path / "weather.csv"
     weather.write_text("date\n")
     config = tmp_path / "mc.json"
-    config.write_text('{"location": "porto", "montecarlo": {"weather_file": "%s"}}' % weather)
+    config.write_text(json.dumps({**_base_config(), "montecarlo": {"weather_file": str(weather)}}))
     runs = pd.DataFrame(
         {"run": range(1, 11), "npv_savings": np.linspace(-900.0, 100.0, 10), "payback_year": [np.nan] * 9 + [5.0]}
     )
