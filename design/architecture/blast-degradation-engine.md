@@ -1,8 +1,8 @@
 # BLAST degradation engine
 
 **Status:** Implemented in 0.4.0. All 14 vendored BLAST-Lite cell models are
-enabled. Monte Carlo support, a resistance-fade mapping and acceleration are
-deferred.
+enabled. The Numba backend compiles them since 0.10.0. Monte Carlo support and a
+resistance-fade mapping are deferred.
 
 This note records the design of the opt-in BLAST degradation path. The
 default, validation, cell-to-pack, resistance and provenance rules are in

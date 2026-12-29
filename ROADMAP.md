@@ -44,15 +44,16 @@ each earlier default.
 ## Next releases
 
 - **0.11** — prices per time step, and support schemes.
-  - Dynamic tariffs, demand response signals, and export decided from prices
-    by the planner, for the home battery and the vehicle.
+  - Prices per hour or quarter hour from a file, with hourly planning of the
+    home battery, and a tariff that changes in a later project year (#402).
   - Loans and grants in the project economics, the internal rate of return,
     and the minimum support that makes a system economically viable.
+- **Later, not scheduled** — demand response signals, export decided from
+  prices by the planner, and prices per time step for the vehicle.
 - **1.0** — the rest of the recommended model defaults, with a documented
   upgrade note.
 
-Not yet scheduled: switching the system's tariff from a given project year
-(#402), and BLAST degradation under Monte Carlo.
+Not yet scheduled: BLAST degradation under Monte Carlo.
 
 ## Model accuracy and validation
 
@@ -79,7 +80,6 @@ Not yet scheduled: switching the system's tariff from a given project year
   economic uncertainty in Monte Carlo.
 - Price-aware dispatch strategies beyond the 0.7 fixed-target and daily
   persistence modes.
-- A tariff switch from a given project year (#402).
 - Export prices by energy origin: a separate price for stored PV, such as the
   German market premium under §19(3b)–(3c) EEG, once the Bundesnetzagentur's
   formulas for the eligible share are read.

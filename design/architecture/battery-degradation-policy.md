@@ -137,8 +137,8 @@ The executable isolation guard is
 `tests/test_battery.py::TestSimulateEnergyBalance::test_blast_resistance_output_is_diagnostic_only`.
 
 The Python path remains the accuracy and calibration reference. The optional
-Numba backend compiles the same within-day dispatch loop, keeps degradation in
-Python, and is bit-identical to the reference on one toolchain (see
+Numba backend compiles the same within-day dispatch loop and, since 0.10.0, the
+daily ageing step, and is bit-identical to the reference on one toolchain (see
 [Numba dispatch backend](numba-dispatch-backend.md)). The approximate
 whole-project screening kernels that BREOS once had were removed in 0.6.0. A
 faster path that does not reproduce the reference must not provide
