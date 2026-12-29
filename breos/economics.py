@@ -938,13 +938,12 @@ def _validated_year_rows(yearly_summary_df: pd.DataFrame, num_years: int) -> pd.
 
 
 def _values(frame: pd.DataFrame, column: str) -> np.ndarray:
-    """A column's numbers as a numpy array of the same precision; a missing value is NaN."""
+    """A column's numbers as a numpy array, floats in double precision; a missing value is NaN."""
     series = frame[column]
+    if pd.api.types.is_float_dtype(series.dtype):
+        return series.to_numpy(dtype=float, na_value=np.nan)
     if isinstance(series.dtype, np.dtype) and series.dtype != object:
         return series.to_numpy()
-    if pd.api.types.is_float_dtype(series.dtype):
-        precision = getattr(series.dtype, "numpy_dtype", float)
-        return series.to_numpy(dtype=precision, na_value=np.nan)
     return pd.to_numeric(series.astype(object).where(series.notna(), np.nan)).to_numpy()
 
 
@@ -1576,24 +1575,27 @@ def calculate_lcoe_from_projection(
     if total_investment is None:
         raise ValueError("total_investment is required when cost_projection.attrs does not record it")
 
+    def numbers(column: str) -> pd.Series:
+        return pd.to_numeric(cost_projection[column], errors="coerce").astype(float)
+
     years = (
-        pd.to_numeric(cost_projection["Year"], errors="coerce")
+        numbers("Year")
         if "Year" in cost_projection.columns
         else pd.Series(range(1, len(cost_projection) + 1), index=cost_projection.index)
     )
     discount_factors = _discount_factor(discount_rate, years)
 
-    production = pd.to_numeric(cost_projection["PV_Production_kWh"], errors="coerce").fillna(0.0)
+    production = numbers("PV_Production_kWh").fillna(0.0)
     operation = (
-        pd.to_numeric(cost_projection["Cost_Operation"], errors="coerce").fillna(0.0)
+        numbers("Cost_Operation").fillna(0.0)
         if "Cost_Operation" in cost_projection.columns
         else pd.Series(0.0, index=cost_projection.index)
     )
     if "Cost_Inverter_Replacement" in cost_projection.columns:
         # Paid at a year end, as O&M is.
-        operation = operation + pd.to_numeric(cost_projection["Cost_Inverter_Replacement"], errors="coerce").fillna(0.0)
+        operation = operation + numbers("Cost_Inverter_Replacement").fillna(0.0)
     replacement = (
-        pd.to_numeric(cost_projection["Cost_Replacement"], errors="coerce").fillna(0.0)
+        numbers("Cost_Replacement").fillna(0.0)
         if "Cost_Replacement" in cost_projection.columns
         else pd.Series(0.0, index=cost_projection.index)
     )
@@ -1601,8 +1603,7 @@ def calculate_lcoe_from_projection(
     # The replacement is discounted from the swap instant when the projection
     # carries it, matching how the NPV above books the same outlay.
     if "Replacement_Time_Years" in cost_projection.columns:
-        replacement_time = pd.to_numeric(cost_projection["Replacement_Time_Years"], errors="coerce")
-        # Filled in the Series, so a float32 time keeps its dtype in the power.
+        replacement_time = numbers("Replacement_Time_Years")
         replacement_discount_factors = _discount_factor(discount_rate, replacement_time.fillna(years))
     else:
         replacement_discount_factors = discount_factors

@@ -104,6 +104,10 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 
 ### Fixed
 
+- `value_year_rows`, `discount_cashflows` and `calculate_lcoe_from_projection` compute
+  in double precision when a column holds 32-bit floats. Rounding could report a
+  payback for a system that falls a cent short of it. Only callers that pass such
+  columns see other values: App, the optimizer and Monte Carlo do not use them.
 - `breos run --output` refuses a path that is the config, weather, load, battery
   temperature or car trip file of the run. It used to write the result over that
   file.
