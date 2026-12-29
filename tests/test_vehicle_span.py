@@ -1,14 +1,11 @@
 """The compiled pass over a vehicle run's days repeats the Python day loop bit for bit."""
 
-import copy
 import dataclasses
-import pickle
 
 import numpy as np
 import pandas as pd
 import pytest
 
-from breos import _vehicle_span
 from breos.battery import BatteryConfig, _build_final_degradation_state, _simulate_core
 from breos.degradation._native_day_kernel import MAX_MEAN_STEPS, pairwise_mean
 from breos.vehicle import VehicleConfig, resolve_vehicle_schedule
@@ -106,8 +103,6 @@ def test_compiled_days_match_the_python_loop(case, freq, day_closes):
         assert_frames_bit_equal(python.buffers.to_frame(python.rng), compiled.buffers.to_frame(compiled.rng))
         assert repr(compiled.vehicle_carry) == repr(python.vehicle_carry)
         assert compiled.vehicle_end_of_life_events == python.vehicle_end_of_life_events
-        assert len(compiled.vehicle_degradation_tracking) == 50
-        assert repr(list(compiled.vehicle_degradation_tracking)) == repr(list(python.vehicle_degradation_tracking))
         assert repr(compiled.degradation_tracking) == repr(python.degradation_tracking)
         assert repr(dataclasses.asdict(compiled.aging)) == repr(dataclasses.asdict(python.aging))
         assert repr(_build_final_degradation_state(compiled.lifecycle, compiled.aging)) == repr(
@@ -135,25 +130,6 @@ def test_pairwise_mean_adds_in_numpys_order():
             assert pairwise_mean(row[:n]) == float(np.add.reduce(row[:n])) / n
 
 
-def test_daily_records_build_only_when_read():
-    built = []
-    records = _vehicle_span.DailyRecords()
-    records.later(lambda: built.append(1) or [{"day": 0}])
-    records.append({"day": 1})
-    assert not built
-    assert records == [{"day": 0}, {"day": 1}]
-    assert built == [1] and len(records) == 2
-
-
-@pytest.mark.parametrize("copied", [copy.copy, copy.deepcopy, lambda records: pickle.loads(pickle.dumps(records))])
-def test_a_copy_of_the_daily_records_is_the_plain_list(copied):
-    records = _vehicle_span.DailyRecords()
-    records.append({"day": 0})
-    records.later(lambda: [{"day": 1}])
-    result = copied(records)
-    assert type(result) is list and result == [{"day": 0}, {"day": 1}]
-
-
 @needs_numba
 def test_a_carry_in_single_precision_is_summed_like_the_reference():
     runs = []
@@ -162,4 +138,3 @@ def test_a_carry_in_single_precision_is_summed_like_the_reference():
         carry = dataclasses.replace(first.vehicle_carry, fec_all_packs=np.float32(1.1))
         runs.append(_run({}, {}, freq="h", backend=backend, days=10, vehicle_carry=carry))
     assert repr(runs[0].vehicle_carry) == repr(runs[1].vehicle_carry)
-    assert repr(list(runs[0].vehicle_degradation_tracking)) == repr(list(runs[1].vehicle_degradation_tracking))

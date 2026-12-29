@@ -19,16 +19,13 @@ implementation, and the kernel holds only what an ordinary day does.
 
 from __future__ import annotations
 
-from collections import UserList
 from typing import TYPE_CHECKING, Any, Callable, NamedTuple, Optional, Sequence
 
 import numpy as np
 
 from breos._battery_span import (
-    _RECORD_FIELDS,
     SpanBattery,
     _adapter_model,
-    _closed_days,
     _compiled_native,
     _in_doubles,
     _ready_rainflow,
@@ -64,7 +61,6 @@ from breos._dispatch import (
     _dispatch_day,
 )
 from breos.degradation._native_day_kernel import (
-    D_MEAN_TEMPERATURE,
     DAY_RECORD_SIZE,
     H_RESISTANCE,
     HEALTH_SIZE,
@@ -305,47 +301,6 @@ def vehicle_span(
 # -- between the core and the kernel ------------------------------------------
 
 
-class DailyRecords(UserList):
-    """A list of daily records whose compiled days become dicts when it is first read.
-
-    The projection never reads them, and building them costs more than the
-    days they describe.
-    """
-
-    def __init__(self, records: Sequence[dict[str, Any]] = ()) -> None:
-        self._records = list(records)
-        self._waiting: list[Callable[[], list[dict[str, Any]]]] = []
-
-    @property
-    def data(self) -> list[dict[str, Any]]:  # type: ignore[override]
-        while self._waiting:
-            self._records.extend(self._waiting.pop(0)())
-        return self._records
-
-    def append(self, item: dict[str, Any]) -> None:
-        # Without reading ``data``: a day Python closes would build every day before it.
-        self._waiting.append(lambda: [item])
-
-    # Lazy only within the run that made it: a copy, and a pickle to another process, is the plain list.
-    def __copy__(self) -> list[dict[str, Any]]:  # type: ignore[override]
-        return list(self.data)
-
-    def __reduce__(self) -> tuple[Any, ...]:
-        return list, (list(self.data),)
-
-    def later(self, build: Callable[[], list[dict[str, Any]]]) -> None:
-        self._waiting.append(build)
-
-
-def _vehicle_day_records(times: "pd.DatetimeIndex", rows: np.ndarray) -> list[dict[str, Any]]:
-    """The records :meth:`VehicleLifecycle.close` appends."""
-    fields = (*_RECORD_FIELDS, "Mean_SOC_Absolute", "Mean_Temperature_C")
-    return [
-        {"Datetime": time, **dict(zip(fields, values, strict=True))}
-        for time, values in zip(times, rows[:, : D_MEAN_TEMPERATURE + 1].tolist(), strict=True)
-    ]
-
-
 # What the kernel takes for a pack the run does not have.
 _NO_RAINFLOW = RainflowArrays(
     np.empty((0, 2)),
@@ -530,11 +485,8 @@ class VehicleSpan:
         vehicle.fec_all = values[P_FEC_ALL_PACKS]
         vehicle.start_soc = values[P_START_SOC]
         vehicle.start_temperature = values[P_START_TEMPERATURE]
-        first, last, closing = _closed_days(lo, end, self._steps_per_day, n_steps)
-        index, vehicle_rows = self._index, self._vehicle_records[first:last]
-        vehicle.tracking.later(lambda: _vehicle_day_records(index[closing], vehicle_rows))
         if battery is not None:
             battery.store()
             if self._keep_battery_records:
-                battery_tracking.extend(battery.day_records(index, lo, end))
+                battery_tracking.extend(battery.day_records(self._index, lo, end))
         return end

@@ -147,8 +147,6 @@ class _NativeRainflowCounter:
 
     def _check_day(self, day: "DegradationDay", current_soc: float | None) -> None:
         """Reject a day that cannot continue the count from ``current_soc`` (None before the first sample)."""
-        if len(day.soc) != len(day.time_ticks):
-            raise ValueError("SOC and time arrays must have the same length")
         if day.step_seconds <= 0 or not np.isfinite(day.step_seconds):
             raise ValueError("step_seconds must be positive and finite")
         if self._step_seconds is None:
@@ -331,8 +329,6 @@ class DegradationDay:
     """Inputs shared by the native and BLAST daily lifecycle steps."""
 
     soc: np.ndarray
-    time_ticks: np.ndarray
-    ticks_per_second: float
     temperature_c: np.ndarray
     step_seconds: float
     start_soc: float

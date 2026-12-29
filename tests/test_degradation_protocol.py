@@ -121,8 +121,6 @@ def test_native_rainflow_scan_matches_the_per_sample_loop_on_edge_cases(kind, ra
             soc = trace[d * steps_per_day : (d + 1) * steps_per_day]
             day = DegradationDay(
                 soc=soc,
-                time_ticks=np.arange(len(soc), dtype=np.int64),
-                ticks_per_second=1.0,
                 temperature_c=np.zeros(len(soc)),
                 step_seconds=86400 / steps_per_day,
                 start_soc=start,
@@ -175,8 +173,6 @@ def test_cycles_counted_day_by_day_are_those_of_the_whole_series(steps_per_day, 
         counted += counter.step(
             DegradationDay(
                 soc=samples,
-                time_ticks=np.arange(steps_per_day, dtype=np.int64),
-                ticks_per_second=1.0,
                 temperature_c=np.full(steps_per_day, 20.0),
                 step_seconds=hours * 3600,
                 start_soc=float(soc[first]),
@@ -209,8 +205,6 @@ def test_a_repeated_swing_closes_on_the_same_day_whatever_its_last_digit(make_co
             soc = np.array([0.7, peak, 0.7, 0.5])
             day = DegradationDay(
                 soc=soc,
-                time_ticks=np.arange(4, dtype=np.int64),
-                ticks_per_second=1.0,
                 temperature_c=np.full(4, 20.0),
                 step_seconds=21600.0,
                 start_soc=start,

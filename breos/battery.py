@@ -75,7 +75,6 @@ from breos.inverter import (
     convert_units,
 )
 from breos.utils import (
-    _datetime_index_ticks,
     dominant_year,
     get_hours_per_step,
     remap_datetime_index_years,
@@ -1894,8 +1893,6 @@ def _apply_daily_degradation(
     *,
     step_index: int,
     step_times: pd.DatetimeIndex,
-    time_ticks: np.ndarray,
-    ticks_per_second: float,
     soc_absolute_day: np.ndarray,
     t_cell_day: np.ndarray,
     finalize_cycles: bool,
@@ -1947,8 +1944,6 @@ def _apply_daily_degradation(
         battery_config,
         DegradationDay(
             soc=soc_absolute_day,
-            time_ticks=time_ticks,
-            ticks_per_second=ticks_per_second,
             temperature_c=t_cell_day,
             step_seconds=hours_per_step * 3600.0,
             start_soc=aging.day_start_soc,
@@ -2204,7 +2199,6 @@ class _CoreRun:
     controller_instructions: Optional[DispatchInstructions] = None
     vehicle_carry: Optional[VehicleCarry] = None
     vehicle_end_of_life_events: Tuple[EndOfLifeEvent, ...] = ()
-    vehicle_degradation_tracking: Sequence[Dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass(frozen=True, slots=True)
@@ -2261,7 +2255,6 @@ class SimulationSummary:
     ledger_schema_version: str = LEDGER_SCHEMA_VERSION
     vehicle_carry: Optional[VehicleCarry] = None
     vehicle_end_of_life_events: Tuple[EndOfLifeEvent, ...] = ()
-    vehicle_degradation_tracking: Sequence[Dict[str, Any]] = field(default_factory=list)
     # The lowest health an end-of-life check of the span saw, before any swap;
     # None when the span aged no pack.
     lowest_soh_percent: Optional[float] = None
@@ -2396,7 +2389,6 @@ def _build_simulation_summary(
         final_degradation_state=final_state,
         vehicle_carry=core.vehicle_carry,
         vehicle_end_of_life_events=core.vehicle_end_of_life_events,
-        vehicle_degradation_tracking=core.vehicle_degradation_tracking,
         end_of_life_events=tuple(aging.end_of_life_events),
         weighted_sums=weighted_column_sums(columns, weights),
         in_service_t_cell_sum=float(np.sum(columns["T_cell"][: retiring + 1])) if retiring is not None else None,
@@ -2873,8 +2865,6 @@ def _simulate_core(
     vehicle_state: Dict[str, Any] = {}
     vehicle_lifecycle: Optional["VehicleLifecycle"] = None
     vehicle_temp = np.empty(0)
-    vehicle_ticks = np.empty(0, dtype=np.int64)
-    vehicle_ticks_per_second = 1.0
     if vehicle_config is not None:
         assert vehicle_schedule is not None
         if not vehicle_schedule.index.equals(rng) or vehicle_schedule.hours_per_step != hours_per_step:
@@ -2900,7 +2890,6 @@ def _simulate_core(
                 indoor_model={"enabled": False},
             ).to_numpy(dtype=float)
         )
-        vehicle_ticks, vehicle_ticks_per_second = _datetime_index_ticks(rng)
         initial_vehicle_soh = 1.0 if vehicle_carry is None else vehicle_carry.soh_fraction
         if not math.isfinite(initial_vehicle_soh) or not 0.0 <= initial_vehicle_soh <= 1.0:
             raise ValueError("vehicle carried health must be finite and between 0 and 1")
@@ -2990,8 +2979,6 @@ def _simulate_core(
             out.columns,
             lo=lo,
             hi=hi,
-            time_ticks=vehicle_ticks,
-            ticks_per_second=vehicle_ticks_per_second,
             temperature=vehicle_temp,
             hours=hours_per_step,
             step_time=rng[hi - 1],
@@ -3201,7 +3188,6 @@ def _simulate_core(
             hours_per_step=hours_per_step,
             vehicle_carry=final_vehicle_carry(),
             vehicle_end_of_life_events=() if vehicle_lifecycle is None else tuple(vehicle_lifecycle.events),
-            vehicle_degradation_tracking=[] if vehicle_lifecycle is None else vehicle_lifecycle.tracking,
         )
 
     # An AC-coupled battery's PV inverter converts as in a PV-only run,
@@ -3234,9 +3220,6 @@ def _simulate_core(
     # for the whole window and advanced here, between windows, so every
     # scientifically sensitive transition stays on this path regardless of
     # which backend ran the arithmetic inside the window.
-    # Slicing the DatetimeIndex once per day costs a measurable share of a
-    # compiled year, so the aging model gets views of one tick array instead.
-    time_ticks, ticks_per_second = _datetime_index_ticks(rng)
     # The horizon's steps after this span, and the fewest steps a new pack
     # must have left to serve; both count this span as one project year
     # (see BatteryConfig.replacement_min_remaining_years).
@@ -3435,8 +3418,6 @@ def _simulate_core(
             step_times=rng,
             # A summary reads only whether any period closed.
             keep_record=not summary_only,
-            time_ticks=time_ticks[window_start:window_end],
-            ticks_per_second=ticks_per_second,
             # Copied before the call so a replacement rewriting the closing
             # step's recorded state cannot reach the day the aging model saw.
             soc_absolute_day=out.columns["Battery_SOC_Absolute"][window_start:window_end].copy(),
@@ -3473,7 +3454,6 @@ def _simulate_core(
         hours_per_step=hours_per_step,
         vehicle_carry=final_vehicle_carry(),
         vehicle_end_of_life_events=() if vehicle_lifecycle is None else tuple(vehicle_lifecycle.events),
-        vehicle_degradation_tracking=[] if vehicle_lifecycle is None else vehicle_lifecycle.tracking,
         controller_carry=None if session is None else session.finish(),
         controller_instructions=None if session is None else session.instructions.executed(),
     )
@@ -3597,14 +3577,13 @@ def _detailed_frames(core: _CoreRun) -> Tuple[pd.DataFrame, float, pd.DataFrame,
 class _DetailedRun:
     """A detailed span with its carry states, for the projection loop's controller path.
 
-    The first six fields are what ``simulate_energy_balance(...,
-    return_degradation_state=True)`` returns; the controller carry and the
-    executed controller instructions are kept beside them so neither that
-    tuple nor the degradation payload changes.
+    The frames and states ``simulate_energy_balance(...,
+    return_degradation_state=True)`` returns, with the controller carry and
+    the executed controller instructions beside them, so neither that tuple
+    nor the degradation payload changes.
     """
 
     results_df: pd.DataFrame
-    total_pv_wh: float
     summary_df: pd.DataFrame
     n_replacements: int
     degradation_df: pd.DataFrame
@@ -3612,8 +3591,6 @@ class _DetailedRun:
     controller_carry: Optional[ControllerCarry]
     controller_instructions: Optional[DispatchInstructions]
     vehicle_carry: Optional[VehicleCarry] = None
-    vehicle_end_of_life_events: Tuple[EndOfLifeEvent, ...] = ()
-    vehicle_degradation_tracking: Sequence[Dict[str, Any]] = field(default_factory=list)
 
 
 def _simulate_detailed_run(
@@ -3629,10 +3606,9 @@ def _simulate_detailed_run(
     controller's; see :func:`_simulate_core`.
     """
     core = _simulate_core(pv_dc=pv_dc, houseload=houseload, finalize_degradation=finalize_degradation, **core_kwargs)
-    df, total_pv, summary_df, n_replacements, deg_df = _detailed_frames(core)
+    df, _, summary_df, n_replacements, deg_df = _detailed_frames(core)
     return _DetailedRun(
         results_df=df,
-        total_pv_wh=total_pv,
         summary_df=summary_df,
         n_replacements=n_replacements,
         degradation_df=deg_df,
@@ -3640,8 +3616,6 @@ def _simulate_detailed_run(
         controller_carry=core.controller_carry,
         controller_instructions=core.controller_instructions,
         vehicle_carry=core.vehicle_carry,
-        vehicle_end_of_life_events=core.vehicle_end_of_life_events,
-        vehicle_degradation_tracking=list(core.vehicle_degradation_tracking),
     )
 
 

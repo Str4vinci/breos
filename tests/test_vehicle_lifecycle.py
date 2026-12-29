@@ -167,13 +167,11 @@ def test_real_onboard_lifecycle_and_backend_parity(backend, freq, engine):
     core, frame = run(cfg, resolved, backend, pv=pv, load=load, temp=temp)
     assert 0.0 < core.vehicle_carry.soh_fraction < 1.0
     assert core.vehicle_carry.fec_all_packs > 0.0
-    assert len(core.vehicle_degradation_tracking) == 3
     assert core.vehicle_carry.degradation_state["degradation_engine"] == engine
     if backend == "numba":
         python, py_frame = run(cfg, resolved, "python", pv=pv, load=load, temp=temp)
         assert_frames_bit_equal(py_frame, frame)
         np.testing.assert_equal(python.vehicle_carry.degradation_state, core.vehicle_carry.degradation_state)
-        assert python.vehicle_degradation_tracking == core.vehicle_degradation_tracking
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
@@ -227,10 +225,6 @@ def test_year_seam_carries_lifecycle_endpoints_and_rainflow(backend, freq, engin
     assert_frames_bit_equal(frame, pd.concat([left, right], ignore_index=True))
     assert continuous.vehicle_carry.soh_fraction == second.vehicle_carry.soh_fraction
     assert continuous.vehicle_carry.fec_all_packs == second.vehicle_carry.fec_all_packs
-    assert (
-        continuous.vehicle_degradation_tracking
-        == first.vehicle_degradation_tracking + second.vehicle_degradation_tracking
-    )
 
 
 def test_a_project_keeps_the_swaps_of_earlier_years_and_allows_them_at_a_year_end(scripted):
@@ -260,7 +254,7 @@ def test_the_car_battery_ages_at_its_own_temperature(tmp_path, source, expected)
     extra = {"vehicle_temperature_series": pd.Series(30.0, index=pv.index)} if source == "independent" else {}
     schedule = timeline(pv.index, np.zeros(len(pv), dtype=bool))
     core, _ = run(vehicle(battery_temperature=setting), schedule, "python", temp=temp * 0.0 - 5.0, **extra)
-    assert core.vehicle_degradation_tracking[0]["Mean_Temperature_C"] == expected
+    assert core.vehicle_carry.degradation_state["day_start_temperature_c"] == expected
 
 
 def test_the_minimum_service_time_counts_a_part_of_a_year(scripted):

@@ -14,7 +14,6 @@ from typing import Callable, Mapping
 import numpy as np
 import pandas as pd
 
-from breos._vehicle_span import DailyRecords
 from breos.battery import EndOfLifeEvent, _mean
 from breos.degradation.native import check_carried_calendar_model
 from breos.degradation.protocol import (
@@ -98,15 +97,13 @@ class VehicleLifecycle:
         self.history = [] if carry is None else list(carry.end_of_life_events)
         self.elapsed_steps = 0 if carry is None else carry.elapsed_steps
         self.events: list[EndOfLifeEvent] = []
-        self.tracking = DailyRecords()
 
-    def _settle(self) -> float:
+    def _settle(self) -> None:
         terminal = self.lifecycle.finalize_cycles()
         self.fec_all += terminal.fec - self.fec
         self.fec = terminal.fec
         self.soh = terminal.soh_fraction
         self.cycle_deg += terminal.cycle_degradation
-        return terminal.cycle_degradation
 
     def close(
         self,
@@ -114,8 +111,6 @@ class VehicleLifecycle:
         *,
         lo: int,
         hi: int,
-        time_ticks: np.ndarray,
-        ticks_per_second: float,
         temperature: np.ndarray,
         hours: float,
         step_time: pd.Timestamp,
@@ -130,14 +125,11 @@ class VehicleLifecycle:
         day_temperature = temperature[lo:hi]
         day = DegradationDay(
             soc,
-            time_ticks[lo:hi],
-            ticks_per_second,
             day_temperature,
             hours * 3600.0,
             self.start_soc,
             self.start_temperature,
             finalize,
-            # Taken once here: the aging model and the day's record both read them.
             soc_mean=_mean(soc),
             temperature_mean_c=_mean(day_temperature),
         )
@@ -148,7 +140,6 @@ class VehicleLifecycle:
         self.fec = step.fec
         self.cycle_deg += step.cycle_degradation
         self.calendar_deg += step.calendar_degradation
-        cycle_deg = step.cycle_degradation
         self.start_soc = float(soc[-1])
         self.start_temperature = float(temperature[last])
         energy = float(columns["Vehicle_Energy_Onboard"][last])
@@ -177,7 +168,7 @@ class VehicleLifecycle:
             retire = True
             events.append(EndOfLifeEvent(last, step_time, "retired", "zero_health", self.soh * 100.0))
         if swap or retire:
-            cycle_deg += self._settle()
+            self._settle()
         # An outgoing pack owns its unresolved wear. Its current capacity
         # sets its SOC and any clipping before inventory is removed.
         cap = self.config.battery_kwh * 1000.0 * self.soh
@@ -231,21 +222,6 @@ class VehicleLifecycle:
         columns["Vehicle_SOH"][last] = self.soh
         capacity = self.config.battery_kwh * 1000.0 * self.soh
         columns["Vehicle_SOC_Absolute"][last] = energy / capacity if capacity > 0.0 else 0.0
-        record = dict(
-            Datetime=step_time,
-            SOH=self.soh * 100.0,
-            Cycle_Degradation=cycle_deg,
-            Calendar_Degradation=step.calendar_degradation,
-            Cumulative_Cycle_Degradation=self.cycle_deg,
-            Cumulative_Calendar_Degradation=self.calendar_deg,
-            Cumulative_FEC=self.fec,
-            Cumulative_FEC_All_Packs=self.fec_all,
-            Cumulative_Calendar_Seconds=self.calendar_seconds,
-            Mean_SOC_Absolute=day.mean_soc,
-            Mean_Temperature_C=day.mean_temperature_c,
-        )
-        record.update(self.lifecycle.tracking_fields(step))
-        self.tracking.append(record)
 
     def carry(self, columns: Mapping[str, np.ndarray], n_steps: int) -> VehicleCarry:
         snapshot = self.lifecycle.snapshot(day_start_soc=self.start_soc, day_start_temperature_c=self.start_temperature)

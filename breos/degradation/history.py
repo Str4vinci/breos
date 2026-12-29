@@ -36,8 +36,6 @@ class BatteryHistory:
         step_seconds = 86400 // STEPS_PER_DAY
         return DegradationDay(
             soc=self.day_soc(number),
-            time_ticks=(number * STEPS_PER_DAY + np.arange(1, STEPS_PER_DAY + 1)) * step_seconds,
-            ticks_per_second=1.0,
             temperature_c=np.full(STEPS_PER_DAY, float(self.temperature)),
             step_seconds=float(step_seconds),
             start_soc=self.max_soc,

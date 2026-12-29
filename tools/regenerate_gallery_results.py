@@ -1026,7 +1026,6 @@ def imposed_ageing(
         default_day_start_t_cell=float(temperature_c[0]),
     )
     per_day = int(round(86400.0 / step_seconds))
-    ticks = np.arange(per_day, dtype=float) * step_seconds
     cycle_loss = calendar_loss = 0.0
     first_end_of_life = None
     rows = []
@@ -1036,8 +1035,6 @@ def imposed_ageing(
             step = lifecycle.step(
                 DegradationDay(
                     soc=day_soc,
-                    time_ticks=ticks[: len(day_soc)],
-                    ticks_per_second=1.0,
                     temperature_c=day_t,
                     step_seconds=step_seconds,
                     start_soc=day_start_soc,
