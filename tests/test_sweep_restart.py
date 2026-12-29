@@ -350,7 +350,8 @@ def test_a_worker_reports_its_error_and_warnings_as_one_process_does(sweep, tmp_
     files = ", ".join(f'"{tmp_path.as_posix()}/{name}.csv"' for name in ("weather", "empty", "empty"))
     grid = f"weather_file = [{files}]\nn_modules = [6, 7]\n"
     one, two = (sweep("battery_kwh = 0.0\n", grid, 1, n_procs=n_procs) for n_procs in (1, 2))
-    assert one == two and one.startswith("breos: error: ")
+    # Without Numba, the hint to install it comes first.
+    assert one == two and one.splitlines()[-1].startswith("breos: error: ")
     assert "--n-procs must be at least 1" in sweep(base, "n_modules = [6]\n", 1, n_procs=0)
 
 
