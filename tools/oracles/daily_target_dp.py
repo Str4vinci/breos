@@ -28,7 +28,9 @@ health production physics gives. ``planned`` is what the same instructions
 deliver at the planner's fixed health, one dispatch call over the window,
 so the planned-against-delivered comparison isolates what health moving
 during the year changed. With perfect foresight and one plan for the whole
-window, the replayed cost and the plan's stage cost differ only by that.
+window, the replayed cost and the plan's stage cost differ only by that and,
+for an AC-coupled battery, by the PV inverter's night draw, which the stage
+cost leaves out.
 
 Days are the tariff's civil days (ADR 0002 A1), or with
 ``decision_boundary = "charge_window_start"`` (``--decision-boundary``) the
@@ -304,6 +306,8 @@ def daily_target_problem(case: ReplayCase, decision_boundary: str = "civil_day")
     spec = case.resolved.smart_charging
     if spec is None or spec.mode != "fixed_target":
         raise ValueError("The daily-target oracle needs a [smart_charging] table with mode = 'fixed_target'")
+    if spec.export_periods:
+        raise ValueError("The daily-target oracle does not price battery export; remove smart_charging.export_periods")
     _refuse_several_inverters(case)
     aligned = case.aligned_inputs()
     return DailyTargetProblem.from_tariff(
@@ -321,7 +325,8 @@ def daily_target_problem(case: ReplayCase, decision_boundary: str = "civil_day")
 def fixed_health_state(problem: DailyTargetProblem) -> dict[str, Any]:
     """The day state the planner dispatches every transition with, less the stored energy and instructions.
 
-    The same keys and values as the planner's own (``_DayEvaluator.state``).
+    The planner's own state (``_DayEvaluator.state``) with the PV inverter's night draw, which the planner
+    leaves out because no target changes it.
     """
     soh, eff_charge, eff_discharge = problem.health()
     config = problem.battery_config
@@ -330,13 +335,13 @@ def fixed_health_state(problem: DailyTargetProblem) -> dict[str, Any]:
     pv_chain = None
     if config.coupling == "ac" and config.nominal_energy_wh > 0.0:
         # ADR 0004 M7: forecast PV on the scalar curve row, at the full rating.
-        ac, loss, clip, _night = _pv_inverter_conversion(
+        ac, loss, clip, night = _pv_inverter_conversion(
             np.maximum(0.0, np.asarray(problem.pv_dc_w) * hours),
             battery_config=config,
             hours_per_step=hours,
             cap_wh=cap_wh,
         )
-        pv_chain = (ac, loss, clip, np.zeros(len(ac)))
+        pv_chain = (ac, loss, clip, np.zeros(len(ac)) if night is None else night)
     return {
         "battery_config": config,
         "battery_soh_decimal": soh,

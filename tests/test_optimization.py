@@ -574,6 +574,10 @@ def test_parallel_search_scores_and_reports_the_designs_of_a_serial_search(synth
     pd.testing.assert_frame_equal(serial.details["evaluated"], parallel.details["evaluated"])
     pd.testing.assert_frame_equal(serial.details["pareto"], parallel.details["pareto"])
     assert serial.details["evaluation_counts"] == parallel.details["evaluation_counts"]
+    # The problem still scores a design once its worker pool has closed.
+    design = [[5, 1, 35, 180]]
+    scores = [run.details["problem"].evaluate(design, return_values_of=["F"]) for run in (serial, parallel)]
+    np.testing.assert_array_equal(*scores)
 
     # The public Pareto columns, in their order and with their types, written
     # out rather than built by the code under test (as on 567df2a).

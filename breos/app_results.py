@@ -893,6 +893,10 @@ PERIOD_SKIPPED_FIELDS = (
     "co2_avoided_self_consumption_lifetime_kg",
     "co2_avoided_export_lifetime_kg",
     "co2_avoided_total_lifetime_kg",
+    "npv_savings_household_adjusted",
+    "household_adjusted_comparable",
+    "vehicle_benefit_npv",
+    "vehicle_benefit_comparable",
 )
 
 

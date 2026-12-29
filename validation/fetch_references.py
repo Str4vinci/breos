@@ -13,8 +13,8 @@ For each location in ``validation/locations.json`` this fetches, per source:
   Uses ``NREL_API_KEY`` (from developer.nlr.gov) if set, otherwise ``DEMO_KEY``
   (rate-limited but sufficient for the handful of validation sites).
 
-Each source is fetched independently and failures are recorded in the
-reference JSON instead of aborting, so partial refreshes work — e.g. run
+Each source is fetched independently and a failure is reported instead of
+aborting, and keeps the block already stored, so partial refreshes work — e.g. run
 ``--sources pvwatts`` later from a network that can reach
 ``developer.nlr.gov``. Existing reference JSONs are merged, not overwritten.
 
@@ -315,9 +315,11 @@ def main():
                 failures.append((key, "pvgis", str(exc)))
 
         if "pvwatts" in args.sources:
-            ref["pvwatts_v8"] = fetch_pvwatts(loc, system, losses)
-            if "error" in ref["pvwatts_v8"]:
-                failures.append((key, "pvwatts", ref["pvwatts_v8"]["error"]))
+            block = fetch_pvwatts(loc, system, losses)
+            if "error" in block:
+                failures.append((key, "pvwatts", block["error"]))
+            if "error" not in block or "annual_kwh" not in ref.get("pvwatts_v8", {}):
+                ref["pvwatts_v8"] = block
 
         with open(ref_path, "w") as f:
             json.dump(ref, f, indent=2, ensure_ascii=False)
@@ -325,7 +327,7 @@ def main():
         print(f"  saved {ref_path.relative_to(PROJECT_ROOT)}")
 
     if failures:
-        print("\nIncomplete fetches (recorded in the reference JSONs):")
+        print("\nIncomplete fetches (blocks already stored are kept):")
         for key, source, err in failures:
             print(f"  {key}/{source}: {err}")
     else:

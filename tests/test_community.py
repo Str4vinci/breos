@@ -190,7 +190,11 @@ def test_provenance_matches_app_and_is_sorted_json_safe(config, billing):
         app = App({**shared, **payload})
         app.simulate()
     actual = provenance["sites"]["apt-1"]
-    for key, value in app.result()["provenance"].items():
+    expected = app.result()["provenance"]
+    # The first run on an empty Numba cache is "cold", the App run after it "warm".
+    for record in (actual, expected):
+        record["execution"].pop("jit_cache", None)
+    for key, value in expected.items():
         assert actual[key] == value, key
     household = provenance["sites"]["apt-2"]
     assert household["load_profile"]["key"] == "demandlib_h0"

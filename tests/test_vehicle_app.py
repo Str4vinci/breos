@@ -492,6 +492,7 @@ def test_period_reports_vehicle_energy_without_lifetime_comparisons():
     assert result["npv_savings"] is None
     assert result["vehicle"]["household_adjusted_npv"] is None
     assert result["vehicle"]["vehicle_benefit"] is None
+    assert {"vehicle_benefit_npv", "npv_savings_household_adjusted"} <= set(result["period"]["skipped_fields"])
     assert result["vehicle"]["households"]["R2"]["totals"]["drive_served_kwh"] > 0
     for household in result["vehicle"]["households"].values():
         assert household["replacement_history"]

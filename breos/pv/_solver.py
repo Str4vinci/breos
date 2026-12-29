@@ -95,6 +95,16 @@ def _step_label(flat, shape, steps, location):
     return str(label)
 
 
+def no_finite_power(failed, total, steps, location):
+    """The error for steps on which a compiled solver found no finite power."""
+    label = _step_label(failed[0], (total,), steps, location)
+    equipment = "".join(f", {key}={value}" for key, value in location.items() if key != "steps")
+    return ValueError(
+        f"The compiled module shading solver found no finite power on {failed.size} of {total} steps, "
+        f"the first at step {label}{equipment}; use execution_backend='python'"
+    )
+
+
 def _problem(message, stage, bad, diode, steps, location):
     location = {**_location.get(), **(location or {})}
     flat = np.flatnonzero(bad)[0]

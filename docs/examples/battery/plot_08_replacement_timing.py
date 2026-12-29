@@ -155,11 +155,12 @@ table(
 # sphinx_gallery_start_ignore
 horizon = int(modules["projection_years"].iloc[0])
 cliff = counts["battery_replacements"].diff().fillna(0).gt(0)
+lines = []
 if cliff.any():
     count = int(counts.index[cliff][0])
     before, after = counts.loc[count - 1], counts.loc[count]
     days = (horizon - after["last_replacement_years"]) * 365
-    say(
+    lines.append(
         f"Going from {count - 1} to {count} modules, the replacement lands at "
         f"{after['last_replacement_years']:.4f} years, about {days:.0f} days before the {horizon}-year horizon. "
         f"NPV savings fall from {money(before['npv_savings'], currency)} to {money(after['npv_savings'], currency)}, "
@@ -169,6 +170,8 @@ if cliff.any():
         f"{money(before['npv_savings_terminal_adjusted'], currency)} to "
         f"{money(after['npv_savings_terminal_adjusted'], currency)}."
     )
+# The gallery shows a cell's output only when its last statement is an expression.
+say(*lines)
 # sphinx_gallery_end_ignore
 
 # %%

@@ -18,6 +18,7 @@ from __future__ import annotations
 import math
 from copy import deepcopy
 from dataclasses import fields
+from numbers import Real
 from typing import Any, Mapping
 
 from breos.app_config import (
@@ -161,9 +162,9 @@ def _real(minimum: float, maximum: float) -> Any:
     return keep
 
 
-def _scale(value: Any) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise TypeError("must be a number")
+def _scale(value: Any, where: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, Real):
+        raise TypeError(f"'{where}' must be a number; got {value!r}")
     return float(value)
 
 
@@ -173,7 +174,7 @@ def _dc_output_scale(value: Any, where: str) -> float:
     Clipping, charging and the part-load ratio all respond to it, which makes
     it the knob for a model that under-predicts measured yield.
     """
-    scale = _scale(value)
+    scale = _scale(value, where)
     if not math.isfinite(scale) or scale <= 0.0:
         raise ValueError("dc_output_scale must be finite and greater than 0")
     return scale
@@ -185,7 +186,7 @@ def _ac_output_scale(value: Any, where: str) -> float:
     Above 1 the inverter would deliver more than its nameplate and more AC
     than the DC entering it, and the reported inverter loss would pin at 0.
     """
-    scale = _scale(value)
+    scale = _scale(value, where)
     if not math.isfinite(scale) or not 0.0 < scale <= 1.0:
         raise ValueError(
             "ac_output_scale must be finite, greater than 0 and at most 1; it is applied after "
@@ -548,7 +549,7 @@ def _check_replacement_decision(battery: Mapping[str, Any]) -> None:
     if battery.get("replacement_decision", "threshold") != "economic":
         return
     eol = battery.get("eol_percentage")
-    if isinstance(eol, (int, float)) and not isinstance(eol, bool) and eol >= 1.0:
+    if eol is not None and float(eol) >= 1.0:
         raise ValueError("battery.replacement_decision = 'economic' needs battery.eol_percentage below 1")
 
 

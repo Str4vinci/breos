@@ -374,7 +374,7 @@ share = 100 * dod["periods_outside"] / dod["periods"]
 lines = [
     f"The depth-of-discharge flag is structural. The {100 * low:.0f}–{100 * high:.0f} % SOC window caps the daily "
     f"swing at about {100 * (high - low):.0f} %, the lower edge of every model's depth limits. A day can at best "
-    f"reach that edge, and on {share.min():.0f}–{share.max():.0f} % of days the swing is shallower still."
+    f"reach that edge, and on about {share.mean():.0f} % of days the swing is shallower still."
 ]
 for row in ranges[(ranges["input"] == "c_rate_charge") & (ranges["periods_outside"] > 0)].itertuples():
     nominal = (

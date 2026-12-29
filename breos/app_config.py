@@ -1635,7 +1635,7 @@ INDOOR_MODEL_TABLE = TableSpec(
 
 def _check_history_soc(table: dict[str, Any], where: str) -> None:
     history = BatteryHistory(**table)
-    if history.min_soc >= history.max_soc:
+    if history.cycles_per_day > 0 and history.min_soc >= history.max_soc:
         raise ValueError(
             f"'{where}.min_soc' ({history.min_soc:g}) must be below '{where}.max_soc' ({history.max_soc:g}); "
             "a battery that was only stored has cycles_per_day = 0 and rests at max_soc"
@@ -2605,7 +2605,7 @@ def _tariff_timezone(value: Any, where: str) -> str:
     timezone = text(value, where)
     try:
         ZoneInfo(timezone)
-    except ZoneInfoNotFoundError as exc:
+    except (ZoneInfoNotFoundError, ValueError) as exc:
         raise ValueError(f"Unknown IANA tariff timezone: {timezone!r} at '{where}'") from exc
     return timezone
 
@@ -3461,7 +3461,7 @@ def check_custom_location(loc: Mapping[str, Any], where: str) -> None:
         raise TypeError(f"'{where}.timezone' must be an IANA timezone string")
     try:
         ZoneInfo(loc["timezone"])
-    except ZoneInfoNotFoundError as exc:
+    except (ZoneInfoNotFoundError, ValueError) as exc:
         raise ValueError(f"Unknown IANA timezone: {loc['timezone']!r}") from exc
 
 
@@ -3532,7 +3532,7 @@ def _validate_pv_and_inverter(cfg: dict[str, Any], has_arrays: bool) -> None:
             PV_ARRAY_TABLE.validate(arr, f"pv_arrays[{i}]")
             if "modules" not in arr:
                 raise ValueError(f"'pv_arrays[{i}].modules' must be >= 1")
-            module = arr.get("module", cfg.get("pv_module"))
+            module = arr.get("module") or cfg.get("pv_module")
             mounting_keys = [key for key in _PV_ARRAY_MOUNTING_KEYS if key in arr]
             if mounting_keys and cfg.get("electrical_environment") is None:
                 raise ValueError(
@@ -3592,6 +3592,23 @@ def _module_shaded_arrays(cfg: Mapping[str, Any]) -> set[int]:
 
 def _validate_time_and_weather(cfg: dict[str, Any]) -> None:
     """Validate simulation horizon, resolution, and solar-model selections."""
+    start_date = cfg["start_date"]
+    # datetime subclasses date, so it is excluded before the date case.
+    if isinstance(start_date, date) and not isinstance(start_date, datetime):
+        start_date = start_date.isoformat()
+        cfg["start_date"] = start_date
+    elif not isinstance(start_date, str):
+        raise TypeError("'start_date' must be an ISO date string or datetime.date (YYYY-MM-DD)")
+    try:
+        start = date.fromisoformat(start_date)
+    except ValueError as exc:
+        raise ValueError("'start_date' must be a valid ISO date (YYYY-MM-DD)") from exc
+    if (start.month, start.day) != (1, 1):
+        raise ValueError(
+            f"'start_date' must be 1 January of the study year, got {cfg['start_date']!r}. BREOS simulates "
+            f"whole calendar years: weather, load and every projected year start on 1 January, so use "
+            f"'{start.year}-01-01'. To simulate part of the year, set [period]."
+        )
     cfg["irradiance_resampling"] = validate_irradiance_resampling(cfg["irradiance_resampling"])
     cfg["irradiance_decomposition"] = optional(choice(DECOMPOSITION_MODELS))(
         cfg["irradiance_decomposition"], "irradiance_decomposition"
@@ -3736,24 +3753,6 @@ def _validate_battery_and_degradation(cfg: dict[str, Any]) -> None:
         )
     _check_used_replacement_price(cfg)
     check_calendar_model(cfg["calendar_model"], "calendar_model")
-    start_date = cfg["start_date"]
-    # datetime subclasses date, so it is excluded before the date case.
-    if isinstance(start_date, date) and not isinstance(start_date, datetime):
-        start_date = start_date.isoformat()
-        cfg["start_date"] = start_date
-    elif not isinstance(start_date, str):
-        raise TypeError("'start_date' must be an ISO date string or datetime.date (YYYY-MM-DD)")
-    try:
-        start = date.fromisoformat(start_date)
-    except ValueError as exc:
-        raise ValueError("'start_date' must be a valid ISO date (YYYY-MM-DD)") from exc
-    if (start.month, start.day) != (1, 1):
-        raise ValueError(
-            f"'start_date' must be 1 January of the study year, got {cfg['start_date']!r}. BREOS simulates "
-            f"whole calendar years: weather, load and every projected year start on 1 January, so use "
-            f"'{start.year}-01-01'. To simulate part of the year, set [period]."
-        )
-
     cfg["battery_replacement_min_remaining_years"] = float(cfg["battery_replacement_min_remaining_years"])
 
     # Validated through breos.execution so App and Monte Carlo cannot disagree

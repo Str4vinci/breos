@@ -142,12 +142,8 @@ def daily_target_instructions(
     held = instructions.discharge_allowed & ~np.isnan(base)
     if held.any():
         reserve = np.where(held, np.nan_to_num(per_step, nan=0.0), reserve)
-    return DispatchInstructions(
-        discharge_allowed=instructions.discharge_allowed,
-        reserve_fraction=reserve,
-        grid_target_fraction=np.where(np.isnan(base), np.nan, per_step),
-        grid_charge_efficiency=instructions.grid_charge_efficiency,
-        grid_import_limit_w=instructions.grid_import_limit_w,
+    return replace(
+        instructions, reserve_fraction=reserve, grid_target_fraction=np.where(np.isnan(base), np.nan, per_step)
     )
 
 

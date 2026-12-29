@@ -1349,6 +1349,15 @@ def calculate_pv_production_dc_tracking(
     """
     if tracking not in _TRACKERS:
         raise ValueError(f"tracking must be 'single_axis' or 'dual_axis', got {tracking!r}")
+    settings = {
+        "axis_tilt": axis_tilt,
+        "axis_azimuth": axis_azimuth,
+        "dual_axis_max_tilt": dual_axis_max_tilt,
+        "location.altitude": location.altitude,
+    }
+    for name, value in settings.items():
+        if not np.isfinite(value):
+            raise ValueError(f"{name} must be a finite number; got {value!r}")
     return _one_array_breakdown(
         weather_data,
         location,

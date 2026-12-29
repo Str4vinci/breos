@@ -351,3 +351,19 @@ def test_hash_is_stable_content_based_and_sensitive_to_every_resolved_array(tmp_
 def test_schedule_refuses_an_invalid_simulation_index(index):
     with pytest.raises(ValueError, match="simulation index"):
         resolve_vehicle_schedule(rules(), index, timezone="Europe/Lisbon", reference_year=2026)
+
+
+def test_a_spreadsheet_trip_file_may_write_false_and_zero_beside_blank_cells(tmp_path):
+    from breos.vehicle.schedule import _read_segments
+
+    path = tmp_path / "trips.csv"
+    path.write_text(
+        "start,end,kind,energy_kwh,away_charging\n"
+        "2025-01-01 08:00,2025-01-01 09:00,drive,5,FALSE\n"
+        "2025-01-01 09:00,2025-01-01 17:00,park,0.0,TRUE\n"
+        "2025-01-01 17:00,2025-01-01 18:00,drive,5,\n"
+        "2025-01-02 09:00,2025-01-02 17:00,park,,FALSE\n"
+    )
+    segments = _read_segments(str(path), "Europe/Lisbon")
+    assert [segment.charging for segment in segments] == [False, True, False, False]
+    assert [segment.energy_wh for segment in segments] == [5000.0, 0.0, 5000.0, 0.0]

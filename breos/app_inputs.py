@@ -1081,6 +1081,8 @@ def prepare_planner_forecast(
     timings = []
     for path in spec.forecast_weather_files:
         raw = read_weather_csv(path)
+        if raw.empty:
+            raise ValueError(f"Weather from {path} has no timestamped rows")
         years = pd.Series(pd.DatetimeIndex(raw.index).year)
         year = int(years.mode().iloc[0])
         if source_year is None:

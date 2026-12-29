@@ -87,7 +87,7 @@ shown["Year-1 bill"] = [
 shown["Project cost"] = [
     costs.loc[(b, o), "project_cost"] for b, o in zip(shown["battery_kwh"], shown["offer"], strict=True)
 ]
-shown = shown.rename(
+shown = shown.rename_axis(columns=None).rename(
     columns={"battery_kwh": "Battery (kWh)", "offer": "Offer", **{b: f"NPV vs {b}" for b in baselines}}
 )
 table(shown, **{"Battery (kWh)": "g", **{f"NPV vs {b}": ".0f" for b in baselines}, "Year-1 bill": ".2f",

@@ -156,7 +156,7 @@ class TariffSchedule:
         timezone = _nonempty_text(self.timezone, "schedule.timezone")
         try:
             ZoneInfo(timezone)
-        except ZoneInfoNotFoundError as exc:
+        except (ZoneInfoNotFoundError, ValueError) as exc:
             raise ValueError(f"Unknown IANA tariff timezone: {timezone!r}") from exc
         object.__setattr__(self, "timezone", timezone)
 
@@ -1046,7 +1046,7 @@ def _check_timezone(schedule: TariffSchedule, timezone: str) -> str:
     name = _nonempty_text(timezone, "timezone")
     try:
         ZoneInfo(name)
-    except ZoneInfoNotFoundError as exc:
+    except (ZoneInfoNotFoundError, ValueError) as exc:
         raise ValueError(f"Unknown IANA timezone: {name!r}") from exc
     if name != schedule.timezone:
         raise ValueError(
@@ -1430,7 +1430,7 @@ def resolve_tariff(
     zone = _nonempty_text(timezone, "timezone")
     try:
         ZoneInfo(zone)
-    except ZoneInfoNotFoundError as exc:
+    except (ZoneInfoNotFoundError, ValueError) as exc:
         raise ValueError(f"Unknown IANA timezone: {zone!r}") from exc
     labels = _period_labels(period_labels)
     if len(labels) != len(resolved_index):

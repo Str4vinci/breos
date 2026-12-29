@@ -76,8 +76,8 @@ limitations for each dataset instead of combining them into one accuracy score.
 
 ## What the numbers mean
 
-BREOS is run with `isotropic` transposition, `perez` (the default), and
-focused model-choice variants for timestamp convention, IAM, PVsyst and SAPM
+BREOS is run with `isotropic` transposition, `perez`, `perez_diffuse` (the
+default transposition and diffuse IAM), and focused model-choice variants for timestamp convention, IAM, PVsyst and SAPM
 roof-temperature presets, and bifacial rear gain. Comparing isotropic and Perez
 against PVGIS quantifies the transposition effect. The bifacial rows compare the
 same 600 W module front-only and with infinite-sheds rear gain on the same

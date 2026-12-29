@@ -370,12 +370,19 @@ def _load_weather_years(
     """Read the weather file into per-year frames at the study resolution."""
     freq = cfg["resolution"]
     weather_by_year = _weather_years(settings.weather_file, target_year=settings.target_year)
+    complete = sorted(weather_by_year)
     if settings.weather_start_year is not None:
         weather_by_year = {
             year: frame for year, frame in weather_by_year.items() if year >= settings.weather_start_year
         }
     if settings.weather_end_year is not None:
         weather_by_year = {year: frame for year, frame in weather_by_year.items() if year <= settings.weather_end_year}
+    if complete and not weather_by_year:
+        raise ValueError(
+            f"No complete year of {settings.weather_file} lies between weather_start_year = "
+            f"{settings.weather_start_year} and weather_end_year = {settings.weather_end_year}; "
+            f"it has {', '.join(map(str, complete))}"
+        )
     if not weather_by_year:
         raise ValueError(
             f"No complete years found in weather file: {settings.weather_file}. "
@@ -1857,7 +1864,12 @@ def run_montecarlo(
             # The config's own request, "auto" by default; settings and the
             # execution block name the backend that ran.
             # An unbounded limit is written "inf", as JSON has no infinity.
-            "resolved_config": _infinity_as_text({**cfg, "execution_backend": resolved.requested_execution_backend}),
+            # TOML dates become text, so the record can be written as JSON.
+            "resolved_config": json.loads(
+                json.dumps(
+                    _infinity_as_text({**cfg, "execution_backend": resolved.requested_execution_backend}), default=str
+                )
+            ),
             "settings": asdict(settings),
             "available_weather_years": [int(y) for y in available_years],
             "solver": deepcopy(solver),

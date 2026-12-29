@@ -301,7 +301,14 @@ class ShadedStringCurve:
         )
 
     def _solve_compiled(
-        self, steps: _CompiledSteps, scale: np.ndarray, cable_ohm: float, v_min: float, v_max: float, limit: np.ndarray
+        self,
+        rows: np.ndarray,
+        steps: _CompiledSteps,
+        scale: np.ndarray,
+        cable_ohm: float,
+        v_min: float,
+        v_max: float,
+        limit: np.ndarray,
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """Each step's best power, its module-level current and the open-circuit voltage."""
         from breos.pv._shaded_string_kernel import solve_steps
@@ -315,10 +322,7 @@ class ShadedStringCurve:
         power, current, open_circuit = solve_in_threads(solve, len(scale), 50)
         failed = np.flatnonzero(~(np.isfinite(power) & np.isfinite(open_circuit)))
         if failed.size:
-            raise ValueError(
-                f"The compiled module shading solver found no finite power on {failed.size} of {power.size} steps "
-                f"({self._solver_location}); use execution_backend='python'"
-            )
+            raise _solver.no_finite_power(failed, power.size, rows, self._solver_location)
         return scale * power, current, open_circuit
 
     def kernel_string(self) -> KernelString:
@@ -363,11 +367,11 @@ class ShadedStringCurve:
         scale = self.scale[rows]
         unlimited = np.full(rows.size, np.inf)
         self.mpp_bare[rows], current, self.v_oc[rows] = self._solve_compiled(
-            steps, scale, 0.0, -np.inf, np.inf, unlimited
+            rows, steps, scale, 0.0, -np.inf, np.inf, unlimited
         )
         power = self.mpp_bare[rows]
         if self.cable_ohm != 0:
-            power, current, _ = self._solve_compiled(steps, scale, self.cable_ohm, -np.inf, np.inf, unlimited)
+            power, current, _ = self._solve_compiled(rows, steps, scale, self.cable_ohm, -np.inf, np.inf, unlimited)
         self.mpp[rows] = power
         self.i_mp[rows] = scale * current
         with np.errstate(divide="ignore", invalid="ignore"):
@@ -833,7 +837,9 @@ class ShadedStringCurve:
                 limit = np.where(scale > 0, current_limit / scale, np.inf)
             if self._compiled is not None:
                 chosen = _CompiledSteps(*(values[select] for values in self._compiled))
-                power, current, _ = self._solve_compiled(chosen, scale, self.cable_ohm, v_min, v_max, limit)
+                power, current, _ = self._solve_compiled(
+                    self.mismatched[select], chosen, scale, self.cable_ohm, v_min, v_max, limit
+                )
             else:
                 power, current = self._refine(
                     select, self._table_i[select], self._table_v[select], True, limit, v_min, v_max

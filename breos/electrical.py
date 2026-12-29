@@ -1009,12 +1009,11 @@ def string_limited_dc(setup: ElectricalSetup, arrays: Sequence[Any], *, compiled
     string_mismatch: dict[int, np.ndarray] = {}
     input_parallel: dict[tuple[int, int], np.ndarray] = {}
     conductor_c = setup.environment.conductor_c
-    position = {id(s): i for i, s in enumerate(setup.strings)}
     # Each inverter's delivered power and operating voltage, after its own limits.
     inverter_delivered: list[np.ndarray] = []
     inverter_voltages: list[np.ndarray] = []
     for number, inverter in enumerate(setup.inverters):
-        fed = [s for s in setup.strings if s.inverter == number]
+        fed = [(i, s) for i, s in enumerate(setup.strings) if s.inverter == number]
         if not fed:
             inverter_delivered.append(np.zeros(len(index)))
             inverter_voltages.append(np.zeros(len(index)))
@@ -1026,32 +1025,31 @@ def string_limited_dc(setup: ElectricalSetup, arrays: Sequence[Any], *, compiled
         start_v = inverter.startup_voltage_v - _TOLERANCE
         # The inputs' operating voltages, weighted by the power each delivers.
         voltage_power = np.zeros(len(index))
-        by_input: dict[int, list[PVString]] = defaultdict(list)
-        for string in fed:
-            by_input[string.mppt].append(string)
-        for mppt_index, members in sorted(by_input.items()):
+        by_input: dict[int, list[tuple[int, PVString]]] = defaultdict(list)
+        for position, string in fed:
+            by_input[string.mppt].append((position, string))
+        for mppt_index, placed in sorted(by_input.items()):
             with _solver.solver_scope(inverter=number, mppt=mppt_index):
                 spec = inverter.mppts[mppt_index]
                 assert spec.max_input_current_a is not None
                 string_limit = math.inf if spec.max_string_input_current_a is None else spec.max_string_input_current_a
+                members = [s for _, s in placed]
                 resistance = {id(s): s.cable_resistance_ohm(conductor_c) for s in members}
-                plain = [s for s in members if s.module_shading is None]
-                shaded = [s for s in members if s.module_shading is not None]
+                plain = [(i, s) for i, s in placed if s.module_shading is None]
+                shaded = [(i, s) for i, s in placed if s.module_shading is not None]
                 # Strings of one array with one cable resistance are identical.
                 groups = [
                     _StringGroup(
                         arrays[array],
-                        sum(s.parallel for s in plain if (s.array, resistance[id(s)]) == (array, ohm)),
+                        sum(s.parallel for _, s in plain if (s.array, resistance[id(s)]) == (array, ohm)),
                         ohm,
                         members[0].modules,
                         {
                             "array": array,
-                            "string": tuple(
-                                position[id(s)] for s in plain if (s.array, resistance[id(s)]) == (array, ohm)
-                            ),
+                            "string": tuple(i for i, s in plain if (s.array, resistance[id(s)]) == (array, ohm)),
                         },
                     )
-                    for array, ohm in sorted({(s.array, resistance[id(s)]) for s in plain})
+                    for array, ohm in sorted({(s.array, resistance[id(s)]) for _, s in plain})
                 ]
                 for group in groups:
                     if group.cable_ohm > 0:
@@ -1064,16 +1062,16 @@ def string_limited_dc(setup: ElectricalSetup, arrays: Sequence[Any], *, compiled
                     compiled
                     and in_parallel
                     and bool(shaded)
-                    and all(compiled_solver_applies(arrays[s.array].irradiance_parts) for s in shaded)
+                    and all(compiled_solver_applies(arrays[s.array].irradiance_parts) for _, s in shaded)
                 )
                 if shaded:
                     curves = []
-                    for string in shaded:
+                    for position, string in shaded:
                         assert string.module_shading is not None
                         breakdown = arrays[string.array]
                         if breakdown.irradiance_parts is None:
                             raise ValueError("A string with module_shading needs its array's irradiance parts")
-                        with _solver.solver_scope(string=position[id(string)], array=string.array):
+                        with _solver.solver_scope(string=position, array=string.array):
                             curve = ShadedStringCurve(
                                 string.module_shading,
                                 breakdown.irradiance_parts,
@@ -1089,7 +1087,7 @@ def string_limited_dc(setup: ElectricalSetup, arrays: Sequence[Any], *, compiled
                         )
                         mismatch += reference - curve.mpp_bare
                         wiring += np.clip(curve.mpp_bare - curve.mpp, 0.0, None)
-                        string_mismatch[position[id(string)]] = curve.own_mean_power() - curve.mpp_bare
+                        string_mismatch[position] = curve.own_mean_power() - curve.mpp_bare
                         curves.append(curve)
                     sources: list[Any] = [_GroupSource(group) for group in groups] + [_CurveSource(c) for c in curves]
                     solve: Callable[..., tuple[np.ndarray, np.ndarray, np.ndarray]] = partial(_curves_power, sources)

@@ -6,8 +6,8 @@ For every location in ``validation/locations.json`` with a weather file under
 ``breos.solar.calculate_pv_production_ac`` for the focused model variants in
 ``validation.common.MODEL_CONFIGS`` and writes monthly/annual energies,
 annual front-side POA (kWh/m²), and DC nameplate (kW) to
-``validation/results/breos_results.json``. The variants cover the shipped
-isotropic default, Perez, timestamp and IAM choices, roof temperature, and
+``validation/results/breos_results.json``. The variants cover
+isotropic and Perez transposition, timestamp and IAM choices, roof temperature, and
 front-only/rear-gain comparisons including equal-nameplate module counts.
 POA is an independent pvlib Perez transposition of the same weather, computed
 once per location and shared across variants to normalize the PR comparison.
@@ -75,6 +75,13 @@ def main():
 
     system, locations = load_spec()
     keys = args.locations or list(locations)
+    unknown = [key for key in keys if key not in locations]
+    if unknown:
+        parser.error(f"unknown location(s): {', '.join(unknown)}; available: {', '.join(locations)}")
+    if args.write_baseline:
+        missing = [key for key in locations if key not in keys or find_weather_file(key) is None]
+        if missing:
+            parser.error(f"--write-baseline needs every location with its weather file; missing: {', '.join(missing)}")
 
     results = {
         "breos_version": breos.__version__,

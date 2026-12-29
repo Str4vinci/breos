@@ -17,7 +17,7 @@ because it records which backend ran. Everything else must not.
 
 Usage:
     python tools/parity/app_parity.py                # every scenario
-    python tools/parity/app_parity.py c2             # one scenario
+    python tools/parity/app_parity.py c2_balanced    # one scenario
 """
 
 from __future__ import annotations

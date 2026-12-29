@@ -808,7 +808,7 @@ def _resolve_degradation_engine(
         if (engine_key == "native" and state_engine != "native") or (
             engine_key == "blast" and state_engine not in (None, "blast")
         ):
-            raise ValueError(f"initial_degradation_state requires degradation_engine={state_engine!r}")
+            raise ValueError(f"initial_degradation_state must hold a {engine_key!r} degradation state")
         if engine_key == "native":
             check_carried_calendar_model(initial_degradation_state, battery_config.calendar_model, "battery")
     if engine_key == "blast" and not blast_model:

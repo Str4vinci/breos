@@ -299,6 +299,8 @@ class SmartChargingSpec:
             self._check_forecast()
         check_period_overlap(self.charge_periods, self.discharge_periods, self.overlap_policy)
         check_export_periods(self.export_periods, self.export_min_soc, self.charge_periods, self.discharge_periods)
+        if self.export_periods and self.export_min_soc is None:
+            raise ValueError("'smart_charging.export_periods' needs 'smart_charging.export_min_soc'")
 
     def _check_forecast(self) -> None:
         """Fill and check the forecast settings of a planner spec (ADR 0002 A20); check_mode_settings pairs them."""

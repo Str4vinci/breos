@@ -212,7 +212,7 @@ paired Monte Carlo; see [ADR 0005](../adr/0005-vehicle-to-home.md).
 
 These items are not implemented:
 
-- Live tariffs, market prices, FX conversion and currencies other than EUR.
+- Live tariffs, market prices and FX conversion.
 - 30-minute input, and boundary policies that approximate a boundary.
 - Calendars that advance across project years (A2).
 - Inverter netting of PV and grid-charge AC flows (A6).

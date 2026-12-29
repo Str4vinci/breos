@@ -4,6 +4,7 @@ __pycache__/
 dist/
 build/
 .cache/
+.cache.sqlite
 .coverage
 coverage.xml
 *.egg

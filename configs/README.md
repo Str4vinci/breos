@@ -13,7 +13,8 @@ configs/
 
 - **`examples/`** holds CLI configs: single-run inputs for `breos run`, plus
   dedicated `sweep` and Monte Carlo examples. Every file here validates with
-  `breos validate-config`.
+  `breos validate-config`, except `community-portugal.toml`: an energy community
+  runs from Python with `breos.Community(config).simulate()`.
   `breos run` and `breos sweep` download a PVGIS TMY for the location unless a
   matching `weather/<location>_tmy_<years>_<source>.csv` file is in the
   directory you run from.
@@ -93,6 +94,9 @@ breos list load-profiles
 | [`quarterly-tariff-berlin.toml`](examples/quarterly-tariff-berlin.toml) | The `germany-berlin.toml` system on calendar-month (quarterly) seasons with illustrative §14a-style windows |
 | [`smart-charging-portugal.toml`](examples/smart-charging-portugal.toml) | The `time-of-use-portugal.toml` system with fixed-target grid charging off peak |
 | [`tariff-comparison.toml`](examples/tariff-comparison.toml) | Three offers, with and without a battery, in one `breos sweep` |
+| [`vehicle-to-home-portugal.toml`](examples/vehicle-to-home-portugal.toml) | An electric car that supplies the house (`[vehicle]`) |
+| [`vehicle-to-grid-portugal.toml`](examples/vehicle-to-grid-portugal.toml) | An electric car that also exports to the grid |
+| [`community-portugal.toml`](examples/community-portugal.toml) | An energy community with shared PV, for `breos.Community` in Python |
 | [`montecarlo.toml`](examples/montecarlo.toml) | Monte Carlo over weather years + demand (`breos montecarlo`) |
 | [`external-rlp.toml`](examples/external-rlp.toml) | Using non-bundled, licensed load profiles |
 
@@ -126,8 +130,6 @@ Load it from Python and pass it to
   overrides. The `[sweep]` and `[montecarlo]` tables are read by their dedicated
   CLI commands; sweep entries can use quoted dotted keys such as
   `"costs.electricity_cost"`.
-- BREOS rejects unknown top-level keys rather than silently applying
-  defaults, so configs with nested model sections, inheritance, or
-  simulation-type blocks are **not** accepted. Translate the values you need
-  into the flat keys shown in `pv-plus-battery.toml` (and `[montecarlo]` for
-  Monte Carlo studies).
+- BREOS rejects unknown keys and tables rather than silently applying
+  defaults. The [configuration key reference](../docs/getting-started/config-reference.md)
+  lists the tables it accepts, such as `[tariff]` and `[[inverters]]`.

@@ -157,6 +157,10 @@ def _vehicle_study_year1(result: dict[str, Any]) -> dict[str, Any] | None:
     return yearly[0] if yearly else None
 
 
+def _years(count: int) -> str:
+    return "1 year" if count == 1 else f"{count} years"
+
+
 def _battery_block(result: dict[str, Any]) -> list[str]:
     degradation = result.get("degradation") or {}
     final_soh = _value(degradation, "final_soh_pct")
@@ -170,7 +174,7 @@ def _battery_block(result: dict[str, Any]) -> list[str]:
     if result.get("period"):
         title = "Battery at the end of the period"
     else:
-        title = f"Battery over {years} years" if years else "Battery"
+        title = f"Battery over {_years(years)}" if years else "Battery"
     return [title, _row("Health at the end", _number(final_soh, 1), "%", note)]
 
 
@@ -202,7 +206,7 @@ def _economics_block(result: dict[str, Any]) -> list[str]:
     economics = provenance.get("economics") or {}
     years = len(result.get("yearly") or [])
     title = "Economics"
-    details = [f"{years} years" if years else "", currency]
+    details = [_years(years) if years else "", currency]
     discount_rate = _value(economics, "discount_rate")
     if discount_rate is not None:
         details.append(f"{_number(discount_rate * 100, 1).removesuffix('.0')} % discount rate")
@@ -212,9 +216,9 @@ def _economics_block(result: dict[str, Any]) -> list[str]:
     lines += _metric_row(result, "Net present value", "npv_savings", currency)
     payback = result.get("payback_year")
     if payback is not None:
-        lines.append(_row("Discounted payback", str(payback), "years"))
+        lines.append(_row("Discounted payback", str(payback), "year" if payback == 1 else "years"))
     else:
-        lines.append(_text_row("Discounted payback", f"not within {years} years" if years else "not reached"))
+        lines.append(_text_row("Discounted payback", f"not within {_years(years)}" if years else "not reached"))
     lines += _percent_row(result, "Yearly return", "irr")
     if _value(result, "financed_npv") is not None:
         lines += _metric_row(result, "Own money on day one", "own_money", currency)

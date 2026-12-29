@@ -7,7 +7,7 @@ steady-state cost would understate the gain; reporting it as warm would
 overstate it.
 
 Usage:
-    python tools/benchmark_montecarlo.py --runs 8 --procs 1 10
+    python tools/benchmark_montecarlo.py --weather-file <file> --runs 8 --procs 1 10
 """
 
 from __future__ import annotations

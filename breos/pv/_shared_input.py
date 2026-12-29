@@ -137,10 +137,5 @@ def solve_shared(
     failed = np.flatnonzero(~np.isfinite(solved.free + solved.power))
     if failed.size:
         location = {**_solver.solver_location(), **(location or {})}
-        label = _solver._step_label(failed[0], (steps.size,), steps, location)
-        equipment = "".join(f", {key}={value}" for key, value in location.items() if key != "steps")
-        raise ValueError(
-            f"The compiled module shading solver found no finite power on {failed.size} of {steps.size} steps, "
-            f"the first at step {label}{equipment}; use execution_backend='python'"
-        )
+        raise _solver.no_finite_power(failed, steps.size, steps, location)
     return solved

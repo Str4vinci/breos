@@ -337,7 +337,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.blast_checkout,
             allow_unexpected_commit=args.allow_unexpected_commit,
         )
-        if source_commit != PINNED_BLAST_COMMIT and args.source_version is None:
+        if source_commit != PINNED_BLAST_COMMIT and not args.source_version:
             raise ParityGenerationError(
                 "--source-version is required with --allow-unexpected-commit so an upstream update cannot "
                 "silently retain the old version"

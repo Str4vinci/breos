@@ -102,6 +102,14 @@ def _timestamp(value: Any, timezone: str) -> pd.Timestamp:
         ) from exc
 
 
+def _blank_or_zero(value: Any) -> bool:
+    """Whether a cell is empty or a zero, also in a column a blank cell made text."""
+    try:
+        return value == "" or float(value) == 0.0
+    except ValueError:
+        return False
+
+
 def _read_segments(path: str, timezone: str) -> list[_Segment]:
     frame = pd.read_csv(path, keep_default_na=False)
     required = {"start", "end", "kind"}
@@ -120,6 +128,7 @@ def _read_segments(path: str, timezone: str) -> list[_Segment]:
             raise ValueError("Vehicle trip kind must be 'drive' or 'park'")
         energy = 0.0
         charging = False
+        flag = str(row.get("away_charging", "")).lower()
         if kind == "drive":
             try:
                 if isinstance(row.get("energy_kwh"), bool):
@@ -129,14 +138,13 @@ def _read_segments(path: str, timezone: str) -> list[_Segment]:
                 raise ValueError("Vehicle drive segment needs finite non-negative energy_kwh") from exc
             if not np.isfinite(energy) or energy < 0:
                 raise ValueError("Vehicle drive segment needs finite non-negative energy_kwh")
-            if row.get("away_charging", "") not in ("", False, "false", "False"):
+            if flag not in ("", "false", "0", "0.0"):
                 raise ValueError("Vehicle drive segment cannot have away_charging")
         else:
-            flag = str(row.get("away_charging", "")).lower()
             if flag not in ("true", "false"):
                 raise ValueError("Vehicle park segment needs away_charging = true or false")
             charging = flag == "true"
-            if row.get("energy_kwh", "") not in ("", 0, "0"):
+            if not _blank_or_zero(row.get("energy_kwh", "")):
                 raise ValueError("Vehicle park segment cannot have driving energy_kwh")
         segments.append(_Segment(start, end, kind, energy, charging))
     return segments

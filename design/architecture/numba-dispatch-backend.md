@@ -25,7 +25,7 @@ transition between days and years:
 - replacement decisions; and
 - the stored energy and origin balances carried across days and years.
 
-The Python backend is the default. Selecting `numba`, through the App and
+The Python backend was the original default (see [Default backend](#default-backend)). Selecting `numba`, through the App and
 Monte Carlo `execution_backend` key or the optimizer's `execution_backend`
 argument, validates the optional dependency before a simulation or
 trajectory begins.
@@ -36,6 +36,11 @@ backend is selected.
 The removed `breos.numba_kernels` module (deleted in 0.6.0) compiled whole
 projects, including degradation and replacement. It is not coming back:
 it duplicated science that must stay in one place.
+
+**Amended for 0.10.** With native ageing, the Numba backend runs ordinary days,
+ageing included, in one compiled call (`breos/_battery_span.py`). Replacement,
+retirement, end of life, the closing of the last rainflow cycles and failed
+checks still go back to Python.
 
 ### Default backend
 
@@ -141,10 +146,9 @@ Use `tools/benchmark_montecarlo.py` and `tools/benchmark_optimization.py` to
 measure the workload and hardware that matter to a deployment.
 
 Cold compilation is visible for a single App run but is amortized across a
-large study and cached for later processes. Once dispatch is compiled, most
-remaining trajectory time is Python-side degradation work. Extending compilation
-across that boundary would duplicate scientifically sensitive model logic and is
-outside this design.
+large study and cached for later processes. The original design left the
+degradation work in Python; since 0.10 native ageing is compiled with the
+dispatch, see the amendment in [Boundary](#boundary).
 
 Parallelism has one owner. Use the serial day kernel inside process-parallel
 candidate or trajectory evaluation; do not add a parallel kernel on top and

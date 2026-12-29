@@ -609,7 +609,10 @@ def _read_weather_frame(filepath: str | os.PathLike[str]) -> pd.DataFrame:
     one (``date``, ``datetime``, ``time``). A file with neither raises
     ``ValueError``.
     """
-    df = pd.read_csv(filepath)
+    try:
+        df = pd.read_csv(filepath)
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"Weather file {filepath} is not UTF-8 text: {exc}") from exc
     try:
         return _index_on_timestamps(df, df.columns[0])
     except (ValueError, TypeError, IndexError) as exc:
@@ -1487,7 +1490,13 @@ def resample_to_15min(
             capped_counts=capped_counts,
         )
 
-    numeric_df = df_hourly.select_dtypes(include=[np.number])
+    # One text cell makes pandas read a whole column as text; its numbers still count.
+    numeric_df = df_hourly.copy()
+    for col in df_hourly.select_dtypes(exclude=[np.number, "datetime", "datetimetz", "timedelta", "bool"]).columns:
+        numbers = pd.to_numeric(df_hourly[col], errors="coerce")
+        if numbers.notna().any():
+            numeric_df[col] = numbers.astype(float)
+    numeric_df = numeric_df.select_dtypes(include=[np.number])
 
     for col in numeric_df.columns:
         y_original = numeric_df[col].to_numpy(dtype=float, na_value=np.nan)
@@ -1720,9 +1729,9 @@ def preload_weather_by_year(
     """
     Pre-load weather CSV once and split into per-year DataFrames.
 
-    Each year's dates are remapped to *target_year* so the resulting
-    DataFrames can be used directly in simulation. If the target is a leap
-    year, 29 February copies 28 February. Incomplete years are skipped with
+    Each year's dates are remapped to *target_year*. Set the ``date`` column
+    as the index (``frame.set_index("date")``) before a simulation. If the
+    target is a leap year, 29 February copies 28 February. Incomplete years are skipped with
     a warning.
 
     Args:

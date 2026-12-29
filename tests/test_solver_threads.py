@@ -66,7 +66,7 @@ def test_each_step_keeps_its_own_limit_and_cable(monkeypatch):
     solved = []
     for threads in (1, 3):
         monkeypatch.setattr(execution, "solver_threads", lambda threads=threads: threads)
-        solved.append(curve._solve_compiled(steps, scale, 2.0, 20.0, 150.0, limit))
+        solved.append(curve._solve_compiled(curve.mismatched, steps, scale, 2.0, 20.0, 150.0, limit))
     for one, several in zip(*solved, strict=True):
         assert one.tobytes() == several.tobytes()
 

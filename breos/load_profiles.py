@@ -506,10 +506,14 @@ def load_meter_readings(
     path = Path(file)
     if not path.is_file():
         raise FileNotFoundError(f"Meter file not found: {path}")
-    reads = [
-        _read_profile_csv(path, False, ((column, unit),), unit, "15min", False)
-        for column in (import_column, export_column)
-    ]
+    reads = []
+    for column in (import_column, export_column):
+        try:
+            reads.append(_read_profile_csv(path, False, ((column, unit),), unit, "15min", False))
+        except ValueError as exc:
+            # The profile reader calls every file a load profile.
+            problem = str(exc).removeprefix(f"Load profile {path} ")
+            raise ValueError(f"Meter file {path}, column {column!r}: {problem}") from exc
     imported, exported = (read[0][LOAD_COLUMN].to_numpy() for read in reads)
     instants, sha256 = reads[0][-2:]
     stamps = pd.read_csv(path, usecols=[0]).iloc[:, 0].dropna()

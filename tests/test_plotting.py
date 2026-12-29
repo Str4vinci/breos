@@ -7,6 +7,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from breos.io import load_results
 
@@ -51,3 +52,17 @@ def test_load_results_reads_dst_csvs_and_path_inputs(tmp_path):
     assert load_results(str(path)).index.equals(loaded.index)
     assert loaded["Datetime_UTC"].is_monotonic_increasing
     assert loaded["Datetime_UTC"].diff().dropna().nunique() == 1
+
+
+def test_a_week_and_an_end_date_cover_their_own_days():
+    plt = pytest.importorskip("matplotlib.pyplot")
+    from breos.plotting import plot_battery_soh_timeseries, weekly_graphs
+
+    index = pd.date_range("2023-01-01", periods=8760, freq="h")
+    results = pd.DataFrame({"Datetime": index, "PV_Production": 1.0, "Houseload": 1.0, "Battery_SOH": 100.0})
+    # 1 January 2023 is also in an ISO week 52, that of 2022.
+    week = weekly_graphs(results, 52)
+    assert "25 Dec 2023 to 31 Dec 2023" in week.axes[0].get_title("left")
+    health = plot_battery_soh_timeseries(results, end_date="2023-01-02")
+    assert len(health.axes[0].lines[0].get_xdata()) == 48
+    plt.close("all")

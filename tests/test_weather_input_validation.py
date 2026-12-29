@@ -345,3 +345,11 @@ def test_finite_measured_noise_still_needs_poa_nan_cleanup(
     assert all(np.isnan(raw_poa[0][name][12]) for name in ("poa_global", "poa_diffuse", "poa_sky_diffuse"))
     assert np.isfinite(power).all()
     assert power.sum() > 0
+
+
+def test_resampling_names_the_text_cell_of_a_column_read_as_text(tiny_weather):
+    weather = tiny_weather.copy()
+    weather["temp_air"] = weather["temp_air"].astype(str)
+    weather.loc[weather.index[5], "temp_air"] = "-"
+    with pytest.raises(ValueError, match="'temp_air' has 1 values that are not finite numbers"):
+        resample_to_15min(weather)

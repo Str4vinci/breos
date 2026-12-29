@@ -330,6 +330,10 @@ class LpBoundProblem:
         if self.battery_config.coupling != "dc":
             # Its physics is the hybrid inverter's; None would read as no grid charge.
             raise NotImplementedError("the LP bound models a DC-coupled battery only (ADR 0004)")
+        if self.battery_config.inverter_conversion is not None:
+            raise NotImplementedError(
+                "the LP bound models the PVWatts inverter curve only: no efficiency curve, derating or AC cable"
+            )
         if efficiency is not None and not (math.isfinite(efficiency) and 0.0 < efficiency <= 1.0):
             raise ValueError("'grid_charge_efficiency' must be between 0 (exclusive) and 1 (inclusive), or None")
         if math.isnan(self.grid_import_limit_w) or self.grid_import_limit_w <= 0.0:

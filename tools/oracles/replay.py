@@ -37,7 +37,7 @@ from breos.app_inputs import AppRuntimeDependencies, PreparedSimulationInputs, p
 from breos.battery import AlignedSimulationInputs, BatteryConfig, align_simulation_inputs
 from breos.dispatch_instructions import DispatchInstructions
 from breos.execution import config_has_battery
-from breos.projection import CarryState, YearInstructions, build_battery_config
+from breos.projection import CarryState, YearInstructions, build_battery_config, starting_pack, used_pack_carry
 from breos.runners import app as app_runner
 from breos.runners.app import SimulationArtifacts
 from breos.smart_charging import resolve_instructions
@@ -115,7 +115,9 @@ class ReplayCase:
 
     def battery_config(self) -> BatteryConfig:
         """The battery the first project year runs, at the state of health it starts with."""
-        return build_battery_config(self.resolved.cfg, self.resolved, initial_soh=CarryState().soh_pct)
+        pack = starting_pack(self.resolved.cfg)
+        carry = used_pack_carry(pack) or CarryState()
+        return build_battery_config(self.resolved.cfg, self.resolved, initial_soh=carry.soh_pct)
 
     def configured_instructions(self) -> DispatchInstructions:
         """What App dispatches with: the ``[smart_charging]`` instructions, or greedy no-ops without them."""

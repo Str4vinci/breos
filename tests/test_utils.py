@@ -51,6 +51,7 @@ def test_safe_path_slug_accepts_valid(name, expected):
         "porto.bad",
         "porto\x00null",
         "a" * 65,
+        "porto\n",
     ],
 )
 def test_safe_path_slug_rejects_unsafe(name):

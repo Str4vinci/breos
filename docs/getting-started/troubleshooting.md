@@ -76,10 +76,11 @@ To choose a backend by name, set the App configuration key
 optimization entry point. `"numba"` without the extra stops the run before it
 starts. The first run in a new environment compiles the kernels, which takes
 some seconds; the compiled code is cached on disk for later runs.
-The backend chooses a battery dispatch loop, a native rainflow scan and the
-solver of strings with module shading, and nothing else. A PV-only study
-without module shading takes the same vectorized balance either way; `numba`
-for one changes only the toolchain recorded in its provenance.
+The backend chooses the battery dispatch loop, the native rainflow scan, the
+solver of strings with module shading, and the inverter conversion of each step
+when an efficiency curve, an AC cable or temperature derating is set. A PV-only
+study with none of these settings takes the same vectorized balance either way;
+`numba` for one changes only the toolchain recorded in its provenance.
 
 Core imports, help, option discovery, and configuration validation do not load
 Matplotlib. If an actual plotting command reports that its configuration

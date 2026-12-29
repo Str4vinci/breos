@@ -146,11 +146,14 @@ def test_app_validates_policy(value):
 
 
 @pytest.mark.parametrize("policy", ["clear_sky_energy_conserving", "quadrature"])
-def test_app_passes_and_records_explicit_policy(monkeypatch, policy):
+def test_app_passes_and_records_explicit_policy(monkeypatch, tmp_path, policy):
     from tools.generate_app_golden import synthetic_weather
 
     source = synthetic_weather()
     source.attrs[WEATHER_METADATA_KEY] = {"radiation_time_basis": "interval_mean", "timestamp_label_basis": "left"}
+    # App calls load_weather only where a weather folder exists.
+    (tmp_path / "weather").mkdir()
+    monkeypatch.chdir(tmp_path)
     monkeypatch.setattr("breos.app.load_weather", lambda *args, **kwargs: source)
     received = []
 

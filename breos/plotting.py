@@ -94,6 +94,8 @@ def _energy_columns(df: pd.DataFrame) -> Tuple[pd.DataFrame, Dict[str, str]]:
     series together give the whole grid export.
     """
     columns = [c for c in _ENERGY_LABELS if c in df.columns]
+    if not columns:
+        raise ValueError(f"results_df has none of the energy-flow columns: {', '.join(_ENERGY_LABELS)}")
     frame = df[columns].copy()
     labels = {c: _ENERGY_LABELS[c] for c in columns}
     sources = [
@@ -861,7 +863,8 @@ def weekly_graphs(
 
     Args:
         results_df: Energy balance results DataFrame
-        week_number: ISO week of the year to plot (1-53)
+        week_number: ISO week of the year to plot (1-53). When the results
+            hold it in two ISO years, the year with more of its steps is plotted.
         results_directory: Directory to save ``week_<n>_profile.png`` in.
             None returns the figure open without saving it.
 
@@ -871,8 +874,12 @@ def weekly_graphs(
     """
     df = _local_time_indexed(results_df)
 
-    df["Week"] = cast(pd.DatetimeIndex, df.index).isocalendar().week
-    week_data = df[df["Week"] == week_number]
+    iso = cast(pd.DatetimeIndex, df.index).isocalendar()
+    in_week = (iso.week == week_number).to_numpy()
+    if in_week.any():
+        # The same ISO week can hold days at both ends of a year; plot the fuller one.
+        in_week &= (iso.year == iso.year[in_week].mode().iloc[0]).to_numpy()
+    week_data = df[in_week]
 
     if week_data.empty:
         warnings.warn(f"No data found for week {week_number}", UserWarning, stacklevel=2)
@@ -1237,7 +1244,12 @@ def plot_battery_soh_timeseries(
     if start_date:
         df = df[df.index >= _on_index_clock(start_date, df.index)]
     if end_date:
-        df = df[df.index <= _on_index_clock(end_date, df.index)]
+        end = pd.Timestamp(end_date)
+        if end == end.normalize():
+            # A date without a time of day includes that whole day.
+            df = df[df.index < _on_index_clock(end + pd.Timedelta(days=1), df.index)]
+        else:
+            df = df[df.index <= _on_index_clock(end, df.index)]
 
     if "Battery_SOH" not in df.columns:
         warnings.warn("Battery_SOH column not found in results", UserWarning, stacklevel=2)
@@ -1287,8 +1299,6 @@ def plot_monthly_comparison(
 
     frame, labels = _energy_columns(df)
     columns = list(frame.columns)
-    if not columns:
-        raise ValueError(f"results_df has none of the energy-flow columns: {', '.join(_ENERGY_LABELS)}")
 
     monthly = _on_wall_clock(_power_frame_to_energy_kwh(frame, _result_instants(results_df))).resample("ME").sum()
     monthly["Month"] = cast(pd.DatetimeIndex, monthly.index).strftime("%b")

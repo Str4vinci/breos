@@ -1232,10 +1232,10 @@ class _RestartFileRunner:
 def _search_workers(problem: Any, n_procs: int) -> Iterator[Any]:
     """The pool that scores ``problem``'s designs, or None for one process. An error stops it at once."""
     pool = None
+    runner = problem.elementwise_runner
     if n_procs > 1:
         pool = multiprocessing.Pool(n_procs, initializer=_initialize_search_worker, initargs=(problem,))
         problem.elementwise_runner = _WorkerPoolRunner(pool)
-    runner = problem.elementwise_runner
     try:
         yield pool
     except BaseException:
@@ -1926,10 +1926,10 @@ try:
             return "Projected_Financed_NPV" if financed else "Projected_NPV"
 
         def __getstate__(self):
-            # Exclude elementwise_runner from pickling as it contains the Pool object.
+            # A pool cannot be pickled; the copy scores in its own process.
             # The scored designs stay in the parent.
             state = self.__dict__.copy()
-            state["elementwise_runner"] = None
+            state["elementwise_runner"] = _serial_elementwise_runner
             state["scored"] = {}
             state["score_requests"] = {}
             return state
@@ -2548,7 +2548,7 @@ def _refuse_unsaved_study(config: Mapping[str, Any]) -> None:
 
 
 def _worker_count(n_procs: Any) -> int:
-    if isinstance(n_procs, bool) or int(n_procs) < 1:
+    if isinstance(n_procs, bool) or int(n_procs) != n_procs or n_procs < 1:
         raise ValueError("n_procs must be a positive integer")
     return int(n_procs)
 

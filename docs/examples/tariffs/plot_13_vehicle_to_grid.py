@@ -48,11 +48,12 @@ table(report.reset_index())
 # -----------------
 
 if comparison["comparable"]:
-    say(
+    text = (
         "The discounted vehicle benefit over V2H is "
         f"{money(comparison['npv'], currency)} after the equipment premium and pack wear. "
         "This includes "
         f"{money(comparison['vehicle_export_revenue_npv'], currency)} of discounted vehicle export revenue."
     )
 else:
-    say(f"The vehicle comparison is unavailable because {comparison['reason']}.")
+    text = f"The vehicle comparison is unavailable because {comparison['reason']}."
+say(text)
