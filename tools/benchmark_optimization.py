@@ -106,6 +106,8 @@ FIXED_TARGET: dict[str, Any] = {
 # A 93 % end of life makes the witness pack reach its replacement within a
 # three-year horizon.
 BATTERY_EOL_PERCENTAGE = 0.93
+# The default, 3 years, would refuse every replacement in that horizon.
+REPLACEMENT_MIN_REMAINING_YEARS = 1
 CONSTRAINTS = {"budget": 100000.0, "max_area_m2": 100.0}
 AZIMUTH = 180.0
 # (modules, battery kWh, tilt): the replacement-sensitive design of the
@@ -476,6 +478,7 @@ def study_config(
         "battery": {
             "temperature": "weather",
             "eol_percentage": BATTERY_EOL_PERCENTAGE,
+            "replacement_min_remaining_years": REPLACEMENT_MIN_REMAINING_YEARS,
             "enable_resistance_fade": cfg["enable_resistance_fade"],
         },
         "costs": costs,
@@ -915,6 +918,7 @@ def build_report(
             "tariff": TARIFF,
             "smart_charging": FIXED_TARGET,
             "battery_eol_percentage": BATTERY_EOL_PERCENTAGE,
+            "replacement_min_remaining_years": REPLACEMENT_MIN_REMAINING_YEARS,
             "constraints": CONSTRAINTS,
             "fixed_azimuth": AZIMUTH,
             "witness_design": dict(zip(("modules", "battery_kwh", "tilt"), WITNESS_DESIGN)),
