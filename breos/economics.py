@@ -17,6 +17,9 @@ import pandas as pd
 
 from breos.tariffs import DEFAULT_CURRENCY
 
+# Default battery and replacement cost per kWh of battery capacity (currency/kWh)
+BATTERY_REPLACEMENT_COST_PER_KWH: float = 500.0
+
 # Where a replacement year carries no recorded instant, the outlay is booked
 # at the middle of that year. The simulation records the real instant and the
 # runners carry it through, so this covers summaries built before the instant
@@ -120,7 +123,7 @@ class CostParams:
 
     # Equipment costs
     module_cost_per_w: float = 0.125  # currency/W
-    battery_cost_per_kwh: float = 500.0  # currency/kWh
+    battery_cost_per_kwh: float = BATTERY_REPLACEMENT_COST_PER_KWH  # currency/kWh
     dc_ac_ratio: float = 1.25  # DC/AC sizing ratio for inverter CAPEX
     inverter_cost_per_kw: float = 102.48  # currency/kW (with battery)
     inverter_cost_per_kw_nobatt: float = 48.37  # currency/kW (without battery)

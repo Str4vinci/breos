@@ -76,6 +76,10 @@ class RepairEvent:
     replaced_max_w: float
     energy_wh: float
 
+    def to_dict(self) -> dict[str, Any]:
+        """Return the event as a strict-JSON-serialisable dict."""
+        return asdict(self)
+
 
 @dataclass(frozen=True)
 class InputRepairReport:
@@ -144,7 +148,7 @@ class InputRepairReport:
         every value is a str, int, finite float, bool, None, list or dict.
         """
         record = asdict(self)
-        record["events"] = list(record["events"])
+        record["events"] = [event.to_dict() for event in self.events]
         return record
 
 
