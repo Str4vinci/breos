@@ -40,6 +40,7 @@ import math
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -57,8 +58,9 @@ SCHEMA = "breos-app-golden-v1"
 
 # Fields that record where and how a run happened rather than what it found.
 EXCLUDED_PREFIXES = ("provenance.execution", "provenance.breos_version")
-# Descriptive text: warning messages, stage labels and the model profile.
-EXCLUDED_PATTERN = re.compile(r"(?:^|\.)model_profile\.|\.(?:message|label)$")
+# Descriptive text: warning messages, stage labels and the model profile. The place of a price file is the
+# machine's; its hash is compared.
+EXCLUDED_PATTERN = re.compile(r"(?:^|\.)model_profile\.|\.(?:message|label)$|\.price_file(?:\.file)?$")
 
 _COMMON = {
     "location": "porto",
@@ -109,6 +111,16 @@ _TOU = {
     "export_prices": {"all": 0.05},
     "fixed_charge_per_day": 0.30,
 }
+
+_FLAT = {
+    "currency": "EUR",
+    "import_prices": {"all": 0.15},
+    "export_prices": {"all": 0.04},
+    "fixed_charge_per_day": 0.35,
+}
+
+# Stands for the file of synthetic_prices, which run_scenario writes.
+SYNTHETIC_PRICES = "synthetic prices"
 
 _STRING_INVERTER = {
     "nominal_power_w": 3000,
@@ -376,6 +388,63 @@ SCENARIOS |= {
         "export": {"site_export_limit_kva": 1.0},
         "costs": {"battery_inverter_cost_per_kw": 120.0},
     },
+    # A price for each hour of the year, negative ones too, and a planner that
+    # sets a target for each hour. run_scenario writes the file.
+    "price_file_hourly_planner_h": {
+        **_COMMON,
+        "projection_years": 2,
+        "battery_kwh": 5,
+        "resolution": "h",
+        "tariff": {"currency": "EUR", "price_file": SYNTHETIC_PRICES, "fixed_charge_per_day": 0.30},
+        "smart_charging": {
+            "mode": "daily_persistence",
+            "grid_charge_efficiency": 0.95,
+            "target_levels": 5,
+            "soc_states": 7,
+        },
+    },
+    # Twelve monthly targets on one tariff, then self-consumption on a flat one.
+    "tariff_change_monthly_targets_h": {
+        **_COMMON,
+        "battery_kwh": 5,
+        "resolution": "h",
+        "tariff": {
+            **_TOU,
+            "annual_network_credit": {
+                "amount_per_year": 146.58,
+                "network_fixed_per_year": 39.70,
+                "network_import_prices": {"peak": 0.0888, "off_peak": 0.0311},
+            },
+        },
+        "smart_charging": {
+            "mode": "fixed_target",
+            "target_usable_fraction": [0.9, 0.8, 0.6, 0.4, 0.2, 0.0, 0.0, 0.1, 0.3, 0.5, 0.7, 0.9],
+            "charge_periods": ["off_peak"],
+            "discharge_periods": ["peak"],
+            "grid_charge_efficiency": 0.95,
+        },
+        "tariff_change": [{"from_year": 3, "tariff": _FLAT, "smart_charging": {"mode": "disabled"}}],
+    },
+    # Each year on the cheapest of three offers, two of which end,
+    # with a grant, a tax credit and a loan. The pack is replaced only while the
+    # default three years are left.
+    "cheapest_tariff_support_loan_h": {
+        **{key: value for key, value in _COMMON.items() if key != "battery_replacement_min_remaining_years"},
+        "projection_years": 6,
+        "battery_kwh": 5,
+        "resolution": "h",
+        "battery_eol_percentage": 0.93,
+        "tariff_option": [
+            {"name": "new customers", "until_year": 2, **_FLAT},
+            {"name": "flat", **_FLAT, "import_prices": {"all": 0.18}},
+            {"name": "bi-hourly", "until_year": 4, **_TOU},
+        ],
+        "support": [
+            {"share": 0.2, "cap": 800},
+            {"share": 0.3, "paid_in_years": [1, 2, 3]},
+        ],
+        "loan": {"amount": 3000, "rate": 0.04, "years": 5},
+    },
 }
 
 
@@ -394,6 +463,23 @@ def synthetic_weather(year: int = 2025, freq: str = "h") -> pd.DataFrame:
     return pd.DataFrame(
         {"ghi": ghi, "dni": ghi * 0.7, "dhi": ghi * 0.3, "temp_air": temp_air, "wind_speed": np.full(n_steps, 3.0)},
         index=index,
+    )
+
+
+def synthetic_prices() -> pd.DataFrame:
+    """A price for each hour of 2025 in Lisbon: cheap nights, dear evenings and some negative summer noons."""
+    index = pd.date_range("2025-01-01", "2026-01-01", freq="h", inclusive="left", tz="Europe/Lisbon")
+    hour, day = index.hour.to_numpy(), index.dayofyear.to_numpy()
+    price = np.where(hour < 7, 60, np.where((hour >= 18) & (hour < 22), 320, 150)) + day % 7 * 10
+    noon = (hour >= 12) & (hour < 15) & (day % 5 == 0) & (day > 120) & (day < 270)
+    price = np.where(noon, -20, price)
+    return pd.DataFrame(
+        {
+            "date": [stamp.isoformat() for stamp in index],
+            # Whole tenths of a cent, so the file is the same on every machine.
+            "import_price_per_kwh": [f"{value / 1000:.3f}" for value in price],
+            "export_price_per_kwh": [f"{value / 2000:.4f}" for value in price],
+        }
     )
 
 
@@ -477,6 +563,7 @@ def run_scenario(name: str) -> dict[str, Any]:
 
     config = SCENARIOS[name]
     with (
+        tempfile.TemporaryDirectory() as folder,
         mock.patch("breos.app.fetch_tmy_weather_data", _fake_fetch),
         mock.patch("breos.app.load_weather", lambda **_kwargs: None),
     ):
@@ -485,6 +572,10 @@ def run_scenario(name: str) -> dict[str, Any]:
             community.simulate()
             result = _community_record(community.result())
         else:
+            if config.get("tariff", {}).get("price_file") == SYNTHETIC_PRICES:
+                path = Path(folder) / "prices.csv"
+                synthetic_prices().to_csv(path, index=False, lineterminator="\n")
+                config = {**config, "tariff": {**config["tariff"], "price_file": str(path)}}
             app = App({**config, "execution_backend": "python"})
             app.simulate()
             result = app.result()
@@ -551,11 +642,14 @@ def _environment() -> dict[str, str]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--check", action="store_true", help="compare bit for bit instead of writing")
+    parser.add_argument("scenarios", nargs="*", help="only these scenarios (default: all)")
     args = parser.parse_args(argv)
 
-    results = {name: run_scenario(name) for name in SCENARIOS}
+    if unknown := sorted(set(args.scenarios) - set(SCENARIOS)):
+        parser.error(f"unknown scenarios: {', '.join(unknown)}")
+    results = {name: run_scenario(name) for name in args.scenarios or SCENARIOS}
     if args.check:
-        differences = [line for name in SCENARIOS for line in compare(name, results[name], load_golden(name))]
+        differences = [line for name in results for line in compare(name, results[name], load_golden(name))]
         for line in differences:
             print(line)
         print(f"{'FAIL' if differences else 'PASS'}: {len(differences)} difference(s)")
