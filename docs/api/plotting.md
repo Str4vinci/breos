@@ -28,7 +28,6 @@ Use `set_presentation_mode` to enlarge the fonts of every figure.
 .. autosummary::
    :toctree: generated/
 
-   breos.plotting.plot_timeseries
    breos.plotting.plot_monthly_balance
    breos.plotting.plot_monthly_comparison
    breos.plotting.plot_load_duration

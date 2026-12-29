@@ -204,11 +204,6 @@ class InverterConversionResult:
     clipping_loss_dc_w: float
     clipping_loss_ac_equivalent_w: float
 
-    @property
-    def total_dc_input_w(self) -> float:
-        """DC input reconstructed from AC output, conversion loss, and clipping."""
-        return self.ac_power_w + self.conversion_loss_w + self.clipping_loss_dc_w
-
 
 def _clamped_ac_output_scale(value: float) -> float:
     """Clamp an AC-side derate into ``[0, 1]``.

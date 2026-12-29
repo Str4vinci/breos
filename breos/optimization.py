@@ -1808,7 +1808,6 @@ try:
             houseload: pd.DataFrame,
             config: Dict[str, Any],
             *,
-            elementwise_runner=None,
             execution_backend: str = DEFAULT_EXECUTION_BACKEND,
             installs_battery: bool = True,
         ):
@@ -1891,7 +1890,7 @@ try:
                 n_ieq_constr=len(_constraint_columns(constraints)),
                 xl=xl,
                 xu=xu,
-                elementwise_runner=elementwise_runner or _serial_elementwise_runner,
+                elementwise_runner=_serial_elementwise_runner,
             )
             # Every design scored so far, in the order first scored: the
             # design vector maps to its ``out`` record, and to the number of

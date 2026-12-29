@@ -1091,40 +1091,6 @@ def plot_cell_temperature(
     return _finish(fig, results_directory, "battery_cell_temperature.png")
 
 
-def plot_timeseries(
-    df: pd.DataFrame,
-    columns: List[str],
-    results_directory: Optional[str] = None,
-    filename: str = "timeseries.png",
-) -> Figure:
-    """
-    Plot multiple columns as time series.
-
-    Args:
-        df: DataFrame with datetime index
-        columns: Column names to plot
-        results_directory: Directory to save plot. None returns the figure
-            open without saving it.
-        filename: Output filename
-
-    Returns:
-        The matplotlib ``Figure``.
-    """
-    fig, ax = plt.subplots(figsize=(14, 6))
-
-    for col in columns:
-        if col in df.columns:
-            ax.plot(df.index, df[col], label=col, alpha=0.8)
-
-    ax.set_xlabel("Time")
-    ax.set_ylabel("Value")
-    ax.legend()
-    ax.grid(True, alpha=0.3)
-
-    fig.tight_layout()
-    return _finish(fig, results_directory, filename)
-
-
 def plot_breakeven(
     cost_projection: pd.DataFrame, results_directory: Optional[str] = None, scenario_name: str = ""
 ) -> "dict[str, Figure]":

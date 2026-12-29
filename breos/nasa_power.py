@@ -8,6 +8,7 @@ user names.
 
 from __future__ import annotations
 
+import calendar
 import datetime as dt
 from collections.abc import Mapping
 from typing import Any
@@ -16,7 +17,6 @@ import numpy as np
 import pandas as pd
 
 from breos._weather_cache import cached_weather
-from breos.utils import is_leap_year
 from breos.weather import WEATHER_METADATA_KEY, fill_leap_day, standard_utc_offset
 
 URL = "https://power.larc.nasa.gov/api/temporal/hourly/point"
@@ -116,7 +116,7 @@ def fetch_nasa_power_weather(
 
     raw, metadata, retrieval = cached_weather(request, download, provider="NASA POWER", folder="nasa-power")
 
-    calendar_year = sample_year - 1 if is_leap_year(sample_year) else sample_year
+    calendar_year = sample_year - 1 if calendar.isleap(sample_year) else sample_year
     hours = offset.total_seconds() / 3600
     clock: dt.timezone = dt.timezone.utc
     if hours.is_integer():

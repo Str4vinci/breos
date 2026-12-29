@@ -45,7 +45,6 @@ from breos.utils import (
     get_hours_per_step,
     ghi_only_hint,
     irradiance_component,
-    is_leap_year,
     normalise_frequency,
     remap_datetime_index_years,
     safe_path_slug,
@@ -342,19 +341,6 @@ def _relabel_right_labeled(weather: pd.DataFrame, *, check_steps: bool) -> pd.Da
     metadata["timestamp_relabel_shift_seconds"] = -float(step.total_seconds())
     relabeled.attrs[WEATHER_METADATA_KEY] = metadata
     return relabeled
-
-
-def __getattr__(name: str) -> Any:
-    """The optional Open-Meteo client packages, imported on first use: they take longer to load than BREOS."""
-    if name in ("openmeteo_requests", "requests_cache"):
-        return import_module(name)
-    if name == "HAS_OPENMETEO":
-        try:
-            _openmeteo_packages()
-        except ImportError:
-            return False
-        return True
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def _openmeteo_packages() -> tuple[Any, ...]:
@@ -675,7 +661,7 @@ def fill_leap_day(weather: pd.DataFrame) -> pd.DataFrame:
     if not isinstance(index, pd.DatetimeIndex) or index.empty:
         return weather
     year = dominant_year(index)
-    if not is_leap_year(year):
+    if not calendar.isleap(year):
         return weather
     february = index.month == 2
     if (february & (index.day == 29)).any():
@@ -757,7 +743,7 @@ def fetch_tmy_weather_data(
         # pvlib coerces the 8,760 TMY hours onto one calendar year, which
         # must not be a leap year. Fetch a leap year on the preceding year's
         # calendar and restamp it below.
-        if is_leap_year(sample_year):
+        if calendar.isleap(sample_year):
             coerce_year = sample_year - 1
 
         timezone = timezone or _timezone_at(latitude, longitude)

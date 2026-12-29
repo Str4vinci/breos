@@ -62,7 +62,6 @@ if _typing.TYPE_CHECKING:
     )
     from breos.io import (
         InputRepairReport,
-        export_results,
         load_results,
         repair_series,
     )
@@ -135,7 +134,6 @@ _EXPORTS = {
     "calculate_dc_ac_power": "breos.inverter",
     "dc_power_for_ac_output": "breos.inverter",
     "InputRepairReport": "breos.io",
-    "export_results": "breos.io",
     "load_results": "breos.io",
     "repair_series": "breos.io",
     "load_profile": "breos.load_profiles",
@@ -290,7 +288,6 @@ __all__ = [
     "MonteCarloResult",
     "MonteCarloYearCache",
     # I/O
-    "export_results",
     "load_results",
     # Input repair
     "repair_series",

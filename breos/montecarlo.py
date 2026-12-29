@@ -620,11 +620,6 @@ class MonteCarloYearCache:
         )
 
     @property
-    def weather_key(self) -> dict[str, Any]:
-        """The weather inputs this cache was built from."""
-        return dict(self._weather_key)
-
-    @property
     def pv_key(self) -> str | None:
         """The PV configuration of the PV layer it holds, or None if it cannot be reused."""
         return self._pv_key

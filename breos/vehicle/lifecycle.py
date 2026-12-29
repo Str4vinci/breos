@@ -27,8 +27,6 @@ from breos.degradation.replacement import replacement_skip_reason
 from breos.vehicle.config import VehicleConfig
 from breos.vehicle.state import VehicleCarry
 
-VEHICLE_END_OF_LIFE_EVENTS_ATTR = "vehicle_end_of_life_events"
-
 
 def _build_vehicle_lifecycle(
     config: VehicleConfig, carry: VehicleCarry | None, rainflow_kernel: Callable[..., int] | None = None

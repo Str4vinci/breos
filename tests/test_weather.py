@@ -162,8 +162,8 @@ def _install_fake_openmeteo(monkeypatch, captured):
             captured["kwargs"] = kwargs
             return [FakeResponse(params)]
 
-    monkeypatch.setattr("breos.weather.requests_cache.CachedSession", lambda *_args, **_kwargs: FakeSession())
-    monkeypatch.setattr("breos.weather.openmeteo_requests.Client", FakeClient)
+    monkeypatch.setattr("requests_cache.CachedSession", lambda *_args, **_kwargs: FakeSession())
+    monkeypatch.setattr("openmeteo_requests.Client", FakeClient)
 
 
 @pytest.mark.parametrize(

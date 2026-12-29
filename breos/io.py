@@ -2,7 +2,6 @@
 I/O module for data export and import.
 
 This module provides functions for:
-- Exporting simulation results to CSV/TXT
 - Preparing result payloads for strict JSON
 - Repairing measured load and PV series before a simulation
 
@@ -41,44 +40,6 @@ def nonfinite_to_none(value: Any) -> Any:
     if isinstance(value, (float, np.floating)):
         return float(value) if math.isfinite(value) else None
     return value
-
-
-def export_results(
-    results_df: pd.DataFrame,
-    results_directory: str,
-    prefix: str = "",
-    suffix: str = "",
-    format: str = "csv",
-    index: bool = False,
-) -> str:
-    """
-    Export simulation results to CSV or TXT.
-
-    Args:
-        results_df: DataFrame with simulation results
-        results_directory: Directory to save the file
-        prefix: Optional prefix for filename
-        suffix: Optional suffix for filename
-        format: Output format ('csv' or 'txt')
-        index: Whether to include DataFrame index
-
-    Returns:
-        Path to the saved file
-    """
-    os.makedirs(results_directory, exist_ok=True)
-
-    parts = [p for p in [prefix, "results", suffix] if p]
-    filename = "_".join(parts) + f".{format}"
-    filepath = os.path.join(results_directory, filename)
-
-    if format == "csv":
-        results_df.to_csv(filepath, index=index)
-    elif format == "txt":
-        results_df.to_csv(filepath, index=index, sep="\t")
-    else:
-        raise ValueError(f"Unsupported format: {format}. Use 'csv' or 'txt'.")
-
-    return filepath
 
 
 def load_results(filepath: Union[str, os.PathLike], parse_dates: Union[bool, List[str]] = True) -> pd.DataFrame:

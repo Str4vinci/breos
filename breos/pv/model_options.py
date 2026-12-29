@@ -221,16 +221,6 @@ def is_valid_albedo(value) -> bool:
     return 0.0 <= value <= 1.0
 
 
-def is_valid_gcr(value) -> bool:
-    """Return whether *value* is a ground coverage ratio in (0, 1].
-
-    Zero is excluded because a zero-coverage array has no rows to model, and
-    values above 1 would mean the modules cover more than the ground beneath
-    them. Callers pass an already-finite number.
-    """
-    return 0.0 < float(value) <= 1.0
-
-
 @dataclass(frozen=True)
 class PVModelOptions:
     """Validated choices consumed by the internal irradiance/PV kernels.
@@ -434,7 +424,7 @@ def validate_bifacial_inputs(
         checked[name] = float(value)
         if not math.isfinite(checked[name]):
             raise ValueError(f"{name} must be a finite number for bifacial modeling")
-    if not is_valid_gcr(gcr):
+    if not 0.0 < checked["gcr"] <= 1.0:
         raise ValueError("gcr must be between 0 (exclusive) and 1 (inclusive) for bifacial modeling")
     if checked["pvrow_height"] <= 0.0:
         raise ValueError("pvrow_height must be > 0 for bifacial modeling")

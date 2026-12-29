@@ -2,6 +2,7 @@
 Utility functions for breos library.
 """
 
+import calendar
 import re
 import sys
 import warnings
@@ -33,19 +34,6 @@ def safe_path_slug(name: str) -> str:
             "(allowed: a-z, 0-9, _, -; must start alphanumeric; max 64 chars)"
         )
     return lowered
-
-
-def is_leap_year(year: int) -> bool:
-    """
-    Check if a year is a leap year.
-
-    Args:
-        year: Year to check
-
-    Returns:
-        True if leap year, False otherwise
-    """
-    return year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)
 
 
 def _has_fixed_utc_offset(tz) -> bool:
@@ -84,7 +72,7 @@ def _remap_years_vectorized(index: "pd.DatetimeIndex", year_offset: int):
     is_feb29 = (month == 2) & (day == 29)
     if is_feb29.any():
         target = index.year.to_numpy() + year_offset
-        # Same rule as is_leap_year, evaluated over the whole index at once.
+        # Same rule as calendar.isleap, evaluated over the whole index at once.
         target_is_leap = (target % 4 == 0) & ((target % 100 != 0) | (target % 400 == 0))
         keep = ~(is_feb29 & ~target_is_leap)
     else:
@@ -123,7 +111,7 @@ def remap_datetime_index_years(obj, year_offset: int):
         remapped = []
         for pos, ts in enumerate(index):
             target_year = ts.year + year_offset
-            if ts.month == 2 and ts.day == 29 and not is_leap_year(target_year):
+            if ts.month == 2 and ts.day == 29 and not calendar.isleap(target_year):
                 keep[pos] = False
                 continue
             remapped.append(ts.replace(year=target_year))

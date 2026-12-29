@@ -1236,26 +1236,6 @@ class _PvOnlySummaryBuffers:
         self.columns: Mapping[str, np.ndarray] = _frame_mapping(rows, self.replaced, self.replaced_capacity)
 
 
-# What an end-of-life crossing did to the installed pack (ADR 0003 E11, E12):
-# it was replaced, it stayed in service below its threshold, or it was
-# switched off.
-END_OF_LIFE_ACTIONS: Tuple[str, ...] = ("replaced", "kept", "retired")
-# Why: the pack reached its threshold and a replacement was allowed; or the
-# swap was skipped because less than the minimum service time remained, or
-# because it fell in the span's final period with terminal replacement off,
-# or because replacement is disabled; or a pack kept below its threshold
-# reached zero health and was retired; or the economic decision (ADR 0003
-# E14) found keeping or retiring it worth more than a new pack.
-END_OF_LIFE_REASONS: Tuple[str, ...] = (
-    "end_of_life",
-    "min_remaining_years",
-    "terminal_period",
-    "replacement_disabled",
-    "zero_health",
-    "economic",
-)
-
-
 # The detailed degradation frame's attrs key for the span's crossings.
 END_OF_LIFE_EVENTS_ATTR = "end_of_life_events"
 
@@ -1269,8 +1249,13 @@ class EndOfLifeEvent:
     zero-based closing step of that period and ``timestamp`` its index
     label; the event happens at that step's end, the instant a replacement
     is booked at. ``soh_pct`` is the health the end-of-life check compared
-    with the threshold. ``action`` is one of :data:`END_OF_LIFE_ACTIONS` and
-    ``reason`` one of :data:`END_OF_LIFE_REASONS`.
+    with the threshold. ``action`` is ``"replaced"``, ``"kept"`` (in
+    service below its threshold) or ``"retired"``. ``reason`` is
+    ``"end_of_life"`` (replaced at the threshold), ``"min_remaining_years"``,
+    ``"terminal_period"`` or ``"replacement_disabled"`` (the swap was
+    skipped), ``"zero_health"`` (a kept pack reached zero health), or
+    ``"economic"`` (keeping or retiring it was worth more than a new pack,
+    ADR 0003 E14).
 
     A replaced pack's successor can cross again, so a span may hold several
     replacements. A pack that stays in service below its threshold, or is
@@ -1962,7 +1947,7 @@ def _apply_daily_degradation(
     the new pack has carried no current yet.
 
     ``replacement_skipped_by`` names the rule that skips this period's
-    end-of-life swap, one of the skip reasons of :data:`END_OF_LIFE_REASONS`
+    end-of-life swap, one of the skip reasons of :class:`EndOfLifeEvent`
     (never ``"zero_health"``): the span's final
     period when the battery does not allow a terminal replacement, or any
     period that closes with less than the battery's minimum service time

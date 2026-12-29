@@ -16,7 +16,7 @@ def test_dc_ac_power_exposes_dc_side_clipping_losses():
     assert result.conversion_loss_w == pytest.approx(250.0)
     assert result.clipping_loss_dc_w == pytest.approx(250.0)
     assert result.clipping_loss_ac_equivalent_w == pytest.approx(200.0)
-    assert result.total_dc_input_w == pytest.approx(1500.0)
+    assert result.ac_power_w + result.conversion_loss_w + result.clipping_loss_dc_w == pytest.approx(1500.0)
 
 
 def test_dc_ac_power_clips_negative_inputs_to_zero():
@@ -27,7 +27,7 @@ def test_dc_ac_power_clips_negative_inputs_to_zero():
     )
 
     assert result.ac_power_w == 0.0
-    assert result.total_dc_input_w == 0.0
+    assert result.ac_power_w + result.conversion_loss_w + result.clipping_loss_dc_w == 0.0
 
 
 @pytest.mark.parametrize("ac_fraction", [0.01, 0.1, 0.5, 0.9, 1.0])
@@ -46,4 +46,4 @@ def test_unity_nominal_efficiency_cannot_create_energy():
 
     assert dc_input == pytest.approx(600.0)
     assert result.ac_power_w == pytest.approx(600.0)
-    assert result.total_dc_input_w == pytest.approx(dc_input)
+    assert result.ac_power_w + result.conversion_loss_w + result.clipping_loss_dc_w == pytest.approx(dc_input)

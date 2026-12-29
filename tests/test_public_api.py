@@ -61,7 +61,6 @@ expected = {
     "calculate_costs",
     "cost_analysis_projection",
     "optimize_system_multi_objective",
-    "export_results",
     "load_results",
     "repair_series",
     "InputRepairReport",

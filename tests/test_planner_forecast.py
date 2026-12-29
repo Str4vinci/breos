@@ -528,13 +528,13 @@ def test_a_year_the_archive_does_not_cover_is_refused(monkeypatch):
 def test_a_truncated_year_is_refused(monkeypatch):
     captured: dict = {}
     _install_fake_openmeteo(monkeypatch, captured)
-    real = __import__("breos.weather", fromlist=["openmeteo_requests"]).openmeteo_requests.Client
+    real = pytest.importorskip("openmeteo_requests").Client
 
     class Short(real):  # type: ignore[misc, valid-type]
         def weather_api(self, url, *, params, **kwargs):
             return super().weather_api(url, params={**params, "start_date": "2025-01-02"}, **kwargs)
 
-    monkeypatch.setattr("breos.weather.openmeteo_requests.Client", Short)
+    monkeypatch.setattr("openmeteo_requests.Client", Short)
     with pytest.raises(ValueError, match="returned 8737 hours for 2025, not the 8760"):
         fetch_forecast_archive(41.15, -8.63, 2025, leads=1, save_to_file=False)
 
