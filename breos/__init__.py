@@ -80,6 +80,7 @@ if _typing.TYPE_CHECKING:
     from breos.optimization import (
         OptimizationResult,
         ProjectedDesignResult,
+        battery_steps,
         evaluate_design_list,
         evaluate_projected_design,
         extend_search_horizon,
@@ -145,6 +146,7 @@ _EXPORTS = {
     "run_montecarlo": "breos.montecarlo",
     "OptimizationResult": "breos.optimization",
     "ProjectedDesignResult": "breos.optimization",
+    "battery_steps": "breos.optimization",
     "evaluate_design_list": "breos.optimization",
     "evaluate_projected_design": "breos.optimization",
     "extend_search_horizon": "breos.optimization",
@@ -279,6 +281,7 @@ __all__ = [
     "find_payback_year",
     "calculate_lcoe_from_projection",
     # Optimization
+    "battery_steps",
     "evaluate_design_list",
     "extend_search_horizon",
     "optimize_system_multi_objective",

@@ -47,6 +47,7 @@ each earlier default.
   - Prices per hour or quarter hour from a file, with hourly planning of the
     home battery, and a tariff that changes in a later project year (#402).
   - The cheapest of several tariffs in each project year.
+  - What each step to a larger battery adds to the NPV.
   - Loans and grants in the project economics, the internal rate of return,
     and the minimum support that makes a system economically viable.
 - **Later, not scheduled** — demand response signals, export decided from

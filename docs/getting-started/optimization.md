@@ -191,6 +191,51 @@ evaluated.assign(currency=evaluated.attrs["currency"]).to_csv("evaluated.csv", i
 picks = pick_designs(pd.read_csv("evaluated.csv", float_precision="round_trip"))
 ```
 
+### See if a larger battery pays for itself
+
+A battery can look worth buying although its last part is not. `battery_steps`
+puts the battery sizes of one roof side by side and shows what each step to the
+next size adds. A search scores few sizes on each roof, so score a
+[list](#score-a-list-of-designs) first, with sizes that are on sale:
+
+```python
+import pandas as pd
+from breos import battery_steps, evaluate_design_list
+
+config["costs"]["storage_cost_per_kwh"] = 250
+sizes = pd.DataFrame({"Modules": 8, "Battery_kWh": [0, 2.5, 5, 7.5, 10], "Tilt": 35, "Azimuth": 180})
+steps = battery_steps(evaluate_design_list(weather, load, config, sizes))
+```
+
+For a home in Porto that uses 4000 kWh a year, with the prices of
+`configs/optimization/projected-optimization.toml` but a battery at 250 EUR/kWh,
+in EUR:
+
+| `Battery_kWh` | `Objective_NPV` | `Step_NPV` | `Step_Initial_Cost` | `Step_Grid_Independence_%` | `NPV_vs_No_Battery` |
+|---:|---:|---:|---:|---:|---:|
+| 0 | 2954 | | | | 0 |
+| 2.5 | 2684 | -270 | 1166 | 13.5 | -270 |
+| 5 | 2910 | 226 | 625 | 12.1 | -44 |
+| 7.5 | 2790 | -120 | 625 | 9.1 | -164 |
+| 10 | 2177 | -613 | 625 | 4.7 | -777 |
+
+- A `Step_NPV` above zero means that the step earns more than it costs over the
+  project. Here the step from 2.5 to 5 kWh does.
+- **A step that pays does not mean that the battery pays.** The first step also
+  carries the installation and the hybrid inverter, so 5 kWh is still 44 EUR
+  below no battery. `NPV_vs_No_Battery` shows this. It is empty when the size 0
+  is not in the list or breaks a limit of the search.
+- The best size is the one with the highest NPV, which is not always the last step
+  that pays.
+- `Step_NPV` includes replacements during the project, and `Step_Initial_Cost` only
+  the investment on day one, before support and loan. A small battery can wear out
+  sooner and need one replacement more: see `Projected_Total_Replacements`.
+- `Step_Grid_Independence_%` is in percentage points.
+- The roof is that of the design with the highest NPV. To see another, give a row
+  of the table: `battery_steps(result, design=picks.iloc[1])`.
+- `Objective_NPV` is the NPV of the system, or the owner's with
+  `financials.npv_objective = "financed"`, as in `pick_designs`.
+
 ### Continue an interrupted search
 
 A long search can stop before it ends, for example when the computer restarts.

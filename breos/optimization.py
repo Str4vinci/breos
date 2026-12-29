@@ -3166,6 +3166,36 @@ def _feasible_rows(table: pd.DataFrame) -> np.ndarray:
     return rows
 
 
+def _scored_designs(
+    designs: Union[OptimizationResult, pd.DataFrame],
+) -> Tuple[pd.DataFrame, np.ndarray, np.ndarray, np.ndarray, str, Optional[str]]:
+    """The table of scored designs, checked, with what its designs are compared by.
+
+    The table, the positions of its feasible rows, their grid independence and
+    NPV, the column that NPV is from (``Objective_NPV`` when there is one) and
+    the currency when the table records one.
+    """
+    table = designs.details["evaluated"] if isinstance(designs, OptimizationResult) else designs
+    npv_column = "Objective_NPV" if "Objective_NPV" in table else "NPV"
+    compared = ["Grid_Independence_%", npv_column]
+    missing = [column for column in ("Grid_Independence_%", "NPV") if column not in table]
+    if missing:
+        raise ValueError(f"The designs have no column {' and no column '.join(missing)}")
+    currency = _recorded_currency(table)
+    if currency is not None and "currency" in table and set(table["currency"].dropna().astype(str)) - {currency}:
+        raise ValueError(f"The table records {currency}, but its currency column names another currency")
+    rows = _feasible_rows(table)
+    if table[compared].iloc[rows].isna().any(axis=None):
+        raise ValueError(f"A feasible design has no finite Grid_Independence_% or {npv_column}")
+    independence, npv = (
+        pd.to_numeric(table[column], errors="coerce").to_numpy(dtype=float, na_value=np.nan)[rows]
+        for column in compared
+    )
+    if not (np.isfinite(independence).all() and np.isfinite(npv).all()):
+        raise ValueError(f"A feasible design has no finite Grid_Independence_% or {npv_column}")
+    return table, rows, independence, npv, npv_column, currency
+
+
 def pick_designs(
     designs: Union[OptimizationResult, pd.DataFrame],
     grid_independence: Sequence[float] = (0.5, 0.6, 0.7, 0.8),
@@ -3203,24 +3233,7 @@ def pick_designs(
             false, the table records several currencies, or no design is feasible.
     """
     levels = _grid_independence_levels(grid_independence)
-    table = designs.details["evaluated"] if isinstance(designs, OptimizationResult) else designs
-    npv_column = "Objective_NPV" if "Objective_NPV" in table else "NPV"
-    compared = ["Grid_Independence_%", npv_column]
-    missing = [column for column in ("Grid_Independence_%", "NPV") if column not in table]
-    if missing:
-        raise ValueError(f"The designs have no column {' and no column '.join(missing)}")
-    currency = _recorded_currency(table)
-    if currency is not None and "currency" in table and set(table["currency"].dropna().astype(str)) - {currency}:
-        raise ValueError(f"The table records {currency}, but its currency column names another currency")
-    rows = _feasible_rows(table)
-    if table[compared].iloc[rows].isna().any(axis=None):
-        raise ValueError(f"A feasible design has no finite Grid_Independence_% or {npv_column}")
-    independence, npv = (
-        pd.to_numeric(table[column], errors="coerce").to_numpy(dtype=float, na_value=np.nan)[rows]
-        for column in compared
-    )
-    if not (np.isfinite(independence).all() and np.isfinite(npv).all()):
-        raise ValueError(f"A feasible design has no finite Grid_Independence_% or {npv_column}")
+    table, rows, independence, npv, _, currency = _scored_designs(designs)
 
     # Best first. lexsort is stable, so a full tie keeps the order of the table.
     order = np.lexsort((-independence, -npv))
@@ -3248,3 +3261,92 @@ def pick_designs(
     picks.insert(list(picks).index("NPV") + 1, "NPV_vs_Best", given_up)
     picks.attrs = {} if currency is None else {"currency": currency}
     return picks
+
+
+_ROOF_COLUMNS = ("Modules", "Tilt", "Azimuth", "Layout")
+
+
+def battery_steps(
+    designs: Union[OptimizationResult, pd.DataFrame], design: Optional[Union[pd.Series, Mapping[str, Any]]] = None
+) -> pd.DataFrame:
+    """Put the battery sizes of one roof side by side, with what each step to the next size adds.
+
+    A battery can look worth buying although its last part is not. Only
+    designs already scored are compared; nothing is simulated.
+
+    Args:
+        designs: The result of a search or of :func:`evaluate_design_list`,
+            or its table, as for :func:`pick_designs`. The table needs the
+            design columns ``Modules``, ``Battery_kWh``, ``Tilt``,
+            ``Azimuth`` and ``Layout``.
+        design: The roof, as a row of the table or a mapping with ``Modules``,
+            ``Tilt``, ``Azimuth`` and ``Layout``; its battery is not read. By
+            default the roof of the feasible design with the highest NPV.
+            Values match exactly, and an empty one, such as the azimuth of an
+            East-West roof, matches an empty one.
+
+    Returns:
+        One row per feasible battery size of the roof, from the smallest. After
+        the design columns, ``Grid_Independence_%`` and the NPV compared
+        (``Objective_NPV`` when the table has it, else ``NPV``):
+
+        - ``Step_kWh``, ``Step_NPV`` and ``Step_Grid_Independence_%`` (in
+          percentage points): this size less the one in the row before. The
+          first row has none.
+        - ``Step_Initial_Cost``, when the table has ``Projected_Initial_Cost``:
+          the same for the investment on day one, before support and loan.
+        - ``NPV_vs_No_Battery``: the NPV less that of the roof without a
+          battery, empty when that is not among the feasible designs.
+        - ``Projected_Total_Replacements``, when the table has it.
+
+        ``attrs["currency"]`` is that of the input, when it records one.
+
+    Raises:
+        ValueError: As :func:`pick_designs`, and if a design column is
+            missing, a battery size is not a finite number of at least zero,
+            the roof has fewer than two feasible sizes, or one of them twice.
+    """
+    table, rows, independence, npv, npv_column, currency = _scored_designs(designs)
+    missing = [column for column in (*_ROOF_COLUMNS, "Battery_kWh") if column not in table]
+    if missing:
+        raise ValueError(f"The designs have no column {' and no column '.join(missing)}")
+    if design is None:
+        design = table.iloc[rows[np.lexsort((-independence, -npv))[0]]]
+    elif not isinstance(design, (pd.Series, Mapping)):
+        raise TypeError("'design' must be one row, such as picks.iloc[0], or a mapping")
+    absent = [column for column in _ROOF_COLUMNS if column not in design]
+    if absent:
+        raise ValueError(f"'design' has no {' and no '.join(absent)}")
+    feasible = table.iloc[rows]
+    same = np.ones(len(rows), dtype=bool)
+    for column in _ROOF_COLUMNS:
+        wanted = design[column]
+        values = feasible[column]
+        same &= (values.isna() if pd.isna(wanted) else (values == wanted).fillna(False)).to_numpy(dtype=bool)
+    sizes = pd.to_numeric(feasible["Battery_kWh"], errors="coerce").to_numpy(dtype=float, na_value=np.nan)[same]
+    if not (np.isfinite(sizes).all() and (sizes >= 0.0).all()):
+        raise ValueError("Battery_kWh must be a finite number of at least zero")
+    if len(sizes) < 2:
+        raise ValueError(
+            f"The roof has {len(sizes)} feasible battery size{'' if len(sizes) == 1 else 's'}, and a step needs two. "
+            "Score its sizes with evaluate_design_list"
+        )
+    if len(set(sizes)) < len(sizes):
+        raise ValueError("The roof has a battery size twice; keep one design of each size")
+
+    order = np.argsort(sizes)
+    chosen = feasible[same].iloc[order].reset_index(drop=True)
+    steps = chosen[["Modules", "Battery_kWh", "Tilt", "Azimuth", "Layout"]].copy()
+    npv, sizes = npv[same][order], sizes[order]
+    steps["Grid_Independence_%"] = independence[same][order]
+    steps[npv_column] = npv
+    steps["Step_kWh"] = np.diff(sizes, prepend=np.nan)
+    steps["Step_NPV"] = np.diff(npv, prepend=np.nan)
+    steps["Step_Grid_Independence_%"] = steps["Grid_Independence_%"].diff()
+    if "Projected_Initial_Cost" in table:
+        steps["Step_Initial_Cost"] = np.diff(chosen["Projected_Initial_Cost"].to_numpy(dtype=float), prepend=np.nan)
+    steps["NPV_vs_No_Battery"] = npv - npv[0] if sizes[0] == 0.0 else np.nan
+    if "Projected_Total_Replacements" in table:
+        steps["Projected_Total_Replacements"] = chosen["Projected_Total_Replacements"]
+    steps.attrs = {} if currency is None else {"currency": currency}
+    return steps
