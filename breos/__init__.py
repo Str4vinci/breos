@@ -214,6 +214,7 @@ _SUBMODULES = frozenset(
         "runners",
         "smart_charging",
         "solar",
+        "tariff_options",
         "tariffs",
         "utils",
         "vehicle",

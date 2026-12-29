@@ -45,6 +45,7 @@ from breos.app_config import (  # noqa: E402
     SMART_CHARGING_TABLE,
     SUPPORT_TABLE,
     TARIFF_CHANGE_TABLE,
+    TARIFF_OPTION_TABLE,
     TARIFF_TABLE,
     TERMINAL_VALUE_TABLE,
 )
@@ -196,6 +197,12 @@ TABLES: tuple[tuple[str, TableSpec, str], ...] = (
         TARIFF_CHANGE_TABLE,
         "A later tariff of the system, as one `[[tariff_change]]` table each in TOML; see "
         "[Change the tariff in a later year](configuration.md#change-the-tariff-in-a-later-year).",
+    ),
+    (
+        "tariff_option",
+        TARIFF_OPTION_TABLE,
+        "A tariff on offer, as one `[[tariff_option]]` table each in TOML; see "
+        "[Take the cheapest tariff each year](configuration.md#take-the-cheapest-tariff-each-year).",
     ),
     (
         "smart_charging",

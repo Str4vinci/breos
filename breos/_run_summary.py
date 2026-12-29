@@ -182,6 +182,8 @@ def _price_source(config: dict[str, Any], currency: str) -> str:
     """Where the run's prices come from: a preset or the defaults, then what the config sets itself."""
     preset = config.get("cost_preset")
     own = [f"[{table}]" for table in ("costs", "tariff", "reference_tariff", "vehicle") if config.get(table)]
+    if config.get("tariff_option"):
+        own.append("[[tariff_option]]")
     if (config.get("export") or {}).get("prices"):
         own.append("[export]")
     if config.get("battery_replacement_cost") is not None:

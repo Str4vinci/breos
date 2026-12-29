@@ -30,6 +30,8 @@ def refuse_unsaved_run(run: int, resolved: ResolvedAppConfig) -> None:
         reason = f"smart_charging.mode = {resolved.smart_charging.mode!r}"
     elif resolved.tariff_changes:
         reason = "a [[tariff_change]] table"
+    elif resolved.tariff_options:
+        reason = "a [[tariff_option]] table"
     elif resolved.tariff is not None and resolved.tariff.price_series is not None:
         reason = "tariff.price_file"
     else:

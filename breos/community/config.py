@@ -518,7 +518,7 @@ def _participant_app_config(payload: dict[str, Any], pool_battery: bool) -> Reso
 
 
 def _refuse_support_and_loan(site: ResolvedAppConfig) -> None:
-    given = [name for name in ("support", "loan", "tariff_change") if site.cfg.get(name)]
+    given = [name for name in ("support", "loan", "tariff_change", "tariff_option") if site.cfg.get(name)]
     if given:
         raise ValueError(f"{' and '.join(repr(name) for name in given)}: not supported in a community yet")
 

@@ -554,6 +554,8 @@ def _provenance(
         provenance["tariff"] = deepcopy(artifacts.tariff)
     if artifacts.tariff_changes:
         provenance["tariff_changes"] = deepcopy(list(artifacts.tariff_changes))
+    if artifacts.tariff_choice is not None:
+        provenance["tariff_options"] = deepcopy(list(artifacts.tariff_choice.records))
     # Only runs with a [reference_tariff] carry it; without one, the
     # no-system household pays the system's own prices.
     if artifacts.reference_tariff is not None:
@@ -759,6 +761,10 @@ def build_result(
         "provenance": _provenance(resolved, artifacts, input_repairs),
         "degradation": deepcopy(artifacts.degradation_summary),
     }
+    if (choice := artifacts.tariff_choice) is not None:
+        result["tariff_by_year"] = list(choice.tariff_by_year)
+        reference_names = choice.reference_tariff_by_year
+        result["reference_tariff_by_year"] = None if reference_names is None else list(reference_names)
     if artifacts.vehicle is not None:
         result["vehicle"] = deepcopy(artifacts.vehicle)
         adjusted = artifacts.vehicle["household_adjusted_npv"]

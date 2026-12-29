@@ -62,6 +62,7 @@ from breos.smart_charging import (
     stored_energy_by_origin,
 )
 from breos.solar import PVProductionBreakdown
+from breos.tariff_options import TariffChoice, choose_cheapest_tariffs
 from breos.tariffs import ResolvedTariff, tariff_provenance
 from breos.utils import get_hours_per_step
 from breos.vehicle import resolve_vehicle_schedule
@@ -99,6 +100,8 @@ class SimulationArtifacts:
     tariff: dict[str, Any] | None = None
     # Each [[tariff_change]]'s year, tariff and smart-charging provenance.
     tariff_changes: tuple[dict[str, Any], ...] = ()
+    # The cheapest [[tariff_option]] of each year, or None without the tables.
+    tariff_choice: TariffChoice | None = None
     # Smart-charging provenance and the project's first and last stored
     # energy by origin; None without configured grid-charging smart charging.
     smart_charging: dict[str, Any] | None = None
@@ -974,6 +977,12 @@ def run_app_simulation(
         change.from_year: change.tariff.resolve(pd.DatetimeIndex(inputs.dc_system_base.index), resolved.timezone)
         for change in resolved.tariff_changes
     }
+    options = [
+        (option, option.tariff.resolve(pd.DatetimeIndex(inputs.dc_system_base.index), resolved.timezone))
+        for option in resolved.tariff_options
+    ]
+    if options and instructions is not None:
+        raise ValueError("tariff_option needs a battery that follows no instructions")
     year_instructions: YearInstructions | None = None if day_controller is not None else instructions
     change_records: list[dict[str, Any]] = []
     if later_tariffs:
@@ -1036,6 +1045,13 @@ def run_app_simulation(
                 first_year_results_df=year_one.first_year_results_df,
                 jit_cache_states=[*year_one.jit_cache_states, *projection.jit_cache_states],
             )
+    tariff_choice = None
+    if options:
+        yearly, tariff_choice = choose_cheapest_tariffs(
+            projection, options, cfg, export=resolved.export, fixed_reference=reference_tariff is not None
+        )
+        # The flows have done their work: a revaluation simulates again.
+        projection = replace(projection, yearly_df=yearly, priced_flows=None)
     first_year_results_df = cast(pd.DataFrame, projection.first_year_results_df)
     current_soh = projection.carry.soh_pct
     degradation_state = projection.carry.degradation_state
@@ -1157,6 +1173,7 @@ def run_app_simulation(
         execution=execution,
         smart_charging=smart_charging,
         tariff_changes=tuple(change_records),
+        tariff_choice=tariff_choice,
         projection=projection,
         # Only one static set can be re-resolved and compared on revaluation.
         instructions=instructions if isinstance(instructions, DispatchInstructions) else None,
@@ -1243,7 +1260,7 @@ def revalue_app_simulation(
     the dispatch never sees it. A run whose replacements were decided on
     economics (``battery_replacement_decision = "economic"``) re-simulates
     on any change, since the prices decide them, and so does one with a
-    tariff change before or after.
+    tariff change or tariff options before or after.
     """
     cfg = resolved.cfg
     run, old_tariff = artifacts.projection, artifacts.resolved_tariff
@@ -1254,6 +1271,9 @@ def revalue_app_simulation(
         return run_app_simulation(resolved, deps), "resimulated"
     if resolved.tariff_changes or artifacts.tariff_changes:
         # The stored energy and flows are of one tariff.
+        return run_app_simulation(resolved, deps), "resimulated"
+    if resolved.tariff_options or artifacts.tariff_choice is not None:
+        # The rows hold the money of the tariffs chosen, and no flows to choose again from.
         return run_app_simulation(resolved, deps), "resimulated"
     tariff = (
         resolved.tariff.resolve(old_tariff.index if old_tariff else _simulated_index(artifacts), resolved.timezone)

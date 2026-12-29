@@ -676,12 +676,13 @@ def _reject_period(cfg: dict[str, Any]) -> None:
         )
 
 
-def _reject_tariff_change(cfg: dict[str, Any]) -> None:
-    """Refuse tariff changes, which a study would leave out of every trajectory."""
-    if cfg.get("tariff_change"):
-        raise ValueError(
-            "'tariff_change' is not supported with Monte Carlo yet. Remove it, or run the system with breos.App."
-        )
+def _reject_several_tariffs(cfg: dict[str, Any]) -> None:
+    """Refuse tariff changes and options, which a study would leave out of every trajectory."""
+    for key in ("tariff_change", "tariff_option"):
+        if cfg.get(key):
+            raise ValueError(
+                f"{key!r} is not supported with Monte Carlo yet. Remove it, or run the system with breos.App."
+            )
 
 
 def _reject_uncertain_prices(resolved: ResolvedAppConfig, settings: MonteCarloSettings) -> None:
@@ -769,7 +770,7 @@ def build_year_cache(config: dict[str, Any], settings: MonteCarloSettings) -> Mo
     cfg = _with_study_backend(resolved.cfg, settings)
     require_backend(cfg["execution_backend"])
     _reject_period(cfg)
-    _reject_tariff_change(cfg)
+    _reject_several_tariffs(cfg)
     refuse_price_file(resolved.tariff, "with Monte Carlo")
     _reject_uncertain_prices(resolved, settings)
     _reject_app_weather(cfg)
@@ -1649,7 +1650,7 @@ def run_montecarlo(
     if cfg["degradation_engine"] == "blast":
         raise ValueError("degradation_engine='blast' is not supported with Monte Carlo yet")
     _reject_period(cfg)
-    _reject_tariff_change(cfg)
+    _reject_several_tariffs(cfg)
     refuse_price_file(resolved.tariff, "with Monte Carlo")
     _reject_uncertain_prices(resolved, settings)
     _reject_app_weather(cfg)

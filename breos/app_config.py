@@ -1162,6 +1162,18 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         default_doc="*unset*",
         summary="economics.tariff_change",
     ),
+    # Without a default, so other runs' records do not gain an empty key.
+    "tariff_option": AppConfigField(
+        affects_inputs=False,
+        revalue=True,
+        doc=(
+            "List of tariffs on offer, each a `[[tariff_option]]` table; every project year is billed at the cheapest. "
+            "See [`[[tariff_option]]`](#tariff_option) and "
+            "[Take the cheapest tariff each year](configuration.md#take-the-cheapest-tariff-each-year)"
+        ),
+        default_doc="*unset*",
+        summary="economics.tariff_option",
+    ),
     # The [smart_charging] table (ADR 0002). Omitted: greedy self-consumption.
     "smart_charging": AppConfigField(
         affects_inputs=False,
@@ -1831,6 +1843,16 @@ class TariffChange:
 
 
 @dataclass(frozen=True)
+class TariffOption:
+    """A tariff on offer from one project year to another, both included (ADR 0002 A24)."""
+
+    name: str
+    tariff: TariffSpec
+    from_year: int
+    until_year: int
+
+
+@dataclass(frozen=True)
 class ResolvedAppConfig:
     """Config values resolved to runtime objects used by the App pipeline."""
 
@@ -1891,6 +1913,8 @@ class ResolvedAppConfig:
     export: ExportSpec | None = None
     # The configured [[tariff_change]] tables, by rising year.
     tariff_changes: tuple[TariffChange, ...] = ()
+    # The configured [[tariff_option]] tables, in their order.
+    tariff_options: tuple[TariffOption, ...] = ()
 
 
 #: What a configuration holds beside tables and lists.
@@ -2396,6 +2420,7 @@ class ValidatedSpecs:
     currency: str
     vehicle: VehicleConfig | None = None
     export: ExportSpec | None = None
+    tariff_options: tuple[TariffOption, ...] = ()
 
 
 def check_location_keys(location: Mapping[str, Any], where: str) -> None:
@@ -2417,8 +2442,9 @@ def validate_config(cfg: dict[str, Any]) -> ValidatedSpecs:
     _check_fields(cfg)
     _validate_pv_and_inverter(cfg, has_arrays)
     _validate_time_and_weather(cfg)
-    timezone = resolve_location(cfg)[2] if cfg["tariff"] is not None or cfg["reference_tariff"] is not None else ""
-    tariff_spec, reference_spec, currency = _validate_pricing(cfg, timezone)
+    priced_by_time = any(cfg.get(key) is not None for key in ("tariff", "reference_tariff", "tariff_option"))
+    timezone = resolve_location(cfg)[2] if priced_by_time else ""
+    tariff_spec, reference_spec, currency, options = _validate_pricing(cfg, timezone)
     _validate_battery_and_degradation(cfg)
     _validate_battery_coupling(cfg)
     _validate_period(cfg)
@@ -2427,7 +2453,7 @@ def validate_config(cfg: dict[str, Any]) -> ValidatedSpecs:
     _electrical_inputs(cfg)
     if cfg["electrical_fidelity"] == "string" and cfg.get("inverters") is None:
         raise ValueError("electrical_fidelity = 'string' needs 'inverters', 'pv_strings' and 'electrical_environment'")
-    return ValidatedSpecs(tariff_spec, reference_spec, smart_charging, currency, vehicle, export)
+    return ValidatedSpecs(tariff_spec, reference_spec, smart_charging, currency, vehicle, export, options)
 
 
 def _validate_replacement_decision(cfg: dict[str, Any]) -> None:
@@ -2445,23 +2471,25 @@ def _validate_replacement_decision(cfg: dict[str, Any]) -> None:
 
 def _validate_pricing(
     cfg: dict[str, Any], timezone: str, read: Mapping[str, PriceSeries] | None = None
-) -> tuple[TariffSpec | None, ReferenceTariffSpec | None, str]:
+) -> tuple[TariffSpec | None, ReferenceTariffSpec | None, str, tuple[TariffOption, ...]]:
     """Resolve prices and currency for both new Apps and revaluation."""
     _validate_economics(cfg)
+    options = _resolve_tariff_options(cfg, timezone)
     tariff_spec = resolve_tariff_spec(cfg, timezone, read)
-    currency = run_currency(cfg["currency"], tariff_spec.prices.currency if tariff_spec is not None else None)
+    pricing = options[0].tariff if options else tariff_spec
+    currency = run_currency(cfg["currency"], pricing.prices.currency if pricing is not None else None)
     reference_spec = resolve_reference_tariff_spec(cfg, timezone, currency)
     check_cost_currency(
         currency,
         given=cfg.get("costs") or {},
         preset=cfg.get("cost_preset"),
-        tariff=tariff_spec is not None,
+        tariff=pricing is not None,
         # Not config_has_battery: the SOC limits it reads are checked only
         # below, and a bad one must fail there, by its key.
         battery=cfg["battery_kwh"] * 1000 > 1,
         coupling=cfg["battery_coupling"],
     )
-    return tariff_spec, reference_spec, currency
+    return tariff_spec, reference_spec, currency, options
 
 
 def resolve_tariff_controls(
@@ -2912,6 +2940,11 @@ def _check_schedule_timezone(schedule: ScheduleDefinition, timezone: str) -> Non
         )
 
 
+def _flat_tariff(table: Mapping[str, Any], timezone: str) -> dict[str, Any]:
+    """A [tariff] table without a schedule, as one price all day."""
+    return {**table, "custom_schedule": {**FLAT_SYSTEM_SCHEDULE, "timezone": timezone}}
+
+
 def resolve_tariff_spec(
     cfg: dict[str, Any], timezone: str, read: Mapping[str, PriceSeries] | None = None
 ) -> TariffSpec | None:
@@ -2930,9 +2963,8 @@ def resolve_tariff_spec(
         and isinstance(cfg["tariff"], dict)
         and not {"schedule", "custom_schedule", "price_file"} & cfg["tariff"].keys()
     ):
-        # One price, all day: the project moves from or to a flat tariff.
-        flat = {**FLAT_SYSTEM_SCHEDULE, "timezone": timezone}
-        cfg = {**cfg, "tariff": {**cfg["tariff"], "custom_schedule": flat}}
+        # The project moves from or to a flat tariff.
+        cfg = {**cfg, "tariff": _flat_tariff(cfg["tariff"], timezone)}
     table, schedule = _validate_tariff(cfg)
     if schedule is None:
         return price_file_tariff(
@@ -2958,6 +2990,89 @@ def resolve_tariff_spec(
         boundary_policy=table.get("boundary_policy", "strict"),
         study_date=table.get("study_date"),
     )
+
+
+TARIFF_OPTION_TABLE = TableSpec(
+    "tariff_option",
+    {
+        "name": text,
+        "from_year": integer(minimum=1),
+        "until_year": integer(minimum=1),
+        **{key: check for key, check in TARIFF_TABLE.keys.items() if key != "price_file"},
+    },
+    required=frozenset({"name", "currency", "import_prices", "export_prices"}),
+    docs={
+        **{key: doc for key, doc in TARIFF_TABLE.docs.items() if key != "price_file"},
+        "name": "Name of the offer in the results, different from the others",
+        "from_year": "First project year in which the offer can be taken (default 1)",
+        "until_year": "Last project year in which it can be taken (default `projection_years`)",
+        "schedule": (
+            "Bundled schedule key; see [Bundled schedules](../api/tariffs.md#bundled-schedules). Set this, "
+            "`custom_schedule`, or neither for one flat price"
+        ),
+        "custom_schedule": (
+            "Inline schedule definition, in the shape of `tariff.custom_schedule`; set this, `schedule`, or neither "
+            "for one flat price"
+        ),
+        "currency": "ISO 4217 code of the prices, the same for every offer; BREOS does not convert",
+        "annual_network_credit": (
+            "Annual network credit of each household on this offer, capped at its own network charges; see "
+            "[`annual_network_credit`](#annual_network_credit)"
+        ),
+    },
+)
+
+
+def _resolve_tariff_options(cfg: dict[str, Any], timezone: str) -> tuple[TariffOption, ...]:
+    """Check and build the [[tariff_option]] tables, the offers each project year takes the cheapest of."""
+    entries = cfg.get("tariff_option")
+    if entries is None:
+        return ()
+    if isinstance(entries, Mapping):
+        raise TypeError("'tariff_option' must be a list of tables: write [[tariff_option]], not [tariff_option]")
+    entries = list_of(_a_table, min_length=1)(entries, "tariff_option")
+    smart, export = cfg.get("smart_charging"), cfg.get("export")
+    unsupported = {
+        "[tariff]": cfg["tariff"] is not None,
+        "[[tariff_change]]": bool(cfg.get("tariff_change")),
+        # A battery that follows a tariff's periods needs a simulation for each tariff.
+        "[smart_charging]": isinstance(smart, Mapping) and smart.get("mode") != "disabled",
+        "[export].prices": isinstance(export, Mapping) and bool(export.get("prices")),
+        "[vehicle]": cfg.get("vehicle") is not None,
+        "a [period] window": cfg.get("period") is not None,
+        "battery_replacement_decision = 'economic'": cfg.get("battery_replacement_decision") == "economic",
+    }
+    for name, used in unsupported.items():
+        if used:
+            raise ValueError(f"'tariff_option' is not supported with {name}")
+    years = cfg["projection_years"]
+    options: list[TariffOption] = []
+    for position, entry in enumerate(entries, start=1):
+        where = f"tariff_option {position}"
+        table = TARIFF_OPTION_TABLE.validate(entry, where)
+        first, last = table.get("from_year", 1), table.get("until_year", years)
+        if not first <= last <= years:
+            raise ValueError(
+                f"'{where}' is on offer from year {first} to year {last}; give years in order, within the project "
+                f"of {years} years"
+            )
+        if any(table["name"] == option.name for option in options):
+            raise ValueError(f"'{where}': another offer is also named {table['name']!r}")
+        tariff = {key: value for key, value in entry.items() if key not in ("name", "from_year", "until_year")}
+        if not {"schedule", "custom_schedule"} & tariff.keys():
+            tariff = _flat_tariff(tariff, timezone)
+        try:
+            spec = resolve_tariff_spec({**cfg, "tariff": tariff}, timezone)
+            assert spec is not None
+            if options:
+                run_currency(options[0].tariff.prices.currency, spec.prices.currency)
+        except (ValueError, TypeError) as error:
+            raise type(error)(f"'{where}': {error}") from error
+        options.append(TariffOption(table["name"], spec, first, last))
+    for year in range(1, years + 1):
+        if not any(option.from_year <= year <= option.until_year for option in options):
+            raise ValueError(f"'tariff_option': no tariff is on offer in project year {year}")
+    return tuple(options)
 
 
 def _check_reference_prices(table: dict[str, Any], where: str) -> None:
@@ -3303,8 +3418,8 @@ TARIFF_CHANGE_TABLE = TableSpec(
 
 
 # The nested tables of an App config, by top-level key. ``pv_arrays``,
-# ``support`` and ``tariff_change`` are lists of tables and are not here: a sweep or merge cannot
-# address one entry.
+# ``support``, ``tariff_change`` and ``tariff_option`` are lists of tables and are not here: a sweep or
+# merge cannot address one entry.
 NESTED_TABLE_SPECS: Mapping[str, TableSpec] = {
     "costs": COSTS_TABLE,
     "battery_indoor_model": INDOOR_MODEL_TABLE,
@@ -4476,6 +4591,7 @@ def resolve_app_config(config: dict[str, Any], *, horizon: int | None = None) ->
             inverter_conversion=_inverter_conversion(electrical, ac_cable, array_modules or (pv_params,)),
             module_catalogue=module_catalogue,
             battery_inverter_ac_capacity_w=battery_inverter_w,
+            tariff_options=specs.tariff_options,
         ),
         horizon=horizon,
     )
@@ -4513,7 +4629,7 @@ def resolve_app_revaluation(
     # The prices this run was simulated on, even if their file has changed since.
     tariffs = (original.tariff, *(change.tariff for change in original.tariff_changes))
     read = {spec.price_series.path: spec.price_series for spec in tariffs if spec and spec.price_series}
-    tariff, reference_tariff, currency = _validate_pricing(cfg, original.timezone, read)
+    tariff, reference_tariff, currency, options = _validate_pricing(cfg, original.timezone, read)
     _check_used_replacement_price(cfg)
     smart_charging, vehicle, export = resolve_tariff_controls(cfg, tariff)
     cost_params = replace(resolve_costs(cfg), dc_ac_ratio=original.cost_params.dc_ac_ratio)
@@ -4529,6 +4645,7 @@ def resolve_app_revaluation(
             vehicle=vehicle,
             export=export,
             cost_params=cost_params,
+            tariff_options=options,
         ),
         read,
     )
