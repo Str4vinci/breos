@@ -314,14 +314,14 @@ Time-of-use prices, as `[tariff]` in TOML; see [Time-of-use tariffs](configurati
 | Key | Required | Description |
 |---|---|---|
 | `currency` | yes | ISO 4217 code of the prices, such as `EUR`. It is the run's currency unless the top-level `currency` is set, which it must then equal; BREOS does not convert |
-| `custom_schedule` | exactly one of these | Inline schedule definition with `identifier`, `version`, `timezone`, `cycle`, `periods`, and `rules`, and optional calendar-month `seasons`; set this or `schedule`, not both. See [Custom App schedules](../api/tariffs.md#custom-app-schedules) |
-| `schedule` | exactly one of these | Bundled schedule key, which fixes the periods in local civil time; see [Bundled schedules](../api/tariffs.md#bundled-schedules). Set this or `custom_schedule`, not both |
+| `custom_schedule` | exactly one of these | Inline schedule definition with `identifier`, `version`, `timezone`, `cycle`, `periods`, and `rules`, and optional calendar-month `seasons`; set one of this, `schedule` and `price_file`. See [Custom App schedules](../api/tariffs.md#custom-app-schedules) |
+| `price_file` | exactly one of these | CSV file with a price for each hour or quarter hour, in place of a schedule and period prices; see [Hourly prices from a file](configuration.md#hourly-prices-from-a-file). `breos.App` only |
+| `schedule` | exactly one of these | Bundled schedule key, which fixes the periods in local civil time; see [Bundled schedules](../api/tariffs.md#bundled-schedules). Set one of this, `custom_schedule` and `price_file` |
 | `annual_network_credit` |  | Annual network credit of the system household, capped at its own network charges; see [`annual_network_credit`](#annual_network_credit) |
 | `boundary_policy` |  | How a period boundary inside a step is handled. `strict`, the default, refuses it. One of `strict` |
 | `export_prices` |  | Export price per kWh by period name, at year-1 prices; `all` prices every period. With month seasons, a table of period prices for every season instead |
 | `fixed_charge_per_day` |  | Fixed charge per day, at year-1 prices (default 0) |
 | `import_prices` |  | Import price per kWh by period name, at year-1 prices; `all` prices every period. With month seasons, a table of period prices for every season instead |
-| `price_file` |  | CSV file with a price for each hour or quarter hour, in place of a schedule and period prices; see [Hourly prices from a file](configuration.md#hourly-prices-from-a-file). `breos.App` only |
 | `study_date` |  | A date in the schedule's effective window, needed when the simulated year is outside it |
 
 ## reference_tariff
@@ -405,7 +405,7 @@ A later tariff of the system, as one `[[tariff_change]]` table each in TOML; see
 
 ## smart_charging
 
-Battery dispatch by tariff period, as `[smart_charging]` in TOML; see [Smart charging](configuration.md#smart-charging). `mode = "fixed_target"` needs `target_usable_fraction`, `charge_periods`, `discharge_periods` and, with a DC-coupled battery, `grid_charge_efficiency`, which `battery_coupling = "ac"` refuses; it refuses the planner keys. The experimental `mode = "daily_persistence"` (not in Monte Carlo) needs the same keys but `target_usable_fraction`, which it refuses, and takes the optional planner keys `forecast_horizon_days`, `target_levels`, `soc_states`, `wear_cost_per_kwh` and `decision_boundary`. `grid_import_limit_w` is optional in both. `mode = "discharge_only"` takes `discharge_periods`, optionally with `export_periods` and `export_min_soc`, and refuses every grid-charging and planner key: it never charges from the grid. `mode = "disabled"` takes no other key, except `grid_import_limit_w` when `[vehicle]` is present. `overlap_policy` defaults to `"reject"`; `"hold_target"` permits overlapping periods for `fixed_target` and `daily_persistence`, retaining the target as the discharge floor.
+Battery dispatch by tariff period, as `[smart_charging]` in TOML; see [Smart charging](configuration.md#smart-charging). `mode = "fixed_target"` needs `target_usable_fraction`, `charge_periods`, `discharge_periods` and, with a DC-coupled battery, `grid_charge_efficiency`, which `battery_coupling = "ac"` refuses; it refuses the planner keys. The experimental `mode = "daily_persistence"` (not in Monte Carlo) needs the same keys but `target_usable_fraction`, which it refuses, and takes the optional planner keys `forecast_horizon_days`, `target_levels`, `soc_states`, `wear_cost_per_kwh`, `decision_boundary`, `target_interval` and the `forecast` keys. `grid_import_limit_w` is optional in both. `mode = "discharge_only"` takes `discharge_periods`, optionally with `export_periods` and `export_min_soc`, and refuses every grid-charging and planner key: it never charges from the grid. `mode = "disabled"` takes no other key, except `grid_import_limit_w` when `[vehicle]` is present. `overlap_policy` defaults to `"reject"`; `"hold_target"` permits overlapping periods for `fixed_target` and `daily_persistence`, retaining the target as the discharge floor.
 
 | Key | Required | Description |
 |---|---|---|

@@ -205,7 +205,8 @@ TABLES: tuple[tuple[str, TableSpec, str], ...] = (
         "`target_usable_fraction`, `charge_periods`, `discharge_periods` and, with a DC-coupled battery, "
         '`grid_charge_efficiency`, which `battery_coupling = "ac"` refuses; it refuses the planner keys. The experimental `mode = "daily_persistence"` (not in Monte Carlo) needs the same keys but '
         "`target_usable_fraction`, which it refuses, and takes the optional planner keys `forecast_horizon_days`, "
-        "`target_levels`, `soc_states`, `wear_cost_per_kwh` and `decision_boundary`. `grid_import_limit_w` is "
+        "`target_levels`, `soc_states`, `wear_cost_per_kwh`, `decision_boundary`, `target_interval` and the "
+        "`forecast` keys. `grid_import_limit_w` is "
         "optional in both. "
         '`mode = "discharge_only"` '
         "takes `discharge_periods`, optionally with `export_periods` and `export_min_soc`, and refuses every "
@@ -274,6 +275,7 @@ _CONDITIONALLY_REQUIRED = {
     "tariff": {
         "schedule": "exactly one of these",
         "custom_schedule": "exactly one of these",
+        "price_file": "exactly one of these",
     },
     "smart_charging": {
         "charge_periods": "`fixed_target`, `daily_persistence`",

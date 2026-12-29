@@ -2809,11 +2809,11 @@ TARIFF_TABLE = TableSpec(
     docs={
         "schedule": (
             "Bundled schedule key, which fixes the periods in local civil time; see "
-            "[Bundled schedules](../api/tariffs.md#bundled-schedules). Set this or `custom_schedule`, not both"
+            "[Bundled schedules](../api/tariffs.md#bundled-schedules). Set one of this, `custom_schedule` and `price_file`"
         ),
         "custom_schedule": (
             "Inline schedule definition with `identifier`, `version`, `timezone`, `cycle`, `periods`, and `rules`, "
-            "and optional calendar-month `seasons`; set this or `schedule`, not both. See "
+            "and optional calendar-month `seasons`; set one of this, `schedule` and `price_file`. See "
             "[Custom App schedules](../api/tariffs.md#custom-app-schedules)"
         ),
         "currency": (
