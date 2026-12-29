@@ -79,6 +79,23 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   `BatteryConfig`, `simulate_energy_balance` and the battery of a vehicle keep
   the default `0`.
 
+### Removed
+
+- `breos.export_results`. Write the frames with `DataFrame.to_csv`.
+- `breos.plotting.plot_timeseries`. `plot_breakeven` now needs the discounted columns
+  that `cost_analysis_projection` writes.
+- Result fields that repeated another one or always held the same value:
+  `external_rlp_file` and `external_rlp_file_sha256` in the Monte Carlo provenance
+  (see `load_profile.file` and `load_profile.sha256`), `solar_position` of a
+  community site (see `pv_model.solar_position`), `release_phase` and `notes` of the
+  battery models, `objective_basis` in the optimizer details and
+  `SimulationSummary.vehicle_degradation_tracking`.
+- Names that nothing in BREOS used: `InverterConversionResult.total_dc_input_w` (add
+  its three parts), `MonteCarloYearCache.weather_key`, `breos.utils.is_leap_year` (use
+  `calendar.isleap`), `breos.weather.HAS_OPENMETEO`, the time ticks of
+  `DegradationDay`, and `vehicle_allow_terminal_replacement` of `project_years` (set
+  `allow_terminal_replacement` on the vehicle).
+
 ### Fixed
 
 - `breos run --output` refuses a path that is the config, weather, load, battery
