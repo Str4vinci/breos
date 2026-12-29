@@ -140,8 +140,8 @@ say(*lines)
 # -------------------------------
 # A home can also change its offer. With ``[[tariff_option]]`` tables, BREOS
 # bills each project year at the cheapest offer, for the home with the system
-# and for the same home without it. This run adds a discount for new customers
-# that ends after two years.
+# and for the same home without it. This run has the 5 kWh battery and adds a
+# discount for new customers that ends after two years.
 #
 # .. literalinclude:: /../configs/examples/cheapest-tariff.toml
 #    :language: toml
@@ -149,7 +149,8 @@ say(*lines)
 #    :start-at: [[tariff_option]]
 #
 # The bills are the lowest possible: the home knows each year in advance and
-# changes for free.
+# changes for free. A bill below zero is money received for export in that year.
+# It does not mean that the system has paid itself back.
 
 cheapest = case.csv("cheapest.csv")
 fig, axes = plt.subplots(1, 2, figsize=(11, 4))
@@ -160,6 +161,7 @@ for ax, (home, bills) in zip(axes, cheapest.groupby("home", sort=False), strict=
         ax.plot(taken["year"], taken["bill"], "o", ms=5, color=line.get_color())
     ax.set_title(f"Home {home}")
     ax.set_xlabel("Project year")
+    ax.xaxis.get_major_locator().set_params(integer=True)
     ax.grid(alpha=0.3)
 axes[0].set_ylabel(f"Bill of the year ({currency})")
 axes[1].legend(title="Dots: the offer taken")

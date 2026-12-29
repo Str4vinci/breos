@@ -1,8 +1,12 @@
 """``[[tariff_option]]``: each project year on the cheapest tariff on offer (ADR 0002 A24)."""
 
+from datetime import date
+
+import numpy as np
 import pytest
 
 from breos import App
+from breos.cli import _resolved_config_summary
 from tests.offline_app import BASE, CREDIT, FIXED_TARGET, FLAT_REFERENCE, TOU, revalue_offline, simulate_offline
 
 FLAT = {
@@ -46,6 +50,7 @@ def test_one_tariff_offered_twice_is_the_plain_run(extra, backend):
     chosen = simulate_offline({**base, "tariff_option": options}).result()
     for key in MONEY_RESULTS:
         assert chosen[key] == plain[key], key
+    assert "tariff_option" not in plain["provenance"]["resolved_config"]
     assert chosen["tariff_by_year"] == ["a"] * 3
     assert chosen["reference_tariff_by_year"] == (None if "reference_tariff" in extra else ["a"] * 3)
 
@@ -99,6 +104,61 @@ def test_offers_have_years_and_a_tie_keeps_last_years():
     assert None not in records["dear"]["bill_by_year"]
 
 
+def test_bills_equal_in_the_first_year_stay_equal_when_prices_rise():
+    # 18.25 a year each: less than 0.20 a day with a credit, and 0.05 a day without.
+    free = {"import_prices": {"all": 0.0}, "export_prices": {"all": 0.0}, "currency": "EUR"}
+    credit = {"amount_per_year": 54.75, "network_fixed_per_year": 73.0, "network_import_prices": {"all": 0.0}}
+    first = {**free, "fixed_charge_per_day": 0.20, "annual_network_credit": credit}
+    config = {**_offers(("a", first), ("b", {**free, "fixed_charge_per_day": 0.05})), "import_price_escalation": 0.02}
+    result = simulate_offline(config).result()
+    assert result["tariff_by_year"] == result["reference_tariff_by_year"] == ["a"] * 3
+
+
+def test_a_tie_after_the_old_offer_ends_takes_the_first_listed():
+    cheap = {**TOU, "fixed_charge_per_day": 0.1, "until_year": 1}
+    result = simulate_offline(_offers(("b", TOU), ("a", TOU), ("cheap", cheap))).result()
+    assert result["tariff_by_year"] == ["cheap", "b", "b"]
+
+
+def test_a_retired_battery_can_change_the_cheapest():
+    retire = {
+        "battery_eol_percentage": 0.95, "battery_replacement_min_remaining_years": 3,
+        "battery_skipped_replacement_action": "retire", "projection_years": 4,
+    }  # fmt: skip
+    imported = [row["Import_kWh"] for _, row in simulate_offline({**BASE, **retire})._artifacts.yearly_df.iterrows()]
+    assert imported[-1] > 1.2 * imported[0]
+    # The import at which the two bills are equal lies between the two.
+    level = (imported[0] + imported[-1]) / 2
+    dear_energy = {**FLAT, "import_prices": {"all": 0.26}, "fixed_charge_per_day": 1.35 - 0.10 * level / 365}
+    result = simulate_offline(
+        {**_offers(("fixed", {**FLAT, "fixed_charge_per_day": 1.35}), ("energy", dear_energy)), **retire}
+    ).result()
+    assert result["tariff_by_year"][0] == "energy" and result["tariff_by_year"][-1] == "fixed"
+
+
+def test_a_bill_can_be_below_zero():
+    paid = {**FLAT, "export_prices": {"all": 0.60}}
+    result = simulate_offline(_offers(("flat", FLAT), ("paid", paid))).result()
+    assert result["tariff_by_year"] == ["paid"] * 3
+    assert _records(result)["paid"]["bill_by_year"][0] < 0
+
+
+def test_a_fixed_reference_leaves_the_bills_of_that_home_empty():
+    result = simulate_offline({**_offers(("a", TOU)), "reference_tariff": FLAT_REFERENCE}).result()
+    assert result["provenance"]["tariff_options"][0]["no_system_bill_by_year"] is None
+
+
+def test_the_record_of_a_run_replays_and_other_runs_have_no_empty_key():
+    study = date(2026, 4, 2)
+    config = _offers(("a", {**TOU, "study_date": study, "until_year": np.int64(3)}))
+    config["smart_charging"] = {"mode": "Disabled"}
+    result = simulate_offline(config).result()
+    record = result["provenance"]["resolved_config"]
+    assert simulate_offline(record).result()["npv_savings"] == result["npv_savings"]
+    assert "tariff_option" not in _resolved_config_summary(BASE)["economics"]
+    assert "tariff_option" in _resolved_config_summary(config)["economics"]
+
+
 def test_a_year_on_a_tariff_without_a_network_credit_has_none():
     credit = {**TOU, "annual_network_credit": CREDIT, "until_year": 1}
     yearly = simulate_offline(_offers(("credit", credit), ("plain", TOU)))._artifacts.yearly_df
@@ -121,6 +181,7 @@ def test_revalue_simulates_again_with_offers_before_or_after():
     for revalued, fresh in ((added, chosen), (removed, plain)):
         assert revalued["npv_savings"] == fresh.result()["npv_savings"]
         assert revalued["provenance"]["revaluation"]["method"] == "resimulated"
+        assert revalued["provenance"]["resolved_config"] == fresh.result()["provenance"]["resolved_config"]
 
 
 @pytest.mark.parametrize(
@@ -137,6 +198,11 @@ def test_revalue_simulates_again_with_offers_before_or_after():
         ({"tariff_option": [{"name": "a", **FLAT}, {"name": "b", **FLAT, "currency": "GBP"}]}, "GBP"),
         ({"tariff_option": [{"name": "a", "currency": "EUR", "price_file": "prices.csv"}]}, "price_file"),
         ({"tariff_option": []}, "tariff_option"),
+        ({"tariff_option": [{"name": "a", **FLAT, "import_prices": {"all": 0.1, "flat": 0.5}}]}, "one flat price"),
+        ({"tariff_option": [{"name": "a", **FLAT, "export_prices": {"flat": 0.5}}]}, "one flat price"),
+        ({"tariff_option": [{"name": "a", **FLAT, "study_date": "2026-04-02"}]}, "applies to a schedule"),
+        ({"tariff_change": [{"from_year": 2, "tariff": FLAT}]}, "tariff_change"),
+        ({"export": {"prices": {"peak": 0.2}}}, "export"),
         ({"tariff_option": {"name": "a", **FLAT}}, r"\[\[tariff_option\]\]"),
     ],
 )

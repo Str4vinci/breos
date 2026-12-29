@@ -2992,6 +2992,34 @@ def resolve_tariff_spec(
     )
 
 
+def _check_prices_or_flat(table: dict[str, Any], where: str) -> None:
+    if "schedule" in table and "custom_schedule" in table:
+        raise ValueError(f"'{where}' sets both 'schedule' and 'custom_schedule'; set one, or neither for a flat price")
+    # A reference tariff has no export prices.
+    names = tuple(name for name in ("import_prices", "export_prices") if name in table)
+    if "schedule" in table or "custom_schedule" in table:
+        _check_period_prices(table, where, names)
+        _check_network_credit_periods(table, where)
+        return
+    for name in names:
+        if set(table[name]) != {"all"} or isinstance(table[name].get("all"), Mapping):
+            raise ValueError(
+                f"'{where}' has no schedule, so it is one flat price: set '{where}.{name}' = {{ all = <price> }}, "
+                "or set a schedule or custom_schedule"
+            )
+    network = (table.get("annual_network_credit") or {}).get("network_import_prices")
+    if network is not None and (set(network) != {"all"} or isinstance(network.get("all"), Mapping)):
+        raise ValueError(
+            f"'{where}' has no schedule, so its network price is flat too: set "
+            f"'{where}.annual_network_credit.network_import_prices' = {{ all = <price> }}"
+        )
+    scheduled = sorted(key for key in ("boundary_policy", "study_date") if key in table)
+    if scheduled:
+        raise ValueError(
+            f"{', '.join(f'{where}.{key}' for key in scheduled)} applies to a schedule, and '{where}' has none"
+        )
+
+
 TARIFF_OPTION_TABLE = TableSpec(
     "tariff_option",
     {
@@ -3001,6 +3029,7 @@ TARIFF_OPTION_TABLE = TableSpec(
         **{key: check for key, check in TARIFF_TABLE.keys.items() if key != "price_file"},
     },
     required=frozenset({"name", "currency", "import_prices", "export_prices"}),
+    check=_check_prices_or_flat,
     docs={
         **{key: doc for key, doc in TARIFF_TABLE.docs.items() if key != "price_file"},
         "name": "Name of the offer in the results, different from the others",
@@ -3036,7 +3065,7 @@ def _resolve_tariff_options(cfg: dict[str, Any], timezone: str) -> tuple[TariffO
         "[tariff]": cfg["tariff"] is not None,
         "[[tariff_change]]": bool(cfg.get("tariff_change")),
         # A battery that follows a tariff's periods needs a simulation for each tariff.
-        "[smart_charging]": isinstance(smart, Mapping) and smart.get("mode") != "disabled",
+        "[smart_charging]": isinstance(smart, Mapping) and str(smart.get("mode")).strip().lower() != "disabled",
         "[export].prices": isinstance(export, Mapping) and bool(export.get("prices")),
         "[vehicle]": cfg.get("vehicle") is not None,
         "a [period] window": cfg.get("period") is not None,
@@ -3047,6 +3076,7 @@ def _resolve_tariff_options(cfg: dict[str, Any], timezone: str) -> tuple[TariffO
             raise ValueError(f"'tariff_option' is not supported with {name}")
     years = cfg["projection_years"]
     options: list[TariffOption] = []
+    checked: list[dict[str, Any]] = []
     for position, entry in enumerate(entries, start=1):
         where = f"tariff_option {position}"
         table = TARIFF_OPTION_TABLE.validate(entry, where)
@@ -3069,36 +3099,14 @@ def _resolve_tariff_options(cfg: dict[str, Any], timezone: str) -> tuple[TariffO
         except (ValueError, TypeError) as error:
             raise type(error)(f"'{where}': {error}") from error
         options.append(TariffOption(table["name"], spec, first, last))
+        # Plain values, so that the record of the run replays.
+        plain: dict[str, Any] = {key: table[key] for key in ("from_year", "until_year", "study_date") if key in table}
+        checked.append({**entry, **plain})
     for year in range(1, years + 1):
         if not any(option.from_year <= year <= option.until_year for option in options):
             raise ValueError(f"'tariff_option': no tariff is on offer in project year {year}")
+    cfg["tariff_option"] = checked
     return tuple(options)
-
-
-def _check_reference_prices(table: dict[str, Any], where: str) -> None:
-    if "schedule" in table and "custom_schedule" in table:
-        raise ValueError(f"'{where}' sets both 'schedule' and 'custom_schedule'; set one, or neither for a flat price")
-    if "schedule" in table or "custom_schedule" in table:
-        _check_period_prices(table, where, ("import_prices",))
-        _check_network_credit_periods(table, where)
-        return
-    # Without a schedule the reference is one flat price.
-    if set(table["import_prices"]) != {"all"} or isinstance(table["import_prices"].get("all"), Mapping):
-        raise ValueError(
-            f"'{where}' has no schedule, so it is one flat price: set '{where}.import_prices' = {{ all = <price> }}, "
-            "or set a schedule or custom_schedule"
-        )
-    network = (table.get("annual_network_credit") or {}).get("network_import_prices")
-    if network is not None and (set(network) != {"all"} or isinstance(network.get("all"), Mapping)):
-        raise ValueError(
-            f"'{where}' has no schedule, so its network price is flat too: set "
-            f"'{where}.annual_network_credit.network_import_prices' = {{ all = <price> }}"
-        )
-    scheduled = sorted(key for key in ("boundary_policy", "study_date") if key in table)
-    if scheduled:
-        raise ValueError(
-            f"{', '.join(f'{where}.{key}' for key in scheduled)} applies to a schedule, and '{where}' has none"
-        )
 
 
 REFERENCE_TARIFF_TABLE = TableSpec(
@@ -3115,7 +3123,7 @@ REFERENCE_TARIFF_TABLE = TableSpec(
         "annual_network_credit": table(ANNUAL_NETWORK_CREDIT_TABLE),
     },
     required=frozenset({"currency", "import_prices", "fixed_charge_per_day"}),
-    check=_check_reference_prices,
+    check=_check_prices_or_flat,
     docs={
         "schedule": (
             "Bundled schedule key of the reference; see [Bundled schedules](../api/tariffs.md#bundled-schedules). "
@@ -4612,7 +4620,7 @@ def resolve_app_revaluation(
     cfg = dict(original.cfg)
     for key in price_keys:
         field = APP_CONFIG_FIELDS[key]
-        if key not in config:
+        if key not in config or (config[key] is None and not field.has_default):
             # A table the changes removed falls back to its default.
             if field.has_default:
                 cfg[key] = field.default

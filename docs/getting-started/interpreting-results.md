@@ -81,7 +81,9 @@ are in the run's currency and rounded to 0.01. Without a `[tariff]` they use
 the flat `costs` prices; with one, each step's energy is priced at that
 step's tariff price. Flat and tariff runs report the same five keys. With a
 [`[reference_tariff]`](configuration.md#no-system-reference-tariff), the two
-no-system keys use the reference's prices instead.
+no-system keys use the reference's prices instead. With
+[`[[tariff_option]]`](configuration.md#take-the-cheapest-tariff-each-year), each
+home's keys use the offer that it takes in the first year.
 
 | Key | Description |
 |---|---|
@@ -90,7 +92,7 @@ no-system keys use the reference's prices instead.
 | `fixed_charge_year1_prices` | The fixed charge for the simulated duration of year 1: the daily charge times the simulated hours / 24 |
 | `grid_charge_cost_year1_prices` | Present only with smart charging (`smart_charging.mode = "fixed_target"`, `"daily_persistence"` or `"discharge_only"`): the part of `grid_import_cost_year1_prices` bought to charge the battery. Always 0 with `discharge_only`, which never charges from the grid |
 | `no_system_import_cost_year1_prices` | Import cost without a system: house demand alone, or R0's actual house and vehicle purchases with `[vehicle]`. The fixed charge is separate |
-| `no_system_fixed_charge_year1_prices` | The fixed charge of the household without a system for year 1: `fixed_charge_year1_prices`, or the reference tariff's fixed charge for the same days when a `[reference_tariff]` is set |
+| `no_system_fixed_charge_year1_prices` | The fixed charge of the household without a system for year 1: `fixed_charge_year1_prices`, or the reference tariff's fixed charge for the same days when a `[reference_tariff]` is set. With `[[tariff_option]]`, that of the offer this household takes |
 
 With an [annual network credit](configuration.md#annual-network-credit),
 each household that has one also reports its eligible network charges, the
@@ -110,12 +112,13 @@ charge, not an addition to them. Each credit lowers its household's bill.
 `grid_import_cost_year1_prices`, so do not add the two. It is the same value
 as `smart_charging.yearly[0].grid_charge_cost_year1_prices`.
 
-Without a `[reference_tariff]`, the same fixed charge applies with or
-without the system, so `no_system_fixed_charge_year1_prices` equals
+Without a `[reference_tariff]` or `[[tariff_option]]`, the same fixed charge
+applies with or without the system, so `no_system_fixed_charge_year1_prices` equals
 `fixed_charge_year1_prices`. The projection's no-system annual cost is the
 no-system import cost plus the no-system fixed charge, so the year-1
 no-system bill is
-`no_system_import_cost_year1_prices + no_system_fixed_charge_year1_prices`.
+`no_system_import_cost_year1_prices + no_system_fixed_charge_year1_prices`,
+less `no_system_network_credit_year1_prices` when the household has a credit.
 
 Year 1 is not escalated, so these values match the `cost_import`,
 `revenue_export` and `cost_fixed_charge` of the year-1 `financial` row, and
@@ -936,7 +939,7 @@ reason; the example is a PV-only run without emissions.
 
 Money keys carry no currency. Every money value in a result is in the run's
 currency, which `provenance.currency` records: the `currency` key, else the
-tariff's `currency` when the run has a `[tariff]` table, otherwise `EUR`, the
+tariff's `currency` when the run has a `[tariff]` or `[[tariff_option]]` table, otherwise `EUR`, the
 currency of the built-in cost defaults (see
 [Currency](configuration.md#currency)). BREOS does not convert currencies.
 The CSVs BREOS writes (sweep, Monte Carlo, cost projection) have a `currency`

@@ -1048,7 +1048,7 @@ def run_app_simulation(
     tariff_choice = None
     if options:
         yearly, tariff_choice = choose_cheapest_tariffs(
-            projection, options, cfg, export=resolved.export, fixed_reference=reference_tariff is not None
+            projection, options, cfg, fixed_reference=reference_tariff is not None
         )
         # The flows have done their work: a revaluation simulates again.
         projection = replace(projection, yearly_df=yearly, priced_flows=None)

@@ -1479,7 +1479,7 @@ does not convert between currencies and does not check whether prices are
 realistic; it checks that every amount is labelled with the run's currency.
 
 The run's currency is the top-level `currency` key, else the `[tariff]`
-`currency`, else `EUR`. Each bundled cost preset is in the currency of its
+or `[[tariff_option]]` `currency`, else `EUR`. Each bundled cost preset is in the currency of its
 country: `cost_preset = "residential_ch"` needs `currency = "CHF"`. The
 {py:class}`~breos.economics.CostParams` defaults are in EUR, so a run in
 another currency without a preset gives its own costs:
@@ -1671,15 +1671,19 @@ A complete file is `configs/examples/cheapest-tariff.toml`.
   the prices of their own year. The import and export prices can rise at different
   rates, so the cheapest offer can change with the years.
 - The bill is the import and the fixed charge, less the export and the annual
-  network credit. With equal bills the home keeps the offer of the year before.
+  network credit. With equal bills the home keeps the offer of the year before, or
+  takes the first in the list when that offer is not one of them.
 - The home without the system also takes its cheapest offer. It can differ from
   that of the home with the system. A `[reference_tariff]` keeps the home without
   the system on one tariff instead. **List only offers that both homes can sign.**
-  BREOS does not check who is eligible.
+  BREOS does not check who is eligible. An offer only for homes with PV needs a
+  `[reference_tariff]` beside it.
 
 The result has the offer of each year in `tariff_by_year` and
 `reference_tariff_by_year`, and the bills of every offer in
-`provenance.tariff_options`.
+`provenance.tariff_options`. These bills are for electricity in one year, at the
+prices of that year. They leave out the investment, the maintenance and the
+replacements.
 
 These are the lowest bills possible, not a forecast. They belong to a home that
 knows each year in advance and changes for free on its first day. A real home
@@ -1691,7 +1695,7 @@ The battery runs on self-consumption, which does not look at prices.
 `[smart_charging]`, `[tariff]`, `[[tariff_change]]`, export prices for storage, a
 vehicle, a `[period]` window, `battery_replacement_decision = "economic"`, Monte
 Carlo, the optimizer, energy communities and `--restart-file` do not support
-`[[tariff_option]]` yet. {py:meth}`App.revalue <breos.App.revalue>` simulates the
+`[[tariff_option]]` yet. `smart_charging.mode = "disabled"` is accepted. {py:meth}`App.revalue <breos.App.revalue>` simulates the
 run again.
 
 ## Support and loans

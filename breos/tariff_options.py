@@ -22,7 +22,7 @@ from breos.projection import (
     ProjectionRun,
     price_tariff_year_rows_by_step,
 )
-from breos.tariffs import ExportSpec, ResolvedTariff, tariff_provenance
+from breos.tariffs import ResolvedTariff, tariff_provenance
 
 __all__ = ["TariffChoice", "choose_cheapest_tariffs"]
 
@@ -44,14 +44,12 @@ class TariffChoice:
 def _bills(priced: pd.DataFrame, baseline: bool, import_factors: np.ndarray, export_factors: np.ndarray) -> np.ndarray:
     """A household's bill in each year, at that year's prices."""
     prefix = "Baseline_" if baseline else ""
-    credit = f"{prefix}Network_Credit"
-    bills = priced[f"{prefix}Import_Cost"].to_numpy(dtype=float) * import_factors
-    if not baseline:
-        bills = bills - priced["Export_Revenue"].to_numpy(dtype=float) * export_factors
-    bills = bills + priced[f"{prefix}Fixed_Charge"].to_numpy(dtype=float) * import_factors
-    if credit in priced:
-        bills = bills - priced[credit].to_numpy(dtype=float) * import_factors
-    return bills
+    # Summed before escalating, so bills equal in the first year stay equal.
+    bills = priced[f"{prefix}Import_Cost"].to_numpy(dtype=float) + priced[f"{prefix}Fixed_Charge"].to_numpy(dtype=float)
+    if (credit := f"{prefix}Network_Credit") in priced:
+        bills = bills - priced[credit].to_numpy(dtype=float)
+    bills = bills * import_factors
+    return bills if baseline else bills - priced["Export_Revenue"].to_numpy(dtype=float) * export_factors
 
 
 def _cheapest(bills: Sequence[np.ndarray], options: Sequence[TariffOption]) -> list[int]:
@@ -80,7 +78,6 @@ def choose_cheapest_tariffs(
     options: Sequence[tuple[TariffOption, ResolvedTariff]],
     cfg: Mapping[str, Any],
     *,
-    export: ExportSpec | None = None,
     fixed_reference: bool = False,
 ) -> tuple[pd.DataFrame, TariffChoice]:
     """The year rows of ``run`` with each year's money from its cheapest tariff, and the choice.
@@ -99,7 +96,7 @@ def choose_cheapest_tariffs(
 
     priced = []
     for _, tariff in options:
-        rows = price_tariff_year_rows_by_step(run.yearly_df, run.priced_flows, tariff, cfg["resolution"], export=export)
+        rows = price_tariff_year_rows_by_step(run.yearly_df, run.priced_flows, tariff, cfg["resolution"])
         rows["Baseline_Fixed_Charge"] = rows["Fixed_Charge"]
         priced.append(rows)
     offers = [option for option, _ in options]
@@ -128,9 +125,8 @@ def choose_cheapest_tariffs(
             "until_year": option.until_year,
             "tariff": tariff_provenance(tariff, calendar_year=int(cfg["start_date"][:4])),
             "bill_by_year": offered_bills(system_bills[i], option),
+            "no_system_bill_by_year": None if baseline_bills is None else offered_bills(baseline_bills[i], option),
         }
-        if baseline_bills is not None:
-            record["no_system_bill_by_year"] = offered_bills(baseline_bills[i], option)
         records.append(record)
     unpriced = run.yearly_df.drop(
         columns=[column for column in (*_SYSTEM_COLUMNS, *_BASELINE_COLUMNS) if column in run.yearly_df]

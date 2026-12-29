@@ -178,8 +178,8 @@ def _config_summary(resolved: ResolvedAppConfig) -> dict[str, Any]:
     cfg = resolved.cfg
     summary: dict[str, Any] = {"valid": True, **{section: {} for section in _SUMMARY_SECTIONS}}
     for name, field in APP_CONFIG_FIELDS.items():
-        # An unset [period] is left out, so a full-year summary is unchanged.
-        if name == "period" and cfg.get(name) is None:
+        # Left out when unset, so the summary of other runs is unchanged.
+        if name in ("period", "tariff_option") and cfg.get(name) is None:
             continue
         if field.summary is not None:
             section, key = field.summary.split(".")
@@ -622,11 +622,11 @@ _SWEEP_PRICE_KEYS = frozenset(
 def _sweep_price_group_key(run_config: dict[str, Any]) -> str | None:
     """The run's config without its re-priced money keys, or None if it always simulates.
 
-    Economic replacement decides its replacements on the prices, so each such
-    run simulates.
+    Economic replacement decides its replacements on the prices, and a run
+    with tariff options keeps no flows to choose again from: each simulates.
     """
     config = normalize_config_keys(run_config)
-    if config.get("battery_replacement_decision") == "economic":
+    if config.get("battery_replacement_decision") == "economic" or config.get("tariff_option"):
         return None
     return _config_text({key: value for key, value in config.items() if key not in _SWEEP_PRICE_KEYS})
 
