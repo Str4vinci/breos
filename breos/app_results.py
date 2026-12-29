@@ -23,6 +23,7 @@ from breos.result_schema import RESULT_SCHEMA_VERSION
 from breos.runners.app import SimulationArtifacts, first_year_co2
 from breos.smart_charging import PLANNER_MODES
 from breos.utils import get_hours_per_step, local_datetime_index, net_grid_exchange_w, package_version
+from breos.vehicle.households import vehicle_provenance
 from breos.vehicle.results import vehicle_year_record
 
 
@@ -539,8 +540,8 @@ def _provenance(
         # benchmarks. Same keys as the Monte Carlo block, from the same code.
         "execution": deepcopy(artifacts.execution),
         "economics": projection_rates_record(cfg),
-        "vehicle": artifacts.vehicle_households.provenance(
-            resolved.vehicle, tariff=resolved.tariff, export=resolved.export
+        "vehicle": vehicle_provenance(
+            resolved.vehicle, artifacts.vehicle_households.schedule, tariff=resolved.tariff, export=resolved.export
         )
         if artifacts.vehicle_households is not None and resolved.vehicle is not None
         else None,

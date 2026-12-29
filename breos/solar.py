@@ -38,7 +38,6 @@ from breos.pv.model_options import (
     resolve_solar_position_method,
     solar_position_at_labels,
     solar_position_time_offset,
-    solar_position_warning_scope,
 )
 from breos.pv.model_options import (
     DIFFUSE_IAM_METHODS as DIFFUSE_IAM_METHODS,
@@ -630,11 +629,6 @@ def _irradiance_at_panel(
 ) -> _IrradianceModelResult:
     """One panel's plane-of-array and effective irradiance and cell temperature, after its near shading.
 
-    The cell-temperature model is driven by front-side ``poa_global`` plus the
-    bifaciality-weighted rear irradiance, so rear gain contributes heat as well
-    as power; with ``bifacial_model="none"`` the rear term is zero and the
-    result is unchanged.
-
     ``shading`` reduces the front plane-of-array irradiance before the
     incidence-angle modifier: the beam by the table's shaded fraction at the
     sun's position, the sky diffuse by the sky view factor, and, with a
@@ -797,7 +791,7 @@ def _module_dc_before_losses(
         mpp = _solver.mpp(*cec, stage="module_mpp", steps=times)
 
     def column(key: str) -> np.ndarray:
-        return np.asarray(mpp[key] if isinstance(mpp, dict) else getattr(mpp, key), dtype=float)
+        return np.asarray(mpp[key], dtype=float)
 
     shape = np.shape(column("p_mp"))
     photocurrent, saturation_current, resistance_series, resistance_shunt, n_ns_vth = (
@@ -843,10 +837,7 @@ def _apply_pvwatts_loss_series(
         dc_after_static,
         dc_after_losses,
         component_losses,
-        {
-            **loss_info,
-            "age_degradation_pct": float(age_degradation_percent),
-        },
+        loss_info,
     )
 
 
@@ -1598,8 +1589,6 @@ def _combined_age_pct(breakdowns: List[PVProductionBreakdown]) -> float:
 
 def _sum_pv_breakdowns(breakdowns: list[PVProductionBreakdown]) -> PVProductionBreakdown:
     """Sum per-array PVProductionBreakdown objects into one system total."""
-    if not breakdowns:
-        raise ValueError("At least one PV production breakdown is required")
 
     def _sum(series: list[pd.Series]) -> pd.Series:
         total = series[0].copy()
@@ -1645,9 +1634,7 @@ def _sum_pv_breakdowns(breakdowns: list[PVProductionBreakdown]) -> PVProductionB
             else None
         ),
         ghi=breakdowns[0].ghi,
-        poa_global_stc_dc=(
-            _sum_attr("poa_global_stc_dc") if all(b.poa_global_stc_dc is not None for b in breakdowns) else None
-        ),
+        poa_global_stc_dc=_sum_attr("poa_global_stc_dc"),
         # The arrays of one system share their weather, and all or none recorded it.
         weather_in=breakdowns[0].weather_in,
         stc_weighted=None
@@ -1724,7 +1711,6 @@ def _breakdowns_on_one_grid(
     return [_array_breakdown(grid, model, **aging) for model in models]
 
 
-@solar_position_warning_scope()
 def calculate_array_breakdowns(
     weather_data: pd.DataFrame,
     location: Location,
@@ -1860,7 +1846,6 @@ def calculate_multi_array_production(
         n_mod = arr.get("modules", 0)
         if n_mod < 0:
             raise ValueError(f"Array {i + 1}: modules must be zero or positive, got {n_mod}")
-        # An empty array contributes nothing.
         if n_mod > 0:
             models.append(_configured_array(i, arr, location, options))
 

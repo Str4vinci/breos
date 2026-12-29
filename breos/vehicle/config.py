@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -265,17 +265,7 @@ class VehicleConfig:
     v2g_cost: float | None = None
 
     def __post_init__(self) -> None:
-        optional_keys = {
-            "v2h_min_soc",
-            "v2g_min_soc",
-            "reference_mode",
-            "charger_cost",
-            "v2g_cost",
-            "outside_charging_price",
-            "battery_replacement_cost",
-            "blast_model",
-            "away_charging",
-        }
+        optional_keys = {field.name for field in fields(self) if field.default is None}
         values = {
             key: value
             for key, value in asdict(self).items()

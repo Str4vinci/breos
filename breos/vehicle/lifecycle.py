@@ -79,7 +79,6 @@ class VehicleLifecycle:
     ) -> None:
         """``rainflow_kernel`` is the compiled native rainflow day scan (numba backend), else None."""
         self.config = config
-        self.initial_carry = carry
         self.lifecycle = _build_vehicle_lifecycle(config, carry, rainflow_kernel)
         self.soh = self.lifecycle.soh()
         if not math.isfinite(self.soh) or not 0.0 <= self.soh <= 1.0:

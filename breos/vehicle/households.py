@@ -58,11 +58,6 @@ class VehicleHouseholds:
     runs: dict[str, ProjectionRun]
     schedule: VehicleSchedule
 
-    def provenance(
-        self, config: VehicleConfig, *, tariff: TariffSpec | None = None, export: ExportSpec | None = None
-    ) -> dict[str, Any]:
-        return vehicle_provenance(config, self.schedule, tariff=tariff, export=export)
-
 
 # The keys only a "v2g" vehicle sets; any other vehicle's record leaves them out.
 _V2G_KEYS = ("export_periods", "v2g_min_soc", "v2g_cost")
@@ -136,16 +131,20 @@ def run_vehicle_baseline(
     )
 
 
-_MONEY_COLUMNS = (
+# The year-row columns a tariff fills; without one, economics prices the
+# energy at the flat rates instead.
+TARIFF_MONEY_COLUMNS = (
     "Import_Cost",
     "Export_Revenue",
     "Baseline_Import_Cost",
     "Grid_Charge_Cost",
     "Fixed_Charge",
-    "Baseline_Fixed_Charge",
     *SYSTEM_NETWORK_CREDIT_COLUMNS,
     *BASELINE_NETWORK_CREDIT_COLUMNS,
 )
+# The year-row columns a reference tariff fills; without one, they follow the
+# system's prices.
+REFERENCE_MONEY_COLUMNS = ("Baseline_Import_Cost", "Baseline_Fixed_Charge", *BASELINE_NETWORK_CREDIT_COLUMNS)
 
 
 def _price_run(
@@ -155,7 +154,9 @@ def _price_run(
     freq: str,
     export: ExportSpec | None = None,
 ) -> pd.DataFrame:
-    rows = run.yearly_df.drop(columns=[column for column in _MONEY_COLUMNS if column in run.yearly_df])
+    rows = run.yearly_df.drop(
+        columns=[column for column in {*TARIFF_MONEY_COLUMNS, *REFERENCE_MONEY_COLUMNS} if column in run.yearly_df]
+    )
     if tariff is not None:
         assert run.priced_flows is not None
         rows = price_tariff_year_rows_by_step(rows, run.priced_flows, tariff, freq, export=export)
@@ -226,11 +227,8 @@ def _absence_unserved(households: VehicleHouseholds) -> tuple[Sequence[str], dic
             # Most absences serve every trip, and a sum of zeros adds nothing.
             unserved = np.flatnonzero(flow)
             for interval in np.unique(np.searchsorted(starts, unserved, side="right") - 1).tolist():
-                if interval < 0:
-                    continue
                 part = flow[starts[interval] : ends[interval]]
-                if part.any():
-                    amounts[absences.position(year, interval)] += float(np.sum(part)) * schedule.hours_per_step / 1000
+                amounts[absences.position(year, interval)] += float(np.sum(part)) * schedule.hours_per_step / 1000
         totals[key] = amounts
     return absences, totals
 

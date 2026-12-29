@@ -30,7 +30,6 @@ from breos.inverter import InverterUnits, UnitsConversion, _cable_loss_from_net,
 from breos.load_profiles import LOAD_PROFILE_METADATA_KEY
 from breos.projection import (
     BASELINE_NETWORK_CREDIT_COLUMNS,
-    SYSTEM_NETWORK_CREDIT_COLUMNS,
     ProjectionRun,
     ProjectionValue,
     ProjectionYear,
@@ -68,6 +67,8 @@ from breos.tariffs import ResolvedTariff, tariff_provenance
 from breos.utils import get_hours_per_step
 from breos.vehicle import resolve_vehicle_schedule
 from breos.vehicle.households import (
+    REFERENCE_MONEY_COLUMNS,
+    TARIFF_MONEY_COLUMNS,
     VehicleHouseholds,
     household_configs,
     run_vehicle_baseline,
@@ -1202,22 +1203,6 @@ def _tariff_fields(
     }
 
 
-# The year-row columns a tariff fills; without one, economics prices the
-# energy at the flat rates instead.
-_TARIFF_MONEY_COLUMNS = (
-    "Import_Cost",
-    "Export_Revenue",
-    "Baseline_Import_Cost",
-    "Grid_Charge_Cost",
-    "Fixed_Charge",
-    *SYSTEM_NETWORK_CREDIT_COLUMNS,
-    *BASELINE_NETWORK_CREDIT_COLUMNS,
-)
-# The year-row columns a reference tariff fills; without one, they follow the
-# system's prices.
-_REFERENCE_MONEY_COLUMNS = ("Baseline_Import_Cost", "Baseline_Fixed_Charge", *BASELINE_NETWORK_CREDIT_COLUMNS)
-
-
 def _simulated_index(artifacts: SimulationArtifacts) -> pd.DatetimeIndex:
     """The calendar a finished run simulated, which a reference tariff is resolved on."""
     for resolved in (artifacts.resolved_tariff, artifacts.resolved_reference_tariff):
@@ -1397,7 +1382,7 @@ def revalue_app_simulation(
             else:
                 yearly = reprice_tariff_year_rows(yearly, period_energy, tariff)
     elif old_tariff is not None:
-        yearly = yearly.drop(columns=[column for column in _TARIFF_MONEY_COLUMNS if column in yearly.columns])
+        yearly = yearly.drop(columns=[column for column in TARIFF_MONEY_COLUMNS if column in yearly.columns])
 
     reference = (
         resolved.reference_tariff.resolve(_simulated_index(artifacts), resolved.timezone)
@@ -1414,7 +1399,7 @@ def revalue_app_simulation(
     elif artifacts.resolved_reference_tariff is not None and not new_schedule:
         # The reference is gone: the no-system household pays the system's
         # prices again, the tariff's by period or the flat costs.
-        yearly = yearly.drop(columns=[column for column in _REFERENCE_MONEY_COLUMNS if column in yearly.columns])
+        yearly = yearly.drop(columns=[column for column in REFERENCE_MONEY_COLUMNS if column in yearly.columns])
         if tariff is not None:
             baseline = reprice_tariff_year_rows(yearly, cast(pd.DataFrame, run.period_energy), tariff)
             columns = ["Baseline_Import_Cost", *(c for c in BASELINE_NETWORK_CREDIT_COLUMNS if c in baseline)]

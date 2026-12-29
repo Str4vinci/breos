@@ -484,9 +484,6 @@ def load_weather(
         parsed["filepath"] = os.path.join(weather_dir, fname)
         candidates.append(parsed)
 
-    if not candidates:
-        return None
-
     # If a date range is specified, historical files must cover it. TMY files
     # remain eligible because they represent a typical year rather than a
     # dated range; an uncovered historical file is never a fallback.
@@ -834,7 +831,6 @@ def fetch_tmy_weather_data(
             rad_db = inputs.get("meteo_data", {}).get("radiation_db", "unknown")
             year_min = inputs.get("meteo_data", {}).get("year_min", "unknown")
             year_max = inputs.get("meteo_data", {}).get("year_max", "unknown")
-            # Derive location name from coordinates (fallback)
             loc_name = f"lat{meta_loc.get('latitude', latitude):.0f}_lon{meta_loc.get('longitude', longitude):.0f}"
             db_slug = f"pvgis-{rad_db.lower()}" if rad_db != "unknown" else "pvgis"
             filename = f"weather/{loc_name}_tmy_{year_min}_{year_max}_{db_slug}.csv"
@@ -881,7 +877,6 @@ def _openmeteo_hourly(url: str, request: dict[str, Any], names: Sequence[str]) -
     cache_session = requests_cache.CachedSession(".cache", expire_after=timedelta(days=30))
     retries = Retry(total=5, backoff_factor=0.2, status_forcelist=[500, 502, 503, 504])
     cache_session.mount("https://", HTTPAdapter(max_retries=retries))
-    cache_session.mount("http://", HTTPAdapter(max_retries=retries))
     hourly = (
         openmeteo_requests.Client(session=cache_session)
         .weather_api(url, params=request, timeout=_OPENMETEO_TIMEOUT_S)[0]
@@ -942,20 +937,11 @@ def fetch_weather_data(
         fresh API responses.
     """
     freq = normalise_frequency(freq)
-    _openmeteo_packages()
-
     if radiation_time_basis not in {"interval_mean", "instant"}:
         raise ValueError("radiation_time_basis must be 'interval_mean' or 'instant'")
     radiation_suffix = "_instant" if radiation_time_basis == "instant" else ""
-    hourly_fields = (
-        ("temperature_2m", "temperature_2m"),
-        ("wind_speed_10m", "wind_speed_10m"),
-        (f"shortwave_radiation{radiation_suffix}", "shortwave_radiation"),
-        (f"direct_radiation{radiation_suffix}", "direct_radiation"),
-        (f"diffuse_radiation{radiation_suffix}", "diffuse_radiation"),
-        (f"direct_normal_irradiance{radiation_suffix}", "direct_normal_irradiance"),
-        (f"terrestrial_radiation{radiation_suffix}", "terrestrial_radiation"),
-    )
+    output_fields = [*_OPENMETEO_METEO_FIELDS, *_OPENMETEO_RADIATION_FIELDS, "terrestrial_radiation"]
+    provider_fields = [*output_fields[:2], *(name + radiation_suffix for name in output_fields[2:])]
 
     # Preceding-hour means are labelled at the end of their hour, so the
     # hours of [start_date, end_date] carry the labels from start_date 01:00
@@ -971,21 +957,19 @@ def fetch_weather_data(
         "longitude": longitude,
         "start_date": start_date,
         "end_date": request_end_date,
-        "hourly": [provider_name for provider_name, _output_name in hourly_fields],
+        "hourly": provider_fields,
         "wind_speed_unit": "ms",
         "timezone": "GMT",
     }
-    hourly_dataframe = _openmeteo_hourly(
-        HISTORICAL_ARCHIVE_URL, params, [output_name for _provider_name, output_name in hourly_fields]
-    )
+    hourly_dataframe = _openmeteo_hourly(HISTORICAL_ARCHIVE_URL, params, output_fields)
     if right_labelled:
         index = hourly_dataframe.index
         hourly_dataframe = hourly_dataframe[(index > first_label) & (index <= last_label)]
     hourly_dataframe.attrs[WEATHER_METADATA_KEY] = {
         "source": "OpenMeteo_historical",
-        "provider_hourly_fields": [provider_name for provider_name, _output_name in hourly_fields],
-        "raw_radiation_variables": [provider_name for provider_name, _output_name in hourly_fields[2:]],
-        "stored_radiation_variables": [output_name for _provider_name, output_name in hourly_fields[2:]],
+        "provider_hourly_fields": provider_fields,
+        "raw_radiation_variables": provider_fields[2:],
+        "stored_radiation_variables": output_fields[2:],
         "radiation_time_basis": radiation_time_basis,
         "timestamp_label_basis": "instant" if radiation_time_basis == "instant" else "right",
         "timestamp_timezone": "GMT",
@@ -1458,7 +1442,6 @@ def resample_to_15min(
         if component is not None:
             irrad_col_map[col] = component
 
-    # Use clear-sky scaling if location is provided and we found irradiance columns
     use_clearsky = latitude is not None and longitude is not None and len(irrad_col_map) > 0
 
     df_15min = pd.DataFrame(index=target_index)
@@ -1577,12 +1560,6 @@ def resample_to_15min(
     closure_before = closure_diagnostic()
     if resolved_policy == "clear_sky_energy_conserving" and irrad_col_map:
         _require_regular_hourly_index(df_hourly, resolved_policy)
-        expected_rows = len(df_hourly) * 4
-        if len(df_15min) != expected_rows:
-            raise ValueError(
-                "irradiance_resampling=clear_sky_energy_conserving requires four 15-minute rows per source hour"
-            )
-
         for col in irrad_col_map:
             if col not in df_15min.columns:
                 continue
