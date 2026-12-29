@@ -162,22 +162,13 @@ def _real(minimum: float, maximum: float) -> Any:
     return keep
 
 
-def _scale(value: Any, where: str) -> float:
-    if isinstance(value, bool) or not isinstance(value, Real):
-        raise TypeError(f"'{where}' must be a number; got {value!r}")
-    return float(value)
-
-
 def _dc_output_scale(value: Any, where: str) -> float:
     """A DC-side yield correction, applied before dispatch; not bounded above.
 
     Clipping, charging and the part-load ratio all respond to it, which makes
     it the knob for a model that under-predicts measured yield.
     """
-    scale = _scale(value, where)
-    if not math.isfinite(scale) or scale <= 0.0:
-        raise ValueError("dc_output_scale must be finite and greater than 0")
-    return scale
+    return number(minimum=0, min_exclusive=True)(value, where)
 
 
 def _ac_output_scale(value: Any, where: str) -> float:
@@ -186,7 +177,9 @@ def _ac_output_scale(value: Any, where: str) -> float:
     Above 1 the inverter would deliver more than its nameplate and more AC
     than the DC entering it, and the reported inverter loss would pin at 0.
     """
-    scale = _scale(value, where)
+    if isinstance(value, bool) or not isinstance(value, Real):
+        raise TypeError(f"'{where}' must be a number; got {value!r}")
+    scale = float(value)
     if not math.isfinite(scale) or not 0.0 < scale <= 1.0:
         raise ValueError(
             "ac_output_scale must be finite, greater than 0 and at most 1; it is applied after "

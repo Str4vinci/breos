@@ -174,7 +174,7 @@ def test_a_sweep_continued_and_extended_from_its_file_is_a_new_one(
     starts.clear()
     # From the interrupted sweep: only its first run has a shorter record.
     assert sweep(base, grid, 5, "early.db", "3.db")[0] == new_5[0]
-    assert starts == ["year 1", restart_year] + [None] * (simulated - 1)
+    assert starts == [restart_year, "year 1"] + [None] * (simulated - 1)
     continued = sweep(base, grid, 3, "3.db")
     assert continued == (new_3[0], {**new_3[1], "from_restart_file": 1})
 
@@ -182,7 +182,7 @@ def test_a_sweep_continued_and_extended_from_its_file_is_a_new_one(
     starts.clear()
     csv_5, summary = sweep(base, grid, 5, "5.db", "3.db")
     assert csv_5 == new_5[0] and summary["from_restart_file"] == 1
-    assert starts == ["year 1", restart_year + 2] + ["year 1", restart_year] * (simulated - 1)
+    assert starts == [restart_year + 2, "year 1"] + [restart_year, "year 1"] * (simulated - 1)
     # Unrounded, against runs that never restarted.
     assert sweep(base, grid, 5, "new.db")[0] == new_5[0]
     assert _records(tmp_path / "5.db") == _records(tmp_path / "early.db") == _records(tmp_path / "new.db")

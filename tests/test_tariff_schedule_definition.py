@@ -18,7 +18,6 @@ from breos.tariffs import (
     available_tariff_schedules,
     classify_tariff_periods,
     get_schedule_definition,
-    get_tariff_schedule,
     parse_schedule_definition,
     resolve_named_tariff,
     schedule_resolution_minutes,
@@ -511,7 +510,7 @@ def test_parse_rejects_malformed_definitions(overrides, error, match):
 
 
 def test_definitions_validate_when_built_directly():
-    schedule = get_tariff_schedule("pt_mainland_2026_daily_bi")
+    schedule = get_schedule_definition("pt_mainland_2026_daily_bi").schedule
     rule = ScheduleRule(days="all", season="all", intervals=((480, 1440, "peak"), (0, 480, "off_peak")))
 
     assert rule.intervals == ((0, 480, "off_peak"), (480, 1440, "peak"))

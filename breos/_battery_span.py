@@ -38,7 +38,6 @@ from breos._dispatch import (
     VehicleDay,
     _dispatch_day,
 )
-from breos.constants import RESISTANCE_FADE_MIN_EFFICIENCY
 from breos.degradation._native_day_kernel import (
     D_MEAN_SOC,
     D_RESISTANCE_GROWTH,
@@ -202,7 +201,6 @@ def _resistance_model(battery_config: "BatteryConfig") -> ResistanceModel:
         fade=FadeModel(_RESISTANCE_CYCLE_COEFFICIENTS, _RESISTANCE_CALENDAR_PARAMETERS),
         base_charge_efficiency=float(battery_config.charge_efficiency),
         base_discharge_efficiency=float(battery_config.discharge_efficiency),
-        minimum_efficiency=RESISTANCE_FADE_MIN_EFFICIENCY,
     )
 
 

@@ -281,17 +281,7 @@ def calculate_dc_ac_power(
     part-load curve and every inverter limit, so it derates AC delivery
     without moving the clipping threshold ``pdc0`` or the part-load ratio.
 
-    It is an **in-dispatch derate, not a post-processing multiplier**. It is
-    applied inside the conversion the dispatcher calls, so battery discharge
-    decisions and the reachable AC ceiling respond to it, which is the correct
-    behaviour for a derate that is really there. Multiplying a finished result
-    series instead would leave dispatch believing in AC that was never
-    delivered.
-
-    It is a single constant standing in for AC-side shortfall the chain does
-    not model, such as availability, curtailment or downstream wiring. One
-    constant approximates their combined annual effect; it is not a model of
-    any of them individually, and it cannot represent their time structure.
+    :class:`~breos.battery.BatteryConfig` describes what the constant stands for.
 
     It is bounded to ``(0, 1]``. A factor above 1 would let the inverter
     deliver more than its nameplate and more AC than the DC entering it,
@@ -305,9 +295,8 @@ def calculate_dc_ac_power(
     carries the derated energy too. Reports that attribute it specifically to
     the converter must account for that.
 
-    The default ``1.0`` is a no-op and reproduces prior behaviour
-    bit-for-bit. ``dc_power_for_ac_output`` takes the same argument and stays
-    its exact inverse.
+    The default ``1.0`` changes nothing. ``dc_power_for_ac_output`` takes the
+    same argument and is the exact inverse.
 
     Args:
         pv_dc_power: DC power from PV array (W)

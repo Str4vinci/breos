@@ -10,7 +10,7 @@ import pandas as pd
 import pytest
 
 from breos._used_battery import used_pack
-from breos.battery import BatteryConfig, simulate_energy_balance
+from breos.battery import BatteryConfig, align_simulation_inputs, simulate_energy_balance
 from breos.degradation.history import BatteryHistory
 from breos.economics import DEFAULT_DISCOUNT_RATE, DEFAULT_INFLATION_RATE
 from breos.optimization import ProjectedDesignResult, _evaluate_projected_design_metrics
@@ -88,8 +88,7 @@ def _projected_result(*, battery_kwh: float, batt_spec: dict, years: int = 2, da
     idx, base_dc, houseload, temperature = _cycling_span(days)
     metrics = _evaluate_projected_design_metrics(
         base_dc_power=base_dc,
-        houseload=houseload,
-        temperature_series=temperature,
+        align_year=lambda dc, _battery: align_simulation_inputs(dc, houseload, temperature, freq="h"),
         pv_params=get_module("Suntech_STP550S_STC"),
         batt_spec=batt_spec,
         costs_cfg={"storage_cost_per_kwh": 500.0},

@@ -215,8 +215,9 @@ def test_montecarlo_values_each_trajectory_before_aggregation(monkeypatch):
         outputs.append((i, metrics, trajectory, None))
     assert len({output[1]["terminal_health_credit"] for output in outputs}) == 3
     # Feed the actual per-trajectory valuations through study assembly and its statistics.
+    monkeypatch.setattr("breos.montecarlo._load_weather_years", lambda *args, **kwargs: {})
     monkeypatch.setattr(
-        "breos.montecarlo._precompute_year_caches",
+        "breos.montecarlo._build_pv_years",
         lambda *args, **kwargs: ({2025: pv}, {2025: temp}, {2025: InverterSteps(None, None)}),
     )
     monkeypatch.setattr("breos.montecarlo._run_trajectory_index", lambda i, study=None: outputs[i])

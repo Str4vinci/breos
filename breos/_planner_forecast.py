@@ -137,23 +137,6 @@ class PlannerForecast:
     decisions: int = 0
     lead_steps: Counter[int] = field(default_factory=Counter)
 
-    def __post_init__(self) -> None:
-        n = len(self.calendar_epoch_s)
-        if self.kind == "weather":
-            if self.pv_dc_by_lead_w is None or self.pv_dc_by_lead_w.ndim != 2 or self.pv_dc_by_lead_w.shape[1] != n:
-                raise ValueError("a weather forecast needs PV of shape (leads, steps)")
-            if len(self.timing_by_lead) != len(self.pv_dc_by_lead_w) or any(
-                t.support_source_s.shape != (n,) or t.decision_source_s.shape != (n,) for t in self.timing_by_lead
-            ):
-                raise ValueError("a weather forecast needs source times for every lead and step")
-        elif self.kind == "perfect":
-            for name in ("true_pv_dc_w", "true_load_w", "true_temperature_c"):
-                value = getattr(self, name)
-                if value is None or len(value) != n:
-                    raise ValueError(f"a perfect forecast needs {name} with one value per step")
-        else:
-            raise ValueError(f"unknown planner forecast {self.kind!r}")
-
     @property
     def steps(self) -> int:
         return len(self.calendar_epoch_s)

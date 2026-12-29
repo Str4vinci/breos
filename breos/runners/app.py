@@ -42,7 +42,6 @@ from breos.projection import (
     replacement_pack,
     reprice_network_credit_year_rows,
     reprice_tariff_year_rows,
-    restart_year,
     run_projection,
     starting_pack,
     tariff_records,
@@ -1017,7 +1016,6 @@ def run_app_simulation(
         grid_import_limit_w=grid_limit,
         tariff_changes=later_tariffs,
     )
-    earlier = None if restart is None else restart(inputs)
     if restart is None:
         projection = project(
             record_priced_flows=not later_tariffs
@@ -1028,20 +1026,11 @@ def run_app_simulation(
                 or _price_blind(instructions, day_controller)
             )
         )
-    elif earlier is None:
-        projection = project(record_restart=True)
     else:
-        saved, new_rule = earlier
-        year = restart_year(
-            saved,
-            min_remaining_years=cfg["battery_replacement_min_remaining_years"],
-            eol_percentage=cfg["battery_eol_percentage"],
-            new_end_of_life_rule=new_rule,
-        )
-        # The result reads year 1 step by step, and the record does not hold that table.
-        year_one = project(only_first_year=True) if year > 1 else None
-        projection = project(record_restart=True, restart_from=(saved, year))
-        if year_one is not None:
+        projection = project(record_restart=True, restart_from=restart(inputs))
+        if projection.first_year_results_df is None:
+            # The result reads year 1 step by step, and the record does not hold that table.
+            year_one = project(only_first_year=True)
             projection = replace(
                 projection,
                 first_year_results_df=year_one.first_year_results_df,

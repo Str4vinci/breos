@@ -207,9 +207,8 @@ def _year_layers(config, settings):
     _sun_cache.clear()
     resolved = resolve_app_config(config)
     runtime_weather = {}
-    dc_by_year, temp_by_year, _derate = montecarlo_module._precompute_year_caches(
-        resolved.cfg, resolved, settings, runtime_weather=runtime_weather
-    )
+    weather = montecarlo_module._load_weather_years(resolved.cfg, resolved, settings, runtime_weather=runtime_weather)
+    dc_by_year, temp_by_year, _derate = montecarlo_module._build_pv_years(resolved.cfg, resolved, weather)
     return pickle.dumps((dc_by_year, temp_by_year, runtime_weather))
 
 

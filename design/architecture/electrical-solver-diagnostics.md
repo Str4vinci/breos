@@ -19,9 +19,8 @@ No peak constants change.
 floor. `floor_photocurrent` sets only photocurrent to exactly zero when it is
 strictly below `DARK_FRACTION * I_L_ref`; equality and larger values are kept.
 The reference is the module's CEC reference photocurrent from `_get_cec_params`,
-approximately its reference short-circuit current. Both runtime
-`calcparams_cec` generation sites apply the helper: `IrradianceParts.diode_parameters`
-and `solar._module_dc_before_losses`. Substrings, chains and half-cells inherit
+approximately its reference short-circuit current. `solar._cec_diode_parameters`
+applies the helper for every caller. Substrings, chains and half-cells inherit
 the resulting zero through their existing parameter shares. They do not apply
 a second threshold to their smaller currents. Other diode parameters are kept.
 

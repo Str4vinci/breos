@@ -20,7 +20,7 @@ from typing import NamedTuple
 import numpy as np
 
 from breos.degradation._rainflow_kernel import _F_CURRENT_SOC, _I_HAS_CURRENT, _I_N_POINTS, rainflow_day
-from breos.degradation.native import _calendar_fade, _one_cycle_fade
+from breos.degradation.native import _calendar_fade, _one_cycle_fade, resistance_to_efficiency
 
 # The longest array :func:`pairwise_mean` adds as numpy does: numpy splits longer ones.
 MAX_MEAN_STEPS = 128
@@ -240,7 +240,6 @@ class ResistanceModel(NamedTuple):
     fade: FadeModel
     base_charge_efficiency: float
     base_discharge_efficiency: float
-    minimum_efficiency: float
 
 
 def grow_resistance(
@@ -278,14 +277,6 @@ def grow_resistance(
     growth = growth + fade
     calendar, _ = _calendar_fade(model.fade.calendar, mean_temperature, seconds_before, dt_seconds, mean_soc)
     return growth + calendar
-
-
-def resistance_efficiency(growth: float, base: float, floor: float) -> float:
-    """One direction of :func:`breos.degradation.native.resistance_to_efficiency`."""
-    if growth <= 0:
-        return base
-    scale = 1.0 + growth
-    return min(base, max(floor, 1.0 - (1.0 - base) * scale))
 
 
 def age_battery_day(
@@ -347,9 +338,8 @@ def open_next_day(
     health[H_LOWEST_SOH_PERCENT] = min(health[H_LOWEST_SOH_PERCENT], soh_fraction * 100.0)
     if resistance.enabled:
         health[H_RESISTANCE] = growth
-        eff_charge = resistance_efficiency(growth, resistance.base_charge_efficiency, resistance.minimum_efficiency)
-        eff_discharge = resistance_efficiency(
-            growth, resistance.base_discharge_efficiency, resistance.minimum_efficiency
+        eff_charge, eff_discharge = resistance_to_efficiency(
+            growth, resistance.base_charge_efficiency, resistance.base_discharge_efficiency
         )
         health[H_EFF_CHARGE] = eff_charge
         health[H_EFF_DISCHARGE] = eff_discharge

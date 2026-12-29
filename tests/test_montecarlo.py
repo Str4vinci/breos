@@ -15,7 +15,8 @@ from breos.battery import align_simulation_inputs
 from breos.load_profiles import load_profile
 from breos.montecarlo import (
     MonteCarloSettings,
-    _precompute_year_caches,
+    _build_pv_years,
+    _load_weather_years,
     _prepare_pv_chains,
     _pv_chain_cache_is_worthwhile,
     _sample_load_scale,
@@ -96,11 +97,8 @@ def test_montecarlo_precompute_threads_explicit_battery_temperature(monkeypatch)
     }
     settings = MonteCarloSettings(weather_file="unused.csv")
 
-    _dc, temperatures, _derate = _precompute_year_caches(
-        cfg,
-        type("Resolved", (), {"lat": 41.0, "lon": -8.0, "timezone": "Europe/Lisbon", "electrical": None})(),
-        settings,
-    )
+    resolved = type("Resolved", (), {"lat": 41.0, "lon": -8.0, "timezone": "Europe/Lisbon", "electrical": None})()
+    _dc, temperatures, _derate = _build_pv_years(cfg, resolved, _load_weather_years(cfg, resolved, settings))
 
     assert temperatures[2021].tolist() == [25.0, 25.0]
     assert captured == {"temp_config": 25.0, "indoor_model": {"enabled": False}}
@@ -381,7 +379,8 @@ def test_pv_chain_cache_is_declined_for_a_battery_system(tmp_path, write_multiye
     weather = write_multiyear_weather(tmp_path / "multi.csv")
     settings = MonteCarloSettings(weather_file=str(weather), n_runs=64, years_per_run=2, seed=42)
     resolved = resolve_app_config(_base_config())
-    dc_by_year, _, _ = _precompute_year_caches(resolved.cfg, resolved, settings)
+    weather_by_year = _load_weather_years(resolved.cfg, resolved, settings)
+    dc_by_year, _, _ = _build_pv_years(resolved.cfg, resolved, weather_by_year)
     aligned = {
         year: align_simulation_inputs(dc, pd.DataFrame({"Load": 0.0}, index=dc.index), freq="h")
         for year, dc in dc_by_year.items()

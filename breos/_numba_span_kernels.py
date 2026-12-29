@@ -36,7 +36,7 @@ for _helper in (
     _native_day_kernel.age_pack_day,
     _native_day_kernel.needs_end_of_life_check,
     _native_day_kernel.grow_resistance,
-    _native_day_kernel.resistance_efficiency,
+    native.resistance_to_efficiency,
     _native_day_kernel.age_battery_day,
     _native_day_kernel.undo_battery_day,
     _native_day_kernel.open_next_day,

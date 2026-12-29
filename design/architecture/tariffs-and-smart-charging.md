@@ -209,6 +209,8 @@ Neither tool gives a forecast, a deployable controller or a bound on lifetime NP
 
 Vehicle-to-home was outside 0.7.0 and is implemented for 0.8.0 in App and
 paired Monte Carlo; see [ADR 0005](../adr/0005-vehicle-to-home.md).
+Collective self-consumption was outside it too and is `breos.Community` since
+0.8.0; see [ADR 0006](../adr/0006-collective-self-consumption.md).
 
 These items are not implemented:
 
@@ -218,13 +220,3 @@ These items are not implemented:
 - Inverter netting of PV and grid-charge AC flows (A6).
 - Thermal storage, heat pumps and electro-thermal dispatch.
 - Price-aware predictive dispatch beyond the experimental daily planner.
-- Collective self-consumption (ACC). Sharing coefficients are a pure
-  transformation of a community production series and a per-participant
-  load matrix, but the App models one site and one load. A community model
-  needs stable participant identities and an explicit settlement ledger that
-  reconciles every 15-minute interval. It also needs a defined order for
-  shared PV, community batteries and behind-the-meter batteries, and
-  participant tariffs and ownership, which the physical coefficient does not
-  give. Fixed and proportional allocation would come first. Dynamic
-  allocation would come later, as an experimental mode with a plain NumPy
-  reference.

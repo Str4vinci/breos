@@ -139,17 +139,22 @@ def _time_setup() -> dict[str, float]:
     import breos.montecarlo as mc_module
 
     holder = {"seconds": 0.0}
-    original = getattr(mc_module, "_precompute_year_caches_original", mc_module._precompute_year_caches)
-    mc_module._precompute_year_caches_original = original
 
-    def timed(*args, **kwargs):
-        start = time.perf_counter()
-        try:
-            return original(*args, **kwargs)
-        finally:
-            holder["seconds"] = time.perf_counter() - start
+    def timed(original):
+        original = getattr(original, "untimed", original)
 
-    mc_module._precompute_year_caches = timed
+        def run(*args, **kwargs):
+            start = time.perf_counter()
+            try:
+                return original(*args, **kwargs)
+            finally:
+                holder["seconds"] += time.perf_counter() - start
+
+        run.untimed = original
+        return run
+
+    mc_module._load_weather_years = timed(mc_module._load_weather_years)
+    mc_module._build_pv_years = timed(mc_module._build_pv_years)
     return holder
 
 

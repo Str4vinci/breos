@@ -15,7 +15,7 @@ import pandas as pd
 import pytest
 
 from breos.holidays import _portugal_national_holidays
-from breos.tariffs import available_tariff_schedules, classify_tariff_periods, get_tariff_schedule
+from breos.tariffs import available_tariff_schedules, classify_tariff_periods, get_schedule_definition
 
 LISBON, MADRID = "Europe/Lisbon", "Europe/Madrid"
 WINTER_WED, SAT_W, SUN_W = "2026-01-14", "2026-01-17", "2026-01-18"
@@ -242,7 +242,7 @@ FOUR_PERIODS = ("super_off_peak", "off_peak", "mid_peak", "peak")
 
 @pytest.mark.parametrize("schedule", sorted(CASES))
 def test_schedule_periods_and_provenance(schedule):
-    spec = get_tariff_schedule(schedule)
+    spec = get_schedule_definition(schedule).schedule
     if "_four" in schedule:
         # Ponta, cheias, vazio normal and super vazio; from 2027-04-01 for MAT, AT, MT and BTE.
         assert spec.periods == FOUR_PERIODS

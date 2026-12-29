@@ -66,8 +66,7 @@ def test_app_montecarlo_and_projected_optimization_age_the_battery_identically(m
     battery = ("min_soc", "max_soc", "eol_percentage", "max_charge_power_w", "max_discharge_power_w")
     design = optimization_module._evaluate_projected_design_metrics(
         base_dc_power=pv,
-        houseload=load,
-        temperature_series=temperature,
+        align_year=lambda dc, _battery: align_simulation_inputs(dc, load, temperature, freq="h"),
         pv_params=resolved.pv_params,
         batt_spec={key: cfg[f"battery_{key}"] for key in battery}
         | {

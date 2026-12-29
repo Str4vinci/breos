@@ -1,14 +1,10 @@
 """Each per-step project year as the projection loop runs it, for tests that read a year's steps.
 
-The loop builds a per-step frame for its first project year only: through
-``simulate_energy_balance`` (greedy or static instructions) or ``_simulate_detailed_run`` (a
-controller, a year planner or a vehicle). Every later year runs
-``_simulate_core`` without frames and is reduced from the core's arrays by
-``_build_simulation_summary``. :func:`record_project_years` spies on all four
-names in ``breos.projection`` and keeps one :class:`ProjectYearRun` per year,
-in project order, read from what that path produced: a later year's results
-frame is the core's own step buffers, and its health, replacements and
-end-of-life events are the summary the loop carried forward.
+The loop runs every year through ``_simulate_core`` and reduces it from the
+core's arrays with ``_build_simulation_summary``; only the first project year
+also builds a per-step frame. :func:`record_project_years` spies on both names
+in ``breos.projection`` and keeps one :class:`ProjectYearRun` per year, in
+project order.
 """
 
 from __future__ import annotations
@@ -20,7 +16,6 @@ import pandas as pd
 import pytest
 
 import breos.projection as projection_module
-from breos.battery import END_OF_LIFE_EVENTS_ATTR
 
 
 @dataclass(frozen=True)
@@ -49,44 +44,9 @@ def _step_frame(core: Any) -> pd.DataFrame:
 def record_project_years(patch: pytest.MonkeyPatch) -> list[ProjectYearRun]:
     """Spy on the projection loop's per-step year paths; returns the list each year is appended to."""
     runs: list[ProjectYearRun] = []
-    balance = projection_module.simulate_energy_balance
-    detailed = projection_module._simulate_detailed_run
     core_run = projection_module._simulate_core
     summarize = projection_module._build_simulation_summary
     pending: dict[int, dict[str, Any]] = {}
-
-    def recording_balance(**kwargs):
-        output = balance(**kwargs)
-        results_df, _total_pv, _summary_df, n_replacements, degradation_df, state = output
-        runs.append(
-            ProjectYearRun(
-                kwargs=kwargs,
-                results_df=results_df,
-                n_replacements=n_replacements,
-                end_of_life_records=list(degradation_df.attrs[END_OF_LIFE_EVENTS_ATTR]),
-                degradation_state=state,
-                controller_carry=None,
-                controller_instructions=None,
-                degradation_df=degradation_df,
-            )
-        )
-        return output
-
-    def recording_detailed(**kwargs):
-        run = detailed(**kwargs)
-        runs.append(
-            ProjectYearRun(
-                kwargs=kwargs,
-                results_df=run.results_df,
-                n_replacements=run.n_replacements,
-                end_of_life_records=list(run.degradation_df.attrs[END_OF_LIFE_EVENTS_ATTR]),
-                degradation_state=run.degradation_state,
-                controller_carry=run.controller_carry,
-                controller_instructions=run.controller_instructions,
-                degradation_df=run.degradation_df,
-            )
-        )
-        return run
 
     def recording_core(**kwargs):
         core = core_run(**kwargs)
@@ -104,13 +64,11 @@ def record_project_years(patch: pytest.MonkeyPatch) -> list[ProjectYearRun]:
                 degradation_state=summary.final_degradation_state,
                 controller_carry=core.controller_carry,
                 controller_instructions=core.controller_instructions,
-                degradation_df=None,
+                degradation_df=pd.DataFrame(core.degradation_tracking) if core.degradation_tracking else None,
             )
         )
         return summary
 
-    patch.setattr(projection_module, "simulate_energy_balance", recording_balance)
-    patch.setattr(projection_module, "_simulate_detailed_run", recording_detailed)
     patch.setattr(projection_module, "_simulate_core", recording_core)
     patch.setattr(projection_module, "_build_simulation_summary", recording_summary)
     return runs

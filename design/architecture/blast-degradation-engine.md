@@ -154,10 +154,6 @@ and the out-of-range warning flags them.
 - **Resistance mapping.** Couple a model's resistance output to dispatch only
   after its metric and test protocol have a validated mapping to pack
   behavior.
-- **Performance.** The BLAST path does per-day rainflow counting and
-  trapezoidal integration in Python. This is acceptable for one study (about
-  7,300 daily calls over 20 years). Acceleration for large Monte Carlo or
-  optimization loops is not planned yet.
 
 ## Non-goals
 

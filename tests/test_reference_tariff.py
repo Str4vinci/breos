@@ -453,7 +453,7 @@ def test_the_optimizer_search_scores_as_the_projected_evaluation(table, tou_opti
     problem._evaluate(np.array([4, 0.0, 30.0]), out)
     assert out["F"][1] == -fixed.metrics["Projected_NPV"]
     if table == "reference_tariff":
-        assert problem.pricing.provenance()["reference_tariff"] == fixed.provenance["reference_tariff"]
+        assert problem.study.pricing.provenance()["reference_tariff"] == fixed.provenance["reference_tariff"]
 
 
 def test_the_optimizer_checks_the_reference_before_pv(tou_optimizer_case, monkeypatch):

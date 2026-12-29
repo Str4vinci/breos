@@ -7,7 +7,7 @@ import pandas as pd
 import pytest
 
 from breos.app import App
-from breos.battery import BatteryConfig, _simulate_detailed_run
+from breos.battery import BatteryConfig, _detailed_frames, _simulate_core
 from breos.montecarlo import MonteCarloSettings, run_montecarlo
 from breos.smart_charging import resolve_instructions
 from tests.controller_cases import SPEC, _scenario, _steps_per_day
@@ -70,10 +70,9 @@ def test_overlap_reconciles_with_aging_replacement_dst_and_backend_parity(freq, 
         degradation_engine=engine,
         **({"blast_model": "nmc_gr_50ah_b1"} if engine == "blast" else {}),
     )
-    reference = _simulate_detailed_run(
-        **common, execution_backend="python", dispatch_instructions=scenario.instructions
-    )
-    frame = reference.results_df
+    common["dispatch_instructions"] = scenario.instructions
+    reference = _detailed_frames(_simulate_core(**common, execution_backend="python"))
+    frame, _, summary, n_replacements, degradation = reference
     hours = 1.0 if freq == "h" else 0.25
     assert_energy_conservation(frame, battery)
     assert_origin_reconciliation(frame, hours)
@@ -88,11 +87,11 @@ def test_overlap_reconciles_with_aging_replacement_dst_and_backend_parity(freq, 
     assert (frame.loc[discharged_on_overlap, "Battery_SOC_Normalized"] >= 0.55 - 1e-14).all()
     assert (frame.loc[overlap, "Battery_SOC_Normalized"] > 0.55 + 0.01).any(), "PV must charge above the target"
     if engine == "native":
-        assert reference.n_replacements == 1
-    run = _simulate_detailed_run(**common, execution_backend="numba", dispatch_instructions=scenario.instructions)
-    pd.testing.assert_frame_equal(frame, run.results_df, check_exact=True)
-    pd.testing.assert_frame_equal(reference.degradation_df, run.degradation_df, check_exact=True)
-    pd.testing.assert_frame_equal(reference.summary_df, run.summary_df, check_exact=True)
+        assert n_replacements == 1
+    run = _detailed_frames(_simulate_core(**common, execution_backend="numba"))
+    pd.testing.assert_frame_equal(frame, run[0], check_exact=True)
+    pd.testing.assert_frame_equal(degradation, run[4], check_exact=True)
+    pd.testing.assert_frame_equal(summary, run[2], check_exact=True)
 
 
 def test_monte_carlo_charges_from_the_grid_where_the_periods_overlap(tmp_path, write_multiyear_weather):

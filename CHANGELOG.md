@@ -95,6 +95,12 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   `calendar.isleap`), `breos.weather.HAS_OPENMETEO`, the time ticks of
   `DegradationDay`, and `vehicle_allow_terminal_replacement` of `project_years` (set
   `allow_terminal_replacement` on the vehicle).
+- `breos.tariffs.get_tariff_schedule` (use `get_schedule_definition(name).schedule`) and
+  `breos.tariffs.resolve_flat_tariff` (use `ReferenceTariffSpec(prices).resolve(index,
+  timezone)`).
+- `age_degradation_percent` of `resolve_pvwatts_losses`, which no caller passed.
+- `solar_position`, `model_options`, `pricing`, `tariff` and
+  `battery_replacement_treatment` of `SolarDesignProblem`. Read them from its `study`.
 
 ### Fixed
 

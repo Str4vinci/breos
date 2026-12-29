@@ -199,7 +199,7 @@ def test_solar_design_problem_scores_zeb_from_explicit_ac_ledger(monkeypatch, ti
 
     assert out["ZEB_Ratio"] == pytest.approx(0.85)
     assert out["Projected_ZEB_Ratio"] == pytest.approx(0.85)
-    assert problem.battery_replacement_treatment["method"] == "simulated_yearly_state_propagation"
+    assert problem.study.battery_replacement_treatment["method"] == "simulated_yearly_state_propagation"
 
 
 def test_solar_design_problem_uses_simulated_load_for_objective_denominator(monkeypatch, tiny_inputs):

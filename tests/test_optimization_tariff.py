@@ -209,13 +209,13 @@ def test_optimizer_export_floor_uses_the_designs_soc_window(tariff_case, export_
         config["smart_charging"]["export_min_soc"] = export_min_soc
 
     problem = optimization.SolarDesignProblem(weather, load, config)
-    floors = problem.pricing.instructions.export_soc_floor
-    peak = np.asarray(problem.pricing.tariff.period_labels) == "peak"
+    floors = problem.study.pricing.instructions.export_soc_floor
+    peak = np.asarray(problem.study.pricing.tariff.period_labels) == "peak"
     expected = 0.25 if export_min_soc is None else export_min_soc
     assert peak.any() and (~peak).any()
     np.testing.assert_array_equal(floors[peak], expected)
     assert np.isnan(floors[~peak]).all()
-    assert problem.pricing.provenance()["smart_charging"]["export_min_soc"] == expected
+    assert problem.study.pricing.provenance()["smart_charging"]["export_min_soc"] == expected
 
 
 @pytest.mark.parametrize("coupling", ["ac", "dc"])
@@ -339,7 +339,7 @@ def test_the_pickled_search_problem_scores_a_design_like_the_fixed_evaluation(ta
     problem = optimization.SolarDesignProblem(weather, load, config)
     if case == "custom":
         assert problem.config["tariff"]["custom_schedule"] == CUSTOM_TARIFF["custom_schedule"]
-        assert problem.tariff.schedule.identifier == "optimizer_custom_weekly"
+        assert problem.study.pricing.tariff.schedule.identifier == "optimizer_custom_weekly"
     # The problem a worker process receives.
     restored = pickle.loads(pickle.dumps(problem))
     out = {}
@@ -347,10 +347,14 @@ def test_the_pickled_search_problem_scores_a_design_like_the_fixed_evaluation(ta
 
     assert out["Projected_NPV"] == fixed.metrics["Projected_NPV"]
     assert out["F"][1] == -fixed.metrics["Projected_NPV"]
-    assert restored.pricing.instructions == problem.pricing.instructions
-    assert restored.tariff.schedule_hash == problem.tariff.schedule_hash == fixed.provenance["tariff"]["schedule_hash"]
+    assert restored.study.pricing.instructions == problem.study.pricing.instructions
+    assert (
+        restored.study.pricing.tariff.schedule_hash
+        == problem.study.pricing.tariff.schedule_hash
+        == fixed.provenance["tariff"]["schedule_hash"]
+    )
     with pytest.raises(TypeError):
-        restored.tariff.prices.import_prices["peak"] = 100
+        restored.study.pricing.tariff.prices.import_prices["peak"] = 100
     if case.startswith("fixed-target"):
         result = optimization.optimize_system_multi_objective(weather, load, config, pop_size=4, n_gen=1, seed=42)
         assert result.details["provenance"]["smart_charging"] == fixed.provenance["smart_charging"]

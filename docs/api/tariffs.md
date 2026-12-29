@@ -315,7 +315,6 @@ in. Its `resolve` method gives the price of each step of a
    breos.tariffs.resolve_export_prices
    breos.tariffs.ResolvedTariff
    breos.tariffs.available_tariff_schedules
-   breos.tariffs.get_tariff_schedule
    breos.tariffs.get_schedule_definition
    breos.tariffs.parse_schedule_definition
    breos.tariffs.schedule_resolution_minutes
@@ -323,6 +322,5 @@ in. Its `resolve` method gives the price of each step of a
    breos.tariffs.classify_tariff_seasons
    breos.tariffs.resolve_named_tariff
    breos.tariffs.resolve_tariff
-   breos.tariffs.resolve_flat_tariff
    breos.tariffs.civil_day_starts
 ```

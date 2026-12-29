@@ -85,7 +85,6 @@ from breos.projection import (
     build_pv_only_battery_config,
     first_end_of_life_metrics,
     replacement_pack,
-    restart_year,
     run_projection,
     site_demand_kwh,
     starting_pack,
@@ -483,19 +482,6 @@ def _build_pv_years(
             build_inverter_curve_row(resolved, breakdown),
         )
     return dc_by_year, temp_by_year, inverter_by_year
-
-
-def _precompute_year_caches(
-    cfg: dict[str, Any],
-    resolved: ResolvedAppConfig,
-    settings: MonteCarloSettings,
-    *,
-    runtime_weather: dict[str, Any] | None = None,
-    solver_by_year: dict[int, dict[str, Any]] | None = None,
-) -> _PvYears:
-    """Build per-year undegraded DC production, battery temperature and inverter series."""
-    weather_by_year = _load_weather_years(cfg, resolved, settings, runtime_weather=runtime_weather)
-    return _build_pv_years(cfg, resolved, weather_by_year, solver_by_year=solver_by_year)
 
 
 # Config keys the PV layer of the year cache never reads, directly or through
@@ -1131,15 +1117,6 @@ def _simulate_trajectory(
 
     vehicle_result = None
     if resolved.vehicle is None:
-        restart_from = None
-        if saved is not None:
-            year = restart_year(
-                saved,
-                min_remaining_years=cfg["battery_replacement_min_remaining_years"],
-                eol_percentage=cfg["battery_eol_percentage"],
-                new_end_of_life_rule=new_end_of_life_rule,
-            )
-            restart_from = (saved, year)
         projection = run_projection(
             cfg,
             resolved,
@@ -1151,7 +1128,7 @@ def _simulate_trajectory(
             instructions=study.instructions,
             reference_tariff=study.reference_tariff,
             record_restart=record_restart,
-            restart_from=restart_from,
+            restart_from=None if saved is None else (saved, new_end_of_life_rule),
             rows_only=not settings.collect_yearly,
             pv_only_years=study.pv_only_years,
         )
@@ -1708,15 +1685,13 @@ def run_montecarlo(
     with solar_position_warning_scope():
         if year_cache is None:
             runtime_weather: dict[str, Any] = {}
+            weather_by_year = _load_weather_years(cfg, resolved, settings, runtime_weather=runtime_weather)
+            dc_by_year, temp_by_year, inverter_by_year = _build_pv_years(
+                cfg, resolved, weather_by_year, solver_by_year=solver_by_year
+            )
             if resolved.vehicle is None:
-                dc_by_year, temp_by_year, inverter_by_year = _precompute_year_caches(
-                    cfg, resolved, settings, runtime_weather=runtime_weather, solver_by_year=solver_by_year
-                )
-            else:
-                weather_by_year = _load_weather_years(cfg, resolved, settings, runtime_weather=runtime_weather)
-                dc_by_year, temp_by_year, inverter_by_year = _build_pv_years(
-                    cfg, resolved, weather_by_year, solver_by_year=solver_by_year
-                )
+                # Only a vehicle's battery temperature reads the frames again.
+                weather_by_year = {}
         else:
             dc_by_year, temp_by_year, inverter_by_year, runtime_weather = year_cache._years_for(
                 cfg, resolved, settings, solver_by_year=solver_by_year

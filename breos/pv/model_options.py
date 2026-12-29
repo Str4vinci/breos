@@ -9,7 +9,6 @@ already-resolved :class:`PVModelOptions` and do no validation of their own.
 
 from __future__ import annotations
 
-import math
 import os
 import warnings
 from contextlib import contextmanager
@@ -18,11 +17,11 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any, Iterator, Mapping
 
-import numpy as np
 import pandas as pd
 from pvlib.albedo import SURFACE_ALBEDOS
 
 from breos._sun_cache import sun_frame
+from breos.config_schema import number
 from breos.utils import get_hours_per_step
 from breos.weather import weather_metadata, weather_representative_time_offset
 
@@ -412,24 +411,9 @@ def validate_bifacial_inputs(
     if bifaciality is None:
         raise ValueError("bifacial_model='infinite_sheds' requires PV module bifaciality metadata")
 
-    geometry = {
-        "gcr": gcr,
-        "pvrow_height": pvrow_height,
-        "pvrow_pitch": pvrow_pitch,
-    }
-    checked: dict[str, float] = {}
-    for name, value in geometry.items():
-        if isinstance(value, bool) or not isinstance(value, (int, float, np.number)):
-            raise TypeError(f"{name} must be a finite number for bifacial modeling")
-        checked[name] = float(value)
-        if not math.isfinite(checked[name]):
-            raise ValueError(f"{name} must be a finite number for bifacial modeling")
-    if not 0.0 < checked["gcr"] <= 1.0:
-        raise ValueError("gcr must be between 0 (exclusive) and 1 (inclusive) for bifacial modeling")
-    if checked["pvrow_height"] <= 0.0:
-        raise ValueError("pvrow_height must be > 0 for bifacial modeling")
-    if checked["pvrow_pitch"] <= 0.0:
-        raise ValueError("pvrow_pitch must be > 0 for bifacial modeling")
+    number(minimum=0, maximum=1, min_exclusive=True)(gcr, "gcr")
+    number(minimum=0, min_exclusive=True)(pvrow_height, "pvrow_height")
+    number(minimum=0, min_exclusive=True)(pvrow_pitch, "pvrow_pitch")
     return model
 
 

@@ -223,16 +223,14 @@ def decompose_ghi(
     beam_horizontal = np.minimum(dni_values * np.where(daylight, cos_zenith, 0.0), ghi_values)
     dni_values = np.divide(beam_horizontal, cos_zenith, out=np.zeros_like(dni_values), where=daylight)
     dhi_values = ghi_values - beam_horizontal
-    dni = pd.Series(dni_values, index=index)
-    dhi = pd.Series(np.maximum(dhi_values, 0.0), index=index)
     # A missing GHI stays missing rather than becoming a zero split.
-    dni[missing] = np.nan
-    dhi[missing] = np.nan
+    dni_values[missing] = np.nan
+    dhi_values[missing] = np.nan
 
     result = weather.copy()
     result[columns["ghi"]] = ghi.to_numpy()
-    result["dni"] = dni.to_numpy()
-    result["dhi"] = dhi.to_numpy()
+    result["dni"] = dni_values
+    result["dhi"] = dhi_values
     result = result.iloc[restore]
     existing = source.attrs.get(WEATHER_METADATA_KEY)
     metadata: dict[str, Any] = deepcopy(existing) if isinstance(existing, dict) else {}

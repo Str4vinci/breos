@@ -334,15 +334,15 @@ def test_the_optimizer_resolves_auto_once_on_its_weather():
         problem._evaluate(np.array([4.0, 0.0, 35.0], dtype=float), out)
     assert len(caught) == 1
     # Candidates, in this process or a worker, get the resolved method.
-    assert problem.model_options["solar_position"] == "interval-start"
-    assert problem.solar_position == {"requested": "auto", "resolved": "interval-start", "offset_minutes": 0.0}
+    assert problem.study.model_options["solar_position"] == "interval-start"
+    assert problem.study.solar_position == {"requested": "auto", "resolved": "interval-start", "offset_minutes": 0.0}
 
     stated = _weather(STATED["interval_mean_left"])
     with _auto_warnings() as caught:
         problem = SolarDesignProblem(stated, _load(stated.index), OPT_CONFIG)
     assert not caught
-    assert problem.model_options["solar_position"] == "weather"
-    assert problem.solar_position["offset_minutes"] == 30.0
+    assert problem.study.model_options["solar_position"] == "weather"
+    assert problem.study.solar_position["offset_minutes"] == 30.0
 
     with pytest.raises(ValueError, match="radiation_time_basis"):
         SolarDesignProblem(weather, _load(weather.index), {**OPT_CONFIG, "solar_position": "weather"})

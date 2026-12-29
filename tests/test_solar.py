@@ -335,7 +335,7 @@ class TestPVProduction:
                 pvrow_height=1.5,
                 pvrow_pitch=6.0,
             )
-        with pytest.raises(TypeError, match="pvrow_height must be a finite number"):
+        with pytest.raises(TypeError, match="'pvrow_height' must be a finite number"):
             calculate_pv_production_dc(
                 **kwargs,
                 pv_params=get_module("Generic_600W_Bifacial"),
@@ -412,12 +412,8 @@ class TestPVProduction:
             seen.append(kwargs["cells_in_series"])
             return original_fit(*args, **kwargs)
 
-        monkeypatch.setattr(solar, "fit_cec_params", wrapped_fit)
-        solar._cec_param_cache.clear()
-        try:
-            params = solar._get_cec_params(module)
-        finally:
-            solar._cec_param_cache.clear()
+        monkeypatch.setattr(solar, "_fit_cec_params", wrapped_fit)
+        params = solar._get_cec_params(module)
 
         assert seen == [48]
         assert all(np.isfinite(v) for v in params)

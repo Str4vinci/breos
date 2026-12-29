@@ -19,12 +19,10 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
-import pvlib
 from pvlib.location import Location
 
 from breos.app_config import _PV_CHECKS
 from breos.execution import require_backend, resolve_execution_backend
-from breos.pv import _solver
 from breos.pv.model_options import (
     DEFAULT_BIFACIAL_MODEL,
     DEFAULT_DIFFUSE_IAM,
@@ -47,6 +45,7 @@ from breos.pv.tracker_shading import DualAxisLayout
 from breos.pv_modules import PVModuleParams, get_module
 from breos.solar import (
     _DEFAULT_MODULE,
+    _cec_diode_parameters,
     _get_cec_params,
     _irradiance_at_panel,
     _losses_beside_table,
@@ -280,20 +279,8 @@ def _compiled_power(oriented: _OrientedIrradiance, shade: PanelShade, times: pd.
     from breos.pv._panel_kernel import module_power
 
     panel = _irradiance_at_panel(oriented, shade)
-    light, dark, series, shunt, diode, adjust = _get_cec_params(oriented.pv_params)
-    with np.errstate(all="ignore"):
-        cec = pvlib.pvsystem.calcparams_cec(
-            panel.effective_irradiance,
-            panel.temp_cell,
-            oriented.pv_params.alpha_sc,
-            diode,
-            light,
-            dark,
-            shunt,
-            series,
-            adjust,
-        )
-    photo = _solver.floor_photocurrent(cec[0], light)
+    cec = _cec_diode_parameters(panel.effective_irradiance, panel.temp_cell, oriented.pv_params)
+    photo, series = cec[0], _get_cec_params(oriented.pv_params)[2]
     saturation, shunts, diodes = (np.ascontiguousarray(cec[i], dtype=float) for i in (1, 3, 4))
     power = np.empty(photo.shape)
     if module_power(photo, saturation, float(series), shunts, diodes, power):

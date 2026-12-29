@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from breos.battery import SimulationSummary
+from breos.battery import SimulationSummary, align_simulation_inputs
 from breos.optimization import (
     _evaluate_projected_design_metrics,
     _summarize_projected_lifetime_metrics,
@@ -115,8 +115,7 @@ def test_projected_evaluator_carries_physical_and_degradation_state(monkeypatch)
 
     metrics = _evaluate_projected_design_metrics(
         base_dc_power=base_dc,
-        houseload=load,
-        temperature_series=temperature,
+        align_year=lambda dc, _battery: align_simulation_inputs(dc, load, temperature, freq="h"),
         pv_params=get_module("Suntech_STP550S_STC"),
         batt_spec={
             "min_soc": 0.1,

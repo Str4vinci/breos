@@ -725,7 +725,7 @@ def test_optimizer_search_pickles_the_seasonal_tariff(quarter_boundary_case):
     pytest.importorskip("pymoo")
     weather, load, config, _index = quarter_boundary_case
     problem = optimization.SolarDesignProblem(weather, load, config)
-    assert problem.tariff.season_labels is not None
-    restored = pickle.loads(pickle.dumps(problem.tariff))
-    assert restored.import_price_per_kwh == problem.tariff.import_price_per_kwh
-    assert restored.prices == problem.tariff.prices
+    assert problem.study.pricing.tariff.season_labels is not None
+    restored = pickle.loads(pickle.dumps(problem.study.pricing.tariff))
+    assert restored.import_price_per_kwh == problem.study.pricing.tariff.import_price_per_kwh
+    assert restored.prices == problem.study.pricing.tariff.prices

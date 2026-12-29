@@ -2601,15 +2601,6 @@ def _month(value: Any, where: str) -> int:
     return month
 
 
-def _tariff_timezone(value: Any, where: str) -> str:
-    timezone = text(value, where)
-    try:
-        ZoneInfo(timezone)
-    except (ZoneInfoNotFoundError, ValueError) as exc:
-        raise ValueError(f"Unknown IANA tariff timezone: {timezone!r} at '{where}'") from exc
-    return timezone
-
-
 def _holiday_dates(value: Any, where: str) -> Any:
     """Holiday dates by year; the parser checks the dates, this the four-digit year keys TOML gives."""
     if not isinstance(value, Mapping) or not value:
@@ -2652,7 +2643,7 @@ _CUSTOM_SCHEDULE_TABLE = TableSpec(
     keys={
         "identifier": text,
         "version": text,
-        "timezone": _tariff_timezone,
+        "timezone": text,
         "cycle": choice(tuple(sorted(SCHEDULE_CYCLES))),
         "periods": anything,
         "rules": _custom_rules,

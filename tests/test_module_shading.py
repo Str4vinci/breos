@@ -608,15 +608,6 @@ def test_a_mismatched_string_draws_current_above_its_open_circuit():
 def test_more_bypass_diodes_than_cells_is_refused(trina):
     with pytest.raises(ValueError, match="must divide"):
         replace(MODULES[trina], bypass_diodes=145)
-    raw = ModuleShading.from_mapping(
-        {
-            "azimuth_deg": [0],
-            "elevation_deg": [0],
-            "modules": [{"substrings": [{"beam_shaded_fraction": [[0.0]]}] * 145}],
-        }
-    )
-    problem = raw.for_module(145).inconsistency(144)
-    assert problem is not None and "bypass_diodes (145) leave fewer than one of its 144 cells per string" in problem
 
 
 def test_the_substrings_follow_the_modules_bypass_diodes(trina):

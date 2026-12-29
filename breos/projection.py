@@ -15,7 +15,7 @@ import math
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from datetime import date
-from typing import Any, Callable, Mapping, Sequence, TypeAlias, cast
+from typing import Any, Callable, Mapping, Sequence, TypeAlias
 
 import numpy as np
 import pandas as pd
@@ -32,21 +32,18 @@ from breos.app_config import ResolvedAppConfig, build_costs_dict, inverter_lifet
 from breos.battery import (
     _BATTERY_EXPORT_ORIGIN_FLOWS,
     _BILLED_PREFIX,
-    END_OF_LIFE_EVENTS_ATTR,
     AlignedSimulationInputs,
     BatteryConfig,
     EndOfLifeEvent,
     SimulationSummary,
     _build_simulation_summary,
     _CoreRun,
+    _ResultBuffers,
     _simulate_core,
-    _simulate_detailed_run,
     _values_on_index,
     align_simulation_inputs,
-    frame_replaced_capacity_wh,
     retiring_step,
     share_year_memory,
-    simulate_energy_balance,
     simulate_energy_balance_summary,
     weighted_column_sums,
 )
@@ -67,7 +64,7 @@ from breos.inverter import InverterUnits
 from breos.tariffs import ExportSpec, ResolvedTariff, reference_tariff_provenance, tariff_provenance
 from breos.utils import get_hours_per_step
 from breos.vehicle import VehicleCarry, VehicleConfig, VehicleSchedule
-from breos.vehicle.results import VEHICLE_ENERGY_FIELDS, VEHICLE_EXPORT_FIELDS, vehicle_year_fields
+from breos.vehicle.results import vehicle_year_fields
 
 
 def _site_limits_w(resolved: ResolvedAppConfig) -> tuple[float, float]:
@@ -237,42 +234,8 @@ class CarryState:
             kwargs["vehicle_carry"] = self.vehicle
         return kwargs
 
-    def after_frames(
-        self,
-        results_df: pd.DataFrame,
-        degradation_df: pd.DataFrame,
-        degradation_state: dict[str, Any] | None,
-        *,
-        has_battery: bool,
-        vehicle_carry: VehicleCarry | None = None,
-    ) -> CarryState:
-        """The state after a year run with per-step frames."""
-        if not has_battery:
-            return replace(self, degradation_state=degradation_state, vehicle=vehicle_carry)
-        changes: dict[str, Any] = {
-            "energy_wh": float(results_df["Battery_Energy_End"].iloc[-1]),
-            "pv_origin_energy_wh": float(results_df["Battery_PV_Origin_Energy_End"].iloc[-1]),
-            "grid_origin_energy_wh": float(results_df["Battery_Grid_Origin_Energy_End"].iloc[-1]),
-            "degradation_state": degradation_state,
-            "vehicle": vehicle_carry,
-        }
-        if not degradation_df.empty:
-            last = degradation_df.iloc[-1]
-            changes.update(
-                fec=last["Cumulative_FEC"],
-                calendar_seconds=last["Cumulative_Calendar_Seconds"],
-                cycle_degradation=last["Cumulative_Cycle_Degradation"],
-                calendar_degradation=last["Cumulative_Calendar_Degradation"],
-                soh_pct=last["SOH"],
-            )
-            # The frame reports resistance only when the fade model is on;
-            # otherwise the carried value stays put.
-            if "Resistance_Growth" in degradation_df.columns:
-                changes["resistance_growth"] = last["Resistance_Growth"]
-        return replace(self, **changes)
-
     def after_summary(self, summary: SimulationSummary, *, has_battery: bool, resistance_fade: bool) -> CarryState:
-        """The state after a year run as a summary; the same rule as :meth:`after_frames`."""
+        """The state after a year."""
         if not has_battery:
             return replace(self, degradation_state=summary.final_degradation_state, vehicle=summary.vehicle_carry)
         changes: dict[str, Any] = {
@@ -718,18 +681,11 @@ def price_reference_year_rows(
     return repriced
 
 
-def _billed_days(row: pd.Series) -> float | None:
+def _billed_days(row: pd.Series | Mapping[str, Any]) -> float | None:
     # A [period] window's civil days; NaN, in a row of another span, bills
     # the simulated duration.
     billed_days = row.get("Billed_Days")
     return None if billed_days is None or pd.isna(billed_days) else float(billed_days)
-
-
-def _window_days(extra: Mapping[str, Any]) -> Any:
-    # A projection year's Billed_Days as the caller gave it, so its scalar
-    # type prices as before; None and NaN bill the simulated duration.
-    billed_days = extra.get("Billed_Days")
-    return None if billed_days is None or pd.isna(billed_days) else billed_days
 
 
 def _period_prices(tariff: ResolvedTariff, kind: str) -> dict[str, float]:
@@ -1363,11 +1319,9 @@ def _run_frame_year(
 ) -> _YearOutcome:
     """Run one year step by step: greedy or on static instructions, from a year planner, or day by day.
 
-    With ``keep_frame`` false the year is reduced from the core's arrays as a
-    summary year is, without building its per-step frame: only the first
-    year's frame is kept, and building one costs about a fifth of a 15-minute
-    battery year. Both reductions report the same floats. ``shared`` keeps
-    what those years align once.
+    The year is reduced from the core's arrays, as a summary year is. Only
+    ``keep_frame`` builds its per-step frame, which costs about a fifth of a
+    15-minute battery year. ``shared`` keeps what the years align once.
     """
     assert year.pv_dc is not None and year.houseload is not None
     step_inputs: dict[str, Any] = {
@@ -1385,7 +1339,6 @@ def _run_frame_year(
             vehicle_temperature = year.temperature_series
         step_inputs["vehicle_temperature_series"] = vehicle_temperature
     planned: list[DispatchInstructions] = []
-    executed = None
     core_kwargs = {key: value for key, value in common.items() if key != "return_degradation_state"}
     if planner is not None:
         batt_cfg: BatteryConfig = common["battery_config"]
@@ -1400,95 +1353,20 @@ def _run_frame_year(
         run_kwargs = _controller_kwargs(day_controller, tariff, carry, year_idx, replay_seam)
     else:
         run_kwargs = {}
-    if not keep_frame:
-        aligned = (shared or _SharedAlignment()).align(year, step_inputs["temperature_series"], common["freq"])
-        if "vehicle_temperature_series" in step_inputs:
-            run_kwargs["vehicle_temperature_series"] = step_inputs["vehicle_temperature_series"]
-        core = _simulate_core(aligned=aligned, **run_kwargs, **core_kwargs, summary_only=True)
-        outcome = _summary_outcome(
-            core,
-            _build_simulation_summary(core, return_degradation_state=True, weights=weights),
-            common,
-            carry,
-            has_battery=has_battery,
-        )
-        if day_controller is not None:
-            outcome = _with_controller_carry(outcome, core)
-        return replace(outcome, step_columns=core.buffers.columns, planned=tuple(planned))
-    if planner is None and day_controller is None and common.get("vehicle_config") is None:
-        results_df, _total_pv, _summary_df, n_rep, degradation_df, state = cast(
-            "tuple[pd.DataFrame, float, pd.DataFrame, int, pd.DataFrame, dict[str, Any]]",
-            simulate_energy_balance(**step_inputs, **common),
-        )
-        carry = carry.after_frames(results_df, degradation_df, state, has_battery=has_battery)
-    else:
-        detailed = _simulate_detailed_run(**step_inputs, **run_kwargs, **core_kwargs)
-        results_df, n_rep, degradation_df = detailed.results_df, detailed.n_replacements, detailed.degradation_df
-        carry = carry.after_frames(
-            results_df,
-            degradation_df,
-            detailed.degradation_state,
-            has_battery=has_battery,
-            vehicle_carry=detailed.vehicle_carry,
-        )
-        if day_controller is not None:
-            carry = replace(carry, controller_carry=detailed.controller_carry)
-            executed = detailed.controller_instructions
-    span_events = [
-        EndOfLifeEvent.from_record(record) for record in degradation_df.attrs.get(END_OF_LIFE_EVENTS_ATTR, ())
-    ]
-    # Reduced as the summary reduces it, so both paths report one float.
-    last_served = retiring_step(span_events)
-    summed_columns = (
-        *_ROW_SUM_COLUMNS,
-        "Battery_AC_Export",
-        "PV_Origin_Battery_AC_Export",
-        "Grid_Origin_Battery_AC_Export",
-        "Netted_At_Meter",
-        "Site_Load_Unserved",
-        "Site_PV_DC_Curtailed",
-        "Site_Baseline_Grid_Import",
-    )
-    if vehicle_config is not None:
-        summed_columns = (*summed_columns, *VEHICLE_ENERGY_FIELDS.values())
-        if vehicle_config.mode == "v2g":
-            summed_columns = (*summed_columns, *VEHICLE_EXPORT_FIELDS.values())
-    return _YearOutcome(
-        carry=carry,
-        sums_w={column: float(results_df[column].sum()) for column in dict.fromkeys(summed_columns)},
-        weighted_w=weighted_column_sums(results_df, weights),
-        n_replacements=n_rep,
-        replaced_wh=frame_replaced_capacity_wh(results_df),
-        replacement_steps=np.flatnonzero(results_df["Battery_Replaced"].to_numpy()).tolist(),
-        n_steps=len(results_df),
-        # Each project year is its own simulation span, so the span's
-        # all-pack total is exactly this year's FEC.
-        annual_fec=(
-            float(degradation_df["Cumulative_FEC_All_Packs"].iloc[-1])
-            if has_battery and not degradation_df.empty
-            else 0.0
-        ),
-        span_events=span_events,
-        retiring_t_cell_sum=(
-            float(np.sum(results_df["T_cell"].to_numpy()[: last_served + 1])) if last_served is not None else None
-        ),
-        # A swap's row reports the new pack; its event holds the health checked.
-        lowest_soh_pct=(
-            min(float(degradation_df["SOH"].min()), *(event.soh_pct for event in span_events), math.inf)
-            if has_battery and not degradation_df.empty
-            else None
-        ),
-        results_df=results_df,
-        step_columns=results_df,
-        vehicle_events=tuple(
-            EndOfLifeEvent.from_record(record) for record in results_df.attrs.get("vehicle_end_of_life_events", ())
-        ),
-        vehicle_short_departures=int(np.count_nonzero(results_df["Vehicle_Departure_Shortfall"]))
-        if vehicle_config is not None
-        else 0,
-        planned=tuple(planned),
-        executed=executed,
-    )
+    aligned = (shared or _SharedAlignment()).align(year, step_inputs["temperature_series"], common["freq"])
+    if "vehicle_temperature_series" in step_inputs:
+        run_kwargs["vehicle_temperature_series"] = step_inputs["vehicle_temperature_series"]
+    core = _simulate_core(aligned=aligned, **run_kwargs, **core_kwargs, summary_only=not keep_frame)
+    summary = _build_simulation_summary(core, return_degradation_state=True, weights=weights)
+    outcome = _summary_outcome(core, summary, common, carry, has_battery=has_battery)
+    if day_controller is not None:
+        outcome = _with_controller_carry(outcome, core)
+    results_df = None
+    if keep_frame:
+        # Only a summary run uses the reduced buffers, which have no frame.
+        assert isinstance(core.buffers, _ResultBuffers)
+        results_df = core.buffers.to_frame(core.rng)
+    return replace(outcome, results_df=results_df, step_columns=core.buffers.columns, planned=tuple(planned))
 
 
 def _step_flows(
@@ -1955,7 +1833,7 @@ def project_years(
                     outcome.weighted_w,
                     hours_per_step,
                     outcome.n_steps,
-                    _window_days(year.extra),
+                    _billed_days(year.extra),
                 ),
             )
         )
@@ -2062,7 +1940,7 @@ def run_projection(
     vehicle_config: VehicleConfig | None = None,
     grid_import_limit_w: float = math.inf,
     record_restart: bool = False,
-    restart_from: tuple[RestartRecord, int] | None = None,
+    restart_from: tuple[RestartRecord, bool] | None = None,
     only_first_year: bool = False,
     rows_only: bool = False,
     pv_only_years: PvOnlyYears | None = None,
@@ -2074,7 +1952,20 @@ def run_projection(
     configuration; App and Monte Carlo call this. With
     ``battery_replacement_decision = "economic"`` and a battery, each
     end-of-life swap is decided on NPV (:func:`decide_replacements`).
+
+    ``restart_from`` is the record of an earlier run and whether the
+    end-of-life rule is new; only the years that :func:`restart_year` names run.
     """
+    restart = None
+    if restart_from is not None:
+        saved, new_end_of_life_rule = restart_from
+        year = restart_year(
+            saved,
+            min_remaining_years=cfg["battery_replacement_min_remaining_years"],
+            eol_percentage=cfg["battery_eol_percentage"],
+            new_end_of_life_rule=new_end_of_life_rule,
+        )
+        restart = (saved, year)
 
     def battery_config(soh_pct: float) -> BatteryConfig:
         if has_battery:
@@ -2111,7 +2002,7 @@ def run_projection(
             replacement_limit=replacement_limit,
             boundaries=boundaries,
             record_restart=record_restart,
-            restart_from=restart_from,
+            restart_from=restart,
             only_first_year=only_first_year,
             rows_only=rows_only,
             pv_only_years=pv_only_years,

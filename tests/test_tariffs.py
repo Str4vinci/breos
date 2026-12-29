@@ -5,18 +5,23 @@ import pandas as pd
 import pytest
 
 from breos.tariffs import (
+    ReferenceTariffSpec,
     TariffPrices,
     TariffSchedule,
     civil_day_starts,
     classify_tariff_periods,
-    get_tariff_schedule,
+    get_schedule_definition,
     parse_schedule_definition,
-    resolve_flat_tariff,
     resolve_named_tariff,
     resolve_tariff,
 )
 
 LISBON = "Europe/Lisbon"
+
+
+def _flat(index, *, timezone, import_price_per_kwh, export_price_per_kwh):
+    prices = TariffPrices("EUR", {"all": import_price_per_kwh}, {"all": export_price_per_kwh})
+    return ReferenceTariffSpec(prices).resolve(index, timezone)
 
 
 def _daily_schedule() -> TariffSchedule:
@@ -114,20 +119,16 @@ def test_schedule_hash_is_independent_of_pandas_datetime_storage_unit():
     microseconds = pd.date_range("2026-01-01", periods=2, freq="h", tz="UTC").as_unit("us")
     nanoseconds = microseconds.as_unit("ns")
 
-    first = resolve_flat_tariff(
-        timezone=LISBON, index=microseconds, import_price_per_kwh=0.20, export_price_per_kwh=0.04
-    )
-    second = resolve_flat_tariff(
-        timezone=LISBON, index=nanoseconds, import_price_per_kwh=0.20, export_price_per_kwh=0.04
-    )
+    first = _flat(timezone=LISBON, index=microseconds, import_price_per_kwh=0.20, export_price_per_kwh=0.04)
+    second = _flat(timezone=LISBON, index=nanoseconds, import_price_per_kwh=0.20, export_price_per_kwh=0.04)
 
     assert first.schedule_hash == second.schedule_hash
 
 
 def test_schedule_and_price_hashes_change_independently():
     index = pd.date_range("2026-01-01", periods=2, freq="h", tz="UTC")
-    first = resolve_flat_tariff(timezone=LISBON, index=index, import_price_per_kwh=0.20, export_price_per_kwh=0.04)
-    repriced = resolve_flat_tariff(timezone=LISBON, index=index, import_price_per_kwh=0.25, export_price_per_kwh=0.04)
+    first = _flat(timezone=LISBON, index=index, import_price_per_kwh=0.20, export_price_per_kwh=0.04)
+    repriced = _flat(timezone=LISBON, index=index, import_price_per_kwh=0.25, export_price_per_kwh=0.04)
 
     assert first.schedule_hash == repriced.schedule_hash
     assert first.price_hash != repriced.price_hash
@@ -136,16 +137,16 @@ def test_schedule_and_price_hashes_change_independently():
 def test_resolution_requires_unique_monotonic_timezone_aware_instants():
     naive = pd.date_range("2026-01-01", periods=2, freq="h")
     with pytest.raises(ValueError, match="timezone-aware"):
-        resolve_flat_tariff(timezone=LISBON, index=naive, import_price_per_kwh=0.2, export_price_per_kwh=0.04)
+        _flat(timezone=LISBON, index=naive, import_price_per_kwh=0.2, export_price_per_kwh=0.04)
 
     duplicate = pd.DatetimeIndex(["2026-01-01T00:00Z", "2026-01-01T00:00Z"])
     with pytest.raises(ValueError, match="unique instants"):
-        resolve_flat_tariff(timezone=LISBON, index=duplicate, import_price_per_kwh=0.2, export_price_per_kwh=0.04)
+        _flat(timezone=LISBON, index=duplicate, import_price_per_kwh=0.2, export_price_per_kwh=0.04)
 
 
 def test_unknown_bundled_schedule_fails_without_country_fallback():
     with pytest.raises(KeyError, match="Unknown tariff schedule.*pt"):
-        get_tariff_schedule("pt")
+        get_schedule_definition("pt").schedule
 
 
 def test_portuguese_2026_weekly_tri_requires_quarter_hour_alignment():
@@ -189,7 +190,7 @@ def test_named_tariff_combines_packaged_schedule_with_user_prices():
 @pytest.mark.parametrize(("freq", "per_hour"), [("h", 1), ("15min", 4)])
 def test_day_starts_follow_civil_days_across_dst(freq, per_hour):
     index = pd.date_range("2026-03-28", "2026-11-01", freq=freq, tz="UTC", inclusive="left")
-    resolved = resolve_flat_tariff(timezone=LISBON, index=index, import_price_per_kwh=0.2, export_price_per_kwh=0.05)
+    resolved = _flat(timezone=LISBON, index=index, import_price_per_kwh=0.2, export_price_per_kwh=0.05)
 
     starts = resolved.day_starts
     lengths = {
@@ -275,9 +276,9 @@ def test_a_schedule_is_not_moved_to_another_zone():
 
 def test_flat_tariff_has_a_neutral_identity():
     index = pd.date_range("2026-01-01", periods=3, freq="h", tz="UTC")
-    resolved = resolve_flat_tariff(timezone="UTC", index=index, import_price_per_kwh=0.2, export_price_per_kwh=0.05)
+    resolved = _flat(timezone="UTC", index=index, import_price_per_kwh=0.2, export_price_per_kwh=0.05)
 
-    assert (resolved.prices.identifier, resolved.prices.version) == ("flat", "1")
+    assert resolved.schedule.identifier == "flat"
     assert resolved.import_price_per_kwh == (0.2, 0.2, 0.2)
     assert resolved.n_days == 1
 
@@ -295,17 +296,3 @@ def test_period_labels_error_names_the_first_bad_position(labels, error, where):
 
     with pytest.raises(error, match=re.escape(where)):
         _period_labels(labels)
-
-
-def test_schedule_hash_lock_is_new_after_fork():
-    import breos.tariffs as tariffs
-
-    held = tariffs._SCHEDULE_HASHES_LOCK
-    held.acquire()
-    try:
-        tariffs._new_schedule_hashes_lock_after_fork()
-        assert tariffs._SCHEDULE_HASHES_LOCK is not held
-        assert tariffs._SCHEDULE_HASHES_LOCK.acquire(blocking=False)
-        tariffs._SCHEDULE_HASHES_LOCK.release()
-    finally:
-        held.release()

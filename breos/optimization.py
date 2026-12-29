@@ -184,32 +184,18 @@ def _pv_params_from_config(params: Dict[str, Any]) -> PVModuleParams:
     return PVModuleParams(**{**defaults, **params})
 
 
-def _dimensions_from_section(section: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    if section.get("dimensions"):
-        return section["dimensions"]
-    if "module_width_m" in section or "module_length_m" in section:
-        return {
-            "width": section.get("module_width_m"),
-            "length": section.get("module_length_m"),
-        }
-    return None
-
-
-def _module_area_from_dimensions(dimensions: Optional[Dict[str, Any]]) -> float:
-    """Resolve module footprint from config dimensions, falling back only when absent."""
-    if not dimensions:
+def _module_area(pv: Mapping[str, Any]) -> float:
+    """One module's footprint in m²: ``dimensions``, else the two flat keys, else the default."""
+    dimensions = pv.get("dimensions") or {"width": pv.get("module_width_m"), "length": pv.get("module_length_m")}
+    missing = [key for key in ("length", "width") if dimensions.get(key) is None]
+    if len(missing) == 2:
         return DEFAULT_MODULE_AREA
-
-    missing = {key for key in ("width", "length") if key not in dimensions or dimensions[key] is None}
     if missing:
-        missing_list = ", ".join(sorted(missing))
-        raise ValueError(f"PV module dimensions missing required key(s): {missing_list}")
-
-    width = float(dimensions["width"])
-    length = float(dimensions["length"])
-    area = width * length
+        raise ValueError(f"PV module dimensions missing required key(s): {missing[0]}")
+    area = float(dimensions["width"]) * float(dimensions["length"])
     if area <= 0.0:
-        raise ValueError(f"PV module dimensions must define a positive area, got width={width}, length={length}")
+        # Two tiny positive sizes can still multiply to zero.
+        raise ValueError(f"PV module dimensions must define a positive area, got {dimensions}")
     return area
 
 
@@ -401,14 +387,6 @@ def _battery_replacement_treatment(
     return treatment
 
 
-def _safe_ratio(numerator: float, denominator: float) -> float:
-    """Return a finite scalar ratio, or zero when the denominator is zero."""
-    denominator = float(denominator)
-    if abs(denominator) < 1e-12:
-        return 0.0
-    return float(numerator) / denominator
-
-
 def _summarize_projected_lifetime_metrics(yearly: Union[pd.DataFrame, YearColumns]) -> Dict[str, float]:
     """Summarize lifetime metrics from actual simulated yearly values, as a frame or by column."""
     load = np.asarray(yearly["Load_kWh"], dtype=float)
@@ -420,6 +398,7 @@ def _summarize_projected_lifetime_metrics(yearly: Union[pd.DataFrame, YearColumn
     demand = np.sum(np.asarray(site_demand_kwh(yearly), dtype=float))
     lifetime_gi = 100.0 * (1.0 - imports / demand) if demand > 0 else 0.0
     annual_gi = np.asarray(yearly["Grid_Independence_%"], dtype=float)
+    total_load = float(np.sum(load))
     annual_zeb = np.divide(production, load, out=np.zeros(len(load), dtype=float), where=load > 0.0)
 
     return {
@@ -428,7 +407,7 @@ def _summarize_projected_lifetime_metrics(yearly: Union[pd.DataFrame, YearColumn
         "Projected_Grid_Independence_FinalYear_%": float(annual_gi[-1]),
         "Projected_Grid_Independence_Mean_%": float(np.mean(annual_gi)),
         "Projected_Grid_Independence_Min_%": float(np.min(annual_gi)),
-        "Projected_ZEB_Ratio": _safe_ratio(np.sum(production), np.sum(load)),
+        "Projected_ZEB_Ratio": 0.0 if abs(total_load) < 1e-12 else float(np.sum(production)) / total_load,
         "Projected_ZEB_Ratio_Year1": float(annual_zeb[0]),
         "Projected_ZEB_Ratio_FinalYear": float(annual_zeb[-1]),
         "Projected_ZEB_Ratio_Mean": float(np.mean(annual_zeb)),
@@ -502,8 +481,6 @@ def _owner_metrics(
 def _evaluate_projected_design_metrics(
     *,
     base_dc_power: Union[pd.Series, Sequence[pd.Series], AlignedSimulationInputs],
-    houseload: pd.DataFrame,
-    temperature_series: pd.Series,
     pv_params: PVModuleParams,
     batt_spec: Dict[str, Any],
     costs_cfg: Dict[str, Any],
@@ -515,6 +492,7 @@ def _evaluate_projected_design_metrics(
     battery_kwh: float,
     inverter_efficiency: float,
     inverter_ac_capacity_w: Optional[float],
+    align_year: Callable[[pd.Series, bool], AlignedSimulationInputs],
     emissions_params: Optional[EmissionsParams] = None,
     return_tables: bool = False,
     execution_backend: str = "python",
@@ -525,7 +503,6 @@ def _evaluate_projected_design_metrics(
     reference_tariff: ResolvedTariff | None = None,
     reference_import_price_escalation: Optional[float] = None,
     currency: str = DEFAULT_CURRENCY,
-    align_year: Optional[Callable[[pd.Series, bool], AlignedSimulationInputs]] = None,
     storage_export: ExportSpec | None = None,
     record_restart: bool = False,
     restart_from: tuple[RestartRecord, bool] | None = None,
@@ -616,11 +593,6 @@ def _evaluate_projected_design_metrics(
             if replacement_pack is None or not has_battery
             else deepcopy(replacement_pack.degradation_state),
         )
-
-    if align_year is None:
-
-        def align_year(dc: pd.Series, with_battery: bool) -> AlignedSimulationInputs:
-            return align_simulation_inputs(dc, houseload, temperature_series if with_battery else None, freq=freq)
 
     # One alignment per distinct series; a repeated weather year aligns once.
     aligned_by_series: Dict[int, AlignedSimulationInputs] = {}
@@ -1371,7 +1343,7 @@ class _DesignStudy:
             houseload=houseload,
             pricing=pricing,
             pv_params=pv_params,
-            module_area_m2=_module_area_from_dimensions(_dimensions_from_section(pv_cfg)),
+            module_area_m2=_module_area(pv_cfg),
             model_options=model_options,
             solar_position=solar_position,
             # The inverter each design pays for is the one that clips its
@@ -1507,8 +1479,6 @@ class _DesignStudy:
         return _evaluate_projected_design_metrics(
             execution_backend=self.execution_backend,
             base_dc_power=self.dc_power(arrays) if aligned is None else aligned,
-            houseload=self.houseload,
-            temperature_series=self.temperature_series,
             pv_params=self.pv_params,
             batt_spec=config["battery"],
             costs_cfg=config["costs"],
@@ -1896,28 +1866,8 @@ try:
             self.score_requests: Dict[Tuple[float, ...], int] = {}
 
         @property
-        def solar_position(self) -> Dict[str, Any]:
-            return self.study.solar_position
-
-        @property
-        def model_options(self) -> Mapping[str, Any]:
-            return self.study.model_options
-
-        @property
-        def pricing(self) -> _OptimizationTariff:
-            return self.study.pricing
-
-        @property
-        def tariff(self) -> Optional[ResolvedTariff]:
-            return self.study.pricing.tariff
-
-        @property
         def module_area_m2(self) -> float:
             return self.study.module_area_m2
-
-        @property
-        def battery_replacement_treatment(self) -> Dict[str, Any]:
-            return self.study.battery_replacement_treatment
 
         @property
         def npv_column(self) -> str:
@@ -2174,7 +2124,7 @@ def _mode_record(problem: Any) -> Dict[str, Any]:
     if pv["tracking"] == "fixed":
         return {**config["mode"], "layouts": list(problem.layouts)}
     tracker = {key: pv[key] for key in ("tracking", *_TRACKER_GEOMETRY_KEYS)}
-    gcr = problem.model_options.get("gcr", PV_MODEL_DEFAULTS["gcr"])
+    gcr = problem.study.model_options.get("gcr", PV_MODEL_DEFAULTS["gcr"])
     return {"layouts": list(problem.layouts), **tracker, "gcr": gcr}
 
 
@@ -2800,7 +2750,7 @@ def optimize_system_multi_objective(
             "pareto_front": pareto_front,
             "polish": polish_record,
             "n_procs": n_procs,
-            "battery_replacement_treatment": problem.battery_replacement_treatment,
+            "battery_replacement_treatment": problem.study.battery_replacement_treatment,
             "provenance": provenance,
         },
     )
@@ -2857,7 +2807,7 @@ def _given_designs_result(
             "pareto_front": "all_evaluated",
             "polish": None,
             "n_procs": n_procs,
-            "battery_replacement_treatment": problem.battery_replacement_treatment,
+            "battery_replacement_treatment": problem.study.battery_replacement_treatment,
             "provenance": provenance,
         },
     )

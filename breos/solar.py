@@ -7,7 +7,7 @@ using pvlib, with support for both hourly and 15-minute time resolutions.
 
 import warnings
 from dataclasses import dataclass
-from functools import cached_property
+from functools import cached_property, lru_cache, reduce
 from typing import Any, Dict, List, Mapping, NamedTuple, Optional, Tuple
 
 import numpy as np
@@ -78,7 +78,7 @@ _DEFAULT_MODULE = "Generic_400W"
 _TRACKERS = ("single_axis", "dual_axis")
 
 # Module-level cache for CEC model parameters (depends only on module specs, not weather)
-_cec_param_cache: Dict[tuple, tuple] = {}
+_fit_cec_params = lru_cache(maxsize=None)(fit_cec_params)
 
 # System loss components (percent) applied to every DC production calculation
 # via pvlib's pvwatts_losses. Combined multiplicatively they total ~14.1%
@@ -117,17 +117,12 @@ def _model_option_kwargs(caller_locals: Dict[str, Any]) -> Dict[str, Any]:
 
 def resolve_pvwatts_losses(
     loss_overrides: Optional[Dict[str, float]] = None,
-    *,
-    age_degradation_percent: float = 0.0,
 ) -> dict[str, Any]:
     """Return resolved PVWatts loss components and their combined percentage.
 
     ``loss_overrides`` replaces named BREOS default components. Age-based
-    degradation is reported separately because App applies annual degradation
-    outside the static PVWatts component stack. ``age_degradation_percent`` is
-    already a loss percentage, not an age: for a module ``age`` full years old
-    at the start of the simulated year it is
-    ``100 * (1 - (1 - degradation_rate) ** age)``.
+    degradation is not among them: App applies it outside the static PVWatts
+    component stack, so ``age_degradation_pct`` is always 0.
     """
     components = dict(DEFAULT_PVWATTS_LOSSES)
     if loss_overrides:
@@ -137,13 +132,10 @@ def resolve_pvwatts_losses(
             raise ValueError(f"Unknown loss component(s) {sorted(unknown)}. Valid components: {valid}")
         components.update(loss_overrides)
 
-    combined_percent = pvlib.pvsystem.pvwatts_losses(
-        age=age_degradation_percent,
-        **components,
-    )
+    combined_percent = pvlib.pvsystem.pvwatts_losses(age=0.0, **components)
     return {
         "components_pct": components,
-        "age_degradation_pct": float(age_degradation_percent),
+        "age_degradation_pct": 0.0,
         "combined_pct": float(combined_percent),
     }
 
@@ -203,14 +195,8 @@ class IrradianceParts:
         ``effective_irradiance`` has the steps ``rows`` (all steps when None)
         as its last axis.
         """
-        I_L_ref, I_o_ref, R_s, R_sh_ref, a_ref, Adjust = _get_cec_params(self.pv_params)
         temp_cell = self.temp_cell if rows is None else self.temp_cell[rows]
-        with warnings.catch_warnings(), np.errstate(all="ignore"):
-            warnings.filterwarnings("ignore", category=RuntimeWarning)
-            cec = pvlib.pvsystem.calcparams_cec(
-                effective_irradiance, temp_cell, self.pv_params.alpha_sc, a_ref, I_L_ref, I_o_ref, R_sh_ref, R_s, Adjust
-            )
-        cec = (_solver.floor_photocurrent(cec[0], I_L_ref), *cec[1:])
+        cec = _cec_diode_parameters(effective_irradiance, temp_cell, self.pv_params)
         shape = np.shape(effective_irradiance)
         return tuple(np.broadcast_to(np.asarray(value, dtype=float), shape) for value in cec)
 
@@ -712,23 +698,22 @@ def _irradiance_at_panel(
     )
 
 
+def _cec_diode_parameters(
+    effective_irradiance: np.ndarray, temp_cell: np.ndarray, pv_params: PVModuleParams
+) -> tuple[Any, ...]:
+    """The five single-diode parameters of a module at each step, its photocurrent floored for the solver."""
+    I_L_ref, I_o_ref, R_s, R_sh_ref, a_ref, Adjust = _get_cec_params(pv_params)
+    with warnings.catch_warnings(), np.errstate(all="ignore"):
+        warnings.filterwarnings("ignore", category=RuntimeWarning)
+        cec = pvlib.pvsystem.calcparams_cec(
+            effective_irradiance, temp_cell, pv_params.alpha_sc, a_ref, I_L_ref, I_o_ref, R_sh_ref, R_s, Adjust
+        )
+    return (_solver.floor_photocurrent(cec[0], I_L_ref), *cec[1:])
+
+
 def _get_cec_params(pv_params: PVModuleParams):
     """Fetch (and cache) CEC single-diode model params for a module."""
-    key = (
-        pv_params.celltype,
-        pv_params.Vmp,
-        pv_params.Imp,
-        pv_params.Voc,
-        pv_params.Isc,
-        pv_params.alpha_sc,
-        pv_params.beta_voc,
-        pv_params.gamma_pmp_effective,
-        pv_params.cells_in_series,
-    )
-    if key in _cec_param_cache:
-        return _cec_param_cache[key]
-
-    cec = fit_cec_params(
+    return _fit_cec_params(
         celltype=pv_params.celltype,
         Vmp=pv_params.Vmp,
         Imp=pv_params.Imp,
@@ -739,8 +724,6 @@ def _get_cec_params(pv_params: PVModuleParams):
         gamma_pmp=pv_params.gamma_pmp_effective,
         cells_in_series=pv_params.cells_in_series,
     )
-    _cec_param_cache[key] = cec
-    return cec
 
 
 def _age_degradation_percent(
@@ -780,14 +763,9 @@ def _module_dc_before_losses(
 
     Returns the array's DC power and one module's operating point.
     """
-    I_L_ref, I_o_ref, R_s, R_sh_ref, a_ref, Adjust = _get_cec_params(pv_params)
-
+    cec = _cec_diode_parameters(effective_irradiance, temp_cell, pv_params)
     with warnings.catch_warnings():
         warnings.filterwarnings("ignore", category=RuntimeWarning)
-        cec = pvlib.pvsystem.calcparams_cec(
-            effective_irradiance, temp_cell, pv_params.alpha_sc, a_ref, I_L_ref, I_o_ref, R_sh_ref, R_s, Adjust
-        )
-        cec = (_solver.floor_photocurrent(cec[0], I_L_ref), *cec[1:])
         mpp = _solver.mpp(*cec, stage="module_mpp", steps=times)
 
     def column(key: str) -> np.ndarray:
@@ -1599,18 +1577,9 @@ def _combined_age_pct(breakdowns: List[PVProductionBreakdown]) -> float:
 def _sum_pv_breakdowns(breakdowns: list[PVProductionBreakdown]) -> PVProductionBreakdown:
     """Sum per-array PVProductionBreakdown objects into one system total."""
 
-    def _sum(series: list[pd.Series]) -> pd.Series:
-        total = series[0].copy()
-        for other in series[1:]:
-            total = total.add(other, fill_value=0.0)
-        total.name = series[0].name
-        return total
-
-    def _sum_frames(frames: list[pd.DataFrame]) -> pd.DataFrame:
-        total = frames[0].copy()
-        for other in frames[1:]:
-            total = total.add(other, fill_value=0.0)
-        return total
+    def _sum(parts: list[Any]) -> Any:
+        # The copy keeps a single array's own series out of the total.
+        return reduce(lambda total, other: total.add(other, fill_value=0.0), parts[1:], parts[0].copy())
 
     def _sum_attr(name: str) -> pd.Series:
         return _sum([getattr(breakdown, name) for breakdown in breakdowns])
@@ -1648,7 +1617,7 @@ def _sum_pv_breakdowns(breakdowns: list[PVProductionBreakdown]) -> PVProductionB
         weather_in=breakdowns[0].weather_in,
         stc_weighted=None
         if breakdowns[0].weather_in is None
-        else _sum_frames([b.stc_weighted for b in breakdowns if b.stc_weighted is not None]),
+        else _sum([b.stc_weighted for b in breakdowns if b.stc_weighted is not None]),
         stc_power_kw=None if breakdowns[0].weather_in is None else sum(b.stc_power_kw or 0.0 for b in breakdowns),
     )
 

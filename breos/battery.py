@@ -28,7 +28,6 @@ from breos._dispatch import (  # noqa: F401  -- the dispatch step moved; its nam
     _ROW,
     _ROW_COLUMNS,
     LEDGER_SCHEMA_VERSION,
-    _apply_site_limits,
     _day_arguments,
     _day_state,
     _dispatch_day_python,
@@ -289,6 +288,8 @@ class BatteryConfig:
             raise ValueError("site_import_limit_w must be positive, or math.inf")
         if math.isnan(self.site_export_limit_w) or self.site_export_limit_w < 0.0:
             raise ValueError("site_export_limit_w must be non-negative, or math.inf")
+        self.site_import_limit_w = float(self.site_import_limit_w)
+        self.site_export_limit_w = float(self.site_export_limit_w)
         # Checked rather than coerced: a string such as "false" is truthy.
         if not isinstance(self.allow_terminal_replacement, (bool, np.bool_)):
             raise ValueError("allow_terminal_replacement must be a bool")
@@ -1713,32 +1714,9 @@ def _dispatch_no_battery_vectorized(
     if out.columns["Inverter_Loss"] is not out.columns["PV_Direct_Inverter_Loss"]:
         store("Inverter_Loss", conversion_loss_wh)
     if battery_config.has_site_limit and not defer_site_limit:
-        if _float_site_limits(battery_config):
-            _apply_site_limits_to_steps(
-                out.columns, steps, battery_config.site_import_limit_w, battery_config.site_export_limit_w
-            )
-        else:
-            assert isinstance(out, _ResultBuffers)
-            for step in range(*steps.indices(out.matrix.shape[1])):
-                _apply_site_limits(
-                    out.matrix, step, battery_config.site_import_limit_w, battery_config.site_export_limit_w
-                )
-
-
-def _float_site_limits(battery_config: BatteryConfig) -> bool:
-    """Whether both site limits are exactly ``float`` or ``np.float64``, which the element-wise limits repeat.
-
-    Another type, such as ``np.longdouble`` or a subclass with its own
-    arithmetic, sets the scalar version's arithmetic, so its steps keep the
-    scalar version.
-    """
-    return (
-        type(battery_config.site_import_limit_w) in _FLOAT_TYPES
-        and type(battery_config.site_export_limit_w) in _FLOAT_TYPES
-    )
-
-
-_FLOAT_TYPES = (float, np.float64)
+        _apply_site_limits_to_steps(
+            out.columns, steps, battery_config.site_import_limit_w, battery_config.site_export_limit_w
+        )
 
 
 def _positive(values: np.ndarray) -> np.ndarray:
@@ -2586,12 +2564,6 @@ def _simulate_core(
         )
     if not isinstance(vehicle_allow_terminal_replacement, (bool, np.bool_)):
         raise ValueError("vehicle_allow_terminal_replacement must be a bool")
-    if (
-        isinstance(vehicle_replacement_years_after_span, (bool, np.bool_))
-        or not isinstance(vehicle_replacement_years_after_span, (int, np.integer))
-        or vehicle_replacement_years_after_span < 0
-    ):
-        raise ValueError("vehicle_replacement_years_after_span must be a non-negative integer")
     if math.isnan(grid_import_limit_w) or grid_import_limit_w <= 0.0:
         raise ValueError("grid_import_limit_w must be positive, or math.inf")
     if vehicle_config is not None and (day_controller is not None or instruction_planner is not None):
@@ -2700,12 +2672,7 @@ def _simulate_core(
     # most columns at zero, so it is the only one whose output can be served
     # from the reduced buffer -- and only when the caller wants a summary,
     # since the detailed frame must own a writable array per column.
-    pv_only_summary = (
-        summary_only
-        and not has_battery
-        and vehicle_config is None
-        and (not battery_config.has_site_limit or _float_site_limits(battery_config))
-    )
+    pv_only_summary = summary_only and not has_battery and vehicle_config is None
 
     # Pre-allocate result arrays (avoids per-timestep dict creation)
     out = (
@@ -3571,52 +3538,6 @@ def _detailed_frames(core: _CoreRun) -> Tuple[pd.DataFrame, float, pd.DataFrame,
         replaced_capacity_wh=core.aging.replaced_capacity_wh,
     )
     return df, total_pv, pd.DataFrame([summary_row]), core.aging.n_replacements, deg_df
-
-
-@dataclass(frozen=True, slots=True)
-class _DetailedRun:
-    """A detailed span with its carry states, for the projection loop's controller path.
-
-    The frames and states ``simulate_energy_balance(...,
-    return_degradation_state=True)`` returns, with the controller carry and
-    the executed controller instructions beside them, so neither that tuple
-    nor the degradation payload changes.
-    """
-
-    results_df: pd.DataFrame
-    summary_df: pd.DataFrame
-    n_replacements: int
-    degradation_df: pd.DataFrame
-    degradation_state: Dict[str, Any]
-    controller_carry: Optional[ControllerCarry]
-    controller_instructions: Optional[DispatchInstructions]
-    vehicle_carry: Optional[VehicleCarry] = None
-
-
-def _simulate_detailed_run(
-    pv_dc: pd.Series,
-    houseload: pd.DataFrame,
-    *,
-    finalize_degradation: bool,
-    **core_kwargs: Any,
-) -> _DetailedRun:
-    """Run :func:`_simulate_core` with per-step frames and return every carry state.
-
-    Takes the core's keyword arguments, including the private daily
-    controller's; see :func:`_simulate_core`.
-    """
-    core = _simulate_core(pv_dc=pv_dc, houseload=houseload, finalize_degradation=finalize_degradation, **core_kwargs)
-    df, _, summary_df, n_replacements, deg_df = _detailed_frames(core)
-    return _DetailedRun(
-        results_df=df,
-        summary_df=summary_df,
-        n_replacements=n_replacements,
-        degradation_df=deg_df,
-        degradation_state=_build_final_degradation_state(core.lifecycle, core.aging),
-        controller_carry=core.controller_carry,
-        controller_instructions=core.controller_instructions,
-        vehicle_carry=core.vehicle_carry,
-    )
 
 
 def simulate_energy_balance_summary(

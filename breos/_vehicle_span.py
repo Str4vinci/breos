@@ -311,7 +311,7 @@ _NO_RAINFLOW = RainflowArrays(
     np.empty((0, 2), dtype=np.int64),
 )
 _NO_FADE = FadeModel((0.0, 0.0, 0.0, 0.0, 1.0, 3.0), (0.0, 0.0, 1.0, 1.0))
-_NO_RESISTANCE = ResistanceModel(False, False, _NO_FADE, 1.0, 1.0, 0.0)
+_NO_RESISTANCE = ResistanceModel(False, False, _NO_FADE, 1.0, 1.0)
 _NO_RULES = PackRules(-1.0, False, False, 0, 0.0, False, True)
 
 
