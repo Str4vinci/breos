@@ -207,7 +207,6 @@ def _run_household(site: HouseholdConfig, deps: AppRuntimeDependencies, index: p
     cfg = _thaw(site.cfg)
     load = load_consumption_profile(cfg, deps, site.timezone)
     _check_calendar(pd.DatetimeIndex(load.index), _calendar(cfg, site.timezone))
-    values = load.iloc[:, 0].to_numpy(dtype=float, copy=True)
     # Match App's legal-clock load alignment, including repeated annual
     # edges when a UTC weather year differs from the household's civil year.
     aligned = align_simulation_inputs(pd.Series(0.0, index=index), load, freq="15min")

@@ -339,3 +339,9 @@ def test_the_annual_savings_bars_leave_the_investment_out(nominal):
     figure = plotting.plot_breakeven(projection)["breakeven_annual"]
     heights = [bar.get_height() for bar in figure.axes[0].patches]
     assert heights == pytest.approx([600.0, 550.0, 550.0])
+
+
+def test_degradation_plots_draw_cycle_fade_without_calendar_fade():
+    frame = _degradation().drop(columns="Cumulative_Calendar_Degradation")
+    figure = plotting.degradation_plots(frame)["battery_degradation_components_per_battery"]
+    assert [band.get_label() for band in figure.axes[0].collections] == ["Cycle"]

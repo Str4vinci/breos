@@ -150,9 +150,9 @@ class ReplayResult:
 
     ``artifacts`` is what the App runner produced: the priced year rows, the
     cost projection (None for a ``[period]`` window), the first year's
-    per-step frame and the projection. ``planned_minus_delivered_wh`` holds the flows the caller planned, for the
-    first project year only; a power difference is converted to energy over
-    the step. ``mismatched_steps`` are the steps where any planned flow missed
+    per-step frame and the projection. ``planned_minus_delivered_wh`` holds,
+    for each planned flow, the plan less what the first project year
+    delivered; a power difference is converted to energy over the step. ``mismatched_steps`` are the steps where any planned flow missed
     its tolerance, and ``plan_matched`` says there were none. With no planned
     flows nothing is compared and the plan matches. ``first_year_step_cost``
     is each first-year step's import cost less export revenue.

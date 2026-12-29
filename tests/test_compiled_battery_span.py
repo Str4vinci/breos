@@ -170,5 +170,8 @@ def test_the_mean_of_a_day_of_negative_zeros(n):
     assert repr(float(pairwise_mean(values))) == repr(float(np.add.reduce(values)) / n)
 
 
-def test_the_resistance_fade_skips_shallow_cycles():
+def test_the_resistance_fade_keeps_the_input_precision_and_skips_shallow_cycles():
+    cycle = {"doc": np.float32(0.09), "count": 0.5, "mean_c_rate": 0.25}
+    growth, _ = native.update_battery_resistance_cyclewise(0.0, [cycle], 0.0)
+    assert growth == np.float32(1.22450565e-08) and growth.dtype == np.float32
     assert native.update_battery_resistance_cyclewise(0.0, [{"doc": 0.005, "count": 0.5}], 0.0) == (0.0, 0.0)

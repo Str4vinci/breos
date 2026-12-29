@@ -18,6 +18,7 @@ from breos._run_summary import _price_source
 from breos._version import package_version
 from breos.app import _revalued_config
 from breos.app_config import APP_CONFIG_FIELDS
+from breos.result_schema import RESULT_SCHEMA_VERSION
 
 EXAMPLE_CONFIGS = sorted((Path(__file__).resolve().parents[1] / "configs" / "examples").glob("*.toml"))
 # The summary line a shipped example must print, where one is pinned.
@@ -630,7 +631,14 @@ def test_sweep_reprices_money_keys_and_writes_the_csv_of_one_simulation_per_run(
     assert cli.main(["sweep", "--config", str(config_path), "--output", str(grouped)]) == 0
     assert simulations == simulated
 
-    runs = len(list(csv.DictReader(grouped.open(encoding="utf-8"))))
+    rows = list(csv.DictReader(grouped.open(encoding="utf-8")))
+    runs = len(rows)
+    for row in rows:
+        assert row["result_schema_version"] == RESULT_SCHEMA_VERSION
+        assert float(row["grid_export_revenue_year1_prices"]) > 0.0
+        # The [tariff] table of the storage case sets no daily charge.
+        assert (float(row["fixed_charge_year1_prices"]) > 0.0) == ("[tariff]" not in extra)
+        assert float(row["no_system_import_cost_year1_prices"]) > float(row["grid_import_cost_year1_prices"]) > 0.0
     simulations.clear()
     monkeypatch.setattr(cli, "_SWEEP_PRICE_KEYS", frozenset())
     each = tmp_path / "each.csv"

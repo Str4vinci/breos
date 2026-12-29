@@ -963,10 +963,11 @@ def degradation_plots(degradation_df: pd.DataFrame, results_directory: Optional[
     # These production columns reset when the battery is replaced.
     if "Cumulative_Cycle_Degradation" in degradation_df.columns:
         cum_cyc = degradation_df["Cumulative_Cycle_Degradation"] * 100
-        cum_cal = degradation_df["Cumulative_Calendar_Degradation"] * 100
         fig, ax = plt.subplots(figsize=(10, 6))
         ax.fill_between(x, 0, cum_cyc, alpha=0.5, label="Cycle")
-        ax.fill_between(x, cum_cyc, cum_cyc + cum_cal, alpha=0.5, label="Calendar")
+        if "Cumulative_Calendar_Degradation" in degradation_df.columns:
+            cum_cal = degradation_df["Cumulative_Calendar_Degradation"] * 100
+            ax.fill_between(x, cum_cyc, cum_cyc + cum_cal, alpha=0.5, label="Calendar")
         ax.set_ylabel("Per-Battery Cumulative Degradation (%)")
         ax.legend()
         ax.grid(True, alpha=0.3)

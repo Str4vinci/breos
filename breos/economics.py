@@ -365,7 +365,7 @@ def calculate_costs(
             raise ValueError("an AC-coupled battery needs battery_inverter_ac_capacity_w to price its inverter")
         price = _price("battery_inverter_cost_per_kw", price)
         battery_inverter_w = _price("battery_inverter_ac_capacity_w", battery_inverter_ac_capacity_w)
-        battery_inverter_count = int(battery_inverter_w > 0.0)
+        battery_inverter_count = int(battery_inverter_ac_capacity_w > 0.0)
         battery_inverter_cost = price * battery_inverter_w / 1000
         battery_inverter_cost += battery_inverter_count * fixed["battery_inverter_cost_fixed"]
     elif battery_coupling == "dc" and battery_inverter_ac_capacity_w is not None:
