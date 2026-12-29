@@ -283,12 +283,16 @@ def test_montecarlo_warns_once_across_its_weather_years(tmp_path, write_multiyea
         auto = run_montecarlo(MC_BASE, settings)
     assert len(caught) == 1
 
-    explicit = run_montecarlo({**MC_BASE, "solar_position": "interval-start"}, settings)
+    # Another spelling records the offset the PV model applies.
+    explicit = run_montecarlo({**MC_BASE, "solar_position": " INTERVAL-START "}, settings)
     pd.testing.assert_frame_equal(auto.runs, explicit.runs, check_exact=True)
     runtime = auto.provenance["runtime_weather"]
     assert runtime["solar_position_requested"] == "auto"
-    assert runtime["solar_position_method"] == "interval-start"
-    assert runtime["solar_position_offset_minutes"] == 0.0
+    for record in (runtime, explicit.provenance["runtime_weather"]):
+        assert record["solar_position_method"] == "interval-start"
+        assert record["solar_position_offset_minutes"] == 0.0
+    centred = run_montecarlo({**MC_BASE, "solar_position": "Mid-Interval"}, settings).provenance["runtime_weather"]
+    assert (centred["solar_position_method"], centred["solar_position_offset_minutes"]) == ("mid-interval", 30.0)
 
 
 def test_montecarlo_with_a_sidecar_resolves_auto_to_weather(tmp_path, write_multiyear_weather):

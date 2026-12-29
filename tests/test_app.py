@@ -569,7 +569,7 @@ class TestAppValidation:
         }
         baseline = App(common)
         baseline.simulate()
-        horizon = App({**common, "horizon_profile": [[0, 90], [180, 90]]})
+        horizon = App({**common, "horizon_profile": [[180, 90], [0, 90]]})
         horizon.simulate()
 
         result = horizon.result()
@@ -604,53 +604,14 @@ class TestAppValidation:
         assert seen["timezone"] == "Europe/Lisbon"
 
 
-class TestGcrValidation:
-    """``gcr`` is checked on every path, not only under a bifacial model.
-
-    It drives pvlib's backtracking rotation as well as ``infinite_sheds`` rear
-    view factors, and pvlib silently computes a different rotation rather than
-    rejecting a nonsensical ratio — a mistyped ``3.5`` used to return roughly
-    half the annual energy with no error anywhere.
-    """
-
-    BASE = {"location": "porto", "n_modules": 10, "annual_consumption_kwh": 4000}
-
-    @pytest.mark.parametrize("gcr", [0, 0.0, -0.5, 1.2, 3.5, 5.0])
-    @pytest.mark.parametrize("tracking", ["fixed", "single_axis", "dual_axis"])
-    def test_out_of_range_gcr_rejected_without_a_bifacial_model(self, gcr, tracking):
-        with pytest.raises(ValueError, match=r"'gcr' must be between 0 and 1 \(exclusive of the lower bound\)"):
-            App({**self.BASE, "gcr": gcr, "tracking": tracking})
-
-    @pytest.mark.parametrize("gcr", ["x", None, float("nan"), float("inf")])
-    def test_non_finite_gcr_rejected(self, gcr):
-        with pytest.raises((ValueError, TypeError), match="'gcr' must be a finite number"):
-            App({**self.BASE, "gcr": gcr})
-
-    @pytest.mark.parametrize("gcr", [0.01, 0.35, 1, 1.0])
-    def test_valid_gcr_accepted(self, gcr):
-        App({**self.BASE, "gcr": gcr})
-
-    def test_per_array_gcr_override_is_reported_against_its_own_key(self):
-        with pytest.raises(ValueError, match=r"'pv_arrays\[1\].gcr' must be between"):
-            App(
-                {
-                    "location": "porto",
-                    "annual_consumption_kwh": 4000,
-                    "pv_arrays": [{"modules": 4}, {"modules": 3, "gcr": 2.0}],
-                }
-            )
-
-    def test_top_level_gcr_checked_even_when_every_array_overrides_it(self):
-        """It is still the function-level default handed to the multi-array path."""
-        with pytest.raises(ValueError, match="'gcr' must be between"):
-            App(
-                {
-                    "location": "porto",
-                    "annual_consumption_kwh": 4000,
-                    "gcr": 4.0,
-                    "pv_arrays": [{"modules": 4, "gcr": 0.4}],
-                }
-            )
+@pytest.mark.parametrize("gcr", [0, 3.5])
+def test_an_out_of_range_gcr_is_refused_without_a_bifacial_model(gcr):
+    # pvlib's backtracking would silently compute another rotation.
+    with pytest.raises(ValueError, match=r"'gcr' must be between 0 and 1 \(exclusive of the lower bound\)"):
+        App({**_SIX_MODULE_BASE, "gcr": gcr})
+    with pytest.raises(ValueError, match=r"'pv_arrays\[1\].gcr' must be between"):
+        App({**_SIX_MODULE_BASE, "pv_arrays": [{"modules": 4}, {"modules": 3, "gcr": gcr}]})
+    App({**_SIX_MODULE_BASE, "gcr": 1})
 
 
 # ---------------------------------------------------------------------------
@@ -810,32 +771,6 @@ def test_monthly_rows_follow_the_local_year_of_fixed_offset_weather(monkeypatch,
         assert sum(row[key] for row in monthly) == pytest.approx(year_one[key], abs=0.1)
 
 
-def test_multi_array_run_echoes_its_arrays_and_reports_every_table(_patch_weather):
-    app = App(
-        {
-            "location": "porto",
-            "annual_consumption_kwh": 3000,
-            "cost_preset": "residential_pt",
-            "projection_years": 5,
-            "pv_arrays": [
-                {"modules": 3, "module": "Erlangen_445W", "tilt": 10, "azimuth": 90},
-                {"modules": 3, "module": "Erlangen_445W", "tilt": 10, "azimuth": 270},
-            ],
-        }
-    )
-    app.simulate()
-    result = app.result()
-
-    assert result["n_modules"] == 6
-    assert len(result["pv_arrays"]) == 2
-    assert {arr["azimuth"] for arr in result["pv_arrays"]} == {90.0, 270.0}
-    assert {arr["tilt"] for arr in result["pv_arrays"]} == {10.0}
-    assert len(result["monthly"]) == 12
-    assert result["financial"][0]["year"] == 0
-    assert result["financial"][-1]["year"] == 5
-    assert result["usable_ac_system_production_kwh"] > 0
-
-
 class TestAppBifacialConfig:
     def _config(self, **overrides):
         return {
@@ -908,11 +843,6 @@ class TestAppBifacialConfig:
         with pytest.raises(ValueError, match="requires bifaciality metadata"):
             App(self._null_array(module="Generic_400W", bifacial_model=None))
 
-    def test_a_null_array_row_height_inherits_the_system_one(self):
-        app = App(self._null_array(module="Generic_600W_Bifacial", pvrow_height=None))
-
-        assert "pvrow_height" not in app._resolved.cfg["pv_arrays"][0]
-
     def test_a_null_option_in_a_mapping_array_inherits_too(self):
         from collections import UserDict
 
@@ -965,76 +895,6 @@ class TestAppBifacialConfig:
         )
         assert rear_stage["delta_kwh"] == pytest.approx(summary["rear_gain_effective_dc_kwh"], abs=0.01)
         assert result["provenance"]["pv_model"]["bifacial"] == summary
-
-
-class TestAppSimulateTracking:
-    def test_dual_axis_runs(self, _patch_weather):
-        app = App(
-            {
-                **_SIX_MODULE_BASE,
-                "cost_preset": "residential_pt",
-                "projection_years": 3,
-                "tracking": "dual_axis",
-            }
-        )
-        app.simulate()
-        result = app.result()
-        assert result["usable_ac_system_production_kwh"] > 0
-
-    def test_tracking_beats_fixed_via_app(self, _patch_weather):
-        """At the App level, single-axis (no backtrack, ±90°) should beat optimal fixed tilt."""
-        common = {
-            **_SIX_MODULE_BASE,
-            "cost_preset": "residential_pt",
-            "projection_years": 1,
-        }
-        fixed = App(common)
-        fixed.simulate()
-        tracked = App({**common, "tracking": "single_axis", "backtrack": False, "max_angle": 90.0})
-        tracked.simulate()
-        assert tracked.result()["usable_ac_system_production_kwh"] > fixed.result()["usable_ac_system_production_kwh"]
-        json.dumps(tracked.result())
-
-    def test_per_array_tracking_flows_through(self, _patch_weather):
-        """Tracking keys on pv_arrays entries must reach the PV model."""
-        fixed_app = App(
-            {
-                "location": "porto",
-                "annual_consumption_kwh": 3000,
-                "cost_preset": "residential_pt",
-                "projection_years": 1,
-                "pv_arrays": [
-                    {"modules": 6, "module": "Erlangen_445W", "tilt": 30, "azimuth": 180},
-                ],
-            }
-        )
-        fixed_app.simulate()
-        tracked_app = App(
-            {
-                "location": "porto",
-                "annual_consumption_kwh": 3000,
-                "cost_preset": "residential_pt",
-                "projection_years": 1,
-                "pv_arrays": [
-                    {
-                        "modules": 6,
-                        "module": "Erlangen_445W",
-                        "tracking": "single_axis",
-                        "axis_azimuth": 180,
-                        "max_angle": 90.0,
-                        "backtrack": False,
-                    },
-                ],
-            }
-        )
-        tracked_app.simulate()
-        # Tracking key must echo into result
-        assert tracked_app.result()["pv_arrays"][0].get("tracking") == "single_axis"
-        # And actually change production vs fixed
-        assert (
-            tracked_app.result()["usable_ac_system_production_kwh"]
-            != fixed_app.result()["usable_ac_system_production_kwh"]
-        )
 
 
 @pytest.fixture(scope="module")

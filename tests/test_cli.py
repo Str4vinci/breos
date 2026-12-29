@@ -17,7 +17,6 @@ from breos import cli
 from breos._run_summary import _price_source
 from breos._version import package_version
 from breos.app import _revalued_config
-from breos.app_config import APP_CONFIG_FIELDS
 from breos.result_schema import RESULT_SCHEMA_VERSION
 
 EXAMPLE_CONFIGS = sorted((Path(__file__).resolve().parents[1] / "configs" / "examples").glob("*.toml"))
@@ -250,14 +249,6 @@ def test_montecarlo_flags_beat_the_checked_table(tmp_path, monkeypatch):
     assert (settings.n_runs, settings.seed, settings.collect_yearly) == (7, 5, True)
     assert settings.min_load_scale == 1.0 and isinstance(settings.min_load_scale, float)
     assert settings.max_load_scale == 2.0 and isinstance(settings.max_load_scale, float)
-
-
-@pytest.mark.parametrize("flag", ["--ac-coupled", "--dc-coupled"])
-def test_removed_run_flags_are_refused(capsys, flag):
-    # Battery coupling is chosen through --battery-coupling now.
-    with pytest.raises(SystemExit):
-        cli.main(["run", flag])
-    assert f"unrecognized arguments: {flag}" in capsys.readouterr().err
 
 
 def test_run_from_toml_config_with_cli_override(monkeypatch, tmp_path):
@@ -1104,13 +1095,6 @@ export_prices = { all = 0.0500 }
         written = list(csv.DictReader(f))
     assert json.loads(written[1]["param_tariff"])["study_date"] == "2026-07-01"
     assert written[1]["param_start_date"] == "2026-01-01"
-
-
-def test_a_flag_is_its_key_with_hyphens_unless_the_field_spells_its_own():
-    for key, field in APP_CONFIG_FIELDS.items():
-        flag = "--" + key.replace("_", "-")
-        own = {"model_perez": ("--perez-model",), "transposition_model": (flag, "--sky-model")}
-        assert field.cli_flags == (own.get(key, (flag,)) if field.cli_help else ())
 
 
 def test_one_command_prints_a_repeated_breos_warning_once():

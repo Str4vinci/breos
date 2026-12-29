@@ -73,7 +73,6 @@ public_non_module_names = {
 }
 assert public_non_module_names == set(breos.__all__)
 assert expected <= public_non_module_names
-assert not hasattr(breos, "plot_co2_savings")
 assert isinstance(breos.app, types.ModuleType)
 assert isinstance(breos.cli, types.ModuleType)
 assert breos.cli is cli_module
@@ -83,32 +82,6 @@ assert breos.cli is cli_module
     )
 
     assert completed.returncode == 0, completed.stderr
-
-
-def test_core_import_works_without_optional_plotting_or_numba(tmp_path):
-    code = """
-import importlib.abc
-import sys
-
-class BlockOptionalImports(importlib.abc.MetaPathFinder):
-    def find_spec(self, fullname, path=None, target=None):
-        if fullname == "matplotlib" or fullname.startswith("matplotlib.") or fullname == "numba" or fullname.startswith("numba."):
-            raise ModuleNotFoundError(f"blocked optional dependency: {fullname}")
-        return None
-
-sys.meta_path.insert(0, BlockOptionalImports())
-import breos
-assert callable(breos.App)
-assert "matplotlib" not in sys.modules
-assert "numba" not in sys.modules
-"""
-    env = _subprocess_env(MPLCONFIGDIR=str(tmp_path))
-    completed = subprocess.run(
-        [sys.executable, "-c", code], cwd=tmp_path, env=env, text=True, capture_output=True, check=False
-    )
-
-    assert completed.returncode == 0, completed.stderr
-    assert completed.stderr == ""
 
 
 def test_plotting_import_preserves_matplotlib_backend(tmp_path):

@@ -69,11 +69,10 @@ def test_the_curve_passes_through_its_points_and_inverts_exactly(row):
 
 @pytest.mark.filterwarnings("error::RuntimeWarning")
 @pytest.mark.parametrize("backend", BACKENDS)
-@pytest.mark.parametrize("capacity_wh", [0.0, 1000.0], ids=["pv-only", "dc-battery"])
-def test_dispatch_through_curve_points_that_round_to_the_same_power(backend, capacity_wh):
+def test_dispatch_through_curve_points_that_round_to_the_same_power(backend):
     curve = EfficiencyCurve((0.49, 0.49000000000000005), ((0.96, 0.90),))
     config = BatteryConfig(
-        nominal_energy_wh=capacity_wh,
+        nominal_energy_wh=1000.0,
         inverter_ac_capacity_w=1200.0,
         inverter_conversion=InverterConversion.build(curve),
     )

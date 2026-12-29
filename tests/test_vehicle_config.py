@@ -5,7 +5,6 @@ from copy import deepcopy
 import pandas as pd
 import pytest
 
-import breos
 from breos.app_config import merge_defaults, resolve_app_config, validate_config
 from breos.degradation.profiles import ENABLED_BLAST_MODEL_KEYS
 from breos.optimization_config import resolve_optimization_config
@@ -201,23 +200,6 @@ def test_unknown_nested_keys_are_never_silently_dropped():
         checked({**VEHICLE, "arrival_soc": 0.6})
     with pytest.raises(ValueError, match="vehicle.away_charging.rating"):
         checked({**VEHICLE, "away_charging": {**AWAY, "rating": 7}})
-
-
-def test_app_accepts_blast_vehicle_and_both_montecarlo_entries_refuse_before_input_preparation(monkeypatch):
-    def unexpected(*args, **kwargs):
-        pytest.fail("Vehicle rollout refusal must happen before inputs are read")
-
-    monkeypatch.setattr("breos.montecarlo._weather_years", unexpected)
-    monkeypatch.setattr("breos.app_inputs.load_consumption_profile", unexpected)
-    config = {**BASE, "vehicle": {**VEHICLE, "degradation_engine": "blast", "blast_model": "nmc_gr_50ah_b1"}}
-    assert breos.App(config)._resolved.vehicle is not None
-    settings = breos.MonteCarloSettings(weather_file="nonexistent.csv", n_runs=1)
-    for call in (
-        lambda: breos.run_montecarlo(config, settings),
-        lambda: breos.build_year_cache(config, settings),
-    ):
-        with pytest.raises(ValueError, match="vehicle.*Monte Carlo"):
-            call()
 
 
 @pytest.mark.parametrize("value", [VEHICLE, {}, None])

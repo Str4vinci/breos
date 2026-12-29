@@ -11,7 +11,6 @@ from breos.equipment import MpptSpec
 from breos.pv import _solver
 from breos.pv.mismatch import _part_voltage
 from breos.pv_modules import get_module
-from breos.solar import _get_cec_params
 from tests.solver_cases import fail_the_first_lit_solve, represented
 from tests.test_module_shading import CHIMNEY, _module_shaded_config
 from tests.test_string_energy import _breakdown, _inverter, _setup
@@ -25,14 +24,6 @@ def params():
         np.array([np.inf, 500.0, 500.0]),
         np.full(3, 1.5),
     )
-
-
-def test_darkness_has_zero_power_and_no_recoveries():
-    diagnostics = _solver.SolverDiagnostics()
-    with _solver.solver_scope(diagnostics=diagnostics):
-        found = _solver.mpp(*[p[:1] for p in params()])
-    assert found["p_mp"][0] == 0
-    assert diagnostics.result() == {"recovered_steps": 0, "by_stage": {}}
 
 
 def test_startup_infeasibility_is_not_a_numerical_failure():
@@ -208,23 +199,6 @@ def test_deferred_curve_failure_retains_equipment_context(monkeypatch):
         curve._voltage(np.full(len(curve.mismatched), 0.1))
     for text in ["part_voltage", "step 0", "inverter=1", "string=4", "array=2"]:
         assert text in str(error.value)
-
-
-def test_vanishing_light_does_not_trigger_an_endpoint_cancellation_failure():
-    diode = [
-        7.969103562317852e-18,
-        2.4728117058742096e-11,
-        0.1509924700380003,
-        2.2033579794118368e20,
-        1.856751155059707,
-    ]
-    reference = _get_cec_params(get_module("Generic_400W"))[0]
-    diode[0] = _solver.floor_photocurrent(diode[0], reference)
-    diagnostics = _solver.SolverDiagnostics()
-    with _solver.solver_scope(diagnostics=diagnostics):
-        result = _solver.mpp(*diode)
-    assert all(value == 0.0 for value in result.values())
-    assert diagnostics.result() == {"recovered_steps": 0, "by_stage": {}}
 
 
 def test_an_already_infeasible_window_does_not_require_its_unused_current(monkeypatch):

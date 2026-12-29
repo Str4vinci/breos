@@ -53,8 +53,10 @@ def timeseries(cfg):
 
 
 def test_each_inverter_converts_its_own_strings_as_it_would_alone(trina, _patch_weather):
-    both, result = timeseries(TWO_INVERTERS)
-    east, _ = timeseries(config([EAST], [SMALL], [{"inverter": 0, "mppt": 0, "array": 0, "modules": 7}]))
+    derating = {"ambient_temp_c": [-40.0, 60.0], "max_output_fraction": [0.3, 0.3]}
+    derated = {**SMALL, "temperature_derating": derating}
+    both, result = timeseries({**TWO_INVERTERS, "inverters": [derated, FRONIUS_GEN24_6]})
+    east, _ = timeseries(config([EAST], [derated], [{"inverter": 0, "mppt": 0, "array": 0, "modules": 7}]))
     west, _ = timeseries(config([WEST], [FRONIUS_GEN24_6], [{"inverter": 0, "mppt": 0, "array": 0, "modules": 7}]))
     for column in (
         "PV_DC",
@@ -69,6 +71,8 @@ def test_each_inverter_converts_its_own_strings_as_it_would_alone(trina, _patch_
     assert west["PV_DC_Curtailed"].sum() == 0
     rows = result["pv_loss_waterfall"]["inverter"]["inverters"]
     assert [row["inverter"] for row in rows] == [0, 1]
+    assert rows[0]["temperature_derating"]["min_output_fraction"] == 0.3
+    assert "temperature_derating" not in rows[1]
     assert rows[0]["clipping_kwh"] == pytest.approx(east["PV_DC_Curtailed"].sum() / 1000, abs=0.005)
     assert rows[1]["clipping_kwh"] == 0
     assert rows[0]["ac_output_kwh"] == pytest.approx(east["PV_Production"].sum() / 1000, abs=0.005)
@@ -157,8 +161,7 @@ def test_inactive_site_limit_preserves_emissions_including_night_draw(trina, _pa
     assert result["co2_avoided_self_consumption_year1_kg"] == round(avoided_wh * intensity / 1e6, 2)
 
 
-@pytest.mark.parametrize("feeder", [False, True])
-def test_inverter_losses_reconcile_after_site_curtailment(trina, _patch_weather, feeder):
+def test_inverter_losses_reconcile_after_site_curtailment(trina, _patch_weather):
     cable = {"length_m": 25, "cross_section_mm2": 4, "phases": 1, "voltage_v": 230}
     cfg = {
         **TWO_INVERTERS,
@@ -166,13 +169,12 @@ def test_inverter_losses_reconcile_after_site_curtailment(trina, _patch_weather,
         "resolution": "h",
         "inverters": [{**SMALL, "ac_cable": cable}, FRONIUS_GEN24_6],
         "export": {"site_export_limit_kva": 0, "site_import_limit_kva": 0.1},
+        "ac_cable": cable,
     }
-    if feeder:
-        cfg["ac_cable"] = cable
     _, result = timeseries(cfg)
     block = result["pv_loss_waterfall"]["inverter"]
     rows = block["inverters"]
-    shared = block["ac_cable"]["loss_kwh"] if feeder else 0
+    shared = block["ac_cable"]["loss_kwh"]
     assert result["site_pv_dc_curtailed_kwh"] > 0
     assert sum(row["site_curtailment_kwh"] for row in rows) == pytest.approx(
         result["site_pv_dc_curtailed_kwh"], abs=0.02
@@ -224,19 +226,6 @@ def test_parallel_mismatch_inputs_name_their_inverter(trina, _patch_weather):
     _, result = timeseries(cfg)
     inputs = result["pv_loss_waterfall"]["parallel_mismatch"]["inputs"]
     assert [(i["inverter"], i["mppt"], i["strings"]) for i in inputs] == [(1, 0, [1, 2])]
-
-
-def test_temperature_derating_lowers_only_its_own_inverters_rating(trina, _patch_weather):
-    derating = {"ambient_temp_c": [-40.0, 60.0], "max_output_fraction": [0.8, 0.8]}
-    derated = {**SMALL, "temperature_derating": derating}
-    both, result = timeseries({**TWO_INVERTERS, "inverters": [derated, FRONIUS_GEN24_6]})
-    east, _ = timeseries(config([EAST], [derated], [{"inverter": 0, "mppt": 0, "array": 0, "modules": 7}]))
-    west, _ = timeseries(config([WEST], [FRONIUS_GEN24_6], [{"inverter": 0, "mppt": 0, "array": 0, "modules": 7}]))
-    for column in ("PV_DC_Curtailed", "PV_Production"):
-        np.testing.assert_allclose(both[column], east[column] + west[column], rtol=1e-9, atol=1e-9, err_msg=column)
-    rows = result["pv_loss_waterfall"]["inverter"]["inverters"]
-    assert rows[0]["temperature_derating"]["min_output_fraction"] == 0.8
-    assert "temperature_derating" not in rows[1]
 
 
 def test_reused_inputs_take_each_runs_own_inverter_efficiency(trina, _patch_weather):

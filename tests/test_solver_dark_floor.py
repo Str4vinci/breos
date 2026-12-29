@@ -107,6 +107,7 @@ def test_represented_curves_are_robust_from_darkness_to_full_light(layout):
         assert np.all(power >= previous - 1e-12 - 1e-10 * np.abs(previous)), (layout, active_scale, previous, power)
         if active_scale <= 1e-10:
             np.testing.assert_array_equal(power, 0.0)
+            np.testing.assert_array_equal(curve.v_oc, 0.0)
             assert diagnostics.result() == {"recovered_steps": 0, "by_stage": {}}
         previous = power.copy()
 

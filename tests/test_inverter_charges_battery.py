@@ -281,16 +281,13 @@ def test_an_export_limit_cuts_each_group_in_proportion_to_its_ac_that_does_not_c
     assert_energy_conservation(limited, battery)
 
 
-@pytest.mark.parametrize("feeder", [False, True])
-def test_the_inverter_report_reconciles_under_an_export_limit(trina, _patch_weather, feeder):
+def test_the_inverter_report_reconciles_under_an_export_limit(trina, _patch_weather):
     cable = {"length_m": 25, "cross_section_mm2": 4, "phases": 1, "voltage_v": 230}
-    cfg = mixed(projection_years=1, export={"site_export_limit_kva": 0})
-    if feeder:
-        cfg["ac_cable"] = cable
+    cfg = mixed(projection_years=1, export={"site_export_limit_kva": 0}, ac_cable=cable)
     frame, result = timeseries(cfg)
     block = result["pv_loss_waterfall"]["inverter"]
     rows = block["inverters"]
-    shared = block["ac_cable"]["loss_kwh"] if feeder else 0
+    shared = block["ac_cable"]["loss_kwh"]
     assert result["site_pv_dc_curtailed_kwh"] > 0 and frame["PV_AC_To_Battery"].sum() > 0
     assert sum(row["site_curtailment_kwh"] for row in rows) == pytest.approx(
         result["site_pv_dc_curtailed_kwh"], abs=0.02

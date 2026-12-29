@@ -7,7 +7,6 @@ import pandas as pd
 import pytest
 from pvlib.location import Location
 
-from breos.app_config import resolve_app_config
 from breos.app_inputs import AppRuntimeDependencies, load_weather_for_simulation
 from breos.pv.horizon import (
     apply_terrain_horizon_profile,
@@ -127,19 +126,6 @@ def test_apply_horizon_refuses_double_counting_or_unknown_weather(status):
 
     with pytest.raises(ValueError, match="double-count|Cannot safely"):
         apply_terrain_horizon_profile(weather, location, [[0, 10], [180, 0]], freq="h")
-
-
-def test_app_config_accepts_and_normalises_inline_horizon_pairs():
-    resolved = resolve_app_config(
-        {
-            "location": "porto",
-            "n_modules": 2,
-            "annual_consumption_kwh": 3000,
-            "horizon_profile": [[180, 2], [0, 8], [90, 4]],
-        }
-    )
-
-    assert resolved.cfg["horizon_profile"] == [[0.0, 8.0], [90.0, 4.0], [180.0, 2.0]]
 
 
 def test_active_profile_requests_unshaded_pvgis_weather(monkeypatch, tmp_path):

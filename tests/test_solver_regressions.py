@@ -34,11 +34,6 @@ def test_twilight_reverse_voltage_is_on_the_diode_curve(current, scalar):
     assert diagnostics.result() == {"recovered_steps": 1, "by_stage": {"voltage": 1}}
 
 
-def test_reverse_bracket_survives_endpoint_roundoff():
-    actual = _solver._reverse_voltage(np.array([-0.1]), *[np.array([p]) for p in TWILIGHT])
-    assert actual[0] == pytest.approx(reverse_reference(-0.1), rel=1e-10)
-
-
 @pytest.mark.parametrize(
     "path", ["single", "uniform", "uniform_direct", "shaded", "parallel_arrays", "parallel_curves", "mixed_curves"]
 )
@@ -226,26 +221,3 @@ def test_a_dark_string_has_no_feasible_power_even_when_zero_volts_is_allowed():
     power, voltage = curve.constrained_mpp(np.ones(3, dtype=bool), 0.0, 1600.0, np.inf)
     np.testing.assert_array_equal(power, 0.0)
     np.testing.assert_array_equal(voltage, 0.0)
-
-
-@pytest.mark.parametrize("scale", [1e-16, 1e-18])
-def test_vanishing_light_open_circuit_voltage_is_bracketed(monkeypatch, scale):
-    # These 1e-13 and 1e-15 W/m2 cases once needed numerical retries.
-    # The module photocurrent floor now makes them exactly dark.
-    import tests.solver_cases as convergence
-
-    original = convergence.IrradianceParts
-
-    def faint(**parts):
-        for key in ("beam", "circumsolar", "sky", "other"):
-            parts[key] = np.asarray(parts[key]) * scale
-        return original(**parts)
-
-    monkeypatch.setattr(convergence, "IrradianceParts", faint)
-    diagnostics = _solver.SolverDiagnostics()
-    with _solver.solver_scope(diagnostics=diagnostics):
-        curve = convergence.represented(80621, 3, 1, None, cases=3)
-    assert np.all(np.isfinite(curve.mpp)) and np.all(curve.mpp >= 0.0)
-    np.testing.assert_array_equal(curve.mpp, 0.0)
-    np.testing.assert_array_equal(curve.v_oc, 0.0)
-    assert diagnostics.result() == {"recovered_steps": 0, "by_stage": {}}

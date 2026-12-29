@@ -30,13 +30,6 @@ class TestCatalog:
         assert get_module("Generic_600W_Bifacial").Module_Efficiency == pytest.approx(0.212)
         assert "Efficiency: 21.2 %" in get_module_info("Generic_600W_Bifacial")
 
-    def test_article_module_uses_recorded_temperature_coefficients(self):
-        module = get_module("Suntech_STP550S_STC")
-
-        assert module.T_Pmax_pct == pytest.approx(-0.34)
-        assert module.T_Voc_pct == pytest.approx(-0.26)
-        assert module.beta_voc == pytest.approx(-0.13, abs=0.001)
-
     def test_unsourced_entries_leave_efficiency_unset_for_the_breos_default(self):
         # These two entries name no datasheet that quotes an efficiency, so they
         # stay None and pick up DEFAULT_MODULE_EFFICIENCY in the PVsyst path

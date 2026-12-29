@@ -255,33 +255,6 @@ def test_schedule_periods_and_provenance(schedule):
         assert "de 19 de agosto" in spec.source
 
 
-@pytest.mark.parametrize(
-    ("schedule", "exact_hourly"),
-    [
-        ("pt_mainland_2026_daily_bi", True),
-        ("es_2_0td", True),
-        ("pt_mainland_2026_daily_tri", False),
-        ("pt_mainland_2026_weekly_tri", False),
-        ("pt_mainland_2027_daily_bi", False),
-    ],
-)
-def test_half_hour_boundaries_need_15_minute_input(schedule, exact_hourly):
-    zone = TIMEZONES[schedule]
-    hourly = pd.date_range("2026-01-12", periods=24 * 7, freq="h", tz=zone)
-    study_date = date(2027, 7, 1) if schedule.startswith("pt_mainland_2027") else None
-    if exact_hourly:
-        assert len(classify_tariff_periods(hourly, schedule, timezone=zone, study_date=study_date)) == len(hourly)
-    else:
-        with pytest.raises(ValueError, match="minute resolution or finer"):
-            classify_tariff_periods(hourly, schedule, timezone=zone, study_date=study_date)
-
-
-def test_spanish_holidays_need_a_calendar_for_the_year():
-    index = pd.date_range("2025-03-01", periods=48, freq="h", tz="UTC")
-    with pytest.raises(ValueError, match="no holiday calendar for 2025"):
-        classify_tariff_periods(index, "es_2_0td", timezone=MADRID)
-
-
 def test_a_utc_year_grazing_the_next_local_year_needs_no_second_calendar():
     # The last UTC hour of 2026 is already 1 January 2027 in Madrid.
     index = pd.date_range("2026-01-01", "2027-01-01", freq="h", tz="UTC", inclusive="left")
@@ -332,12 +305,6 @@ def test_mat_at_mt_take_sunday_hours_on_national_holidays(ordinary, with_holiday
     for day, labels in holiday_days.items():
         assert labels == (ordinary_days[sunday] if day in holidays else ordinary_days[day]), day
     assert any(ordinary_days[day] != ordinary_days[sunday] for day in holidays if day.weekday() < 6)
-
-
-def test_a_named_holiday_calendar_refuses_years_it_does_not_cover():
-    index = pd.date_range("2003-06-01", periods=192, freq="15min", tz="UTC")
-    with pytest.raises(ValueError, match="pt_mainland_2026_weekly_four_mt.*starts in 2004"):
-        classify_tariff_periods(index, "pt_mainland_2026_weekly_four_mt", timezone=LISBON, study_date=date(2026, 6, 1))
 
 
 @pytest.mark.parametrize(

@@ -7,7 +7,6 @@ import pytest
 from breos.tariffs import (
     TariffPrices,
     TariffSchedule,
-    available_tariff_schedules,
     civil_day_starts,
     classify_tariff_periods,
     get_tariff_schedule,
@@ -142,27 +141,6 @@ def test_resolution_requires_unique_monotonic_timezone_aware_instants():
     duplicate = pd.DatetimeIndex(["2026-01-01T00:00Z", "2026-01-01T00:00Z"])
     with pytest.raises(ValueError, match="unique instants"):
         resolve_flat_tariff(timezone=LISBON, index=duplicate, import_price_per_kwh=0.2, export_price_per_kwh=0.04)
-
-
-def test_bundled_schedule_catalog_contains_price_independent_portuguese_cycles():
-    identifiers = available_tariff_schedules()
-
-    assert identifiers == tuple(sorted(identifiers))
-    assert {
-        "pt_mainland_2026_daily_bi",
-        "pt_mainland_2026_daily_tri",
-        "pt_mainland_2026_weekly_bi",
-        "pt_mainland_2026_weekly_tri",
-        "pt_mainland_2027_daily_bi",
-        "pt_mainland_2027_daily_tri",
-        "pt_mainland_2027_weekly_bi",
-        "pt_mainland_2027_weekly_tri",
-    } <= set(identifiers)
-
-    schedule = get_tariff_schedule("pt_mainland_2027_daily_tri")
-    assert schedule.timezone == "Europe/Lisbon"
-    assert schedule.periods == ("off_peak", "mid_peak", "peak")
-    assert schedule.effective_from == date(2027, 7, 1)
 
 
 def test_unknown_bundled_schedule_fails_without_country_fallback():

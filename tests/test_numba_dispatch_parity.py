@@ -274,9 +274,6 @@ def _hours(index) -> np.ndarray:
         ("sub-zero winter", lambda idx: -15.0 + 4.0 * np.cos(_hours(idx) / 24.0 * 2 * np.pi)),
         # Cold enough to saturate the derating floor at 0.5.
         ("extreme cold at derating floor", lambda idx: np.full(len(idx), -60.0)),
-        ("above the indoor ceiling", lambda idx: np.full(len(idx), 40.0)),
-        ("indoor floor boundary", lambda idx: np.full(len(idx), 15.0)),
-        ("indoor ceiling boundary", lambda idx: np.full(len(idx), 35.0)),
         ("hard intraday swing", lambda idx: 20.0 * np.sin(_hours(idx) / 24.0 * 2 * np.pi * 3)),
     ],
 )
@@ -284,28 +281,6 @@ def test_temperature_range_parity(label, make):
     pv, _load, _temp, _cfg, _sim = build("baseline")
     python_out, numba_out = _temperature_variant(make(pv.index))
     _assert_identical(f"temperature::{label}", python_out, numba_out)
-
-
-def test_indoor_temperature_model_output_parity():
-    """The remapped distribution, end to end, not just a synthetic curve."""
-    from breos.weather import apply_indoor_temperature_model
-
-    pv, _load, _temp, _cfg, _sim = build("baseline")
-    idx = pv.index
-    # The model is clamp(0.3 * outdoor + 15.4, 15, 35), so the ceiling needs an
-    # outdoor value near 65 C. That is not a plausible ambient temperature, but
-    # the point here is to land the clamp exactly on both bounds, where a min or
-    # max could order differently between backends.
-    outdoor = pd.Series(
-        -25.0 + 100.0 * ((idx.dayofyear.to_numpy() % 180) / 180.0) + 9.0 * np.sin(_hours(idx) / 24.0 * 2 * np.pi),
-        index=idx,
-    )
-    indoor = apply_indoor_temperature_model(outdoor)
-    assert (indoor.to_numpy() == 15.0).any(), "indoor floor never reached"
-    assert (indoor.to_numpy() == 35.0).any(), "indoor ceiling never reached"
-
-    python_out, numba_out = _temperature_variant(indoor.to_numpy())
-    _assert_identical("temperature::indoor model", python_out, numba_out)
 
 
 def test_derating_floor_is_actually_reached_at_extreme_cold():

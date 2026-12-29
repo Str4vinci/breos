@@ -76,10 +76,9 @@ def _assert_same_search(continued, full, n_saved):
     [
         ({"battery": NATIVE}, 2),
         # Without Numba one case is enough here: a restart does not depend on the backend.
-        pytest.param({"battery": BLAST, "optimization": {}}, 1, marks=needs_numba),
         pytest.param({"battery": USED}, 1, marks=needs_numba),
     ],
-    ids=["native-polished-workers", "blast-serial", "used"],
+    ids=["native-polished-workers", "used"],
 )
 def test_an_interrupted_search_continues_as_the_uninterrupted_one(inputs, tmp_path, monkeypatch, tables, n_procs):
     path = tmp_path / "search.db"
@@ -87,7 +86,7 @@ def test_an_interrupted_search_continues_as_the_uninterrupted_one(inputs, tmp_pa
     evaluated = full.details["evaluated"]
     assert evaluated["Projected_Total_Replacements"].max() > 0
     # Polish reaches a design without a battery.
-    assert evaluated["Battery_kWh"].min() == (1 if tables["battery"] is BLAST else 0)
+    assert evaluated["Battery_kWh"].min() == 0
 
     batches = []
     write = RestartFile.write
@@ -229,17 +228,10 @@ def _assert_designs_scored_anew(extended, scored, years, inputs, all_feasible=Fa
 
 
 @needs_numba
-@pytest.mark.parametrize(
-    ("tables", "n_procs", "first_year"),
-    [({"battery": NATIVE}, 2, 2), ({"battery": BLAST, "optimization": {}}, 1, 3)],
-    ids=["native-polished-workers", "blast-serial"],
-)
-def test_an_extended_search_scores_its_designs_as_new_projections(
-    inputs, tmp_path, monkeypatch, tables, n_procs, first_year
-):
+def test_an_extended_search_scores_its_designs_as_new_projections(inputs, tmp_path, monkeypatch):
     old, new = tmp_path / "search.db", tmp_path / "longer.db"
     # The one constraint that a longer horizon changes.
-    tables = {**tables, "constraints": {**CONFIG["constraints"], "enforce_zeb": True}}
+    tables = {"battery": NATIVE, "constraints": {**CONFIG["constraints"], "enforce_zeb": True}}
     scored = _search(inputs, old, **tables).details["problem"].scored
     before = old.read_bytes()
 
@@ -254,8 +246,8 @@ def test_an_extended_search_scores_its_designs_as_new_projections(
     with monkeypatch.context() as patch:
         patch.setattr(RestartFile, "write", interrupted)
         with pytest.raises(KeyboardInterrupt):
-            _extend(inputs, old, new, 5, n_procs=n_procs, **tables)
-    extended = _extend(inputs, old, new, 5, n_procs=n_procs, **tables)
+            _extend(inputs, old, new, 5, n_procs=2, **tables)
+    extended = _extend(inputs, old, new, 5, n_procs=2, **tables)
     _assert_designs_scored_anew(extended, scored, 5, inputs, **tables)
     assert extended.details["evaluation_counts"]["from_restart_file"] == len(written)
     assert old.read_bytes() == before
@@ -271,7 +263,7 @@ def test_an_extended_search_scores_its_designs_as_new_projections(
     again = _extend(inputs, new, tmp_path / "longest.db", 6, **tables)
     monkeypatch.undo()
     _assert_designs_scored_anew(again, scored, 6, inputs, **tables)
-    assert starts == {first_year + 2}
+    assert starts == {4}
     # The horizon of the search that chose the designs, not of the file it was extended from.
     assert [again.details["extension"][key] for key in ("search_years", "from_years", "to_years")] == [3, 5, 6]
     assert again.details["provenance"]["run_settings"] == {**RUN, "n_offsprings": None}

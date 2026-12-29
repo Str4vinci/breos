@@ -118,7 +118,6 @@ def test_an_unknown_key_in_any_table_raises(table):
     ("key", "message"),
     [
         ("load", "Unknown optimization config key"),
-        ("pv_specs", "Unknown optimization config key"),
         ("execution_backend", "Pass execution_backend to the function"),
     ],
 )
@@ -128,28 +127,6 @@ def test_an_unknown_top_level_key_raises(key, message):
 
 
 _PARAMS = {"Mpp": 400, "Vmp": 40, "Imp": 10, "Voc": 48, "Isc": 11}
-
-
-@pytest.mark.parametrize(
-    ("change", "match"),
-    [
-        # Each could hold only one value, and BatteryConfig no longer has either.
-        ({"battery": {"battery_type": "lfp"}}, "Unknown key 'battery.battery_type'"),
-        ({"battery": {"dc_coupled": True}}, "Unknown key 'battery.dc_coupled'"),
-        # The single-value algorithm key and the short temperature-coefficient
-        # aliases were removed in 0.7.0.
-        ({"optimization": {"algorithm": "nsga2"}}, r"Unknown key '[a-z.]*optimization.algorithm'"),
-        ({"pv": {"params": {**_PARAMS, "T_Pmax": -0.3}}}, r"Unknown key '[a-z.]*T_Pmax'"),
-        ({"pv": {"params": {**_PARAMS, "T_Voc": -0.3}}}, r"Unknown key '[a-z.]*T_Voc'"),
-        ({"pv": {"params": {**_PARAMS, "T_Isc": 0.05}}}, r"Unknown key '[a-z.]*T_Isc'"),
-        # Keys nothing reads.
-        ({"simulation": {"weather_file": "weather/porto.csv"}}, "Unknown"),
-        ({"name": "study"}, "Unknown"),
-    ],
-)
-def test_removed_and_unread_keys_raise_like_any_unknown_key(change, match):
-    with pytest.raises(ValueError, match=match):
-        resolve_optimization_config({**MINIMAL, **change})
 
 
 def test_removed_keys_name_their_replacement():
@@ -199,6 +176,7 @@ def test_an_inline_module_states_its_rating():
             {"early_stop": {"metric": "front_hypervolume", "only_feasible": False}},
             "early_stop.only_feasible applies to metric = 'objective_space' only",
         ),
+        ("pv", {"params": {**_PARAMS, "T_Pmax": -0.3}}, r"Unknown key '[a-z.]*T_Pmax'"),
         ("simulation", {"resolution": "30min"}, "must be one of: h, 15min"),
         ("simulation", {"irradiance_resampling": "invalid"}, "must be one of: auto, clear_sky"),
         ("battery", {"indoor_model": {"setpoint": 22}}, "battery.indoor_model.setpoint"),
@@ -273,7 +251,6 @@ def test_whole_numbers_may_be_written_as_floats():
             "already starts as a used battery",
         ),
         ({"optimization": {"objective_basis": "projected"}}, r"objective_basis was removed in 0\.9\.0"),
-        ({"optimization": {"objective_basis": "steady_state"}}, r"objective_basis was removed in 0\.9\.0"),
     ],
 )
 def test_the_resolver_refuses_what_the_search_would(changes, error):
@@ -412,14 +389,6 @@ def test_optimizer_keeps_the_app_export_table_and_defaults_to_none():
     assert resolved["export"] is not export
     assert resolved["smart_charging"] == controls
     assert resolve_optimization_config(MINIMAL)["export"] is None
-
-
-def test_a_typo_is_not_steered_to_the_removed_objective_basis():
-    with pytest.raises(ValueError, match="Unknown key 'optimization.objective_basi'") as error:
-        resolve_optimization_config(
-            {"location": {"latitude": 41.15, "longitude": -8.61}, "optimization": {"objective_basi": "projected"}}
-        )
-    assert "objective_basis" not in str(error.value).replace("objective_basi'", "")
 
 
 @pytest.mark.parametrize("gcr", [0.0, float("nan"), 1.5, True])

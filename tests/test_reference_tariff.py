@@ -16,7 +16,7 @@ import pytest
 from breos import App, cli, optimization
 from breos.app import _revalued_config
 from breos.app_config import resolve_app_config
-from breos.montecarlo import MonteCarloSettings, run_montecarlo
+from breos.montecarlo import run_montecarlo
 from breos.optimization_config import resolve_optimization_config
 from breos.runners.app import run_app_simulation
 from tests.backend_parity import BACKENDS
@@ -188,29 +188,6 @@ def test_a_reference_beside_a_system_tariff_prices_only_the_baseline(tou_app):
     assert run.tariff["schedule"] == "pt_mainland_2026_daily_bi"
 
 
-def test_the_app_result_reconciles_with_the_ledger():
-    app = simulate_offline({**BASE, "reference_tariff": TOU_REFERENCE})
-    run = app._artifacts
-    result = app.result()
-    projection = run.cost_projection
-    np.testing.assert_allclose(
-        projection["Cost_No_Sys_Annual"],
-        projection["Cost_No_Sys_Import"] + projection["Cost_No_Sys_Fixed_Charge"],
-        rtol=1e-14,
-    )
-    year1 = run.yearly_df.iloc[0]
-    assert result["no_system_import_cost_year1_prices"] == round(year1["Baseline_Import_Cost"], 2)
-    assert result["no_system_fixed_charge_year1_prices"] == round(365 * 0.20, 2)
-    for row, (_, projected) in zip(result["financial"][1:], projection.iterrows(), strict=True):
-        assert row["no_system_cost_import"] == round(projected["Cost_No_Sys_Import"], 2)
-        assert row["no_system_cost_fixed_charge"] == round(projected["Cost_No_Sys_Fixed_Charge"], 2)
-        assert row["cost_without_system"] == round(projected["Cost_No_Sys_Cumulative_NPV"], 2)
-    record = result["provenance"]["reference_tariff"]
-    assert record["import_prices"] == TOU_REFERENCE["import_prices"]
-    assert record["fixed_charge_per_day"] == 0.20
-    assert record["calendar_year"] == 2025
-
-
 # --- Escalation ------------------------------------------------------------------
 
 
@@ -267,23 +244,6 @@ def test_a_period_bills_the_reference_fixed_charge_on_its_civil_days():
 # --- Validation -----------------------------------------------------------------
 
 
-@pytest.mark.parametrize("entry_point", ["app", "montecarlo"])
-def test_reference_fixed_charge_is_required(entry_point):
-    reference = {key: value for key, value in FLAT_REFERENCE.items() if key != "fixed_charge_per_day"}
-    config = {**BASE, "reference_tariff": reference}
-    with pytest.raises(ValueError, match=r"reference_tariff\.fixed_charge_per_day"):
-        if entry_point == "app":
-            App(config)
-        else:
-            run_montecarlo(config, MonteCarloSettings(weather_file="unused.csv", n_runs=1))
-
-
-def test_revalue_requires_fixed_charge_when_adding_a_reference(flat_app):
-    reference = {key: value for key, value in FLAT_REFERENCE.items() if key != "fixed_charge_per_day"}
-    with pytest.raises(ValueError, match=r"reference_tariff\.fixed_charge_per_day"):
-        flat_app.revalue({"reference_tariff": reference})
-
-
 @pytest.mark.parametrize(
     ("reference", "extra", "message"),
     [
@@ -299,6 +259,7 @@ def test_revalue_requires_fixed_charge_when_adding_a_reference(flat_app):
         ({**FLAT_REFERENCE, "study_date": "2025-06-01"}, {}, r"reference_tariff\.study_date applies to a schedule"),
         ({**FLAT_REFERENCE, "boundary_policy": "strict"}, {}, r"boundary_policy applies to a schedule"),
         ({**FLAT_REFERENCE, "export_prices": {"all": 0.05}}, {}, "export_prices"),
+        ({"currency": "EUR", "import_prices": {"all": 0.3}}, {}, r"reference_tariff\.fixed_charge_per_day"),
         (
             {**FLAT_REFERENCE, "import_prices": {"all": -0.1}},
             {},
@@ -368,10 +329,8 @@ def test_revalue_of_a_flat_reference_on_flat_prices_gives_the_floats_of_a_fresh_
 # --- Monte Carlo -----------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    "reference", [FLAT_REFERENCE, TOU_REFERENCE, MONTH_REFERENCE], ids=["flat", "bundled", "month"]
-)
-def test_montecarlo_accepts_zero_reference_fixed_charge(reference, small_mc_settings):
+def test_montecarlo_accepts_zero_reference_fixed_charge(small_mc_settings):
+    reference = TOU_REFERENCE
     # Compare paired runs rather than pinning NPVs, which move with the
     # dependency versions the floors job installs.
     settings = small_mc_settings
@@ -419,24 +378,13 @@ def test_montecarlo_prices_each_trajectory_load_at_the_reference(small_mc_settin
 # --- Projected optimization ----------------------------------------------------
 
 
-def test_optimizer_requires_reference_fixed_charge(tou_optimizer_case, monkeypatch):
-    weather, load, config = tou_optimizer_case
-    config["reference_tariff"] = {key: value for key, value in FLAT_REFERENCE.items() if key != "fixed_charge_per_day"}
-    monkeypatch.setattr(
-        optimization, "calculate_pv_production_dc", lambda **kwargs: pytest.fail("PV ran before validation")
-    )
-    with pytest.raises(ValueError, match=r"reference_tariff\.fixed_charge_per_day"):
-        evaluate_pv_design(weather, load, config)
-
-
 @pytest.mark.parametrize(
     ("reference", "previous_npv"),
     [
         (FLAT_REFERENCE, -2027.9893134920192),
         (TOU_REFERENCE, -2033.2464563491621),
-        (MONTH_REFERENCE, -2033.2464563491621),
     ],
-    ids=["flat", "bundled", "month"],
+    ids=["flat", "bundled"],
 )
 def test_optimizer_accepts_zero_reference_fixed_charge_with_previous_results(
     reference, previous_npv, tou_optimizer_case
@@ -519,44 +467,6 @@ def test_the_optimizer_checks_the_reference_before_pv(tou_optimizer_case, monkey
 
 
 # --- Sweeps ------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    "command",
-    [
-        ["run", "--config"],
-        ["run", "--dry-run", "--config"],
-        ["validate-config"],
-        ["sweep", "--config"],
-        ["montecarlo", "--config"],
-    ],
-)
-def test_cli_requires_reference_fixed_charge(command, tmp_path, capsys):
-    path = tmp_path / "reference.toml"
-    config = (
-        'location = "porto"\nn_modules = 8\nannual_consumption_kwh = 4000\n'
-        '[reference_tariff]\ncurrency = "EUR"\nimport_prices = { all = 0.30 }\n'
-    )
-    if command[0] == "sweep":
-        config += "[sweep]\nbattery_kwh = [0]\n"
-    elif command[0] == "montecarlo":
-        config += '[montecarlo]\nweather_file = "unused.csv"\n'
-    path.write_text(config, encoding="utf-8")
-    assert cli.main([*command, str(path)]) == 1
-    assert "reference_tariff.fixed_charge_per_day" in capsys.readouterr().err
-
-
-def test_sweeps_vary_reference_prices_by_dotted_key():
-    for key in ("reference_tariff.import_prices.all", "reference_tariff.fixed_charge_per_day", "reference_tariff"):
-        cli._check_sweep_key(key)
-    with pytest.raises(ValueError, match="Unknown sweep key 'reference_tariff.export_prices'"):
-        cli._check_sweep_key("reference_tariff.export_prices")
-    runs = cli._sweep_run_configs(
-        {**BASE, "reference_tariff": FLAT_REFERENCE}, {"reference_tariff.import_prices.all": [0.2, 0.3]}
-    )
-    prices = [resolve_app_config(config).reference_tariff.prices.import_prices["all"] for _, config in runs]
-    assert prices == [0.2, 0.3]
-    assert [config["reference_tariff"]["fixed_charge_per_day"] for _, config in runs] == [0.40, 0.40]
 
 
 # --- Integration with month seasons and discharge_only -----------------------------

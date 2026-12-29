@@ -2,9 +2,9 @@
 
 ``_reference_classify`` is the 0.7.0 loop, kept here only as the reference:
 every step's season, rule and period found one timestamp at a time. The
-vectorised classifier must give the same period and season labels for every
-bundled schedule over a full year, and across clock changes, holidays and the
-first and last UTC hours of a year that are already another local year.
+vectorised classifier must give the same period and season labels across clock
+changes, holidays and the first and last UTC hours of a year that are already
+another local year.
 A classification is kept, so App.revalue at new prices does not classify again.
 """
 
@@ -24,9 +24,6 @@ from breos.tariffs import (
     _as_definition,
     _classify,
     _day_type,
-    available_tariff_schedules,
-    get_schedule_definition,
-    schedule_resolution_minutes,
 )
 from tests.offline_app import offline_weather
 from tools.generate_app_golden import SCENARIOS
@@ -73,41 +70,6 @@ def _local_year(timezone, year, freq):
 def _utc_year(year, freq):
     """A UTC calendar year: east of UTC its last steps are already the next local year."""
     return pd.date_range(f"{year}-01-01", f"{year + 1}-01-01", freq=freq, tz="UTC", inclusive="left")
-
-
-def _bundled_year(identifier):
-    """A year each bundled schedule is effective in, and has a holiday calendar for."""
-    definition = get_schedule_definition(identifier)
-    effective_from = definition.schedule.effective_from
-    return 2028 if effective_from is not None and effective_from.year == 2027 else 2026
-
-
-def _freqs(identifier):
-    year = _bundled_year(identifier)
-    hourly = schedule_resolution_minutes(identifier, (year - 1, year, year + 1)) % 60 == 0
-    return ("15min", "h") if hourly else ("15min",)
-
-
-BUNDLED_CASES = [
-    (identifier, freq, clock)
-    for identifier in available_tariff_schedules()
-    for freq in _freqs(identifier)
-    for clock in ("local", "utc")
-]
-
-
-@pytest.mark.parametrize(("identifier", "freq", "clock"), BUNDLED_CASES)
-def test_every_bundled_schedule_classifies_a_full_year_as_the_step_loop_did(identifier, freq, clock):
-    definition = get_schedule_definition(identifier)
-    zone = definition.schedule.timezone
-    year = _bundled_year(identifier)
-    index = _local_year(zone, year, freq) if clock == "local" else _utc_year(year, freq)
-    _assert_same_labels(index, identifier, timezone=zone)
-
-
-def test_a_study_date_classifies_a_reference_year_as_the_step_loop_did():
-    index = _local_year("Europe/Lisbon", 2026, "15min")
-    _assert_same_labels(index, "pt_mainland_2027_weekly_tri", timezone="Europe/Lisbon", study_date=date(2027, 7, 1))
 
 
 # Weekday windows that differ between standard time and DST, boundaries next

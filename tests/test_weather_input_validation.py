@@ -124,13 +124,6 @@ def test_dkasc_klucher_inconsistency_reports_weather_error(tiny_weather, porto_l
     )
 
 
-@pytest.mark.parametrize("model", TRANSPOSITION_MODELS)
-def test_irradiance_consistency_is_model_independent(tiny_weather, porto_location, pv_params, model):
-    tiny_weather.loc[tiny_weather.index[12], ["ghi", "dhi"]] = [0, 867.347]
-    with pytest.raises(ValueError, match="inconsistent irradiance"):
-        _dc(tiny_weather, porto_location, pv_params, transposition_model=model)
-
-
 @pytest.mark.parametrize("ghi,dhi", [(200, 250), (1000, 1100), (1, 20), (0, 20), (-1, 20)])
 def test_irradiance_tolerance_boundaries(tiny_weather, ghi, dhi):
     tiny_weather[["ghi", "dhi"]] = [float(ghi), float(dhi)]

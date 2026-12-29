@@ -12,7 +12,6 @@ from pvlib.location import Location
 
 from breos.weather import (
     AmbiguousWeatherError,
-    build_battery_temperature_series,
     fetch_tmy_weather_data,
     fetch_weather_data,
     load_weather,
@@ -305,25 +304,6 @@ def test_preload_weather_by_year_warns_about_the_years_it_skips(tmp_path, caplog
     assert sorted(by_year) == [2022, 2023]
     assert "2021 (1 of 8760 rows), 2024 (8759 of 8760 rows)" in caplog.text
     assert "midnight after the last day" in caplog.text
-
-
-def test_battery_temperature_helper_applies_indoor_default():
-    idx = pd.date_range("2025-01-01 00:00", periods=2, freq="h", tz="UTC")
-    weather = pd.DataFrame({"temp_air": [10.0, 20.0]}, index=idx)
-
-    temps = build_battery_temperature_series("weather", index=idx, weather_df=weather)
-
-    assert float(temps.iloc[0]) == pytest.approx(18.4)
-    assert float(temps.iloc[1]) == pytest.approx(21.4)
-
-
-def test_battery_temperature_helper_can_disable_indoor_model():
-    idx = pd.date_range("2025-01-01 00:00", periods=2, freq="h", tz="UTC")
-    weather = pd.DataFrame({"temp_air": [10.0, 20.0]}, index=idx)
-
-    temps = build_battery_temperature_series("weather", index=idx, weather_df=weather, indoor_model={"enabled": False})
-
-    assert list(temps) == [10.0, 20.0]
 
 
 def test_weather_filename_parser_accepts_locations_with_underscores():

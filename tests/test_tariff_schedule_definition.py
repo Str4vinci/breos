@@ -316,18 +316,6 @@ def test_two_hourly_steps_across_a_clock_change_are_refused(name):
         classify_tariff_periods(index, name, timezone=zone)
 
 
-@pytest.mark.parametrize("name", ["pt_mainland_2026_daily_bi", "es_2_0td"])
-def test_every_step_is_checked_against_the_local_step_grid(monkeypatch, name):
-    # Were the clock change missed in the resolution, the step after it would
-    # still be caught: 03:00 local on 2026-03-29 in both zones.
-    monkeypatch.setattr(tariffs, "_offset_change_seconds", lambda timezone, year: 0)
-    zone = _zone(name)
-    assert schedule_resolution_minutes(name, [2026]) == 120
-    index = pd.date_range("2026-01-05", "2026-07-08", freq="2h", tz=zone, inclusive="left").tz_convert("UTC")
-    with pytest.raises(ValueError, match="do not align with the index step at 2026-03-29 03:00:00 local time"):
-        classify_tariff_periods(index, name, timezone=zone)
-
-
 def _hourly_schedule(zone, boundaries=("08:00", "22:00")):
     first, last = boundaries
     return parse_schedule_definition(

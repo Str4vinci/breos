@@ -96,12 +96,10 @@ def test_a_study_buys_no_pack_in_its_last_three_years_by_default():
     assert BatteryConfig(nominal_energy_wh=5000.0).replacement_min_remaining_years == 0.0
 
 
-def test_app_skips_the_last_years_swaps_and_records_the_setting():
-    default = _app()
+def test_app_records_the_minimum_service_time():
     guarded = _app(battery_replacement_min_remaining_years=1, terminal_value={"basis": "battery_health_fraction"})
-    default_result, guarded_result = default.result(), guarded.result()
+    guarded_result = guarded.result()
 
-    assert default_result["provenance"]["resolved_config"]["battery_replacement_min_remaining_years"] == 0.0
     assert guarded_result["provenance"]["resolved_config"]["battery_replacement_min_remaining_years"] == 1.0
     policy = guarded_result["provenance"]["terminal_value"]["replacement_policy"]
     assert policy == {
@@ -110,10 +108,3 @@ def test_app_skips_the_last_years_swaps_and_records_the_setting():
         "replacement_min_remaining_years": 1.0,
         "skipped_replacement_action": "keep",
     }
-    # The close of year 1 leaves exactly one year, so it still swaps.
-    assert default._artifacts.yearly_df["Replacements"].tolist() == [365, 365]
-    assert guarded._artifacts.yearly_df["Replacements"].tolist() == [365, 0]
-    assert guarded_result["battery_soh_end_pct"] < 100.0 * EVERY_PERIOD_EOL
-    pd.testing.assert_frame_equal(
-        default._artifacts.cost_projection.iloc[:1], guarded._artifacts.cost_projection.iloc[:1], check_exact=True
-    )

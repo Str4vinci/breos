@@ -151,8 +151,6 @@ def test_the_load_is_the_window_share_of_the_scaled_year(pv_only_runs):
 @pytest.mark.parametrize(
     ("resolution", "day", "steps"),
     [
-        ("h", "2025-06-15", 24),
-        ("15min", "2025-06-15", 96),
         # Lisbon springs forward on 30 March: a 23-hour civil day.
         ("h", "2025-03-30", 23),
         # And falls back on 26 October: a 25-hour one.

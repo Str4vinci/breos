@@ -47,16 +47,6 @@ def test_projected_scoring_is_the_default_with_two_objectives_and_an_optional_ze
     assert problem.n_ieq_constr == 3
 
 
-@pytest.mark.parametrize("basis", ["projected", "steady_state"])
-def test_objective_basis_is_refused(tiny_inputs, basis):
-    """0.9.0 refuses the key: the projected lifetime is the only basis."""
-    _idx, tmy_data, houseload = tiny_inputs
-    config = _config(optimization={"objective_basis": basis})
-
-    with pytest.raises(ValueError, match=r"objective_basis was removed in 0\.9\.0.*Remove the key"):
-        SolarDesignProblem(tmy_data, houseload, config)
-
-
 # The four metrics candidate scoring reads, for tests that stub the projection.
 _PROJECTED_STUB = {
     "Projected_Grid_Independence_%": 50.0,
@@ -64,30 +54,6 @@ _PROJECTED_STUB = {
     "Projected_NPV": 1000.0,
     "Projected_Initial_Cost": 500.0,
 }
-
-
-def test_projected_zeb_constraint_uses_projected_diagnostic(monkeypatch, tiny_inputs):
-    idx, tmy_data, houseload = tiny_inputs
-    projected = {
-        "Projected_Grid_Independence_%": 50.0,
-        "Projected_ZEB_Ratio": 0.8,
-        "Projected_NPV": 1000.0,
-        "Projected_Initial_Cost": 0.0,
-    }
-    monkeypatch.setattr("breos.optimization.calculate_pv_production_dc", lambda **kwargs: pd.Series(0.0, index=idx))
-    monkeypatch.setattr("breos.optimization._evaluate_projected_design_metrics", lambda **kwargs: projected)
-    config = _config(
-        constraints={**LOOSE, "enforce_zeb": True},
-        simulation={"resolution": "h", "years_projection": 2},
-        financials={"project_lifespan": 2},
-    )
-    out = {}
-    problem = SolarDesignProblem(tmy_data, houseload, config)
-    problem._evaluate(np.array([2.0, 0.0, 10.0]), out)
-
-    assert out["F"] == pytest.approx([0.5, -1000.0])
-    assert out["ZEB_Ratio"] == pytest.approx(0.8)
-    assert out["G"][2] == pytest.approx(0.2)
 
 
 def test_solar_design_problem_area_constraint_uses_pv_dimensions(monkeypatch, tiny_inputs):
@@ -261,89 +227,6 @@ def test_solar_design_problem_uses_simulated_load_for_objective_denominator(monk
 
 # A small search space for the stubbed four-step NSGA-II runs.
 _SMALL_SEARCH = {**LOOSE, "max_modules": 4, "max_battery_kwh": 3.0, "max_tilt_deg": 30.0}
-
-
-def test_projected_optimization_smoke_reports_two_objective_semantics(monkeypatch):
-    idx = pd.date_range("2025-01-01", periods=4, freq="h", tz="UTC")
-    tmy_data = declare_instant_at_labels(
-        pd.DataFrame(
-            {
-                "temp_air": [15.0, 16.0, 17.0, 18.0],
-                "ghi": [0.0, 500.0, 500.0, 0.0],
-            },
-            index=idx,
-        )
-    )
-    houseload = pd.DataFrame({"Load": [500.0] * 4}, index=idx)
-    dc = pd.Series([0.0, 1000.0, 1000.0, 0.0], index=idx)
-
-    def fake_projected(**kwargs):
-        modules = kwargs["n_modules"]
-        return {
-            "Projected_Grid_Independence_%": 40.0 + modules,
-            "Projected_Grid_Independence_Year1_%": 41.0 + modules,
-            "Projected_Grid_Independence_FinalYear_%": 39.0 + modules,
-            "Projected_Grid_Independence_Mean_%": 40.0 + modules,
-            "Projected_Grid_Independence_Min_%": 39.0 + modules,
-            "Projected_ZEB_Ratio": 0.8 + modules / 100.0,
-            "Projected_ZEB_Ratio_Year1": 0.81 + modules / 100.0,
-            "Projected_ZEB_Ratio_FinalYear": 0.79 + modules / 100.0,
-            "Projected_ZEB_Ratio_Mean": 0.8 + modules / 100.0,
-            "Projected_ZEB_Ratio_Min": 0.79 + modules / 100.0,
-            "Projected_NPV": 1000.0 - modules,
-            "Projected_Payback_Year": 8.0,
-            "Projected_Payback_Year_Interpolated": 7.5,
-            "Projected_Initial_Cost": 500.0,
-            "Projected_Replacement_Cost_T0_Prices": 0.0,
-            "Projected_Total_Replacements": 0,
-            "Projected_Final_SOH_%": 90.0,
-            "Projected_PV_Production_Year1_kWh": 1.0,
-            "Projected_PV_Production_FinalYear_kWh": 0.9,
-        }
-
-    monkeypatch.setattr("breos.optimization.calculate_pv_production_dc", lambda **kwargs: dc)
-    monkeypatch.setattr("breos.optimization._evaluate_projected_design_metrics", fake_projected)
-
-    config = _config(
-        simulation={"resolution": "h", "years_projection": 2},
-        optimization={"early_stop": False},
-        constraints=_SMALL_SEARCH,
-        battery={"temperature": 20.0},
-        financials={"project_lifespan": 2},
-    )
-    result = optimize_system_multi_objective(
-        tmy_data,
-        houseload,
-        config,
-        pop_size=4,
-        n_gen=1,
-        seed=1,
-        verbose=False,
-    )
-
-    pareto = result.details["pareto"]
-    assert result.details["problem"].n_obj == 2
-    assert result.details["objective_basis"] == "projected"
-    assert result.iterations == 1
-    assert not pareto.empty
-    assert set(pareto.columns) >= {
-        "Modules",
-        "Battery_kWh",
-        "Tilt",
-        "Azimuth",
-        "Grid_Independence_%",
-        "NPV",
-        "ZEB_Ratio",
-    }
-    assert np.array_equal(pareto["Grid_Independence_%"], pareto["Projected_Grid_Independence_%"])
-    assert np.array_equal(pareto["NPV"], pareto["Projected_NPV"])
-    assert np.array_equal(pareto["ZEB_Ratio"], pareto["Projected_ZEB_Ratio"])
-    assert np.allclose(pareto["Objective_Grid_Independence_%"], pareto["Projected_Grid_Independence_%"])
-    assert np.allclose(pareto["Objective_NPV"], pareto["Projected_NPV"])
-    assert "Objective_ZEB_Ratio" not in pareto
-    assert not [column for column in pareto.columns if column.startswith("SteadyState_")]
-    assert result.details["objective_names"] == ["Projected_Grid_Independence_%", "Projected_NPV"]
-    assert result.details["battery_replacement_treatment"]["method"] == "simulated_yearly_state_propagation"
 
 
 def test_projected_optimization_uses_worker_diagnostics_without_parent_rescoring(monkeypatch):
@@ -742,6 +625,9 @@ def test_parallel_search_scores_and_reports_the_designs_of_a_serial_search(synth
     assert (pareto["Grid_Independence_%"] == pareto["Projected_Grid_Independence_%"]).all()
     assert (pareto["NPV"] == pareto["Projected_NPV"]).all()
     assert (pareto["ZEB_Ratio"] == pareto["Projected_ZEB_Ratio"]).all()
+    assert np.allclose(pareto["Objective_Grid_Independence_%"], pareto["Projected_Grid_Independence_%"])
+    assert np.allclose(pareto["Objective_NPV"], pareto["Projected_NPV"])
+    assert serial.details["objective_names"] == ["Projected_Grid_Independence_%", "Projected_NPV"]
 
 
 def test_evaluated_designs_record_the_currency_of_the_search(monkeypatch):

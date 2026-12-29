@@ -38,8 +38,10 @@ def test_arrays_inherit_top_level_tracker_geometry(_patch_weather):
 def test_resolved_array_reports_its_tracking_mode(_patch_weather):
     app = App({**BASE, **SINGLE_AXIS, "pv_arrays": [{"modules": 6}, {"modules": 4, "tracking": "fixed"}]})
     app.simulate()
-    tracker, fixed = app.result()["pv_arrays"]
+    result = app.result()
+    tracker, fixed = result["pv_arrays"]
 
+    assert result["n_modules"] == 10
     assert tracker["tracking"] == "single_axis"
     assert tracker["max_angle"] == 20.0
     assert tracker["backtrack"] is True
