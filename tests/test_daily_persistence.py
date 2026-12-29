@@ -22,7 +22,6 @@ from breos._controller import ObservedCivilDay, _slot_arrays
 from breos._daily_persistence import (
     DailyPersistenceController,
     persistence_forecast,
-    preserve_start_energy,
 )
 from breos._dispatch import _ROW_COLUMNS, lfp_capacity_factor
 from breos.app_config import resolve_app_config
@@ -406,10 +405,24 @@ def test_always_dispatch_holds_each_days_planned_target_at_15_minutes():
 # -- provenance -----------------------------------------------------------------
 
 
-def test_the_terminal_target_is_the_start_energy_capped_at_the_final_forecast_capacity():
-    battery = _battery()
-    cold, hot = -10.0, 25.0
-    full = battery.nominal_energy_wh * 0.9 * battery.max_soc
-    assert preserve_start_energy(battery, 1000.0, 0.9, [5.0, hot]) == 1000.0
-    assert preserve_start_energy(battery, 10_000.0, 0.9, [hot, cold]) == full * lfp_capacity_factor(cold)
-    assert preserve_start_energy(battery, 10_000.0, 0.9, np.array([cold, hot])) == full * lfp_capacity_factor(hot)
+def test_the_terminal_target_is_the_start_energy_capped_at_the_final_forecast_capacity(monkeypatch):
+    calls = _planner_calls(monkeypatch)
+    scenario = _scenario("2024-01-10T00:00Z", 24 * 4, "h", "UTC")
+    battery = _battery(initial_soh=90.0)
+    forecast = DailyPersistenceController._forecast
+
+    def ends_cold(*args):
+        pv, load, temperature = forecast(*args)
+        return pv, load, np.append(temperature[:-1], -10.0)
+
+    monkeypatch.setattr(DailyPersistenceController, "_forecast", ends_cold)
+    warm = scenario.temperature * 0.0 + 25.0
+    cold_wh = battery.nominal_energy_wh * battery.max_soc * lfp_capacity_factor(-10.0)
+    for load, start in ((0.0, 4000.0), (3000.0, 1000.0)):
+        case = dataclasses.replace(scenario, load=scenario.load * 0.0 + load, temperature=warm)
+        _core(case, "python", controller=_small_grid("h", "python"), battery=battery, initial_energy_wh=start)
+    starts = [kwargs["initial_energy_wh"] for _problem, kwargs, _plan in calls]
+    fullest = [cold_wh * problem.soh_fraction for problem, _kwargs, _plan in calls]
+    terminal = [kwargs["terminal_energy_wh"] for _problem, kwargs, _plan in calls]
+    assert terminal == pytest.approx([min(pair) for pair in zip(starts, fullest, strict=True)])
+    assert min(starts) < min(fullest) and max(fullest) < max(starts)

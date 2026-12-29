@@ -918,38 +918,27 @@ class ShadedStringCurve:
         out = np.zeros(voltage.shape)
         if not selected.size:
             return out
-        uniform = np.isin(selected, self.uniform)
-        if uniform.any():
-            positions = np.searchsorted(self.uniform, selected[uniform])
+        for steps, name in ((self.uniform, "_uniform_params"), (self.dark, "_dark_params")):
+            mask = np.isin(selected, steps)
+            if not mask.any():
+                continue
+            positions = np.searchsorted(steps, selected[mask])
             shape = (-1,) + (1,) * (voltage.ndim - 1)
-            params = [p[positions].reshape(shape) for p in self._uniform_params]
-            scale = self.scale[selected[uniform]].reshape(shape)
+            # The dark steps' parameters are generated on their first query.
+            params = [p[positions].reshape(shape) for p in getattr(self, name)]
             module = np.asarray(
                 _solver.current(
-                    voltage[uniform] / self.modules,
+                    voltage[mask] / self.modules,
                     *params,
                     stage="string_current",
-                    steps=selected[uniform],
+                    steps=selected[mask],
                     location=self._solver_location,
                 ),
                 dtype=float,
             )
-            out[uniform] = scale * (module if signed else np.clip(module, 0.0, None))
+            scale = self.scale[selected[mask]].reshape(shape)
+            out[mask] = scale * (module if signed else np.clip(module, 0.0, None))
         mismatched = np.isin(selected, self.mismatched)
-        dark = np.isin(selected, self.dark)
-        if dark.any():
-            positions = np.searchsorted(self.dark, selected[dark])
-            shape = (-1,) + (1,) * (voltage.ndim - 1)
-            params = [p[positions].reshape(shape) for p in self._dark_params]
-            module = _solver.current(
-                voltage[dark] / self.modules,
-                *params,
-                stage="string_current",
-                steps=selected[dark],
-                location=self._solver_location,
-            )
-            scale = self.scale[selected[dark]].reshape(shape)
-            out[dark] = scale * (module if signed else np.clip(module, 0.0, None))
         if mismatched.any():
             positions = np.searchsorted(self.mismatched, selected[mismatched])
             table_v, table_i = self._table_v, self._table_i

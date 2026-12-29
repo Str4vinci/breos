@@ -81,10 +81,10 @@ from breos._daily_targets import (
     charge_window_day_starts,
     charge_window_starts,
     daily_target_instructions,
+    full_terminal_energy_wh,
     solve_daily_targets,
     target_grid,
 )
-from breos._dispatch import lfp_capacity_factor
 from breos._planner_forecast import PlannerForecast
 from breos.battery import BatteryConfig
 from breos.dispatch_instructions import DispatchInstructions
@@ -389,7 +389,8 @@ class DailyPersistenceController:
             initial_energy_wh=state.energy_wh,
             target_levels=self._setting("target_levels"),
             soc_states=self._setting("soc_states"),
-            terminal_energy_wh=preserve_start_energy(battery, state.energy_wh, state.soh_fraction, temperature),
+            # Never more than the battery can hold at the forecast's last temperature.
+            terminal_energy_wh=min(float(state.energy_wh), full_terminal_energy_wh(problem)),
             free_terminal=False,
             execution_backend=self.execution_backend,
             wear_cost_per_kwh=self._wear_cost(),
@@ -476,20 +477,6 @@ def hour_starts(day_starts: Sequence[int], slot_keys: Sequence[SlotKey]) -> tupl
     hours = [(wall // 3600, fold) for wall, fold in slot_keys[: day_starts[-1]]]
     firsts = {step for step in range(1, len(hours)) if hours[step] != hours[step - 1]}
     return tuple(sorted(firsts | set(day_starts)))
-
-
-def preserve_start_energy(
-    battery: BatteryConfig, energy_wh: float, soh_fraction: float, temperature_c: Sequence[float] | np.ndarray
-) -> float:
-    """The ``preserve_start_energy`` terminal target of one rolling solve, in Wh.
-
-    The day's measured starting energy, capped at the most the battery can
-    hold at the forecast's final temperature: the max-SOC energy of the
-    pack at its current health.
-    """
-    final = float(temperature_c[-1])
-    capacity = battery.nominal_energy_wh * soh_fraction * battery.max_soc * lfp_capacity_factor(final)
-    return min(float(energy_wh), capacity)
 
 
 def daily_persistence_provenance(

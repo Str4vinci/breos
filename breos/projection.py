@@ -1551,7 +1551,6 @@ def project_years(
     record_priced_flows: bool = False,
     vehicle_config: VehicleConfig | None = None,
     grid_import_limit_w: float = math.inf,
-    vehicle_allow_terminal_replacement: bool | None = None,
     replacement_limit: tuple[int, str] | None = None,
     storage_export: ExportSpec | None = None,
     battery_export: bool = False,
@@ -1666,10 +1665,6 @@ def project_years(
     """
     if initial_carry is not None and initial_carry.vehicle is not None and vehicle_config is None:
         raise ValueError("a carried vehicle needs vehicle_config and a resolved schedule in each projection year")
-    if vehicle_allow_terminal_replacement is None:
-        vehicle_allow_terminal_replacement = (
-            True if vehicle_config is None else vehicle_config.allow_terminal_replacement
-        )
     instructions_for_year = _instructions_by_year(instructions, years)
     if day_controller is not None:
         if instructions is not None:
@@ -1827,7 +1822,7 @@ def project_years(
                 vehicle_schedule=year.vehicle_schedule,
                 vehicle_tariff=tariff,
                 grid_import_limit_w=grid_import_limit_w,
-                vehicle_allow_terminal_replacement=year_idx < years - 1 or vehicle_allow_terminal_replacement,
+                vehicle_allow_terminal_replacement=year_idx < years - 1 or vehicle_config.allow_terminal_replacement,
                 vehicle_replacement_years_after_span=years - 1 - year_idx,
             )
 

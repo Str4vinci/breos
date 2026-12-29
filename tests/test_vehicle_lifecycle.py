@@ -244,8 +244,7 @@ def test_a_project_keeps_the_swaps_of_earlier_years_and_allows_them_at_a_year_en
         freq="h",
         has_battery=False,
         execution_backend="python",
-        vehicle_config=vehicle(enable_replacement=True),
-        vehicle_allow_terminal_replacement=False,
+        vehicle_config=vehicle(enable_replacement=True, allow_terminal_replacement=False),
         initial_carry=CarryState(vehicle=VehicleCarry(20000.0)),
     )
     history = projected.carry.vehicle.end_of_life_events

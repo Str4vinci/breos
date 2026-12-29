@@ -104,7 +104,7 @@ def _dst_schedule(timezone, holidays, unit):
         ("Europe/Lisbon", 2026, (date(2026, 3, 29), date(2026, 10, 25), date(2026, 12, 25))),
         ("Europe/Madrid", 2026, (date(2026, 1, 1), date(2026, 3, 30), date(2026, 10, 26))),
         # On 31 March 1996 Lisbon moved from CET to WEST summer time without
-        # changing its UTC offset: DST starts inside a run of one offset.
+        # changing its UTC offset. The season follows the offset, so it stays.
         ("Europe/Lisbon", 1996, (date(1996, 3, 31),)),
         # Santiago turns its clocks back at midnight and repeats the day's last hour.
         ("America/Santiago", 2026, (date(2026, 4, 4), date(2026, 9, 6))),

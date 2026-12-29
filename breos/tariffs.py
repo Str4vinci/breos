@@ -1195,19 +1195,13 @@ def _classify_steps(
     step_seasons = np.empty(len(local_index), dtype=np.intp)
     for start, end in zip(run_starts.tolist(), run_ends.tolist(), strict=True):
         day_type = _day_type(local_index[start], holiday_dates, holiday_day_type)
-        run_seasons = [definition.season_of(local_index[start])]
-        if end - start > 1 and definition.season_of(local_index[end - 1]) != run_seasons[0]:
-            # DST can start or end without a change of offset (Lisbon, 31 March
-            # 1996): such a run takes its season step by step.
-            run_seasons = [definition.season_of(local_index[position]) for position in range(start, end)]
-        for position, season in enumerate(run_seasons, start=start):
-            key = (day_type, season)
-            if key not in rule_positions:
-                rule_positions[key] = len(rules)
-                rules.append(definition.rule_for(day_type, season))
-            stop = end if len(run_seasons) == 1 else position + 1
-            step_rules[position:stop] = rule_positions[key]
-            step_seasons[position:stop] = season_names.index(season)
+        season = definition.season_of(local_index[start])
+        key = (day_type, season)
+        if key not in rule_positions:
+            rule_positions[key] = len(rules)
+            rules.append(definition.rule_for(day_type, season))
+        step_rules[start:end] = rule_positions[key]
+        step_seasons[start:end] = season_names.index(season)
 
     periods = definition.schedule.periods
     step_periods = np.empty(len(local_index), dtype=np.intp)

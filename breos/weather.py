@@ -47,6 +47,7 @@ from breos.utils import (
     irradiance_component,
     normalise_frequency,
     remap_datetime_index_years,
+    repeat_across_year_edges,
     safe_path_slug,
 )
 
@@ -1908,16 +1909,9 @@ def _align_temperature_to_index(
         # a UTC year) takes the same instant one year later or earlier. The
         # source's own readings win, so a gap inside it still fails below.
         utc = values.tz_convert("UTC") if _timestamps(values).tz is not None else values
-        parts = [utc]
-        start, end = (index.tz_convert("UTC"), _timestamps(values).tz) if index.tz is not None else (index, None)
-        if start[0] < utc.index[0]:
-            parts.append(remap_datetime_index_years(utc, -1))
-        if start[-1] > utc.index[-1]:
-            parts.append(remap_datetime_index_years(utc, 1))
-        if len(parts) > 1:
-            combined = pd.concat(parts)
-            combined = combined[~combined.index.duplicated(keep="first")].sort_index()
-            values = combined.tz_convert(end) if end is not None else combined
+        extended = repeat_across_year_edges(utc, index.tz_convert("UTC") if index.tz is not None else index)
+        if extended is not utc:
+            values = extended.tz_convert(_timestamps(values).tz) if index.tz is not None else extended
 
     source_years = _timestamps(values).year.unique()
     index_years = index.year.unique()

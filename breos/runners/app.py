@@ -1218,6 +1218,19 @@ def _same_step_prices(tariff: ResolvedTariff, old: ResolvedTariff) -> bool:
     )
 
 
+def _price_reference(
+    resolved: ResolvedAppConfig, artifacts: SimulationArtifacts, yearly: pd.DataFrame, index: pd.DatetimeIndex
+) -> tuple[pd.DataFrame, ResolvedTariff | None]:
+    """The yearly rows with the no-system household on its reference tariff, if the config has one, and that tariff."""
+    if resolved.reference_tariff is None:
+        return yearly, None
+    reference = resolved.reference_tariff.resolve(index, resolved.timezone)
+    site_limit = resolved.export is not None and resolved.export.has_site_limit
+    load = artifacts.first_year_results_df["Site_Baseline_Grid_Import" if site_limit else "Houseload"]
+    rows = price_reference_year_rows(yearly, load.to_numpy(dtype=float), reference, resolved.cfg["resolution"])
+    return rows, reference
+
+
 def revalue_app_simulation(
     resolved: ResolvedAppConfig,
     artifacts: SimulationArtifacts,
@@ -1311,18 +1324,7 @@ def revalue_app_simulation(
                 run.yearly_df, run.priced_flows, tariff, cfg["resolution"], export=resolved.export
             )
         )
-        reference = (
-            resolved.reference_tariff.resolve(tariff.index, resolved.timezone)
-            if resolved.reference_tariff is not None
-            else None
-        )
-        if reference is not None:
-            load = artifacts.first_year_results_df[
-                "Site_Baseline_Grid_Import"
-                if resolved.export is not None and resolved.export.has_site_limit
-                else "Houseload"
-            ].to_numpy(dtype=float)
-            yearly = price_reference_year_rows(yearly, load, reference, cfg["resolution"])
+        yearly, reference = _price_reference(resolved, artifacts, yearly, tariff.index)
         value = value_projection(cfg, resolved, replace(run, yearly_df=yearly))
         # A battery too small to dispatch ran without smart charging, so it
         # has no instructions or smart-charging provenance to update.
@@ -1384,19 +1386,8 @@ def revalue_app_simulation(
     elif old_tariff is not None:
         yearly = yearly.drop(columns=[column for column in TARIFF_MONEY_COLUMNS if column in yearly.columns])
 
-    reference = (
-        resolved.reference_tariff.resolve(_simulated_index(artifacts), resolved.timezone)
-        if resolved.reference_tariff is not None
-        else None
-    )
-    if reference is not None:
-        houseload = artifacts.first_year_results_df[
-            "Site_Baseline_Grid_Import"
-            if resolved.export is not None and resolved.export.has_site_limit
-            else "Houseload"
-        ].to_numpy(dtype=float)
-        yearly = price_reference_year_rows(yearly, houseload, reference, cfg["resolution"])
-    elif artifacts.resolved_reference_tariff is not None and not new_schedule:
+    yearly, reference = _price_reference(resolved, artifacts, yearly, _simulated_index(artifacts))
+    if reference is None and artifacts.resolved_reference_tariff is not None and not new_schedule:
         # The reference is gone: the no-system household pays the system's
         # prices again, the tariff's by period or the flat costs.
         yearly = yearly.drop(columns=[column for column in REFERENCE_MONEY_COLUMNS if column in yearly.columns])

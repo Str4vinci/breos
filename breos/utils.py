@@ -125,6 +125,30 @@ def remap_datetime_index_years(obj, year_offset: int):
     return out
 
 
+def repeat_across_year_edges(annual: pd.Series, calendar_index: pd.DatetimeIndex) -> pd.Series:
+    """Extend an annual series by one year on each side ``calendar_index`` needs.
+
+    A load profile covers one civil year in its own timezone, while weather
+    read from UTC covers one UTC year. East of UTC the last simulated hours
+    fall in the next civil year; west of UTC the first ones fall in the
+    previous year. Those steps take the value one year earlier or later,
+    which is the same instant of a repeating annual series. The original
+    values always win, so a gap inside the data is not covered and still
+    fails validation. Both indexes are on one clock, UTC when they have a zone.
+    """
+    if annual.empty:
+        return annual
+    parts = [annual]
+    if calendar_index[0] < annual.index[0]:
+        parts.append(remap_datetime_index_years(annual, -1))
+    if calendar_index[-1] > annual.index[-1]:
+        parts.append(remap_datetime_index_years(annual, 1))
+    if len(parts) == 1:
+        return annual
+    combined = pd.concat(parts)
+    return combined[~combined.index.duplicated(keep="first")].sort_index()
+
+
 _TICKS_PER_SECOND = {
     "s": 1.0,
     "ms": 1_000.0,

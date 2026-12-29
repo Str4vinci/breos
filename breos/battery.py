@@ -74,7 +74,13 @@ from breos.inverter import (
     as_inverter_conversion,
     convert_units,
 )
-from breos.utils import _datetime_index_ticks, dominant_year, get_hours_per_step, remap_datetime_index_years
+from breos.utils import (
+    _datetime_index_ticks,
+    dominant_year,
+    get_hours_per_step,
+    remap_datetime_index_years,
+    repeat_across_year_edges,
+)
 from breos.vehicle import VehicleCarry, VehicleConfig, VehicleSchedule
 
 if TYPE_CHECKING:
@@ -449,30 +455,6 @@ def _require_complete_series(values: pd.Series, name: str) -> None:
         )
 
 
-def _repeat_annual_load_across_year_edges(load_utc: pd.Series, rng_utc: pd.DatetimeIndex) -> pd.Series:
-    """Extend an annual load profile by one year on each side the window needs.
-
-    A load profile covers one civil year in its own timezone, while weather
-    read from UTC covers one UTC year. East of UTC the last simulated hours
-    fall in the next civil year; west of UTC the first ones fall in the
-    previous year. Those steps take the profile's value one year earlier or
-    later, which is the same instant of a repeating annual profile. The
-    original values always win, so a gap inside the data is not covered and
-    still fails validation.
-    """
-    if load_utc.empty:
-        return load_utc
-    parts = [load_utc]
-    if rng_utc[0] < load_utc.index[0]:
-        parts.append(remap_datetime_index_years(load_utc, -1))
-    if rng_utc[-1] > load_utc.index[-1]:
-        parts.append(remap_datetime_index_years(load_utc, 1))
-    if len(parts) == 1:
-        return load_utc
-    combined = pd.concat(parts)
-    return combined[~combined.index.duplicated(keep="first")].sort_index()
-
-
 def _same_instants(index: pd.Index, rng: pd.DatetimeIndex) -> bool:
     """Whether ``index`` holds the instants of ``rng``, in whichever time zone."""
     return (
@@ -579,7 +561,7 @@ def _align_input_arrays(
             if load_dominant_year != sim_dominant_year:
                 year_offset = sim_dominant_year - load_dominant_year
                 houseload_series = remap_datetime_index_years(houseload_series, year_offset)
-            houseload_series = _repeat_annual_load_across_year_edges(houseload_series, rng_utc)
+            houseload_series = repeat_across_year_edges(houseload_series, rng_utc)
         load_utc = cast(pd.DatetimeIndex, houseload_series.index)
 
         # Convert back to target timezone (UTC→local is always unambiguous)
