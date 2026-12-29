@@ -127,6 +127,11 @@ GALLERY_BACKEND = "python"
 MC_BACKEND = "numba"
 
 VOLATILE_KEYS = frozenset({"breos_version", "python", "numpy", "pandas", "pvlib", "scipy", "numba", "pymoo"})
+# The manifest keys that describe the run; the others are results or settings, and --check compares them.
+RUN_RECORD_KEYS = frozenset(
+    {"git_describe", "generated_utc", "runtime_s", "cheap", "configs", "weather", "dependencies", "files", "n_procs"}
+    | {"simulate_s", "revalue_all_s"}
+)
 
 
 def numpy_cpu_problem() -> str | None:
@@ -1622,17 +1627,21 @@ def _differences(stored: Any, fresh: Any, where: str, field: str, places: Mappin
         yield f"{where}: {stored!r} != {fresh!r}"
 
 
+def _json_differences(left: Any, right: Any, cross_machine: bool, where: str = "manifest.json") -> list[str]:
+    field_places = None
+    if cross_machine:
+        field_places = _field_places(left)
+        for key, value in _field_places(right).items():
+            field_places[key] = max(field_places.get(key, 0), value)
+    return list(_differences(left, right, where, "", field_places))
+
+
 def compare_file(stored: Path, fresh: Path, cross_machine: bool = False) -> list[str]:
     """Differences between a stored result file and a fresh one, at 1e-9 or under ``cross_machine``."""
     if stored.suffix == ".json":
         left = json.loads(stored.read_text(encoding="utf-8"))
         right = json.loads(fresh.read_text(encoding="utf-8"))
-        field_places = None
-        if cross_machine:
-            field_places = _field_places(left)
-            for key, value in _field_places(right).items():
-                field_places[key] = max(field_places.get(key, 0), value)
-        return list(_differences(left, right, stored.name, "", field_places))
+        return _json_differences(left, right, cross_machine, stored.name)
     left_frame = pd.read_csv(stored, dtype=str, keep_default_na=False)
     right_frame = pd.read_csv(fresh, dtype=str, keep_default_na=False)
     if list(left_frame.columns) != list(right_frame.columns) or len(left_frame) != len(right_frame):
@@ -1670,6 +1679,11 @@ def check_case(entry: Case, options: argparse.Namespace) -> list[str]:
                 f"{entry.name}/{line}" for line in compare_file(stored / name, fresh / name, options.cross_machine)
             )
         fresh_manifest = json.loads((fresh / "manifest.json").read_text(encoding="utf-8"))
+        left, right = (
+            {key: value for key, value in record.items() if key not in RUN_RECORD_KEYS}
+            for record in (manifest, fresh_manifest)
+        )
+        problems.extend(f"{entry.name}/{line}" for line in _json_differences(left, right, options.cross_machine))
         if fresh_manifest["configs"] != manifest["configs"]:
             print(f"note: {entry.name}: a config file changed since the results were stored", file=sys.stderr)
     return problems
