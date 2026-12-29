@@ -31,7 +31,6 @@ import numpy as np
 import pandas as pd
 
 FREQ = "15min"
-STEPS_PER_DAY = 96
 # Every scenario runs at both resolutions: the day loop takes 96 steps or 24,
 # and hours_per_step enters every energy conversion.
 RESOLUTIONS = ("15min", "h")
@@ -41,8 +40,8 @@ def _steps_per_day(freq: str) -> int:
     return {"15min": 96, "h": 24}[freq]
 
 
-def _index(days: int, start: str = "2024-01-01", freq: str = FREQ) -> pd.DatetimeIndex:
-    return pd.date_range(start=start, periods=days * _steps_per_day(freq), freq=freq, tz="UTC")
+def _index(days: int, freq: str = FREQ) -> pd.DatetimeIndex:
+    return pd.date_range(start="2024-01-01", periods=days * _steps_per_day(freq), freq=freq, tz="UTC")
 
 
 def _profiles(index: pd.DatetimeIndex, seed: int, pv_peak_w: float, load_base_w: float):
@@ -384,8 +383,7 @@ def run(name: str, backend: str = "python", freq: str = FREQ):
     # replacements, also returned the replacement money, fourth.
     if len(output) == 6:
         output = (*output[:3], *output[4:])
-    results_df, total_pv, summary_df, n_rep, deg_df = output
-    return results_df, total_pv, summary_df, n_rep, deg_df
+    return output
 
 
 def _column(values: pd.Series) -> np.ndarray:

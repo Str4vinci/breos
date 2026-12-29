@@ -61,38 +61,23 @@ def build_rows(results: dict):
         pvgis = ref.get("pvgis_pvcalc") or {}
         pvwatts = ref.get("pvwatts_v8") or {}
 
-        iso = res["models"]["isotropic"]["annual_kwh"]
-        perez = res["models"]["perez"]["annual_kwh"]
-        perez_mid = (res["models"].get("perez_mid") or {}).get("annual_kwh")
-        perez_diffuse = (res["models"].get("perez_diffuse") or {}).get("annual_kwh")
-        perez_physical = (res["models"].get("perez_physical") or {}).get("annual_kwh")
-        perez_martin_ruiz = (res["models"].get("perez_martin_ruiz") or {}).get("annual_kwh")
-        perez_roof = (res["models"].get("perez_roof") or {}).get("annual_kwh")
-        perez_sapm_roof = (res["models"].get("perez_sapm_roof") or {}).get("annual_kwh")
-        bifacial_front = (res["models"].get("bifacial_front") or {}).get("annual_kwh")
-        bifacial_rear = (res["models"].get("bifacial_rear") or {}).get("annual_kwh")
-        nameplate_mono = (res["models"].get("nameplate_mono_1200") or {}).get("annual_kwh")
-        nameplate_bifacial_front = (res["models"].get("nameplate_bifacial_front_1200") or {}).get("annual_kwh")
-        nameplate_bifacial_rear = (res["models"].get("nameplate_bifacial_rear_1200") or {}).get("annual_kwh")
+        annual = {name: model["annual_kwh"] for name, model in res["models"].items()}
+        iso, perez, perez_diffuse = annual["isotropic"], annual["perez"], annual["perez_diffuse"]
+        nameplate_mono = annual["nameplate_mono_1200"]
+        nameplate_bifacial_front = annual["nameplate_bifacial_front_1200"]
+        nameplate_bifacial_rear = annual["nameplate_bifacial_rear_1200"]
         pvgis_annual = pvgis.get("annual_kwh")
         pvwatts_annual = pvwatts.get("annual_kwh")
         perez_result = res["models"]["perez"]
-        breos_poa = perez_result.get("annual_poa_kwh_m2")
-        breos_capacity = perez_result.get("dc_nameplate_kw")
+        breos_capacity = perez_result["dc_nameplate_kw"]
         pvwatts_solrad = pvwatts.get("solrad_annual_kwh_m2_day")
         pvwatts_capacity = (pvwatts.get("params") or {}).get("system_capacity")
-        breos_pr = perez / (breos_poa * breos_capacity) if breos_poa and breos_capacity else None
+        breos_pr = perez / (perez_result["annual_poa_kwh_m2"] * breos_capacity)
         pvwatts_pr = (
             pvwatts_annual / (pvwatts_solrad * 365 * pvwatts_capacity)
             if pvwatts_annual and pvwatts_solrad and pvwatts_capacity
             else None
         )
-
-        monthly_dev_max = None
-        if pvgis.get("monthly_kwh"):
-            devs = [_pct(b, r) for b, r in zip(res["models"]["perez"]["monthly_kwh"], pvgis["monthly_kwh"]) if r]
-            if devs:
-                monthly_dev_max = max(devs, key=abs)
 
         notes = []
         if pvgis:
@@ -104,9 +89,7 @@ def build_rows(results: dict):
             notes.append(f"PVWatts {pvwatts.get('dataset')} ({dist} m){'' if pvwatts.get('trusted') else ' UNTRUSTED'}")
             if pvwatts.get("mismatched_inputs"):
                 notes.append(f"PVWatts mismatched inputs: {', '.join(pvwatts['mismatched_inputs'])}")
-            if breos_pr is None:
-                notes.append("BREOS POA/nameplate missing: run validation/run_breos.py to populate PR")
-            elif pvwatts_capacity and breos_capacity != pvwatts_capacity:
+            if pvwatts_capacity and breos_capacity != pvwatts_capacity:
                 notes.append(f"PR uses own DC nameplates: BREOS {breos_capacity} kW, PVWatts {pvwatts_capacity} kW")
 
         rows.append(
@@ -115,43 +98,29 @@ def build_rows(results: dict):
                 "name": ref.get("name", key),
                 "iso": iso,
                 "perez": perez,
-                "perez_mid": perez_mid,
+                "perez_mid": annual["perez_mid"],
                 "perez_diffuse": perez_diffuse,
-                "physical_delta": _pct(perez_physical, perez_diffuse) if perez_physical is not None else None,
-                "martin_ruiz_delta": _pct(perez_martin_ruiz, perez_diffuse) if perez_martin_ruiz is not None else None,
+                "physical_delta": _pct(annual["perez_physical"], perez_diffuse),
+                "martin_ruiz_delta": _pct(annual["perez_martin_ruiz"], perez_diffuse),
                 "pvgis": pvgis_annual,
                 "pvgis_dev": _pct(perez, pvgis_annual),
                 "pvgis_dev_iso": _pct(iso, pvgis_annual),
-                "pvgis_dev_mid": _pct(perez_mid, pvgis_annual) if perez_mid is not None else None,
-                "pvgis_dev_diffuse": _pct(perez_diffuse, pvgis_annual) if perez_diffuse is not None else None,
-                "perez_roof": perez_roof,
-                "roof_delta": _pct(perez_roof, perez) if perez_roof is not None else None,
-                "sapm_roof_delta": _pct(perez_sapm_roof, perez) if perez_sapm_roof is not None else None,
-                "bifacial_gain": (
-                    _pct(bifacial_rear, bifacial_front)
-                    if bifacial_front is not None and bifacial_rear is not None
-                    else None
-                ),
+                "pvgis_dev_mid": _pct(annual["perez_mid"], pvgis_annual),
+                "pvgis_dev_diffuse": _pct(perez_diffuse, pvgis_annual),
+                "roof_delta": _pct(annual["perez_roof"], perez),
+                "sapm_roof_delta": _pct(annual["perez_sapm_roof"], perez),
+                "bifacial_gain": _pct(annual["bifacial_rear"], annual["bifacial_front"]),
                 "nameplate_mono": nameplate_mono,
                 "nameplate_bifacial_front": nameplate_bifacial_front,
                 "nameplate_bifacial_rear": nameplate_bifacial_rear,
-                "nameplate_front_delta": (
-                    _pct(nameplate_bifacial_front, nameplate_mono)
-                    if nameplate_bifacial_front is not None and nameplate_mono is not None
-                    else None
-                ),
-                "nameplate_rear_delta": (
-                    _pct(nameplate_bifacial_rear, nameplate_bifacial_front)
-                    if nameplate_bifacial_rear is not None and nameplate_bifacial_front is not None
-                    else None
-                ),
+                "nameplate_front_delta": _pct(nameplate_bifacial_front, nameplate_mono),
+                "nameplate_rear_delta": _pct(nameplate_bifacial_rear, nameplate_bifacial_front),
                 "pvwatts": pvwatts_annual,
                 "pvwatts_trusted": bool(pvwatts_annual and pvwatts.get("trusted")),
                 "pvwatts_dev": _pct(perez, pvwatts_annual),
                 "breos_pr": breos_pr,
                 "pvwatts_pr": pvwatts_pr,
-                "pvwatts_pr_dev": _pct(breos_pr, pvwatts_pr) if breos_pr is not None else None,
-                "monthly_dev_max": monthly_dev_max,
+                "pvwatts_pr_dev": _pct(breos_pr, pvwatts_pr),
                 "notes": "; ".join(notes),
                 "monthly_breos": res["models"]["perez"]["monthly_kwh"],
                 "monthly_pvgis": pvgis.get("monthly_kwh"),

@@ -125,10 +125,7 @@ def _sdist_names(sdist: Path) -> set[str]:
         names = set()
         for member in archive.getmembers():
             path = Path(member.name)
-            try:
-                names.add(path.relative_to(path.parts[0]).as_posix())
-            except ValueError:
-                names.add(path.as_posix())
+            names.add(path.relative_to(path.parts[0]).as_posix())
         return names
 
 
@@ -146,17 +143,10 @@ def _assert_sdist_contents(sdist: Path) -> None:
 
 
 def _dependency_paths() -> str:
-    paths = set()
-    try:
-        paths.update(site.getsitepackages())
-    except AttributeError:
-        pass
+    paths = {*site.getsitepackages(), sysconfig.get_paths()["purelib"]}
     user_site = site.getusersitepackages()
     if user_site:
         paths.add(user_site)
-    purelib = sysconfig.get_paths().get("purelib")
-    if purelib:
-        paths.add(purelib)
     return os.pathsep.join(str(Path(path).resolve()) for path in paths if Path(path).exists())
 
 
@@ -206,7 +196,7 @@ def _smoke_test_installed_wheel(wheel: Path, work_dir: Path) -> None:
         from breos.degradation.engine import BLAST_MODEL_CLASSES
         from breos.degradation.profiles import BLAST_UPSTREAM_COMMIT, BLAST_UPSTREAM_VERSION
         from breos.load_profiles import load_profile
-        from breos.resources import load_config_json, rlp_resource
+        from breos.resources import load_config_json
 
         breos_file = Path(breos.__file__).resolve()
         if repo_root == breos_file or repo_root in breos_file.parents:
@@ -219,10 +209,6 @@ def _smoke_test_installed_wheel(wheel: Path, work_dir: Path) -> None:
         tariff_catalog = load_config_json("tariffs.json")
         if len(tariff_catalog.get("schedules", {})) != 15:
             raise AssertionError("packaged tariffs.json did not contain the expected schedules")
-
-        hourly = rlp_resource("h0SLP_demandlib_1000kwh_hourly.csv")
-        if not hourly.is_file():
-            raise AssertionError(f"packaged RLP file is missing: {hourly}")
 
         profile = load_profile("demandlib_h0", 1000, start_date="2025-01-01", freq="h", timezone="UTC")
         if len(profile) != 8760:

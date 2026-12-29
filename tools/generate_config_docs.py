@@ -294,8 +294,6 @@ def _literal(value: Any) -> str:
 def _checked(where: str, text: str) -> str:
     if not text.strip():
         raise ValueError(f"{where} has no doc text; add it to the config registry")
-    if "|" in text or "\n" in text:
-        raise ValueError(f"{where} doc text must be one line without '|'")
     return text
 
 

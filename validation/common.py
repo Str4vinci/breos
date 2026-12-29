@@ -172,8 +172,6 @@ def load_spec():
 
 def find_weather_file(location_key: str):
     """Return the checked-in TMY weather file for a location, or None."""
-    if not WEATHER_DIR.is_dir():
-        return None
     matches = sorted(WEATHER_DIR.glob(f"{location_key}_tmy_*.csv*"))
     return matches[0] if matches else None
 

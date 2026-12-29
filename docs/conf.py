@@ -33,28 +33,16 @@ extensions = [
 
 # --- Source files -----------------------------------------------------------
 
-source_suffix = {
-    ".rst": "restructuredtext",
-    ".md": "markdown",
-}
-master_doc = "index"
 exclude_patterns = ["_build", "Thumbs.db", ".DS_Store", "examples/**", "gallery/sg_execution_times.rst"]
 
 # --- Autosummary / autodoc --------------------------------------------------
 
-autosummary_generate = True
 autodoc_default_options = {
     "members": True,
-    "inherited-members": False,
     "show-inheritance": True,
 }
 autodoc_typehints = "description"
 autodoc_typehints_format = "short"
-napoleon_google_docstring = True
-napoleon_numpy_docstring = True
-napoleon_include_init_with_doc = False
-napoleon_use_param = True
-napoleon_use_rtype = True
 
 # --- Intersphinx ------------------------------------------------------------
 
@@ -94,7 +82,6 @@ sphinx_gallery_conf = {
     "examples_dirs": "examples",
     "gallery_dirs": "gallery",
     "filename_pattern": r"/plot_",
-    "ignore_pattern": r"__init__\.py",
     "subsection_order": [
         "examples/getting_started",
         "examples/pv_design",
@@ -106,7 +93,6 @@ sphinx_gallery_conf = {
     "download_all_examples": False,
     "remove_config_comments": True,
     "abort_on_example_error": True,
-    "only_warn_on_example_error": False,
     "reset_modules": ("gallery_style.reset_style",),
     "image_scrapers": ("gallery_style.scrape",),
     "image_srcset": ["2x"],
@@ -115,7 +101,6 @@ sphinx_gallery_conf = {
     "write_computation_times": False,
     "show_signature": False,
     "default_thumb_file": str(Path(__file__).parent / "_static" / "BREOS.png"),
-    "matplotlib_animations": False,
 }
 
 # --- HTML output ------------------------------------------------------------
@@ -167,9 +152,3 @@ html_context = {
     "github_version": "develop",
     "doc_path": "docs",
 }
-
-# --- Misc -------------------------------------------------------------------
-
-# Silence warnings for references that can't be resolved against external
-# inventories (e.g. internal type aliases that don't intersphinx).
-nitpicky = False

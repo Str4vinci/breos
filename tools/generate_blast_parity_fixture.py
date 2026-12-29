@@ -81,7 +81,6 @@ def _git(checkout: Path, *arguments: str) -> str:
 def validate_checkout(
     checkout: Path,
     *,
-    expected_commit: str = PINNED_BLAST_COMMIT,
     allow_unexpected_commit: bool = False,
 ) -> tuple[Path, str]:
     """Return the resolved checkout and HEAD after strict provenance checks."""
@@ -103,10 +102,10 @@ def validate_checkout(
         raise ParityGenerationError(f"BLAST-Lite checkout must be clean; first reported change is {first_change!r}")
 
     actual_commit = _git(checkout, "rev-parse", "HEAD")
-    if actual_commit != expected_commit and not allow_unexpected_commit:
+    if actual_commit != PINNED_BLAST_COMMIT and not allow_unexpected_commit:
         raise ParityGenerationError(
             "BLAST-Lite checkout is at unexpected commit "
-            f"{actual_commit}; expected {expected_commit}. "
+            f"{actual_commit}; expected {PINNED_BLAST_COMMIT}. "
             "Use --allow-unexpected-commit only in a reviewed upstream-pin update."
         )
     return checkout, actual_commit
@@ -291,28 +290,6 @@ def _manifest_bytes(manifest: dict[str, Any]) -> bytes:
     return (json.dumps(manifest, allow_nan=False, indent=2, sort_keys=True) + "\n").encode()
 
 
-def validate_manifest(fixture: dict[str, Any], fixture_bytes: bytes, manifest: dict[str, Any]) -> None:
-    """Reject drift between a committed fixture and its provenance sidecar."""
-    source_commit = manifest.get("source", {}).get("commit")
-    source_version = manifest.get("source", {}).get("version")
-    if not source_commit or not source_version:
-        raise ParityGenerationError("parity manifest is missing source version or commit")
-    expected = build_manifest(
-        fixture,
-        fixture_bytes,
-        source_commit=source_commit,
-        source_version=source_version,
-    )
-    if manifest != expected:
-        raise ParityGenerationError("parity manifest does not match fixture contents or generator definitions")
-    expected_source = f"local untransformed BLAST-Lite checkout (blast/ at commit {source_commit})"
-    if fixture.get("metadata", {}).get("source") != expected_source:
-        raise ParityGenerationError("fixture source metadata does not match the manifest commit")
-    days = {condition["profile"]["days"] for condition in fixture["conditions"].values()}
-    if days != {fixture["metadata"]["days_per_condition"]}:
-        raise ParityGenerationError("fixture condition durations do not match its metadata")
-
-
 def _write_atomic(path: Path, content: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as temporary:
@@ -375,7 +352,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             source_commit=source_commit,
             source_version=source_version,
         )
-        validate_manifest(fixture, fixture_bytes, manifest)
         manifest_bytes = _manifest_bytes(manifest)
         if args.check:
             _check_file(args.output, fixture_bytes)

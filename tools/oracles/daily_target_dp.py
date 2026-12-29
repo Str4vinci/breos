@@ -199,7 +199,6 @@ class YearlyDailyTargetPlanner:
         decision_boundary: str = "civil_day",
         wear_cost_per_kwh: float = 0.0,
     ) -> None:
-        _refuse_several_inverters(case)
         self.case = case
         self.decision_boundary = decision_boundary
         self.layout = case.configured_instructions()
@@ -421,30 +420,40 @@ def run_daily_target_oracle(
     wear = check_wear_cost(wear_cost_per_kwh)
     backend = execution_backend or case.resolved.cfg.get("execution_backend", "python")
     if planning == "yearly":
-        return _run_yearly(
+        daily_target_problem(case)  # the same table check as the first-year mode
+        planner = YearlyDailyTargetPlanner(
             case,
             target_levels=target_levels,
             soc_states=soc_states,
             free_terminal=free_terminal,
-            tolerance=tolerance,
-            backend=backend,
+            execution_backend=backend,
             decision_boundary=decision_boundary,
             wear_cost_per_kwh=wear,
         )
-    problem = daily_target_problem(case, decision_boundary)
-    started = time.perf_counter()
-    plan = solve_daily_targets(
-        problem,
-        target_levels=target_levels,
-        soc_states=soc_states,
-        free_terminal=free_terminal,
-        execution_backend=backend,
-        wear_cost_per_kwh=wear,
-    )
-    elapsed = time.perf_counter() - started
-    instructions = daily_target_instructions(problem.instructions, problem.day_starts, plan.targets)
-    planned, planned_step_cost = fixed_health_flows(problem, instructions, execution_backend=backend)
-    replay = replay_instructions(case, instructions, planned=planned, tolerance=tolerance, execution_backend=backend)
+        replay = replay_instructions(case, planner, execution_backend=backend)
+        year_plans = tuple(planner.plans)
+        problem, plan, instructions = year_plans[0].problem, year_plans[0].plan, year_plans[0].instructions
+        elapsed = sum(year.solve_seconds for year in year_plans)
+        planned, planned_step_cost = fixed_health_flows(problem, instructions, execution_backend=backend)
+        replay = compare_with_plan(case, replay, planned, tolerance)
+    else:
+        year_plans = ()
+        problem = daily_target_problem(case, decision_boundary)
+        started = time.perf_counter()
+        plan = solve_daily_targets(
+            problem,
+            target_levels=target_levels,
+            soc_states=soc_states,
+            free_terminal=free_terminal,
+            execution_backend=backend,
+            wear_cost_per_kwh=wear,
+        )
+        elapsed = time.perf_counter() - started
+        instructions = daily_target_instructions(problem.instructions, problem.day_starts, plan.targets)
+        planned, planned_step_cost = fixed_health_flows(problem, instructions, execution_backend=backend)
+        replay = replay_instructions(
+            case, instructions, planned=planned, tolerance=tolerance, execution_backend=backend
+        )
     fixed_target = replay_instructions(case, problem.instructions, execution_backend=backend)
     return DailyTargetOracleResult(
         problem=problem,
@@ -458,52 +467,9 @@ def run_daily_target_oracle(
         target_levels=target_grid(target_levels),
         soc_states=int(soc_states),
         free_terminal=free_terminal,
-        decision_boundary=decision_boundary,
+        planning=planning,
         wear_cost_per_kwh=wear,
-    )
-
-
-def _run_yearly(
-    case: ReplayCase,
-    *,
-    target_levels: int | Sequence[float],
-    soc_states: int,
-    free_terminal: bool,
-    tolerance: Tolerance,
-    backend: str,
-    wear_cost_per_kwh: float,
-    decision_boundary: str = "civil_day",
-) -> DailyTargetOracleResult:
-    daily_target_problem(case)  # the same table check as the first-year mode
-    planner = YearlyDailyTargetPlanner(
-        case,
-        target_levels=target_levels,
-        soc_states=soc_states,
-        free_terminal=free_terminal,
-        execution_backend=backend,
-        decision_boundary=decision_boundary,
-        wear_cost_per_kwh=wear_cost_per_kwh,
-    )
-    replay = replay_instructions(case, planner, execution_backend=backend)
-    first = planner.plans[0]
-    planned, planned_step_cost = fixed_health_flows(first.problem, first.instructions, execution_backend=backend)
-    replay = compare_with_plan(case, replay, planned, tolerance)
-    fixed_target = replay_instructions(case, first.problem.instructions, execution_backend=backend)
-    return DailyTargetOracleResult(
-        problem=first.problem,
-        plan=first.plan,
-        instructions=first.instructions,
-        planned=planned,
-        planned_step_cost=planned_step_cost,
-        replay=replay,
-        fixed_target=fixed_target,
-        solve_seconds=sum(plan.solve_seconds for plan in planner.plans),
-        target_levels=target_grid(target_levels),
-        soc_states=int(soc_states),
-        free_terminal=free_terminal,
-        planning="yearly",
-        wear_cost_per_kwh=wear_cost_per_kwh,
-        year_plans=tuple(planner.plans),
+        year_plans=year_plans,
         decision_boundary=decision_boundary,
     )
 

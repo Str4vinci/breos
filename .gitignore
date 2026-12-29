@@ -32,5 +32,3 @@ docs/_build/
 docs/api/generated/
 docs/gallery/
 
-# Local-only working references (do not commit)
-pysam-removal.md

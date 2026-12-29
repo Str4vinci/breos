@@ -67,7 +67,7 @@ import tempfile
 import time
 from copy import deepcopy
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import numpy as np
 import pandas as pd
@@ -135,31 +135,17 @@ _CHILD_BOOTSTRAP = (
 )
 
 
-def _positive_int(text: str) -> int:
-    try:
-        value = int(text)
-    except ValueError:
-        raise argparse.ArgumentTypeError(f"{text!r} is not an integer") from None
-    if value < 1:
-        raise argparse.ArgumentTypeError(f"{value} must be 1 or more")
-    return value
+def _int_at_least(minimum: int) -> Callable[[str], int]:
+    def parse(text: str) -> int:
+        try:
+            value = int(text)
+        except ValueError:
+            raise argparse.ArgumentTypeError(f"{text!r} is not an integer") from None
+        if value < minimum:
+            raise argparse.ArgumentTypeError(f"{value} must be {minimum} or more")
+        return value
 
-
-def _pop_size(text: str) -> int:
-    value = _positive_int(text)
-    if value < MIN_POP_SIZE:
-        raise argparse.ArgumentTypeError(f"{value} is below the smallest population, {MIN_POP_SIZE}")
-    return value
-
-
-def _non_negative_int(text: str) -> int:
-    try:
-        value = int(text)
-    except ValueError:
-        raise argparse.ArgumentTypeError(f"{text!r} is not an integer") from None
-    if value < 0:
-        raise argparse.ArgumentTypeError(f"{value} must be 0 or more")
-    return value
+    return parse
 
 
 def _positive_float(text: str) -> float:
@@ -188,19 +174,19 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--longitude", type=float, default=DEFAULT_LONGITUDE)
     parser.add_argument("--annual-consumption-kwh", type=_positive_float, default=DEFAULT_ANNUAL_CONSUMPTION_KWH)
     parser.add_argument("--resolution", nargs="+", choices=RESOLUTIONS, default=list(RESOLUTIONS))
-    parser.add_argument("--projection-years", type=_positive_int, default=3)
-    parser.add_argument("--pop-size", type=_pop_size, default=8, help=f"At least {MIN_POP_SIZE}")
-    parser.add_argument("--n-gen", type=_positive_int, default=2)
-    parser.add_argument("--seed", type=_non_negative_int, default=42)
+    parser.add_argument("--projection-years", type=_int_at_least(1), default=3)
+    parser.add_argument("--pop-size", type=_int_at_least(MIN_POP_SIZE), default=8, help=f"At least {MIN_POP_SIZE}")
+    parser.add_argument("--n-gen", type=_int_at_least(1), default=2)
+    parser.add_argument("--seed", type=_int_at_least(0), default=42)
     parser.add_argument(
         "--n-procs",
-        type=_positive_int,
+        type=_int_at_least(1),
         default=1,
         help="Workers for the timed runs; above 1 can change timing and candidate order. Parity uses 1.",
     )
     parser.add_argument(
         "--warm-repeats",
-        type=_positive_int,
+        type=_int_at_least(1),
         default=MIN_WARM_REPEATS,
         help=f"Warm children per backend; at least {MIN_WARM_REPEATS} unless --smoke",
     )

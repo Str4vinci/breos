@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from gallery_results import group_digits
+from matplotlib.ticker import ScalarFormatter
 
 STYLE = Path(__file__).with_name("gallery.mplstyle")
 
@@ -25,26 +26,20 @@ def reset_style(gallery_conf: dict[str, Any], fname: str) -> None:
     plt.style.use(STYLE)
 
 
-def _grouped_formatter(base: type) -> type:
-    class Grouped(base):  # type: ignore[misc, valid-type]
-        def __call__(self, x: float, pos: int | None = None) -> str:
-            return group_digits(super().__call__(x, pos), sep=" ")
-
-    Grouped.__name__ = f"Grouped{base.__name__}"
-    return Grouped
+class _Grouped(ScalarFormatter):
+    def __call__(self, x: float, pos: int | None = None) -> str:
+        return group_digits(super().__call__(x, pos), sep=" ")
 
 
 def _group_ticks() -> None:
     import matplotlib.pyplot as plt
-    from matplotlib.ticker import ScalarFormatter
 
-    grouped = _grouped_formatter(ScalarFormatter)
     for number in plt.get_fignums():
         for ax in plt.figure(number).axes:
             for axis in (ax.xaxis, ax.yaxis):
                 formatter = axis.get_major_formatter()
                 if type(formatter) is ScalarFormatter:
-                    formatter.__class__ = grouped
+                    formatter.__class__ = _Grouped
 
 
 def scrape(block: Any, block_vars: dict[str, Any], gallery_conf: dict[str, Any], **kwargs: Any) -> str:

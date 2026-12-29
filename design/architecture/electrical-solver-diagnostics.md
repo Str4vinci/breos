@@ -143,38 +143,17 @@ sum in `solver.total`. Aggregation happens in the parent, independently of
 worker start method or trajectory sampling. CLI JSON and provenance files
 carry the same block. See the result guide for keys and stage names.
 
-## Sanitisation audit
+## Warning scopes
 
-All former `nan_to_num` sites in these two files now consume checked results:
-
-| File and method | Checked values |
-|---|---|
-| `pv/mismatch.py`, `_uniform_curve` | Bare and cabled MPP power, voltage and current; Voc |
-| `_substring_elements.element` | Part short-circuit current |
-| `_half_section.element` | Half-chain part short-circuit current |
-| `_uniform_constrained` | Voltage at a current limit; current at a voltage limit |
-| `current` | Uniform string's IV evaluation |
-| `own_mean_power` | Reference MPP power |
-| `_part_voltage` | Forward part voltage, excluding the breakdown/bypass region |
-| `_HalfSection.__init__` | Half-chain table voltages |
-| `electrical.py`, `string_cable_loss` | Module MPP current, checked upstream in `solar.py` |
-| `_StringGroup.operating` | Cabled Newton MPP; photocurrent no longer sanitised for the lit mask |
-| `_StringGroup.power_at_mpp` | MPP voltage/current, checked at the module or cable solve |
-| `_single_array_power` | Checked MPP values; voltage/current at binding limits |
-| `_parallel_arrays_power` | Checked MPP values, IV currents and Voc |
-| `_GroupSource.__init__`, `current` | Voc and IV current |
-| `_open_circuit_voltage` | Photocurrent lit mask, Voc and summed IV current |
-
-`solar._module_dc_before_losses` also routes its suppressed Newton MPP through
-the helper. The irradiance/temperature and CEC parameter warning scopes in
-`solar.py` remain: these calculate inputs, not operating points. The unrelated
-irradiance, ratio and inverter-power sanitisation there is outside this change.
+The irradiance/temperature and CEC parameter warning scopes in `solar.py`
+calculate inputs, not operating points.
 
 The remaining `errstate(divide="ignore", invalid="ignore")` scopes in the
-two target files cover explicit guarded ratios: concentration with zero
-limiting shade; zero power/current and availability; and repeated points in
-interpolation tables. They do not wrap a solver. Runtime warning suppression
-for the solvers themselves is centralised in `_solver._quiet`.
+`pv/mismatch.py` and `electrical.py` cover explicit guarded ratios:
+concentration with zero limiting shade; zero power/current and availability;
+and repeated points in interpolation tables. They do not wrap a solver. Runtime
+warning suppression for the solvers themselves is centralised in
+`_solver._quiet`.
 
 ## Search evidence
 
@@ -228,6 +207,5 @@ beating the broad peak's 501.7483 W. Its sources' beam irradiances are
 545.6506, 564.7805 and 385.3020 W/m², with no diffuse light; temperatures
 are 24.3954, −3.0563 and 46.2691 °C and scales 0.860487, 0.877083 and 0.880274.
 
-A sensitivity test reduces each peak count to one independently and asserts
-that these same convergence assertions fail. Neither production peak count
-has changed, and neither case misses the production tolerance.
+Neither production peak count has changed, and neither case misses the
+production tolerance.

@@ -9,9 +9,7 @@ degradation carried from one project year into the next. The tariff prices
 the result. Each planned flow is then compared with what the first project
 year delivered.
 
-This is the BREOS counterpart of the legacy ``pvbat/dispatch_replay.py``
-(``07dc0e40``). The legacy replay took explicit power requests. Here the
-control is the instruction arrays, which the dispatch step applies under
+The control is the instruction arrays, which the dispatch step applies under
 every physical limit, and a planned flow is only what the planner expected:
 it never drives the dispatch. A mismatch therefore means production physics
 did not do what the planner's model assumed, for example because a power
@@ -46,7 +44,6 @@ from breos.smart_charging import resolve_instructions
 from breos.tariffs import ResolvedTariff
 from breos.utils import get_hours_per_step
 
-REPLAY_SCHEMA = "breos_dispatch_replay_v2"
 _YEAR_HASH_SCHEMA = b"breos-year-instructions-v1"
 
 # A planned flow, by name, and the results column it is compared with. The
@@ -153,8 +150,7 @@ class ReplayResult:
 
     ``artifacts`` is what the App runner produced: the priced year rows, the
     cost projection (None for a ``[period]`` window), the first year's
-    per-step frame and the projection. ``planned``, ``delivered`` and
-    ``planned_minus_delivered_wh`` hold the flows the caller planned, for the
+    per-step frame and the projection. ``planned_minus_delivered_wh`` holds the flows the caller planned, for the
     first project year only; a power difference is converted to energy over
     the step. ``mismatched_steps`` are the steps where any planned flow missed
     its tolerance, and ``plan_matched`` says there were none. With no planned
@@ -169,14 +165,11 @@ class ReplayResult:
     artifacts: SimulationArtifacts
     instruction_hash: str
     first_year_step_cost: np.ndarray
-    planned: dict[str, np.ndarray]
-    delivered: dict[str, np.ndarray]
     planned_minus_delivered_wh: dict[str, np.ndarray]
     mismatched_steps: tuple[int, ...]
     plan_matched: bool
     tolerances: dict[str, Tolerance]
     year_instruction_hashes: tuple[str, ...] = ()
-    schema: str = REPLAY_SCHEMA
 
 
 def _planned_arrays(planned: Mapping[str, Any], n_steps: int) -> dict[str, np.ndarray]:
@@ -190,15 +183,6 @@ def _planned_arrays(planned: Mapping[str, Any], n_steps: int) -> dict[str, np.nd
             raise ValueError(f"Planned '{name}' must hold {n_steps} finite, non-negative values")
         arrays[name] = array
     return arrays
-
-
-def _tolerances(tolerance: Tolerance | Mapping[str, Tolerance], flows: Mapping[str, Any]) -> dict[str, Tolerance]:
-    if isinstance(tolerance, Tolerance):
-        return {name: tolerance for name in flows}
-    unknown = sorted(set(tolerance) - set(PLANNED_FLOWS))
-    if unknown:
-        raise ValueError(f"Tolerance for unknown flow(s) {', '.join(unknown)}; known: {', '.join(PLANNED_FLOWS)}")
-    return {name: tolerance.get(name, DEFAULT_TOLERANCE) for name in flows}
 
 
 def _combined_hash(instructions: YearInstructions, year_hashes: tuple[str, ...]) -> str:
@@ -215,7 +199,7 @@ def replay_instructions(
     instructions: YearInstructions,
     *,
     planned: Mapping[str, Any] | None = None,
-    tolerance: Tolerance | Mapping[str, Tolerance] = DEFAULT_TOLERANCE,
+    tolerance: Tolerance = DEFAULT_TOLERANCE,
     execution_backend: str | None = None,
 ) -> ReplayResult:
     """Run ``instructions`` through ``case``'s App run and compare the first year with ``planned``.
@@ -227,9 +211,8 @@ def replay_instructions(
     begins, from the state the replay has reached (ADR 0002 A16). ``planned``
     maps names in :data:`PLANNED_FLOWS` to one value per step of the first
     project year, the only year whose per-step frame the run keeps; later
-    years are simulated and priced but not compared. ``tolerance`` is one
-    :class:`Tolerance` for every flow, or one per flow name, with
-    :data:`DEFAULT_TOLERANCE` for a flow it leaves out. A planned power is
+    years are simulated and priced but not compared. ``tolerance``
+    applies to every flow. A planned power is
     compared as energy over the step, so its tolerance is in Wh too. The
     execution backend defaults to the configuration's.
     """
@@ -243,7 +226,7 @@ def replay_instructions(
         if len(year_set) != n_steps:
             raise ValueError(f"The instructions cover {len(year_set)} steps; the tariff's calendar has {n_steps}")
     # Checked before the run, which can take minutes.
-    _tolerances(tolerance, _planned_arrays(planned or {}, n_steps))
+    _planned_arrays(planned or {}, n_steps)
     resolved = (
         case.resolved
         if execution_backend is None
@@ -265,8 +248,6 @@ def replay_instructions(
         artifacts=artifacts,
         instruction_hash=_combined_hash(instructions, year_hashes),
         first_year_step_cost=step_cost,
-        planned={},
-        delivered={},
         planned_minus_delivered_wh={},
         mismatched_steps=(),
         plan_matched=True,
@@ -280,7 +261,7 @@ def compare_with_plan(
     case: ReplayCase,
     replay: ReplayResult,
     planned: Mapping[str, Any],
-    tolerance: Tolerance | Mapping[str, Tolerance] = DEFAULT_TOLERANCE,
+    tolerance: Tolerance = DEFAULT_TOLERANCE,
 ) -> ReplayResult:
     """``replay`` with its first project year compared with ``planned``, as :func:`replay_instructions` compares.
 
@@ -290,7 +271,6 @@ def compare_with_plan(
     frame = replay.artifacts.first_year_results_df
     n_steps = len(frame)
     requested = _planned_arrays(planned, n_steps)
-    tolerances = _tolerances(tolerance, requested)
     hours_per_step = get_hours_per_step(case.resolved.cfg["resolution"])
     delivered = {name: frame[PLANNED_FLOWS[name]].to_numpy(dtype=np.float64) for name in requested}
     mismatched = np.zeros(n_steps, dtype=bool)
@@ -298,16 +278,14 @@ def compare_with_plan(
     for name, values in requested.items():
         to_wh = 1.0 if name.endswith("_wh") else hours_per_step
         differences[name] = (values - delivered[name]) * to_wh
-        allowed = tolerances[name].atol_wh + tolerances[name].rtol * np.abs(delivered[name] * to_wh)
+        allowed = tolerance.atol_wh + tolerance.rtol * np.abs(delivered[name] * to_wh)
         mismatched |= np.abs(differences[name]) > allowed
     return replace(
         replay,
-        planned=requested,
-        delivered=delivered,
         planned_minus_delivered_wh=differences,
         mismatched_steps=tuple(int(step) for step in np.flatnonzero(mismatched)),
         plan_matched=not bool(mismatched.any()),
-        tolerances=tolerances,
+        tolerances={name: tolerance for name in requested},
     )
 
 

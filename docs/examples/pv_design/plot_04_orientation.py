@@ -149,17 +149,13 @@ landscape = grid[grid["model"] == "default"]
 top = landscape["usable_ac_system_production_kwh"].max()
 near = landscape[landscape["usable_ac_system_production_kwh"] >= 0.95 * top]
 flat = landscape[landscape["tilt"] == 0].iloc[0]
-east = landscape[(landscape["azimuth"] == 90) & (landscape["tilt"] == 30)]
+east = landscape[(landscape["azimuth"] == 90) & (landscape["tilt"] == 30)].iloc[0]
 say(
     f"With the default model, {len(near)} of the {len(landscape)} orientations on the 5° map reach at least 95 % of "
     f"the best, spanning tilts {near['tilt'].min():.0f}–{near['tilt'].max():.0f}° and azimuths "
     f"{near['azimuth'].min():.0f}–{near['azimuth'].max():.0f}°. A flat array gives "
-    f"{flat['usable_ac_system_production_kwh'] / top * 100:.0f} % of the best"
-    + (
-        f", and a 30° east-facing roof {east['usable_ac_system_production_kwh'].iloc[0] / top * 100:.0f} %."
-        if len(east)
-        else "."
-    ),
+    f"{flat['usable_ac_system_production_kwh'] / top * 100:.0f} % of the best, "
+    f"and a 30° east-facing roof {east['usable_ac_system_production_kwh'] / top * 100:.0f} %.",
     f"NPV savings range from {money(landscape['npv_savings'].min(), currency)} to "
     f"{money(landscape['npv_savings'].max(), currency)} over the map, and self-consumption from "
     f"{landscape['self_consumption_pct'].min():.1f} % to {landscape['self_consumption_pct'].max():.1f} %: a lower yield "

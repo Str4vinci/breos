@@ -119,7 +119,6 @@ WEEK_COLUMNS = (
     "PV_DC",
     "PV_DC_Curtailed",
 )
-# Keys whose values describe the machine, not the run; --check ignores them.
 # Results do not depend on the dispatch backend, but the provenance names the
 # one that ran. The stored results pin the reference backend, so a result is the
 # same file whether or not Numba is installed. A case that names a backend keeps it.
@@ -197,11 +196,6 @@ def with_overrides(config: Mapping[str, Any], overrides: Mapping[str, Any]) -> d
         else:
             merged[key] = copy.deepcopy(value)
     return merged
-
-
-def first_year_frame(app: Any) -> pd.DataFrame:
-    """The first simulated year, one row per step, from the public accessor."""
-    return app.timeseries()
 
 
 def week_slice(frame: pd.DataFrame, timezone: str, iso_week: int) -> pd.DataFrame:
@@ -415,7 +409,7 @@ def first_home(ctx: Context) -> Output:
     config = ctx.config(QUICKSTART)
     app = ctx.simulate(config)
     result = app.result()
-    frame = first_year_frame(app)
+    frame = app.timeseries()
     timezone = result["provenance"]["timezone"]
     weeks = {"winter": 3, "summer": 27}
     files: dict[str, Any] = {"result.json": result}
@@ -537,7 +531,7 @@ def east_west(ctx: Context) -> Output:
             )
             if battery:
                 continue
-            frame = first_year_frame(app)
+            frame = app.timeseries()
             timezone = result["provenance"]["timezone"]
             for label, week in (("summer", 27), ("winter", 3)):
                 piece = week_slice(frame, timezone, week)[["Datetime", "PV_Production", "Houseload"]]
@@ -556,10 +550,6 @@ def east_west(ctx: Context) -> Output:
             "iso_weeks": {"summer": 27, "winter": 3},
         },
     )
-
-
-# The optical and solar-position choices of configs/examples/recommended-pv.toml,
-# applied to the PV-only example so that only the sky and optics model changes.
 
 
 # What the orientation page reads from each of its ~1900 runs.
@@ -703,9 +693,9 @@ def clipping(ctx: Context) -> Output:
                 }
             )
             if battery == 0 and ratio == min(ratios):
-                distribution = dc_power_distribution(first_year_frame(app), result["pv_kwp"])
+                distribution = dc_power_distribution(app.timeseries(), result["pv_kwp"])
             if battery == 0 and ratio == max(ratios):
-                piece = week_slice(first_year_frame(app), result["provenance"]["timezone"], 27)
+                piece = week_slice(app.timeseries(), result["provenance"]["timezone"], 27)
                 week = piece[["Datetime", "PV_DC", "PV_DC_Curtailed", "PV_Production", "Houseload"]]
     return Output(
         {"ratios.csv": pd.DataFrame(rows), "week_summer.csv": week, "dc_power_distribution.csv": distribution},
@@ -859,7 +849,7 @@ def site_connection(ctx: Context) -> Output:
         ("With site ratings", with_overrides(base, {"export": {**base["export"], **ratings}})),
     ):
         app = ctx.simulate(config)
-        frame = first_year_frame(app)
+        frame = app.timeseries()
         result = app.result()
         export = frame[["PV_AC_Export", "Battery_AC_Export", "Vehicle_AC_Export"]].sum(axis=1)
         rows.append(
@@ -1087,7 +1077,7 @@ def ageing(ctx: Context) -> Output:
         with blast_inputs(inputs):
             app = ctx.simulate(with_overrides(base, selection))
         result = app.result()
-        runs[key] = first_year_frame(app), result
+        runs[key] = app.timeseries(), result
         for entry in result["battery_degradation_history"]:
             simulated.append({"model": key, **entry})
         events = result["battery_end_of_life_events"]
@@ -1311,7 +1301,7 @@ def dispatch_strategies(ctx: Context) -> Output:
         app = ctx.simulate(with_overrides(base, overrides))
         result = app.result()
         rows.append({"strategy": name, **scalars(result)})
-        piece = week_slice(first_year_frame(app), result["provenance"]["timezone"], 6)
+        piece = week_slice(app.timeseries(), result["provenance"]["timezone"], 6)
         piece = piece[["Datetime", "Houseload", "PV_Production", "Import_From_Grid", "Grid_AC_To_Battery",
                        "Battery_SOC_Normalized"]]  # fmt: skip
         piece.columns = ["Datetime", *(f"{name}:{column}" for column in piece.columns[1:])]

@@ -38,7 +38,6 @@ import dataclasses
 import json
 import math
 import re
-import struct
 import subprocess
 import sys
 from pathlib import Path
@@ -51,7 +50,7 @@ import pandas as pd
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
 
-from tools.parity.app_parity import flatten  # noqa: E402
+from tools.parity.app_parity import _bits, flatten  # noqa: E402
 
 GOLDEN_DIR = PROJECT_ROOT / "tests" / "fixtures" / "app_golden"
 SCHEMA = "breos-app-golden-v1"
@@ -507,21 +506,9 @@ def load_golden(name: str) -> dict[str, Any]:
     return json.loads(golden_path(name).read_text())["fields"]
 
 
-def _bits(value: float) -> int:
-    return struct.unpack("<Q", struct.pack("<d", value))[0]
-
-
 def encode(value: Any) -> Any:
     """Return one leaf as a JSON scalar; a float's ``repr`` reads back to the same bits."""
-    if isinstance(value, (bool, np.bool_)):
-        return bool(value)
-    if isinstance(value, (float, np.floating)):
-        return float(value)
-    if isinstance(value, (int, np.integer)):
-        return int(value)
-    if value is None or isinstance(value, str):
-        return value
-    raise TypeError(f"no golden encoding for {type(value).__name__}: {value!r}")
+    return float(value) if isinstance(value, float) else value
 
 
 def compare(name: str, actual: dict[str, Any], expected: dict[str, Any], *, rel: float = 0.0) -> list[str]:

@@ -28,10 +28,7 @@ the ledger is a feasible point of the final program that costs no more
 than the run. ``bound_is_strict`` says whether every reported run is
 covered, and a warning names each one that is not.
 
-This is the BREOS counterpart of the legacy perfect-foresight bound
-(``tools/compute_a2_perfect_foresight_bound.py`` and
-``tools/a2_lp_replay.py`` at ``07dc0e40``). It is a validation tool, not
-public API.
+It is a validation tool, not public API.
 
 What the program keeps exactly, per step:
 
@@ -273,8 +270,6 @@ def load_secants(
     eta = min(1.0, max(0.0, float(inverter_efficiency)))
     scale = min(1.0, max(0.0, float(ac_output_scale)))
     n = len(load_wh)
-    if not math.isfinite(inverter_ac_wh) or eta <= 0.0 or scale <= 0.0:
-        return np.full(n, 1.0 / max(eta * scale, 1e-300)), np.zeros(n)
     pdc0 = inverter_ac_wh / eta
     q, l, c = PVWATTS_CURVE_QUADRATIC, PVWATTS_CURVE_LINEAR, PVWATTS_CURVE_CONSTANT
     peak_dc = math.sqrt(c / q) * pdc0
@@ -484,10 +479,10 @@ def ledger_point(program: LinearProgram, results: pd.DataFrame, hours_per_step: 
     battery_dc = (results["Battery_Discharge_DC"] - results["Battery_Discharge_Loss"]).to_numpy(dtype=np.float64)
     grid_ac = results["Grid_AC_To_Battery"].to_numpy(dtype=np.float64)
     grid_gain = program.eff_charge * program.grid_charge_efficiency
-    discharge = battery_dc / program.eff_discharge if program.eff_discharge > 0.0 else battery_dc
+    discharge = battery_dc / program.eff_discharge
     columns = {
         "pv_dc_to_inverter_wh": results["PV_DC_To_Inverter"].to_numpy(dtype=np.float64),
-        "pv_dc_to_battery_wh": stored_pv / program.eff_charge if program.eff_charge > 0.0 else stored_pv,
+        "pv_dc_to_battery_wh": stored_pv / program.eff_charge,
         "pv_ac_to_load_wh": results["PV_AC_To_Load"].to_numpy(dtype=np.float64),
         "pv_ac_export_wh": results["PV_AC_Export"].to_numpy(dtype=np.float64),
         "battery_ac_to_load_wh": results["Battery_AC_To_Load"].to_numpy(dtype=np.float64),
@@ -662,9 +657,6 @@ def build_linear_program(problem: LpBoundProblem) -> LinearProgram:
     upper[var(_DS)] = cap_stored
     upper[var(_BA)] = cap_dis
     upper[var(_GC)] = cap_grid
-    if eff_c <= 0.0:
-        upper[var(_PB)] = 0.0
-        upper[var(_GC)] = 0.0
 
     import_price = problem.import_price_per_kwh / 1000.0
     export_price = problem.export_price_per_kwh / 1000.0
@@ -727,13 +719,7 @@ def solve_lp_bound(problem: LpBoundProblem) -> LpBound:
     )
 
 
-def lp_instructions(
-    bound: LpBound,
-    problem: LpBoundProblem,
-    *,
-    grid_import_limit_w: float | None = None,
-    threshold_wh: float = ACTION_THRESHOLD_WH,
-) -> DispatchInstructions:
+def lp_instructions(bound: LpBound, problem: LpBoundProblem) -> DispatchInstructions:
     """The schedule as dispatch instructions, for a replay.
 
     A step that grid-charges targets the schedule's end-of-step energy. A
@@ -741,20 +727,19 @@ def lp_instructions(
     that energy, as a reserve. Every other step holds the battery: it may
     not discharge, while surplus PV still charges it, which no instruction
     prevents. Fractions are of the dispatch's window at ``soh_fraction``.
-    The site limit defaults to the problem's.
     """
     emin, emax = problem.window()
     span = emax - emin
     energy = bound.schedule["battery_energy_end_wh"]
     fraction = np.clip(np.divide(energy - emin, span, out=np.zeros_like(span), where=span > 0.0), 0.0, 1.0)
-    charging = bound.schedule["grid_ac_to_battery_wh"] > threshold_wh
-    discharging = (bound.schedule["battery_discharge_stored_wh"] > threshold_wh) & ~charging
+    charging = bound.schedule["grid_ac_to_battery_wh"] > ACTION_THRESHOLD_WH
+    discharging = (bound.schedule["battery_discharge_stored_wh"] > ACTION_THRESHOLD_WH) & ~charging
     return DispatchInstructions(
         discharge_allowed=discharging,
         reserve_fraction=np.where(discharging, fraction, 0.0),
         grid_target_fraction=np.where(charging, fraction, np.nan),
         grid_charge_efficiency=problem.grid_charge_efficiency or 1.0,
-        grid_import_limit_w=problem.grid_import_limit_w if grid_import_limit_w is None else grid_import_limit_w,
+        grid_import_limit_w=problem.grid_import_limit_w,
     )
 
 
@@ -790,8 +775,6 @@ class CoveredRun:
 
     name: str
     replay: ReplayResult
-    min_soh_fraction: float
-    replacements: int
     covered: bool
     reason: str | None
 
@@ -875,8 +858,6 @@ def _covered_run(name: str, replay: ReplayResult, problem: LpBoundProblem, progr
     return CoveredRun(
         name=name,
         replay=replay,
-        min_soh_fraction=health,
-        replacements=replacements,
         covered=covered,
         reason="; ".join(reasons) or None,
     )
@@ -905,12 +886,8 @@ def run_lp_bound(
     harder. ``"opening"`` keeps the opening health, which covers no run
     that fades. A number is a floor health fraction.
 
-    Each reported run is checked, not assumed: it is covered only if its
-    ledger is a feasible point of the final program that costs no more
-    than the run did (:class:`CoveredRun`). A run that replaced its battery
-    in the first year, or grid-charged in a way the program does not allow,
-    fails that check. When a reported run is not covered, a warning says
-    so and ``bound_is_strict`` is False.
+    A warning names each reported run the bound does not cover
+    (:class:`CoveredRun`), and ``bound_is_strict`` is then False.
     """
     if "floor_soh_fraction" in problem_overrides:
         raise TypeError("Set the floor health with 'floor_soh', not 'floor_soh_fraction'")

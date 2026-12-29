@@ -125,8 +125,6 @@ say(
 # premium once. It does not charge PV and stationary storage again.
 
 adjusted = comparisons["household_adjusted_npv"]
-# Read-only transition for this stored artifact: the maintainer regenerates
-# it on a clean tree. Public results expose only vehicle_benefit.
 benefit = comparisons["vehicle_benefit"]
 values = [comparisons["system_npv"], adjusted["npv"], benefit["npv"]]
 fig, ax = plt.subplots(figsize=(8, 4))
