@@ -64,20 +64,13 @@ class InverterConversion:
             curve_eff = _NO_CURVE_EFF
         elif curve_eff.ndim != 2 or curve_eff.shape[1] != curve_ac.size or curve_eff.shape[0] < 1:
             raise ValueError("curve_eff must hold one row of len(curve_ac) efficiencies per voltage")
-        k = float(self.ac_cable_k_per_w)
-        if not math.isfinite(k) or k < 0.0:
-            raise ValueError("ac_cable_k_per_w must be a finite number of at least 0")
-        row = float(self.curve_row)
-        if not math.isfinite(row) or row < 0.0:
-            raise ValueError("curve_row must be a finite number of at least 0")
-        night = float(self.night_consumption_w)
-        if not math.isfinite(night) or night < 0.0:
-            raise ValueError("night_consumption_w must be a finite number of at least 0")
+        for name in ("ac_cable_k_per_w", "curve_row", "night_consumption_w"):
+            value = float(getattr(self, name))
+            if not math.isfinite(value) or value < 0.0:
+                raise ValueError(f"{name} must be a finite number of at least 0")
+            object.__setattr__(self, name, value)
         object.__setattr__(self, "curve_ac", curve_ac)
         object.__setattr__(self, "curve_eff", curve_eff)
-        object.__setattr__(self, "curve_row", row)
-        object.__setattr__(self, "ac_cable_k_per_w", k)
-        object.__setattr__(self, "night_consumption_w", night)
 
     @classmethod
     def build(
@@ -151,8 +144,10 @@ class AcCable:
     conductor_temp_c: Optional[float] = None
 
     def __post_init__(self) -> None:
-        for name in ("length_m", "cross_section_mm2", "voltage_v", "power_factor"):
+        for name in ("length_m", "cross_section_mm2", "voltage_v", "power_factor", "conductor_temp_c"):
             value = getattr(self, name)
+            if value is None and name == "conductor_temp_c":
+                continue
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
                 raise ValueError(f"{name} must be a finite number")
         if self.length_m < 0:
@@ -167,12 +162,6 @@ class AcCable:
             raise ValueError(
                 f"conductor must be one of {sorted(CONDUCTOR_RESISTIVITY_20C_OHM_M)}, got {self.conductor!r}"
             )
-        if self.conductor_temp_c is not None and (
-            isinstance(self.conductor_temp_c, bool)
-            or not isinstance(self.conductor_temp_c, (int, float))
-            or not math.isfinite(self.conductor_temp_c)
-        ):
-            raise ValueError("conductor_temp_c must be a finite number")
 
     @property
     def conductor_c(self) -> float:
@@ -570,7 +559,7 @@ def convert_units(
         reads_rows = conversion.curve_ac.size > 0 and conversion.curve_eff.shape[0] > 1
         ac, _, clip = _calculate_dc_ac_power_arrays(
             dc,
-            _step_cap(units.ac_capacity_w[i], hours_per_step),
+            units.ac_capacity_w[i] * hours_per_step,
             efficiencies[i],
             1.0,
             conversion=conversion,
@@ -605,10 +594,6 @@ def convert_units(
         inverters=tuple(inverters),
         feeder_cable_loss=gross - delivered,
     )
-
-
-def _step_cap(power_w: float, hours_per_step: float) -> float:
-    return power_w * hours_per_step
 
 
 def dc_power_for_ac_output(

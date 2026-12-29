@@ -16,6 +16,11 @@ import numpy as np
 
 from breos._rainflow import Point, RainflowCounter, RawCycle
 from breos.degradation import _rainflow_kernel as _rk
+from breos.degradation.native import (
+    _get_degradation_params,
+    _update_battery_soh_from_cycles,
+    update_battery_soh_calendar,
+)
 
 if TYPE_CHECKING:
     from breos.degradation.engine import BlastEngine
@@ -30,11 +35,12 @@ class _NativeRainflowCounter:
     """The energy balance's rainflow count, day by day, on :class:`breos._rainflow.RainflowCounter`.
 
     A run's first day starts from an anchor at the starting SOC, sample 0;
-    sample k is k steps later. Ranges are compared on percent SOC, as
-    ``_detect_cycles_rainflow_arrays`` counts them, with swings that differ only
-    by rounding taken as equal, and cycles shallower than 1 % are dropped. The final half cycles remain pending until the caller
-    closes the whole simulation, and the open count round-trips through
-    :meth:`snapshot`, so daily stepping does not rescan the run history.
+    sample k is k steps later. Ranges are compared on percent SOC,
+    with swings that differ only by rounding taken as equal, and
+    cycles shallower than 1 % are dropped. The final half cycles remain
+    pending until the caller closes the whole simulation, and the open count
+    round-trips through :meth:`snapshot`, so daily stepping does not rescan
+    the run history.
     """
 
     def __init__(self, state: Mapping[str, Any] | None = None) -> None:
@@ -119,8 +125,7 @@ class _NativeRainflowCounter:
         step_seconds = self._step_seconds
         records: list[dict[str, float | int]] = []
         for (soc1, index1), (soc2, index2), count in cycles:
-            # Match _detect_cycles_rainflow_arrays, which counts on percent SOC
-            # and converts the range back to a fraction. Computing the range
+            # Count on percent SOC and convert the range back to a fraction. Computing the range
             # directly on fractions can put a 1% cycle just below the minimum
             # through floating-point rounding.
             doc = abs(soc1 * 100.0 - soc2 * 100.0) / 100.0
@@ -378,10 +383,6 @@ class DegradationLifecycle(Protocol):
     def tracking_fields(self, step: DegradationStep) -> dict[str, Any]: ...
 
 
-CycleStep = Callable[..., tuple[float, float, float]]
-CalendarStep = Callable[..., tuple[float, float, float]]
-
-
 class NativeDegradationAdapter:
     """Lifecycle adapter for BREOS' native Naumann/Lam state handling."""
 
@@ -392,12 +393,6 @@ class NativeDegradationAdapter:
         initial_soh_fraction: float,
         initial_fec: float,
         initial_calendar_seconds: float,
-        k0_fraction: float,
-        activation_energy: float,
-        soc_exponent: float,
-        time_exponent: float,
-        cycle_step: CycleStep,
-        calendar_step: CalendarStep,
         initial_rainflow_state: Mapping[str, Any] | None = None,
         rainflow_kernel: Callable[..., int] | None = None,
     ) -> None:
@@ -406,12 +401,7 @@ class NativeDegradationAdapter:
         self._soh = float(initial_soh_fraction)
         self._fec = float(initial_fec)
         self._calendar_seconds = float(initial_calendar_seconds)
-        self._k0_fraction = float(k0_fraction)
-        self._activation_energy = float(activation_energy)
-        self._soc_exponent = float(soc_exponent)
-        self._time_exponent = float(time_exponent)
-        self._cycle_step = cycle_step
-        self._calendar_step = calendar_step
+        self.calendar_parameters = _get_degradation_params(model_key)
         self._rainflow: _NativeRainflowCounter = (
             _NativeRainflowCounter(initial_rainflow_state)
             if rainflow_kernel is None
@@ -419,18 +409,19 @@ class NativeDegradationAdapter:
         )
 
     def step(self, day: DegradationDay) -> DegradationStep:
+        k0_fraction, activation_energy, time_exponent, soc_exponent = self.calendar_parameters
         cycles = self._rainflow.step(day)
-        soh_after_cycle, cycle_degradation, self._fec = self._cycle_step(
+        soh_after_cycle, cycle_degradation, self._fec = _update_battery_soh_from_cycles(
             self._soh,
             cycles,
             fec_cum=self._fec,
         )
-        self._soh, calendar_degradation, self._calendar_seconds = self._calendar_step(
+        self._soh, calendar_degradation, self._calendar_seconds = update_battery_soh_calendar(
             soh_after_cycle,
-            k0_frac=self._k0_fraction,
-            Ea=self._activation_energy,
-            n=self._soc_exponent,
-            cal_b=self._time_exponent,
+            k0_frac=k0_fraction,
+            Ea=activation_energy,
+            n=soc_exponent,
+            cal_b=time_exponent,
             T_cell_C=day.mean_temperature_c,
             cumulative_cal_seconds=self._calendar_seconds,
             dt_days=(len(day.soc) * day.step_seconds) / 86400.0,
@@ -448,7 +439,7 @@ class NativeDegradationAdapter:
     def finalize_cycles(self) -> DegradationStep:
         """Charge pending terminal half cycles without adding calendar aging."""
         cycles = self._rainflow.finish()
-        self._soh, cycle_degradation, self._fec = self._cycle_step(
+        self._soh, cycle_degradation, self._fec = _update_battery_soh_from_cycles(
             self._soh,
             cycles,
             fec_cum=self._fec,

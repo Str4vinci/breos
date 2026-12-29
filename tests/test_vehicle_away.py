@@ -283,8 +283,6 @@ def test_closure_helper_catches_away_or_boundary_corruption(column):
 def test_vehicle_carry_validation():
     index = pd.date_range("2025-06-01", periods=1, freq="h", tz="UTC")
     resolved = timeline(index, [False])
-    with pytest.raises(ValueError, match="not both"):
-        run(resolved, vehicle(), "python", carry=VehicleCarry(32000.0), initial_vehicle_energy_wh=20000.0)
     with pytest.raises(ValueError, match="must be a bool"):
         run(resolved, vehicle(), "python", carry=replace(VehicleCarry(32000.0), plugged="false"))
 

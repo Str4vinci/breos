@@ -610,12 +610,8 @@ L_VEHICLE_AWAY_CHARGE_LOSS = _ROW["Vehicle_Away_Charge_Loss"]
 L_PV_ORIGIN_VEHICLE_DRIVE_ENERGY = _ROW["PV_Origin_Vehicle_Drive_Energy"]
 L_GRID_ORIGIN_VEHICLE_DRIVE_ENERGY = _ROW["Grid_Origin_Vehicle_Drive_Energy"]
 L_VEHICLE_CAPACITY_WINDOW_LOSS = _ROW["Vehicle_Capacity_Window_Loss"]
-L_VEHICLE_REPLACEMENT_ENERGY_REMOVED = _ROW["Vehicle_Replacement_Energy_Removed"]
-L_VEHICLE_REPLACEMENT_ENERGY_ADDED = _ROW["Vehicle_Replacement_Energy_Added"]
 L_PV_ORIGIN_VEHICLE_CAPACITY_WINDOW_LOSS = _ROW["PV_Origin_Vehicle_Capacity_Window_Loss"]
 L_GRID_ORIGIN_VEHICLE_CAPACITY_WINDOW_LOSS = _ROW["Grid_Origin_Vehicle_Capacity_Window_Loss"]
-L_PV_ORIGIN_VEHICLE_REPLACEMENT_ENERGY_REMOVED = _ROW["PV_Origin_Vehicle_Replacement_Energy_Removed"]
-L_GRID_ORIGIN_VEHICLE_REPLACEMENT_ENERGY_REMOVED = _ROW["Grid_Origin_Vehicle_Replacement_Energy_Removed"]
 L_PV_ORIGIN_VEHICLE_CHARGE_STORED = _ROW["PV_Origin_Vehicle_Charge_Stored"]
 L_GRID_ORIGIN_VEHICLE_CHARGE_STORED = _ROW["Grid_Origin_Vehicle_Charge_Stored"]
 L_PV_ORIGIN_VEHICLE_DISCHARGE_DC = _ROW["PV_Origin_Vehicle_Discharge_DC"]
@@ -635,7 +631,6 @@ L_AWAY_ORIGIN_VEHICLE_DISCHARGE_DC = _ROW["Away_Origin_Vehicle_Discharge_DC"]
 L_AWAY_ORIGIN_VEHICLE_AC_TO_LOAD = _ROW["Away_Origin_Vehicle_AC_To_Load"]
 L_AWAY_ORIGIN_VEHICLE_DRIVE_ENERGY = _ROW["Away_Origin_Vehicle_Drive_Energy"]
 L_AWAY_ORIGIN_VEHICLE_CAPACITY_WINDOW_LOSS = _ROW["Away_Origin_Vehicle_Capacity_Window_Loss"]
-L_AWAY_ORIGIN_VEHICLE_REPLACEMENT_ENERGY_REMOVED = _ROW["Away_Origin_Vehicle_Replacement_Energy_Removed"]
 
 
 def lfp_capacity_factor(T_C: float) -> float:
@@ -694,7 +689,6 @@ def compute_cell_temperature(
     Returns:
         Cell temperature (C)
     """
-    # Heat from charging: fraction (1 - eta_charge) is lost as heat
     P_loss_charge = charge_power_w * (1.0 - charge_eff)
     # Heat from discharging: battery delivers more internally than reaches load
     P_loss_discharge = discharge_power_w * (1.0 - discharge_eff)
@@ -2437,7 +2431,6 @@ def _dispatch_day(
             pv_production = pv_dc_power - pv_dc_curtailed - pv_direct_inverter_loss
             battery_energy_delta = battery_energy - battery_energy_beginning
 
-            # Compute cell temperature via lumped thermal model
             if thermal_resistance_k_per_w > 0:
                 # The ledger is in Wh; convert to W for the thermal calculation
                 charge_power_w = battery_charge_input * steps_per_hour
@@ -2743,9 +2736,6 @@ def _dispatch_day_candidates(
     discharge_allowed, _, _, export_soc_floor, grid_eff, grid_import_cap_wh = instructions
     for c in range(len(start_energies)):
         level = candidate_levels[c]
-        # Written only on a step the site import limit leaves short, so the
-        # last candidate's entries would stay.
-        matrix[L_SITE_LOAD_UNSERVED, lo:hi] = 0.0
         _shared_dispatch_day(
             matrix,
             lo,

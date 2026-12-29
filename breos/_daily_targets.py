@@ -1,7 +1,7 @@
 """One grid-charge target per day, chosen by a gridded dynamic program.
 
-This is private groundwork for daily-persistence smart charging (plan step
-7), not public API. It ports the daily-target dynamic program of the legacy
+The planner of daily-persistence smart charging, not public API. It ports
+the daily-target dynamic program of the legacy
 research tool (``tools/compute_a2_daily_sc_oracle.py`` at ``07dc0e40``,
 ``solve_daily_sc_schedule``). The policy class is the fixed-target
 instruction layout with one change: every charge step of a day takes that
@@ -35,12 +35,6 @@ Days are civil days (ADR 0002 A1), given as the resolved tariff's
 start of one charge window to the start of the next
 (:func:`charge_window_day_starts`).
 The planner only needs a partition of the steps.
-Production still advances health on positional degradation windows, so a
-closed-loop controller that plans civil days will run a degradation window
-in two ``_dispatch_day`` calls when a civil day starts inside it. Carrying
-the stored energy and both origins from the first call into the second gives
-the same energy as one call. The day-close replacement path must then take
-``battery_energy_beginning`` from the call that holds the window's last step.
 
 Two choices depart from the legacy tool on purpose. The terminal refill is
 priced at the cheapest step that may grid-charge, not the cheapest step of
@@ -63,30 +57,26 @@ only. At 0, the default, every decision is the one the planner makes without it.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from numbers import Integral, Real
 from typing import Any, Callable, Sequence
 
 import numpy as np
 
 from breos._dispatch import (
-    L_PV_AC_EXPORT,
-    L_SITE_LOAD_UNSERVED,
-    R_GRID_IMPORT,
     _day_arguments,
     _dispatch_day_candidates,
     lfp_capacity_factor,
 )
 from breos.battery import (
     BatteryConfig,
-    _dispatch_no_battery_vectorized,
     _pv_inverter_conversion,
     _read_only_view,
     _ResultBuffers,
     _step_energy_cap,
 )
 from breos.dispatch_instructions import DispatchInstructions
-from breos.execution import is_pv_only_dispatch, validate_execution_backend
+from breos.execution import validate_execution_backend
 from breos.tariffs import ResolvedTariff
 from breos.utils import get_hours_per_step
 
@@ -349,7 +339,6 @@ class DailyTargetPlan:
     terminal_cost: float
     start_energy_wh: float
     end_energy_wh: float
-    soc_grid_wh: np.ndarray = field(repr=False)
     wear_cost: float = 0.0
     unserved_wh: float = 0.0
 
@@ -411,9 +400,7 @@ class _DayEvaluator:
             config = replace(config, inverter_conversion=replace(config.conversion, night_consumption_w=0.0))
         cap_wh = _step_energy_cap(config.inverter_ac_capacity_w, hours)
         pv_chain = None
-        if config.coupling == "ac" and not is_pv_only_dispatch(
-            config.nominal_energy_wh, config.max_soc, config.min_soc
-        ):
+        if config.coupling == "ac":
             # An AC-coupled battery's PV inverter does not depend on it, so the
             # forecast PV converts once, on the scalar curve row at the full
             # rating, as the dispatch below runs (ADR 0004 M7, ADR 0007 D9).
@@ -457,17 +444,11 @@ class _DayEvaluator:
             if isinstance(value, np.ndarray) and value.ndim == 1 and len(value) == n_steps
         ]
 
-    def run(self, day: int, energy_wh: float, level: int) -> tuple[float, float]:
-        """``(cost, end_energy_wh)`` of ``day`` from ``energy_wh`` at target level ``level``.
-
-        ``cost`` is what the planner minimises: the day's import cost less
-        export revenue, plus its wear cost.
-        """
-        money, wear, end_energy, _unserved = self.run_priced(day, energy_wh, level)
-        return money + wear, end_energy
-
     def run_priced(self, day: int, energy_wh: float, level: int) -> tuple[float, float, float, float]:
-        """``(import cost less export revenue, wear cost, end_energy_wh, unserved_wh)`` of one day, as :meth:`run`."""
+        """``(import cost less export revenue, wear cost, end_energy_wh, unserved_wh)`` of one day.
+
+        The planner minimises the first two together.
+        """
         money, wear, end, unserved = self.run_many(day, np.array([float(energy_wh)]), np.array([level], dtype=np.int64))
         return float(money[0]), float(wear[0]), float(end[0]), float(unserved[0])
 
@@ -540,15 +521,6 @@ def _neighbours(grid: np.ndarray, energies_wh: np.ndarray) -> np.ndarray:
     return np.flatnonzero(used[: len(grid)])
 
 
-def _window_cost(matrix: np.ndarray, problem: DailyTargetProblem, lo: int, hi: int) -> float:
-    """Import cost less export revenue of steps ``[lo, hi)`` as ``matrix`` holds them."""
-    money_w = float(
-        matrix[R_GRID_IMPORT, lo:hi] @ problem.import_price_per_kwh[lo:hi]
-        - matrix[L_PV_AC_EXPORT, lo:hi] @ problem.export_price_per_kwh[lo:hi]
-    )
-    return money_w * problem.hours_per_step / 1000.0
-
-
 def check_wear_cost(value: float, name: str = "wear_cost_per_kwh") -> float:
     """``value`` as a float, if it is a finite wear cost of at least 0."""
     if isinstance(value, bool) or not isinstance(value, Real):
@@ -591,8 +563,7 @@ def solve_daily_targets(
     import and export money of ``stage_cost``. At 0, the default, the plan is
     the one the planner makes without it.
 
-    With no battery, or a single level, there is nothing to choose: the days
-    are chained at the lowest level.
+    With a single level there is nothing to choose: the days are chained at it.
     """
     levels = target_grid(target_levels)
     wear_per_kwh = check_wear_cost(wear_cost_per_kwh)
@@ -634,26 +605,6 @@ def solve_daily_targets(
         return np.zeros_like(shortfall) if free_terminal else shortfall * refill_per_wh
 
     n_days = problem.n_days
-    if is_pv_only_dispatch(config.nominal_energy_wh, config.max_soc, config.min_soc):
-        # The PV-only path never reads the instructions, so no level differs.
-        buffers = _ResultBuffers(len(problem.instructions))
-        _dispatch_no_battery_vectorized(
-            buffers,
-            problem.pv_dc_w,
-            problem.load_w,
-            problem.temperature_c,
-            battery_config=config,
-            hours_per_step=problem.hours_per_step,
-            cap_wh=_step_energy_cap(config.inverter_ac_capacity_w, problem.hours_per_step),
-            execution_backend=execution_backend,
-        )
-        stage = sum(
-            _window_cost(buffers.matrix, problem, problem.day_starts[day], problem.day_starts[day + 1])
-            for day in range(n_days)
-        )
-        unserved = float(buffers.matrix[L_SITE_LOAD_UNSERVED].sum()) * problem.hours_per_step
-        return _plan(np.full(n_days, levels[0]), float(stage), 0.0, 0.0, 0.0, soc_grid, unserved_wh=unserved)
-
     evaluator = _DayEvaluator(problem, levels, execution_backend, wear_per_kwh)
     if len(levels) == 1:
         energy, stage, wear, unserved = start, 0.0, 0.0, 0.0
@@ -663,10 +614,10 @@ def solve_daily_targets(
             wear += day_wear
             unserved += day_unserved
         targets = np.full(n_days, levels[0])
-        return _plan(targets, stage, float(terminal_cost(energy)), start, energy, soc_grid, wear, unserved)
+        return _plan(targets, stage, float(terminal_cost(energy)), start, energy, wear, unserved)
 
     if n_days == 0:
-        return _plan(np.empty(0), 0.0, float(terminal_cost(start)), start, start, soc_grid)
+        return _plan(np.empty(0), 0.0, float(terminal_cost(start)), start, start)
 
     # The costs to go are read only at the grid energies on either side of an
     # energy that a day can end at, so each day runs from those alone: first
@@ -760,7 +711,7 @@ def _chain(
         wear += best_wear
         unserved += float(day_short[best_level])
         energy = best_end
-    return _plan(schedule, stage, float(terminal_cost(energy)), start, energy, soc_grid, wear, unserved)
+    return _plan(schedule, stage, float(terminal_cost(energy)), start, energy, wear, unserved)
 
 
 def _of_least_unserved(totals: np.ndarray, short_wh: np.ndarray) -> np.ndarray:
@@ -774,7 +725,6 @@ def _plan(
     terminal: float,
     start_wh: float,
     end_wh: float,
-    soc_grid: np.ndarray,
     wear: float = 0.0,
     unserved_wh: float = 0.0,
 ) -> DailyTargetPlan:
@@ -785,7 +735,6 @@ def _plan(
         terminal_cost=terminal,
         start_energy_wh=float(start_wh),
         end_energy_wh=float(end_wh),
-        soc_grid_wh=soc_grid,
         wear_cost=float(wear),
         unserved_wh=float(unserved_wh),
     )

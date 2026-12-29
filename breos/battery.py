@@ -51,8 +51,6 @@ from breos.constants import (
     default_power_limit_c_rate,
 )
 from breos.degradation.native import (  # noqa: F401  -- the documented primitives stay importable here
-    _get_degradation_params,
-    _update_battery_soh_from_cycles,
     check_carried_calendar_model,
     resistance_to_efficiency,
     update_battery_resistance_calendar,
@@ -83,10 +81,8 @@ if TYPE_CHECKING:
     from breos._battery_span import BatterySpan
     from breos._planner_span import PlannerSpan
     from breos._vehicle_span import VehicleSpan
-    from breos.vehicle.lifecycle import VehicleLifecycle
-
-if TYPE_CHECKING:
     from breos.tariffs import ResolvedTariff
+    from breos.vehicle.lifecycle import VehicleLifecycle
 
 
 def _finite(name: str, value: Any) -> float:
@@ -226,16 +222,9 @@ class BatteryConfig:
     discharge_efficiency: float = DEFAULT_DISCHARGE_EFFICIENCY
     standby_loss_wh: float = DEFAULT_STANDBY_LOSS_WH  # Wh per hour, so a constant draw in W
     enable_replacement: bool = True
-    # False skips the end-of-life swap at the close of the span's final
-    # degradation period only; that period still ages the pack.
     allow_terminal_replacement: bool = True
-    # Skips a swap that leaves the new pack less than this many project
-    # years to serve; 0 skips none. The years that follow this span count
-    # toward what is left.
     replacement_min_remaining_years: float = 0.0
     replacement_years_after_span: int = 0
-    # What a skipped swap does with the old pack: "keep" it in service or
-    # "retire" it and finish the span PV-only.
     skipped_replacement_action: str = "keep"
     calendar_model: str = "naumann_lam_field_calibrated_v2"
     # Resistance fade (opt-in): grows internal resistance daily and derates
@@ -244,7 +233,6 @@ class BatteryConfig:
     enable_resistance_fade: bool = False  # Enable Naumann resistance growth model
     initial_resistance_growth: float = 0.0  # Initial relative resistance growth (fraction, 0=new)
     # Thermal model
-    # K/W for the lumped thermal model; None scales the default with the pack.
     thermal_resistance_k_per_w: float | None = None
     inverter_efficiency: float = 0.96  # Inverter efficiency (for DC→AC conversion)
     # Inverter AC rating (W) shared by PV and battery discharge; AC output is
@@ -252,22 +240,11 @@ class BatteryConfig:
     inverter_ac_capacity_w: Optional[float] = None
     max_charge_power_w: Optional[float] = None
     max_discharge_power_w: Optional[float] = None
-    # Capacity-proportional alternative to the two absolute limits above: the
-    # stored energy changes by at most ``power_limit_c_rate *
-    # nominal_energy_wh`` per hour in either direction, so a sizing sweep keeps
-    # one C-rate instead of one wattage across capacities. The absolute limits
-    # apply at other boundaries, so setting either with a finite rate raises.
-    # None runs at DEFAULT_POWER_LIMIT_C_RATE on a DC-coupled battery without
-    # an absolute limit (effective_power_limit_c_rate); inf removes the limit.
+    # A finite rate with either absolute limit above raises. The default is
+    # resolved by effective_power_limit_c_rate.
     power_limit_c_rate: Optional[float] = None
-    # In-dispatch derate applied to inverter AC output after the part-load
-    # curve and every inverter limit. It stands in for AC-side shortfall the
-    # chain does not model, without moving the clipping threshold or the
-    # part-load ratio, which is why it is not folded into
-    # ``inverter_efficiency``. Bounded to (0, 1]: above 1 the inverter would
-    # exceed its nameplate and emit more AC than the DC entering it. Correct
-    # an under-predicting model on the DC side instead. The default 1.0 is a
-    # no-op and reproduces prior behaviour bit-for-bit.
+    # Applied after the part-load curve and every inverter limit. In (0, 1]:
+    # above 1 the inverter would emit more AC than the DC entering it.
     ac_output_scale: float = 1.0
     # The inverter's measured efficiency curve and AC cable; None keeps the
     # PVWatts part-load curve and no cable. A mapping of its fields is accepted.
@@ -281,10 +258,6 @@ class BatteryConfig:
     # refused with "dc".
     battery_inverter_ac_capacity_w: Optional[float] = None
     battery_inverter_efficiency: Optional[float] = None
-    # The swaps this span may still make; None makes as many as the pack
-    # needs. The crossing after the last allowed swap keeps or retires the
-    # pack, as replacement_limit_action says, with the reason "economic":
-    # the economic decision (ADR 0003 E14) runs one branch per limit.
     replacement_limit: Optional[int] = None
     replacement_limit_action: str = "keep"
     site_import_limit_w: float = field(default=math.inf, kw_only=True)
@@ -705,17 +678,12 @@ class AlignedSimulationInputs:
         A change in PV invalidates any memoized chain; a change in load does
         not, because the chain stops at the inverter terminals.
         """
-        return AlignedSimulationInputs(
-            index=self.index,
+        return replace(
+            self,
             pv_dc_w=self.pv_dc_w * pv_factor if pv_factor != 1.0 else self.pv_dc_w,
             load_w=self.load_w * load_factor if load_factor != 1.0 else self.load_w,
-            temperature_c=self.temperature_c,
-            freq=self.freq,
             pv_chain=self.pv_chain if pv_factor == 1.0 else None,
             pv_chain_key=self.pv_chain_key if pv_factor == 1.0 else None,
-            inverter_ac_derate=self.inverter_ac_derate,
-            inverter_curve_row=self.inverter_curve_row,
-            inverter_units=self.inverter_units,
         )
 
     def with_pv_dc(self, pv_dc: pd.Series) -> "AlignedSimulationInputs":
@@ -729,16 +697,7 @@ class AlignedSimulationInputs:
         """
         if len(pv_dc.index) == 0 or pv_dc.index[0] != self.index[0] or pv_dc.index[-1] != self.index[-1]:
             raise ValueError("pv_dc must start and end where the aligned calendar does")
-        return AlignedSimulationInputs(
-            index=self.index,
-            pv_dc_w=_align_pv_dc(pv_dc, self.index),
-            load_w=self.load_w,
-            temperature_c=self.temperature_c,
-            freq=self.freq,
-            inverter_ac_derate=self.inverter_ac_derate,
-            inverter_curve_row=self.inverter_curve_row,
-            inverter_units=self.inverter_units,
-        )
+        return replace(self, pv_dc_w=_align_pv_dc(pv_dc, self.index), pv_chain=None, pv_chain_key=None)
 
     def _pv_chain_cache_key(
         self,
@@ -1030,55 +989,35 @@ def _build_degradation_lifecycle(
     step should treat as the preceding endpoint. Both adapters consume that
     boundary pair, and a carried snapshot overrides the defaults.
     """
+    state_payload = initial_degradation_state or {}
+    lifecycle: DegradationLifecycle
     if engine_key != "blast":
-        state_payload = initial_degradation_state or {}
-        lifecycle: DegradationLifecycle = NativeDegradationAdapter(
+        lifecycle = NativeDegradationAdapter(
             model_key=battery_config.calendar_model,
             initial_soh_fraction=battery_soh_decimal,
             initial_fec=float(initial_fec),
             initial_calendar_seconds=float(initial_calendar_seconds),
-            **_native_degradation_kwargs(battery_config.calendar_model),
-            cycle_step=_update_battery_soh_from_cycles,
-            calendar_step=update_battery_soh_calendar,
             initial_rainflow_state=state_payload.get("native_rainflow_state"),
             rainflow_kernel=rainflow_kernel,
         )
-        return (
-            lifecycle,
-            float(state_payload.get("day_start_soc_absolute", default_day_start_soc)),
-            float(state_payload.get("day_start_temperature_c", default_day_start_t_cell)),
+    else:
+        if not has_battery:
+            raise ValueError("degradation_engine='blast' requires a configured battery")
+        blast_snapshot = state_payload.get("blast_engine", state_payload)
+        if not blast_snapshot and not math.isclose(battery_config.initial_soh, 100.0):
+            raise ValueError("BLAST starts from a beginning-of-life model unless initial_degradation_state is provided")
+        lifecycle = BlastDegradationAdapter(
+            str(blast_model),
+            initial_state=state_payload,
+            initial_fec=initial_fec,
+            initial_calendar_seconds=initial_calendar_seconds,
+            compiled=rainflow_kernel is not None,
         )
-
-    if not has_battery:
-        raise ValueError("degradation_engine='blast' requires a configured battery")
-
-    state_payload = initial_degradation_state or {}
-    blast_snapshot = state_payload.get("blast_engine", state_payload)
-    if not blast_snapshot and not math.isclose(battery_config.initial_soh, 100.0):
-        raise ValueError("BLAST starts from a beginning-of-life model unless initial_degradation_state is provided")
-    lifecycle = BlastDegradationAdapter(
-        str(blast_model),
-        initial_state=state_payload,
-        initial_fec=initial_fec,
-        initial_calendar_seconds=initial_calendar_seconds,
-        compiled=rainflow_kernel is not None,
-    )
     return (
         lifecycle,
         float(state_payload.get("day_start_soc_absolute", default_day_start_soc)),
         float(state_payload.get("day_start_temperature_c", default_day_start_t_cell)),
     )
-
-
-def _native_degradation_kwargs(calendar_model: str) -> Dict[str, float]:
-    """Map a calendar-model name onto the native adapter's parameter names."""
-    k0_frac, activation_energy, time_exponent, soc_exponent = _get_degradation_params(calendar_model)
-    return {
-        "k0_fraction": k0_frac,
-        "activation_energy": activation_energy,
-        "soc_exponent": soc_exponent,
-        "time_exponent": time_exponent,
-    }
 
 
 def _step_energy_cap(power_w: Optional[float], hours_per_step: float) -> float:
@@ -1185,14 +1124,6 @@ class _ResultBuffers:
         rows = {name: self.matrix[row] for row, name in enumerate(_ROW_COLUMNS)}
         self.columns: Mapping[str, np.ndarray] = _frame_mapping(rows, self.replaced, self.replaced_capacity)
 
-    def zero_fill(self) -> None:
-        """Zero every per-step column the caller is not going to write."""
-        self.matrix.fill(0.0)
-
-    def column_arrays(self) -> Dict[str, np.ndarray]:
-        """Return every per-timestep output column, keyed by its frame name."""
-        return dict(self.columns)
-
     def to_frame(self, rng: pd.DatetimeIndex) -> pd.DataFrame:
         """Assemble the public per-timestep results frame, which takes over ``matrix``.
 
@@ -1215,7 +1146,7 @@ class _ResultBuffers:
 _VEHICLE_COLUMNS = frozenset(name for name in _ROW_COLUMNS if "Vehicle" in name)
 
 
-def _column_sums(columns: Dict[str, np.ndarray], zero_columns: AbstractSet[str] = frozenset()) -> Dict[str, float]:
+def _column_sums(columns: Mapping[str, np.ndarray], zero_columns: AbstractSet[str] = frozenset()) -> Dict[str, float]:
     """Total every column, summing each distinct array only once.
 
     Several names are served by one array: ``Battery_Energy_End`` is the same
@@ -1262,10 +1193,6 @@ _PV_ONLY_ROWS: Tuple[str, ...] = (
 )
 # Rows the meter limits add to a PV-only run.
 _SITE_LIMIT_ROWS: Tuple[str, ...] = ("Site_Load_Unserved", "Site_PV_DC_Curtailed", "Site_Baseline_Grid_Import")
-# Rows a PV-only run fills with values it already wrote under another name.
-_PV_ONLY_ALIASES: Dict[str, str] = {
-    "Inverter_Loss": "PV_Direct_Inverter_Loss",
-}
 
 
 class _PvOnlySummaryBuffers:
@@ -1299,8 +1226,7 @@ class _PvOnlySummaryBuffers:
         rows: Dict[str, np.ndarray] = {name: np.empty(n_steps) for name in _PV_ONLY_ROWS}
         if site_limited:
             rows.update((name, np.zeros(n_steps)) for name in _SITE_LIMIT_ROWS)
-        for alias, name in _PV_ONLY_ALIASES.items():
-            rows[alias] = rows[name]
+        rows["Inverter_Loss"] = rows["PV_Direct_Inverter_Loss"]
         for name in _ROW_COLUMNS:
             rows.setdefault(name, self.zeros)
         # Many columns share these two arrays, so a stray write would show up
@@ -1308,13 +1234,6 @@ class _PvOnlySummaryBuffers:
         self.zeros.flags.writeable = False
         self.replaced.flags.writeable = False
         self.columns: Mapping[str, np.ndarray] = _frame_mapping(rows, self.replaced, self.replaced_capacity)
-
-    def zero_fill(self) -> None:
-        """No-op: unwritten columns are already served by the zero array."""
-
-    def column_arrays(self) -> Dict[str, np.ndarray]:
-        """Return every per-timestep output column, keyed by its frame name."""
-        return dict(self.columns)
 
 
 # What an end-of-life crossing did to the installed pack (ADR 0003 E11, E12):
@@ -1768,9 +1687,8 @@ def _dispatch_no_battery_vectorized(
     whole span, ``(ac, conversion_loss, clipping, night)`` in Wh, which its
     retired steps read instead of converting again (ADR 0004 C12).
     """
-    if steps == slice(None):
-        out.zero_fill()
-    else:
+    # A whole-span fill gets new buffers, whose other rows are already zero.
+    if steps != slice(None):
         assert isinstance(out, _ResultBuffers) and pv_chain is None
         out.matrix[:, steps] = 0.0
 
@@ -2153,51 +2071,30 @@ def _apply_daily_degradation(
                 )
             )
 
-    if not keep_record:
-        aging.day_start_soc = day_end_soc_absolute
-        aging.day_start_t_cell = day_end_t_cell
-        return battery_energy_wh, pv_origin_energy_wh, grid_origin_energy_wh
-    degradation_record = {
-        "Datetime": step_times[step_index],
-        "SOH": aging.soh_percent,
-        "Cycle_Degradation": cycle_degradation_for_row,
-        "Calendar_Degradation": degradation_step.calendar_degradation,
-        "Cumulative_Cycle_Degradation": aging.cumulative_cycle_deg,
-        "Cumulative_Calendar_Degradation": aging.cumulative_cal_deg,
-        "Cumulative_FEC": aging.fec_cum,
-        "Cumulative_FEC_All_Packs": aging.fec_lifetime,
-        "Cumulative_Calendar_Seconds": aging.cumulative_cal_seconds,
-        "Total_Degradation": 1.0 - aging.soh_fraction,
-        "Mean_SOC_Absolute": mean_soc_abs,
-    }
-    degradation_record.update(lifecycle.tracking_fields(degradation_step))
-    if battery_config.enable_resistance_fade:
-        degradation_record["Resistance_Growth"] = aging.resistance_growth
-        # Read after the replacement decision, so a swap row reports the new pack.
-        degradation_record["Effective_RTE"] = aging.eff_charge * aging.eff_discharge
-    degradation_tracking.append(degradation_record)
+    if keep_record:
+        degradation_record = {
+            "Datetime": step_times[step_index],
+            "SOH": aging.soh_percent,
+            "Cycle_Degradation": cycle_degradation_for_row,
+            "Calendar_Degradation": degradation_step.calendar_degradation,
+            "Cumulative_Cycle_Degradation": aging.cumulative_cycle_deg,
+            "Cumulative_Calendar_Degradation": aging.cumulative_cal_deg,
+            "Cumulative_FEC": aging.fec_cum,
+            "Cumulative_FEC_All_Packs": aging.fec_lifetime,
+            "Cumulative_Calendar_Seconds": aging.cumulative_cal_seconds,
+            "Total_Degradation": 1.0 - aging.soh_fraction,
+            "Mean_SOC_Absolute": mean_soc_abs,
+        }
+        degradation_record.update(lifecycle.tracking_fields(degradation_step))
+        if battery_config.enable_resistance_fade:
+            degradation_record["Resistance_Growth"] = aging.resistance_growth
+            # Read after the replacement decision, so a swap row reports the new pack.
+            degradation_record["Effective_RTE"] = aging.eff_charge * aging.eff_discharge
+        degradation_tracking.append(degradation_record)
 
     aging.day_start_soc = day_end_soc_absolute
     aging.day_start_t_cell = day_end_t_cell
     return battery_energy_wh, pv_origin_energy_wh, grid_origin_energy_wh
-
-
-def _replacement_skipped_by(
-    battery_config: BatteryConfig, *, final_period: bool, remaining_steps: int, min_remaining_steps: float
-) -> Optional[str]:
-    """The rule that skips an end-of-life swap at a period close, or None.
-
-    A pack bought with less than the minimum left to serve is not bought.
-    The period closing on the span's last step is its final one, whole or
-    partial; a pack bought there would serve no step. Any positive minimum
-    skips that period too, so it is named first.
-    """
-    return replacement_skip_reason(
-        allow_terminal_replacement=battery_config.allow_terminal_replacement,
-        final_period=final_period,
-        remaining_steps=remaining_steps,
-        min_remaining_steps=min_remaining_steps,
-    )
 
 
 def _build_summary_row(
@@ -2487,7 +2384,7 @@ def _build_simulation_summary(
     """Reduce a completed core run to its annual totals and carry state."""
     buffers = core.buffers
     aging = core.aging
-    columns = buffers.column_arrays()
+    columns = buffers.columns
     # About half of the rows are a vehicle's, and reading them costs most of all: their memory is not touched before.
     column_sums = _column_sums(columns, _VEHICLE_COLUMNS if core.vehicle_carry is None else frozenset())
 
@@ -2597,9 +2494,6 @@ def _simulate_core(
     vehicle_schedule: Optional[VehicleSchedule] = None,
     vehicle_tariff: Optional["ResolvedTariff"] = None,
     grid_import_limit_w: float = math.inf,
-    initial_vehicle_energy_wh: Optional[float] = None,
-    initial_vehicle_pv_origin_energy_wh: Optional[float] = None,
-    initial_vehicle_grid_origin_energy_wh: Optional[float] = None,
     vehicle_carry: Optional[VehicleCarry] = None,
     vehicle_temperature_series: Optional[pd.Series] = None,
     vehicle_allow_terminal_replacement: Optional[bool] = None,
@@ -2702,18 +2596,15 @@ def _simulate_core(
             retired is refused.
 
         vehicle_config, vehicle_schedule: Lower-level vehicle dispatch and
-            its resolved calendar. App remains gated until PR 4. Replacement
+            its resolved calendar. Replacement
             follows its own lifecycle, with same-SOC pack replacement.
         vehicle_tariff: Resolved tariff for vehicle charge/discharge periods.
         grid_import_limit_w: Site limit from [smart_charging], also usable
             without stationary instructions. A vehicle uses the smaller of
             this and an existing instruction limit, without modifying them.
-        initial_vehicle_energy_wh, initial_vehicle_pv_origin_energy_wh,
-            initial_vehicle_grid_origin_energy_wh: On-board starting energy
-            and attributed shares in Wh. Default: departure target, unattributed.
         vehicle_carry: Previous span's energy, origins and last plug state.
-            Pass instead of initial_vehicle values. Without carry the first
-            step starts where its schedule says, with no synthetic boundary.
+            Without it the vehicle starts at its departure target, unattributed,
+            and the first step where its schedule says, with no synthetic boundary.
         vehicle_temperature_series: Independently prepared vehicle cell/ambient
             temperatures, without an indoor model. Otherwise weather.build_battery_temperature_series
             resolves vehicle.battery_temperature (weather uses the input ambient
@@ -2733,20 +2624,8 @@ def _simulate_core(
     if vehicle_carry is not None:
         if vehicle_config is None:
             raise ValueError("vehicle_carry needs a vehicle_config and resolved vehicle_schedule")
-        if any(
-            value is not None
-            for value in (
-                initial_vehicle_energy_wh,
-                initial_vehicle_pv_origin_energy_wh,
-                initial_vehicle_grid_origin_energy_wh,
-            )
-        ):
-            raise ValueError("pass vehicle_carry or initial_vehicle energy/origin values, not both")
         if not isinstance(vehicle_carry.plugged, (bool, np.bool_)):
             raise ValueError("vehicle_carry.plugged must be a bool")
-        initial_vehicle_energy_wh = vehicle_carry.energy_wh
-        initial_vehicle_pv_origin_energy_wh = vehicle_carry.pv_origin_energy_wh
-        initial_vehicle_grid_origin_energy_wh = vehicle_carry.grid_origin_energy_wh
     if vehicle_allow_terminal_replacement is None:
         vehicle_allow_terminal_replacement = (
             True if vehicle_config is None else vehicle_config.allow_terminal_replacement
@@ -2985,8 +2864,6 @@ def _simulate_core(
         # controller decides on it.
         return ControllerBatteryState(
             energy_wh=Battery_Energy_Wh,
-            pv_origin_energy_wh=Battery_PV_Origin_Energy_Wh,
-            grid_origin_energy_wh=Battery_Grid_Origin_Energy_Wh,
             soh_fraction=battery_soh_decimal,
             resistance_growth=aging.resistance_growth,
             charge_efficiency=eff_charge,
@@ -3068,9 +2945,7 @@ def _simulate_core(
         retired_v = False if vehicle_carry is None else vehicle_carry.retired
         capacity_v = vehicle_config.battery_kwh * 1000.0 * initial_vehicle_soh
         energy_v = (
-            vehicle_config.departure_soc * capacity_v
-            if initial_vehicle_energy_wh is None
-            else float(initial_vehicle_energy_wh)
+            vehicle_config.departure_soc * capacity_v if vehicle_carry is None else float(vehicle_carry.energy_wh)
         )
         if (
             not math.isfinite(energy_v)
@@ -3079,26 +2954,24 @@ def _simulate_core(
             <= vehicle_config.max_soc * capacity_v * (1.0 + _CARRY_TOLERANCE)
             or (retired_v and energy_v != 0.0)
         ):
-            raise ValueError("initial_vehicle_energy_wh must be within the vehicle SOC window")
-        pv_v = _carried_origin(
-            initial_vehicle_pv_origin_energy_wh, "initial_vehicle_pv_origin_energy_wh", energy_v, "vehicle energy"
-        )
-        grid_v = _carried_origin(
-            initial_vehicle_grid_origin_energy_wh,
-            "initial_vehicle_grid_origin_energy_wh",
-            energy_v - pv_v,
-            "vehicle energy less its PV origin",
-        )
-        away_v = (
-            0.0
-            if vehicle_carry is None
-            else _carried_origin(
+            raise ValueError("vehicle_carry.energy_wh must be within the vehicle SOC window")
+        pv_v = grid_v = away_v = 0.0
+        if vehicle_carry is not None:
+            pv_v = _carried_origin(
+                vehicle_carry.pv_origin_energy_wh, "vehicle_carry.pv_origin_energy_wh", energy_v, "vehicle energy"
+            )
+            grid_v = _carried_origin(
+                vehicle_carry.grid_origin_energy_wh,
+                "vehicle_carry.grid_origin_energy_wh",
+                energy_v - pv_v,
+                "vehicle energy less its PV origin",
+            )
+            away_v = _carried_origin(
                 vehicle_carry.away_origin_energy_wh,
                 "vehicle_carry.away_origin_energy_wh",
                 grid_v,
                 "the carried vehicle grid origin",
             )
-        )
         vehicle_lifecycle = VehicleLifecycle(
             vehicle_config,
             vehicle_carry,
@@ -3527,8 +3400,6 @@ def _simulate_core(
             if aging.retired:
                 # A retired pack neither charges nor discharges, whatever the
                 # instructions say: the steps are the PV-only system's.
-                # They leave most rows alone, which must then be zero.
-                cast(_ResultBuffers, out).matrix[:, segment_start:segment_end] = 0.0
                 _dispatch_no_battery_vectorized(
                     out,
                     _pv_dc_vals,
@@ -3580,16 +3451,6 @@ def _simulate_core(
             if session is not None:
                 session.complete_segment(_pv_dc_vals, _load_vals, _temp_vals)
             segment_last = segment_end - 1
-            if vehicle_config is not None:
-                vehicle_state["vehicle_was_plugged"] = bool(out.columns["Vehicle_Plugged"][segment_last])
-                vehicle_state["vehicle_energy_wh"] = float(out.columns["Vehicle_Energy_Onboard"][segment_last])
-                vehicle_state["vehicle_pv_origin_wh"] = float(out.columns["Vehicle_PV_Origin_Energy_End"][segment_last])
-                vehicle_state["vehicle_grid_origin_wh"] = float(
-                    out.columns["Vehicle_Grid_Origin_Energy_End"][segment_last]
-                )
-                vehicle_state["vehicle_away_origin_wh"] = float(
-                    out.columns["Vehicle_Away_Origin_Energy_End"][segment_last]
-                )
             Battery_Energy_Wh = float(out.columns["Battery_Energy"][segment_last])
             Battery_PV_Origin_Energy_Wh = float(out.columns["Battery_PV_Origin_Energy_End"][segment_last])
             Battery_Grid_Origin_Energy_Wh = float(out.columns["Battery_Grid_Origin_Energy_End"][segment_last])
@@ -3625,8 +3486,8 @@ def _simulate_core(
             grid_origin_energy_wh=Battery_Grid_Origin_Energy_Wh,
             battery_energy_beginning=battery_energy_beginning,
             surroundings_c=float(_temp_vals[last_step]),
-            replacement_skipped_by=_replacement_skipped_by(
-                battery_config,
+            replacement_skipped_by=replacement_skip_reason(
+                allow_terminal_replacement=battery_config.allow_terminal_replacement,
                 final_period=window_end == n_steps,
                 remaining_steps=steps_after_span + n_steps - window_end,
                 min_remaining_steps=min_remaining_steps,
@@ -3638,8 +3499,6 @@ def _simulate_core(
         battery_soh_decimal = aging.soh_fraction
         eff_charge = aging.eff_charge
         eff_discharge = aging.eff_discharge
-        if window_end - window_start < steps_per_day:
-            break
         window_start = window_end
 
     return _CoreRun(
@@ -3654,7 +3513,7 @@ def _simulate_core(
         vehicle_end_of_life_events=() if vehicle_lifecycle is None else tuple(vehicle_lifecycle.events),
         vehicle_degradation_tracking=[] if vehicle_lifecycle is None else vehicle_lifecycle.tracking,
         controller_carry=None if session is None else session.finish(),
-        controller_instructions=None if session is None else session.executed_instructions(),
+        controller_instructions=None if session is None else session.instructions.executed(),
     )
 
 

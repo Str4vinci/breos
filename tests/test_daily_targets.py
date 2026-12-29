@@ -139,8 +139,8 @@ def _cheapest_schedule_cost(problem, efficiency, wear_cost_per_kwh=0.0):
     for schedule in itertools.product(range(len(levels)), repeat=3):
         energy, cost = 1200.0, 0.0
         for day, level in enumerate(schedule):
-            day_cost, energy = evaluator.run(day, energy, level)
-            cost += day_cost
+            money, wear, energy, _ = evaluator.run_priced(day, energy, level)
+            cost += money + wear
         best = min(best, cost + max(0.0, 4500.0 - energy) * refill_per_wh)
     return best
 

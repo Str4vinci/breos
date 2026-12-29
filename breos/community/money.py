@@ -16,7 +16,6 @@ import numpy as np
 import pandas as pd
 
 from breos.app_config import ResolvedAppConfig, build_costs_dict, inverter_lifetime_arguments
-from breos.community.config import CommunityConfig
 from breos.community.runner import CommunityRun, SiteRun, iter_settlements, settlement_totals_of
 from breos.economics import (
     TerminalHealthCredit,
@@ -101,7 +100,6 @@ class CommunityMoney:
     external ones included. All monetary values are unrounded in ``currency``.
     """
 
-    config: CommunityConfig
     currency: str
     participants: Mapping[str, ParticipantAccount]
     assets: Mapping[str, AssetAccount]
@@ -750,7 +748,6 @@ def price_community(run: CommunityRun, *, retain_year_frames: bool = False) -> C
             totals[column.lower()] = float(annual[column].sum())
     annual.attrs.update(currency=shared.currency, money_schema_version=MONEY_SCHEMA_VERSION, price_basis="nominal_year")
     return CommunityMoney(
-        config,
         shared.currency,
         MappingProxyType(participants),
         MappingProxyType(assets),

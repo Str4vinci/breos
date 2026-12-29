@@ -20,6 +20,7 @@ import numpy as np
 import pandas as pd
 
 from breos._daily_persistence import DailyPersistenceController, daily_persistence_provenance
+from breos.app import App
 from breos.app_config import ResolvedAppConfig, resolve_location
 from breos.app_inputs import (
     AppRuntimeDependencies,
@@ -35,7 +36,7 @@ from breos.community.config import CommunityConfig, HouseholdConfig, _thaw
 from breos.community.settlement import SETTLEMENT_SCHEMA_VERSION, MeterBalances, settle_meter_balances
 from breos.degradation.results import DegradationEngineName, build_degradation_summary_from_state
 from breos.execution import aggregate_jit_cache_states, backend_provenance, config_has_battery
-from breos.load_profiles import LOAD_PROFILE_METADATA_KEY, load_meter_readings, load_profile
+from breos.load_profiles import LOAD_PROFILE_METADATA_KEY, load_meter_readings
 from breos.projection import ProjectionRun, ProjectionYear, replacement_pack, run_projection, starting_pack
 from breos.pv.model_options import solar_position_record, solar_position_warning_scope, warn_solar_position_fallback
 from breos.runners.app import _bifacial_summary, _series_energy_kwh
@@ -49,16 +50,12 @@ from breos.tariffs import ResolvedTariff
 from breos.utils import local_datetime_index
 from breos.weather import (
     WEATHER_METADATA_KEY,
-    build_battery_temperature_series,
-    fetch_tmy_weather_data,
-    load_weather,
-    resample_to_15min,
 )
 
 
 @dataclass(frozen=True)
 class SiteRun:
-    """A site's standalone physics and the unrounded inputs PR 4 will price.
+    """A site's standalone physics and the unrounded inputs its pricing reads.
 
     ``projection`` is absent for a load-only household. Its ``load_w`` and
     ``meters`` hold step flows and its unserved load repeats each year. A
@@ -119,16 +116,6 @@ def iter_settlements(run: CommunityRun) -> Iterator[tuple[int, pd.DataFrame]]:
         frame.attrs["project_year"] = year
         yield year, frame
         del frame
-
-
-def _dependencies() -> AppRuntimeDependencies:
-    return AppRuntimeDependencies(
-        load_profile=load_profile,
-        load_weather=load_weather,
-        fetch_tmy_weather_data=fetch_tmy_weather_data,
-        resample_to_15min=resample_to_15min,
-        build_battery_temperature_series=build_battery_temperature_series,
-    )
 
 
 def _calendar(cfg: Mapping[str, Any], timezone: str) -> pd.DatetimeIndex:
@@ -221,8 +208,6 @@ def _run_household(site: HouseholdConfig, deps: AppRuntimeDependencies, index: p
     load = load_consumption_profile(cfg, deps, site.timezone)
     _check_calendar(pd.DatetimeIndex(load.index), _calendar(cfg, site.timezone))
     values = load.iloc[:, 0].to_numpy(dtype=float, copy=True)
-    if not np.isfinite(values).all() or (values < 0).any():
-        raise ValueError("household load must be finite and nonnegative")
     # Match App's legal-clock load alignment, including repeated annual
     # edges when a UTC weather year differs from the household's civil year.
     aligned = align_simulation_inputs(pd.Series(0.0, index=index), load, freq="15min")
@@ -400,7 +385,7 @@ def run_community(
 ) -> CommunityRun:
     """Run standalone sites for the whole horizon, then settle each year.
 
-    ``config`` is PR 2's parsed configuration. Dependency injection has the
+    ``config`` is the parsed configuration. Dependency injection has the
     same shape as App's and supports offline weather/load providers. All
     projections use per-step years and record meter powers even when a
     price-aware controller runs. No valuation function is called.
@@ -428,7 +413,7 @@ def run_community(
     """
     if retain_settlement_frames and not settle_later_years:
         raise ValueError("retain_settlement_frames needs settle_later_years")
-    deps = deps or _dependencies()
+    deps = deps or App._runtime_dependencies()
     asset_deps = replace(deps, load_profile=_zero_load_profile)
     definitions: dict[str, ResolvedAppConfig | HouseholdConfig] = {
         **{participant.id: participant.site for participant in config.participants},

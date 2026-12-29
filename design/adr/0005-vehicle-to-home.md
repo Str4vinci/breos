@@ -124,7 +124,7 @@ refused by Monte Carlo (`breos/montecarlo.py:429`).
 `eol_percentage` is replaced by `_apply_battery_replacement`
 (`breos/battery.py:1092-1145`), which books the removed and added energy
 and starts the new pack at `max_soc` (`:1127`), unless a guard skips the
-swap (`_replacement_skipped_by`, `:1440`; ADR 0003 E11) and the pack is kept
+swap (`replacement_skip_reason`; ADR 0003 E11) and the pack is kept
 or retired (E12). Economics books each swap at its instant
 (`replacement_booking_time`, `breos/economics.py:277`; E3, E4).
 

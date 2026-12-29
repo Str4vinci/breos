@@ -8,10 +8,6 @@ datasheet. It is a drop-in replacement for
 ``fit_cec_sam`` requires, which is the sole blocker for running BREOS on
 Python 3.14 (no ``cp314`` wheel and no sdist are published).
 
-The fitted parameters are consumed downstream by
-:func:`pvlib.pvsystem.calcparams_cec` and :func:`pvlib.pvsystem.max_power_point`
-exactly as before, so model results are unchanged.
-
 Algorithm
 ---------
 The six reference parameters ``(a, I_L, I_o, R_s, R_sh, Adjust)`` are defined by
@@ -468,8 +464,7 @@ def fit_cec_params(
             adjust, x, residual = result
             five = _from_unknowns(x)
             if residual <= _GAMMA_TOL:
-                i_l_ref, i_o_ref, r_s, r_sh_ref, a_ref = five
-                return CecFitParams((i_l_ref, i_o_ref, r_s, r_sh_ref, a_ref, adjust), _isc_adjustment(Isc, bump))
+                return CecFitParams((*five, adjust), _isc_adjustment(Isc, bump))
             if fallback is None or residual < fallback[1]:
                 fallback = ((five, adjust), residual, bump)
 
@@ -481,7 +476,6 @@ def fit_cec_params(
             RuntimeWarning,
             stacklevel=2,
         )
-        i_l_ref, i_o_ref, r_s, r_sh_ref, a_ref = five
-        return CecFitParams((i_l_ref, i_o_ref, r_s, r_sh_ref, a_ref, adjust), _isc_adjustment(Isc, bump))
+        return CecFitParams((*five, adjust), _isc_adjustment(Isc, bump))
 
     raise RuntimeError("CEC parameter fit did not converge to a physical solution.")

@@ -15,7 +15,7 @@ import sqlite3
 import struct
 import warnings
 import zlib
-from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from dataclasses import fields
 from datetime import date
 from importlib.metadata import PackageNotFoundError, version
@@ -25,7 +25,6 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from breos.dispatch_instructions import DispatchInstructions
 from breos.projection import END_OF_LIFE_RULE, CarryState, RestartRecord
 from breos.utils import package_version
 
@@ -95,15 +94,13 @@ def _add_values(digest: Any, values: Any) -> None:
 
 
 def content_hash(value: Any) -> str:
-    """A sha256 of an input's content: a table, an array, instructions, None or a sequence of them.
+    """A sha256 of an input's content: a table or an array.
 
     A table's index, column names, types and metadata count, because the
     simulation reads them. Where the table came from does not.
     """
     digest = hashlib.sha256(type(value).__name__.encode())
-    if isinstance(value, DispatchInstructions):
-        digest.update(value.instruction_hash().encode())
-    elif isinstance(value, (pd.Series, pd.DataFrame)):
+    if isinstance(value, (pd.Series, pd.DataFrame)):
         names = [str(name) for name in value.columns] if isinstance(value, pd.DataFrame) else [str(value.name)]
         digest.update(json.dumps([names, _without_origin(value.attrs)], sort_keys=True, default=str).encode())
         _add_values(digest, value.index)
@@ -111,10 +108,7 @@ def content_hash(value: Any) -> str:
             _add_values(digest, value.iloc[:, position] if isinstance(value, pd.DataFrame) else value)
     elif isinstance(value, np.ndarray):
         _add_values(digest, value)
-    elif isinstance(value, Sequence) and not isinstance(value, (str, bytes)):
-        for item in value:
-            digest.update(content_hash(item).encode())
-    elif value is not None:
+    else:
         raise TypeError(f"cannot hash an input of type {type(value).__name__}")
     return digest.hexdigest()
 

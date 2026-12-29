@@ -57,11 +57,9 @@ def numba_jit_enabled() -> bool:
 
 def numba_versions() -> dict[str, str]:
     """Return the compiler versions a bit-identity claim is scoped to."""
-    try:
-        import llvmlite
-        import numba
-    except ImportError:
-        return {"numba": "not installed", "llvmlite": "not installed"}
+    import llvmlite
+    import numba
+
     return {"numba": numba.__version__, "llvmlite": llvmlite.__version__}
 
 
@@ -91,14 +89,7 @@ def _cache_event_count(events: Any) -> int:
 
 
 def _kernel() -> Any:
-    """Return the compiled dispatch kernel, importing the compiled module lazily.
-
-    :mod:`breos._numba_dispatch_kernels` imports Numba at its top, so it is
-    imported here rather than above: this module must stay importable without
-    the optional dependency, because :func:`require_numba_dispatch_day` is
-    what turns a missing Numba into a readable error. Python caches the
-    imported module, so later calls cost one lookup.
-    """
+    """Return the compiled dispatch kernel, importing the compiled module lazily."""
     from breos._numba_dispatch_kernels import _dispatch_day_kernel
 
     return _dispatch_day_kernel

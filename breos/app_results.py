@@ -56,13 +56,7 @@ def _monthly_clock(artifacts: SimulationArtifacts, resolved: ResolvedAppConfig, 
     """
     if artifacts.period is not None:
         return resolved.timezone
-    frame = artifacts.first_year_results_df
-    if isinstance(frame.index, pd.DatetimeIndex):
-        index = frame.index
-    elif "Datetime" in frame.columns:
-        index = local_datetime_index(frame["Datetime"])
-    else:
-        return None
+    index = local_datetime_index(artifacts.first_year_results_df["Datetime"])
     if index.tz is None or index.empty:
         return None
     clock = full_year_clock(index, pd.Timestamp(cfg["start_date"]).year, cfg["resolution"], resolved.timezone)
@@ -551,13 +545,10 @@ def _provenance(
         if artifacts.vehicle_households is not None and resolved.vehicle is not None
         else None,
     }
-    # Only runs given repair reports carry the key, so existing results are
-    # unchanged. An empty list is recorded as given.
     if resolved.export is not None and resolved.export.has_site_limit:
         provenance["site_connection"] = resolved.export.site_limit_record()
-    if input_repairs is not None:
+    if input_repairs is not None:  # an empty list is recorded as given
         provenance["input_repairs"] = deepcopy(input_repairs)
-    # Flat-price runs carry no tariff block, so their results are unchanged.
     if artifacts.tariff is not None:
         provenance["tariff"] = deepcopy(artifacts.tariff)
     if artifacts.tariff_changes:
@@ -568,7 +559,6 @@ def _provenance(
         provenance["reference_tariff"] = deepcopy(artifacts.reference_tariff)
     if artifacts.terminal_health is not None:
         provenance["terminal_value"] = deepcopy(artifacts.terminal_health.provenance)
-    # Only [period] runs carry the window, so full-year results are unchanged.
     if artifacts.period is not None:
         provenance["period"] = deepcopy(artifacts.period)
     if artifacts.smart_charging is not None:
@@ -825,7 +815,6 @@ def build_result(
         result.update(end_of_life_fields(artifacts.end_of_life_events, soh_digits))
         decision = artifacts.projection.replacement_decision if artifacts.projection is not None else None
         if decision is not None:
-            # Only an economic decision reports one, so threshold results are unchanged.
             result["battery_replacement_decision"] = replacement_decision_dict(decision)
         result["battery_degradation_history"] = degradation_history_to_dicts(
             artifacts.yearly_df, artifacts.end_of_life_events, resolved, soh_digits

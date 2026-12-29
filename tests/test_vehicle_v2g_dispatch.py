@@ -71,8 +71,7 @@ def run(
         vehicle_config=cfg,
         vehicle_schedule=VehicleSchedule(index, hours, plugged, countdown, zeros, zeros, zeros),
         vehicle_tariff=tariff,
-        initial_vehicle_energy_wh=None if carry is not None else energy,
-        vehicle_carry=carry,
+        vehicle_carry=carry or VehicleCarry(energy, plugged=bool(plugged[0])),
         execution_backend=backend,
         **kwargs,
     )

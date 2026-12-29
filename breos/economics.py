@@ -231,6 +231,13 @@ def replacement_event_cost(battery_kwh: float, cost_per_kwh: float, configured: 
     return price
 
 
+def _price(name: str, value: Any) -> float:
+    """``value`` as a float: a narrow NumPy number would round or overflow in a sum."""
+    if isinstance(value, bool) or not np.isfinite(value) or value < 0.0:
+        raise ValueError(f"{name} must be a finite non-negative number")
+    return float(value)
+
+
 def calculate_costs(
     n_modules: int,
     module_power_w: float,
@@ -315,11 +322,9 @@ def calculate_costs(
 
     installation_cost = cost_params.installation_cost_per_module * n_modules
     for name, amount in (("installation_cost_per_kwp", total_power_kw), ("installation_cost_pv", int(n_modules > 0))):
-        value = getattr(cost_params, name)
-        if isinstance(value, bool) or not np.isfinite(value) or value < 0.0:
-            raise ValueError(f"{name} must be a finite non-negative number")
+        value = _price(name, getattr(cost_params, name))
         if value:
-            installation_cost += float(value) * amount
+            installation_cost += value * amount
     if has_battery:
         installation_cost += cost_params.battery_installation_cost
 
@@ -334,18 +339,15 @@ def calculate_costs(
     else:
         # A PV-only system's inverter, and an AC-coupled system's PV inverter.
         inverter_cost = cost_params.inverter_cost_per_kw_nobatt * inverter_power_kw
-    fixed = {}
-    for name in (
-        "inverter_cost_fixed",
-        "battery_inverter_cost_fixed",
-        "inverter_replacement_labour",
-        "battery_replacement_cost_fixed",
-    ):
-        value = getattr(cost_params, name)
-        if isinstance(value, bool) or not np.isfinite(value) or value < 0.0:
-            raise ValueError(f"{name} must be a finite non-negative number")
-        # A narrow NumPy number would round or overflow the sums below.
-        fixed[name] = float(value)
+    fixed = {
+        name: _price(name, getattr(cost_params, name))
+        for name in (
+            "inverter_cost_fixed",
+            "battery_inverter_cost_fixed",
+            "inverter_replacement_labour",
+            "battery_replacement_cost_fixed",
+        )
+    }
     if isinstance(n_inverters, bool) or n_inverters != int(n_inverters) or n_inverters < 1:
         raise ValueError(f"n_inverters must be a whole number, at least 1, got {n_inverters!r}")
     inverter_count = int(n_inverters) if inverter_power_kw > 0.0 else 0
@@ -361,14 +363,10 @@ def calculate_costs(
             )
         if battery_inverter_ac_capacity_w is None:
             raise ValueError("an AC-coupled battery needs battery_inverter_ac_capacity_w to price its inverter")
-        for name, value in (
-            ("battery_inverter_cost_per_kw", price),
-            ("battery_inverter_ac_capacity_w", battery_inverter_ac_capacity_w),
-        ):
-            if isinstance(value, bool) or not np.isfinite(value) or value < 0.0:
-                raise ValueError(f"{name} must be a finite non-negative number")
-        battery_inverter_count = int(battery_inverter_ac_capacity_w > 0.0)
-        battery_inverter_cost = float(price) * float(battery_inverter_ac_capacity_w) / 1000
+        price = _price("battery_inverter_cost_per_kw", price)
+        battery_inverter_w = _price("battery_inverter_ac_capacity_w", battery_inverter_ac_capacity_w)
+        battery_inverter_count = int(battery_inverter_w > 0.0)
+        battery_inverter_cost = price * battery_inverter_w / 1000
         battery_inverter_cost += battery_inverter_count * fixed["battery_inverter_cost_fixed"]
     elif battery_coupling == "dc" and battery_inverter_ac_capacity_w is not None:
         raise ValueError(
@@ -389,12 +387,8 @@ def calculate_costs(
     if ac_battery:
         total_initial_cost += battery_inverter_cost
 
-    if replacement_cost_per_kwh is not None and (
-        isinstance(replacement_cost_per_kwh, bool)
-        or not np.isfinite(replacement_cost_per_kwh)
-        or replacement_cost_per_kwh < 0.0
-    ):
-        raise ValueError("replacement_cost_per_kwh must be a finite non-negative number")
+    if replacement_cost_per_kwh is not None:
+        _price("replacement_cost_per_kwh", replacement_cost_per_kwh)
     replacement_price = replacement_event_cost(
         battery_capacity_wh / 1000,
         cost_params.battery_cost_per_kwh if replacement_cost_per_kwh is None else replacement_cost_per_kwh,
@@ -1160,8 +1154,6 @@ def discount_cashflows(
     proj.attrs["payback_year"] = find_payback_year(proj)
     proj.attrs["final_npv_savings"] = added["Savings_Cumulative_NPV"][-1]
     proj.attrs["replacement_cost_npv"] = _replacement_npv(replacement, replacement_exponents, discount_rate)
-    for name in ("total_replacement_cost", "inverter_replacements", "total_inverter_replacement_cost"):
-        proj.attrs[name] = flows.attrs[name]
     proj.attrs["lcoe_per_kwh"] = calculate_lcoe_from_projection(
         proj, total_investment=total_investment, discount_rate=discount_rate
     )

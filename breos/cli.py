@@ -59,14 +59,6 @@ from breos.utils import package_version
 _REPORTED_ERRORS = (ImportError, OSError, TypeError, ValueError, RuntimeError, sqlite3.Error)
 
 
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for block in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
-
-
 def _load_config(path: Path) -> dict[str, Any]:
     return _parse_config(path, path.read_bytes())
 
@@ -852,9 +844,6 @@ def _sweep(args: argparse.Namespace) -> int:
         _check_writable([restart_file], make_parents=False)
     if len(runs) > 1 and "auto" in requested_backends:
         _suggest_numba("auto")
-    # Runs that differ only in money keys whose re-pricing gives the same
-    # floats as a new simulation share one simulation: the first run of the
-    # group simulates, and App.revalue prices the others.
     # simulated_by[index] is the run whose simulation prices this one: itself,
     # or the first run of its price group when revalue() can reach it.
     simulated_by = list(range(len(runs)))
@@ -1009,7 +998,7 @@ def _suggest_numba(requested: str | None) -> None:
 
 def _montecarlo(args: argparse.Namespace) -> int:
     from breos.montecarlo import MonteCarloSettings, run_montecarlo
-    from breos.weather import _weather_metadata_sidecar_path
+    from breos.weather import _file_sha256, _weather_metadata_sidecar_path
 
     raw_config = args.config.read_bytes()
     config_digest = hashlib.sha256(raw_config).hexdigest()
@@ -1085,7 +1074,7 @@ def _montecarlo(args: argparse.Namespace) -> int:
     # The weather loader records the digest when it reads the source, which
     # may have changed by the time a long simulation finishes.
     metadata = result.provenance.get("runtime_weather", {}).get("metadata", {})
-    weather_digest = metadata.get("sha256") or _sha256(weather_path)
+    weather_digest = metadata.get("sha256") or _file_sha256(weather_path)
     profile = result.provenance.get("load_profile", {})
     # Links and folders may have changed during a long study.
     _check_output_paths(inputs, outputs)
@@ -1106,9 +1095,9 @@ def _montecarlo(args: argparse.Namespace) -> int:
         "weather_file": str(Path(settings.weather_file).resolve()),
         "weather_file_sha256": weather_digest,
         "runs_csv": str(out_path),
-        "runs_csv_sha256": _sha256(out_path),
+        "runs_csv_sha256": _file_sha256(out_path),
         "yearly_csv": str(yearly_path) if yearly_path is not None else None,
-        "yearly_csv_sha256": _sha256(yearly_path) if yearly_path is not None else None,
+        "yearly_csv_sha256": _file_sha256(yearly_path) if yearly_path is not None else None,
         # A statistic with no defined value is written as null.
         "summary": nonfinite_to_none(result.summary),
         "yield_exceedance": result.yield_exceedance,

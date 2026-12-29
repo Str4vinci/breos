@@ -109,15 +109,11 @@ def _check_currency_change(old: ResolvedAppConfig, currency: str, changes: Mappi
     """Refuse a revaluation into ``currency`` that keeps an amount stated in the run's old currency.
 
     Tables merge key by key, so after a currency change every amount the old
-    run set and the changes do not restate would be read in the new currency:
-    each non-zero cost under ``[costs]``, a non-zero
-    ``battery_replacement_cost``, and each non-zero price list, fixed charge
-    and network-credit amount of a ``[tariff]`` or ``[reference_tariff]`` the
-    run keeps, a support or loan stated as an amount, non-zero ``[export]`` prices, and each non-zero vehicle price.
-    A key set to None, or a table
-    removed, counts as restated. A cost preset carries its own currency and
-    is checked when the new configuration resolves. The planner's wear
-    weight is not a revaluation key, so a non-zero one cannot be restated.
+    run set and the changes do not restate would be read in the new currency.
+    A key set to None, or a table removed, counts as restated. A cost preset
+    carries its own currency and is checked when the new configuration
+    resolves. The planner's wear weight is not a revaluation key, so a
+    non-zero one cannot be restated.
     ``changes`` has normalised keys (:func:`normalize_config_keys`).
     """
     if currency == old.currency:
@@ -306,13 +302,9 @@ class App:
             )
         old_export = old.get("export") or {}
         new_export = config.get("export") or {}
-        if (
-            isinstance(old_export, Mapping)
-            and isinstance(new_export, Mapping)
-            and any(
-                old_export.get(key) != new_export.get(key)
-                for key in ("site_import_limit_kva", "site_export_limit_kva", "site_power_factor")
-            )
+        if isinstance(new_export, Mapping) and any(
+            old_export.get(key) != new_export.get(key)
+            for key in ("site_import_limit_kva", "site_export_limit_kva", "site_power_factor")
         ):
             raise ValueError("revalue() needs the same site connection limits. Build a new App to change them")
         resolved = resolve_app_revaluation(self._resolved, config, sorted(changes.keys() & REVALUATION_KEYS))

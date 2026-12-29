@@ -8,7 +8,7 @@ from breos.battery import BatteryConfig, _build_simulation_summary, _simulate_co
 from breos.dispatch_instructions import DispatchInstructions
 from breos.inverter import InverterConversion, InverterUnits
 from breos.tariffs import TariffPrices, TariffSchedule, resolve_tariff
-from breos.vehicle import VehicleConfig, VehicleSchedule
+from breos.vehicle import VehicleCarry, VehicleConfig, VehicleSchedule
 from tests.backend_parity import BACKENDS, assert_frames_bit_equal
 from tests.energy_conservation import (
     assert_energy_conservation,
@@ -66,7 +66,7 @@ def run_home(pv, load, energy, countdown, mode="v2h", backend="python", freq="h"
         battery_config=battery,
         vehicle_config=cfg,
         vehicle_schedule=schedule(index, hours, countdown),
-        initial_vehicle_energy_wh=energy,
+        vehicle_carry=VehicleCarry(energy),
         execution_backend=backend,
         **kwargs,
     )
@@ -77,8 +77,6 @@ def run_home(pv, load, energy, countdown, mode="v2h", backend="python", freq="h"
         cfg,
         hours,
         initial_energy_wh=energy,
-        initial_pv_origin_wh=kwargs.get("initial_vehicle_pv_origin_energy_wh", 0.0),
-        initial_grid_origin_wh=kwargs.get("initial_vehicle_grid_origin_energy_wh", 0.0),
     )
     return frame
 
@@ -161,7 +159,7 @@ def test_vehicle_python_numba_and_summary_agree(freq, kind):
         freq=freq,
         vehicle_config=vehicle(),
         vehicle_schedule=schedule(pv.index, hours),
-        initial_vehicle_energy_wh=20000.0,
+        vehicle_carry=VehicleCarry(20000.0),
     )
     if kind == "several-ac":
         kwargs["inverter_units"] = units
@@ -207,7 +205,7 @@ def test_night_draw_is_kept_on_grid_and_taken_from_pv_before_vehicle(backend, fr
         inverter_units=units,
         vehicle_config=cfg,
         vehicle_schedule=schedule(index, hours, [200, 199, 1]),
-        initial_vehicle_energy_wh=20000.0,
+        vehicle_carry=VehicleCarry(20000.0),
         execution_backend=backend,
         grid_import_limit_w=2000.0,
     )
@@ -313,7 +311,7 @@ def test_a_trip_that_ends_a_rounding_error_below_min_soc_starts_the_next_year():
         houseload=pd.DataFrame({"Load": 0.0}, index=index),
         vehicle_config=cfg,
         vehicle_schedule=schedule(index, 1.0),
-        initial_vehicle_energy_wh=float(np.nextafter(cfg.min_soc * cfg.battery_kwh * 1000.0, 0.0)),
+        vehicle_carry=VehicleCarry(float(np.nextafter(cfg.min_soc * cfg.battery_kwh * 1000.0, 0.0))),
     )
 
 

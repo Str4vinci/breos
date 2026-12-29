@@ -12,9 +12,6 @@ from __future__ import annotations
 import math
 from typing import Any, Dict, List, Mapping, Sequence, Tuple
 
-import numpy as np
-
-from breos._rainflow import extract_cycles as _extract_rainflow_cycles
 from breos.constants import (
     A_Q,
     A_R,
@@ -50,7 +47,6 @@ from breos.constants import (
     Z_Q,
     Z_R,
 )
-from breos.degradation._rainflow_kernel import SWING_TOLERANCE_PERCENT
 
 _FIELD_CALIBRATED_V1 = (
     NAUMANN_LAM_FIELD_CALIBRATED_K0_FRAC,
@@ -185,50 +181,6 @@ def _calendar_fade(
     delta_time = math.pow(t_new, time_exponent) - term_old
     soc_stress = max(0.0, mean_soc_absolute) ** soc_exponent
     return k0_frac * arr_factor * delta_time * soc_stress, t_new
-
-
-def _detect_cycles_rainflow_arrays(
-    soc_values: np.ndarray,
-    time_ticks: np.ndarray,
-    ticks_per_second: float,
-    min_doc_fraction: float = 0.01,
-) -> List[Dict]:
-    """Detect rainflow cycles from arrays used by the simulation hot path."""
-    if len(soc_values) < 2:
-        return []
-
-    # Count on percent SOC and convert the range back to a fraction; the
-    # incremental counter in breos.degradation.protocol rounds the same way.
-    soc_pct = soc_values * 100.0
-
-    cycles = []
-    for rng, mean, count, i_start, i_end in _extract_rainflow_cycles(soc_pct, tolerance=SWING_TOLERANCE_PERCENT):
-        doc = rng / 100.0  # convert back to fraction
-        if doc < min_doc_fraction:
-            continue
-
-        mean_soc = mean / 100.0
-
-        # Estimate C-rate from cycle duration
-        if i_start < len(time_ticks) and i_end < len(time_ticks):
-            duration_seconds = (time_ticks[i_end] - time_ticks[i_start]) / ticks_per_second
-            duration_h = duration_seconds / 3600.0
-        else:
-            duration_h = 0.0
-        mean_c_rate = doc / duration_h if duration_h > 0 else 0.0
-
-        cycles.append(
-            {
-                "doc": doc,
-                "mean_soc": mean_soc,
-                "count": count,  # 1.0 for full, 0.5 for half
-                "mean_c_rate": mean_c_rate,
-                "start_idx": i_start,
-                "end_idx": i_end,
-            }
-        )
-
-    return cycles
 
 
 def update_battery_resistance_cyclewise(

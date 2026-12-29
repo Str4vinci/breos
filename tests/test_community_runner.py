@@ -474,7 +474,7 @@ def test_household_input_errors_name_site(offline_deps, bad):
         },
         "participants": [{"id": "bad-load", "annual_consumption_kwh": 3500}],
     }
-    with pytest.raises(ValueError, match="bad-load.*" + ("calendar" if bad == "missing" else "nonnegative")):
+    with pytest.raises(ValueError, match="bad-load.*" + ("calendar" if bad == "missing" else "houseload is negative")):
         run_community(parse_community_config(raw), deps=replace(offline_deps, load_profile=corrupt))
 
 

@@ -115,7 +115,7 @@ from breos.vehicle.households import (
     vehicle_provenance,
 )
 from breos.weather import (
-    _weather_file_sha256,
+    _file_sha256,
     _weather_metadata_sidecar_path,
     _weather_years,
     build_battery_temperature_series,
@@ -530,8 +530,8 @@ def _weather_cache_key(
     sidecar = _weather_metadata_sidecar_path(path)
     return {
         "weather_file": path,
-        "weather_file_sha256": _weather_file_sha256(path),
-        "weather_metadata_sidecar_sha256": _weather_file_sha256(sidecar) if sidecar.is_file() else None,
+        "weather_file_sha256": _file_sha256(path),
+        "weather_metadata_sidecar_sha256": _file_sha256(sidecar) if sidecar.is_file() else None,
         "target_year": settings.target_year,
         "weather_start_year": settings.weather_start_year,
         "weather_end_year": settings.weather_end_year,
@@ -558,7 +558,7 @@ def _pv_cache_key(cfg: dict[str, Any]) -> str | None:
     temperature = cfg.get("battery_temperature")
     if key is None or not isinstance(temperature, (str, os.PathLike)) or str(temperature).lower() == "weather":
         return key
-    return json.dumps([key, _weather_file_sha256(temperature)])
+    return json.dumps([key, _file_sha256(temperature)])
 
 
 def _with_study_backend(cfg: dict[str, Any], settings: MonteCarloSettings) -> dict[str, Any]:
@@ -1515,13 +1515,13 @@ def _input_file_digests(cfg: dict[str, Any], settings: MonteCarloSettings) -> di
     sidecar = _weather_metadata_sidecar_path(settings.weather_file)
     files: dict[str, dict[str, Any]] = {
         "weather_file": {
-            "sha256": _weather_file_sha256(settings.weather_file),
-            "sidecar sha256": _weather_file_sha256(sidecar) if sidecar.is_file() else None,
+            "sha256": _file_sha256(settings.weather_file),
+            "sidecar sha256": _file_sha256(sidecar) if sidecar.is_file() else None,
         }
     }
     temperature = cfg["battery_temperature"]
     if isinstance(temperature, (str, os.PathLike)) and str(temperature).lower() != "weather":
-        files["battery_temperature"] = {"sha256": _weather_file_sha256(temperature)}
+        files["battery_temperature"] = {"sha256": _file_sha256(temperature)}
     return files
 
 

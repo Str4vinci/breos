@@ -10,8 +10,7 @@ from collections import defaultdict
 import numpy as np
 import pytest
 
-from breos._rainflow import extract_cycles, reversals
-from breos.degradation.native import _detect_cycles_rainflow_arrays
+from breos._rainflow import extract_cycles
 
 # ASTM E1049-85 (2011), section 5.4.4 and its figure: the load history and the
 # range counts the standard's worked example lists.
@@ -50,38 +49,3 @@ def test_matches_rainflow_package_exactly():
     rainflow = pytest.importorskip("rainflow")
     for series in _oracle_series():
         assert list(extract_cycles(series)) == list(rainflow.extract_cycles(series))
-        indices, values = reversals(series)
-        expected = list(rainflow.reversals(series))
-        assert indices.tolist() == [index for index, _ in expected]
-        assert values.tolist() == [value for _, value in expected]
-
-
-def test_battery_cycle_records_match_rainflow_package():
-    rainflow = pytest.importorskip("rainflow")
-    rng = np.random.default_rng(7)
-    # Twenty 15-minute days of a daily charge/discharge swing with dispatch noise.
-    steps = np.arange(20 * 96)
-    soc = np.clip(0.5 + 0.4 * np.sin(2 * np.pi * steps / 96) + rng.normal(0.0, 0.03, steps.size), 0.05, 0.95)
-    ticks_per_second = 1_000_000.0
-    time_ticks = np.arange(soc.size, dtype=np.int64) * int(900 * ticks_per_second)
-
-    observed = _detect_cycles_rainflow_arrays(soc, time_ticks, ticks_per_second)
-
-    expected = []
-    for rng_pct, mean_pct, count, i_start, i_end in rainflow.extract_cycles(soc * 100.0):
-        doc = rng_pct / 100.0
-        if doc < 0.01:
-            continue
-        hours = (time_ticks[i_end] - time_ticks[i_start]) / ticks_per_second / 3600.0
-        expected.append(
-            {
-                "doc": doc,
-                "mean_soc": mean_pct / 100.0,
-                "count": count,
-                "mean_c_rate": doc / hours if hours > 0 else 0.0,
-                "start_idx": i_start,
-                "end_idx": i_end,
-            }
-        )
-    assert observed == expected
-    assert len(observed) > 100

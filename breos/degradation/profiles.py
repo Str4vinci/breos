@@ -43,9 +43,12 @@ class BatteryModelProfile:
     experimental_range: Mapping[str, Any]
     citations: tuple[str, ...]
     output_keys: tuple[str, ...]
-    release_phase: str
+    release_phase: str = "phase3"
     aging_horizon_days: float | None = None
     notes: str = ""
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "experimental_range", _freeze_metadata(self.experimental_range))
 
     @property
     def supports_capacity(self) -> bool:
@@ -82,43 +85,11 @@ class BatteryModelProfile:
         }
 
 
-def _profile(
-    key: str,
-    name: str,
-    source_module: str,
-    class_name: str,
-    chemistry: str,
-    cell_format: str,
-    nominal_capacity_ah: float,
-    experimental_range: dict[str, Any],
-    citations: tuple[str, ...],
-    output_keys: tuple[str, ...],
-    release_phase: str = "phase3",
-    aging_horizon_days: float | None = None,
-    notes: str = "",
-) -> BatteryModelProfile:
-    return BatteryModelProfile(
-        key=key,
-        name=name,
-        source_module=source_module,
-        class_name=class_name,
-        chemistry=chemistry,
-        cell_format=cell_format,
-        nominal_capacity_ah=nominal_capacity_ah,
-        experimental_range=_freeze_metadata(experimental_range),
-        citations=citations,
-        output_keys=output_keys,
-        release_phase=release_phase,
-        aging_horizon_days=aging_horizon_days,
-        notes=notes,
-    )
-
-
 _COMMON_EST_2023 = ("https://doi.org/10.1016/j.est.2023.109042",)
 
 BATTERY_MODEL_REGISTRY: Mapping[str, BatteryModelProfile] = MappingProxyType(
     {
-        "lfp_gr_250ah_prismatic": _profile(
+        "lfp_gr_250ah_prismatic": BatteryModelProfile(
             "lfp_gr_250ah_prismatic",
             "LFP-Gr 250 Ah prismatic",
             "lfp_gr_250AhPrismatic_2019",
@@ -137,7 +108,7 @@ BATTERY_MODEL_REGISTRY: Mapping[str, BatteryModelProfile] = MappingProxyType(
             ("q", "q_t", "q_EFC"),
             release_phase="core",
         ),
-        "nca_gr_panasonic_3ah": _profile(
+        "nca_gr_panasonic_3ah": BatteryModelProfile(
             "nca_gr_panasonic_3ah",
             "NCA-Gr Panasonic 3.2 Ah",
             "nca_gr_Panasonic3Ah_2018",
@@ -157,7 +128,7 @@ BATTERY_MODEL_REGISTRY: Mapping[str, BatteryModelProfile] = MappingProxyType(
             release_phase="core",
             aging_horizon_days=300.0,
         ),
-        "lmo_gr_nissanleaf_66ah_2nd": _profile(
+        "lmo_gr_nissanleaf_66ah_2nd": BatteryModelProfile(
             "lmo_gr_nissanleaf_66ah_2nd",
             "LMO-Gr Nissan Leaf 66 Ah second-life",
             "lmo_gr_NissanLeaf66Ah_2ndLife_2020",
@@ -175,7 +146,7 @@ BATTERY_MODEL_REGISTRY: Mapping[str, BatteryModelProfile] = MappingProxyType(
             ("https://doi.org/10.1109/EEEIC/ICPSEUROPE54979.2022.9854784", "https://doi.org/10.1016/j.est.2020.101695"),
             ("q", "q_t", "q_EFC", "qNew"),
         ),
-        "nmc811_grsi_lgm50_5ah": _profile(
+        "nmc811_grsi_lgm50_5ah": BatteryModelProfile(
             "nmc811_grsi_lgm50_5ah",
             "NMC811-GrSi LG M50 5 Ah",
             "nmc811_grSi_LGM50_5Ah_2021",
@@ -196,7 +167,7 @@ BATTERY_MODEL_REGISTRY: Mapping[str, BatteryModelProfile] = MappingProxyType(
             ),
             ("q", "q_t", "q_EFC"),
         ),
-        "nmc811_grsi_lgmj1_4ah": _profile(
+        "nmc811_grsi_lgmj1_4ah": BatteryModelProfile(
             "nmc811_grsi_lgmj1_4ah",
             "NMC811-GrSi LG MJ1 3.5 Ah",
             "nmc811_grSi_LGMJ1_4Ah_2020",
@@ -214,7 +185,7 @@ BATTERY_MODEL_REGISTRY: Mapping[str, BatteryModelProfile] = MappingProxyType(
             ("https://everlasting-project.eu/wp-content/uploads/2020/03/EVERLASTING_D2.3_final_20200228.pdf",),
             ("q", "q_t", "q_EFC"),
         ),
-        "nmc_gr_50ah_b1": _profile(
+        "nmc_gr_50ah_b1": BatteryModelProfile(
             "nmc_gr_50ah_b1",
             "NMC-Gr B1 50 Ah",
             "nmc_gr_50Ah_B1_2020",
@@ -232,7 +203,7 @@ BATTERY_MODEL_REGISTRY: Mapping[str, BatteryModelProfile] = MappingProxyType(
             _COMMON_EST_2023,
             ("q", "q_t", "q_EFC"),
         ),
-        "nmc_gr_50ah_b2": _profile(
+        "nmc_gr_50ah_b2": BatteryModelProfile(
             "nmc_gr_50ah_b2",
             "NMC-Gr B2 50 Ah",
             "nmc_gr_50Ah_B2_2020",
@@ -250,7 +221,7 @@ BATTERY_MODEL_REGISTRY: Mapping[str, BatteryModelProfile] = MappingProxyType(
             _COMMON_EST_2023,
             ("q", "q_t", "q_EFC"),
         ),
-        "nmc_gr_75ah_a": _profile(
+        "nmc_gr_75ah_a": BatteryModelProfile(
             "nmc_gr_75ah_a",
             "NMC-Gr A 75 Ah",
             "nmc_gr_75Ah_A_2019",
@@ -268,7 +239,7 @@ BATTERY_MODEL_REGISTRY: Mapping[str, BatteryModelProfile] = MappingProxyType(
             _COMMON_EST_2023,
             ("q", "q_t", "q_EFC"),
         ),
-        "nmc111_gr_sanyo_2ah": _profile(
+        "nmc111_gr_sanyo_2ah": BatteryModelProfile(
             "nmc111_gr_sanyo_2ah",
             "NMC111-Gr Sanyo 2.15 Ah",
             "nmc111_gr_Sanyo2Ah_2014",
@@ -286,7 +257,7 @@ BATTERY_MODEL_REGISTRY: Mapping[str, BatteryModelProfile] = MappingProxyType(
             ("https://doi.org/10.1016/j.jpowsour.2014.02.012", "https://doi.org/10.1016/j.jpowsour.2013.09.143"),
             ("q", "q_t", "q_EFC", "r", "r_t", "r_EFC"),
         ),
-        "nmc_lto_10ah": _profile(
+        "nmc_lto_10ah": BatteryModelProfile(
             "nmc_lto_10ah",
             "NMC-LTO 10.2 Ah",
             "nmc_lto_10Ah_2020",
@@ -304,7 +275,7 @@ BATTERY_MODEL_REGISTRY: Mapping[str, BatteryModelProfile] = MappingProxyType(
             ("https://doi.org/10.1016/j.jpowsour.2020.228566",),
             ("q", "q_t_loss", "q_t_gain", "q_EFC"),
         ),
-        "lfp_gr_sonymurata_3ah": _profile(
+        "lfp_gr_sonymurata_3ah": BatteryModelProfile(
             "lfp_gr_sonymurata_3ah",
             "LFP-Gr Sony-Murata 3 Ah",
             "lfp_gr_SonyMurata3Ah_2018",
@@ -326,7 +297,7 @@ BATTERY_MODEL_REGISTRY: Mapping[str, BatteryModelProfile] = MappingProxyType(
             ),
             ("q", "q_LLI_t", "q_LLI_EFC", "q_BreakIn_EFC", "r", "r_LLI_t", "r_LLI_EFC"),
         ),
-        "nca_grsi_sonymurata_2p5ah": _profile(
+        "nca_grsi_sonymurata_2p5ah": BatteryModelProfile(
             "nca_grsi_sonymurata_2p5ah",
             "NCA-GrSi Sony-Murata 2.5 Ah",
             "nca_grsi_SonyMurata2p5Ah_2023",
@@ -348,7 +319,7 @@ BATTERY_MODEL_REGISTRY: Mapping[str, BatteryModelProfile] = MappingProxyType(
             ),
             ("q", "q_t", "q_EFC"),
         ),
-        "nmc111_gr_kokam_75ah": _profile(
+        "nmc111_gr_kokam_75ah": BatteryModelProfile(
             "nmc111_gr_kokam_75ah",
             "NMC111-Gr Kokam 75 Ah",
             "nmc111_gr_Kokam75Ah_2017",
@@ -366,7 +337,7 @@ BATTERY_MODEL_REGISTRY: Mapping[str, BatteryModelProfile] = MappingProxyType(
             ("https://ieeexplore.ieee.org/iel7/7951530/7962914/07963578.pdf",),
             ("q", "q_LLI", "q_LLI_t", "q_LLI_EFC", "q_LAM", "r", "r_LLI", "r_LLI_t", "r_LLI_EFC", "r_LAM"),
         ),
-        "nmc622_gr_denso_50ah": _profile(
+        "nmc622_gr_denso_50ah": BatteryModelProfile(
             "nmc622_gr_denso_50ah",
             "NMC622-Gr DENSO 50 Ah",
             "nmc622_gr_DENSO50Ah_2021",

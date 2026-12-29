@@ -53,29 +53,36 @@ from breos.tariffs import (
     run_currency,
 )
 
-# The keys every site must share are set once in [community] and refused in a
-# site (ADR 0006 K3): location includes the timezone; weather is selected once. Equipment's
+
+@dataclass(frozen=True)
+class SharedSettings:
+    """The settings every site shares (ADR 0006 K3): clock, weather, currency and economics; App defaults apply."""
+
+    location: str | Mapping[str, Any]
+    weather_file: str | None
+    weather_source: str | None
+    weather_provider: str
+    weather_year: str | int
+    start_date: str
+    resolution: Literal["15min"]
+    projection_years: int
+    currency: str
+    execution_backend: str
+    discount_rate: float
+    inflation_rate: float
+    import_price_escalation: float | None
+    om_escalation: float | None
+    replacement_cost_learning: float
+    sell_price_inflation: float
+
+    def app_payload(self) -> dict[str, Any]:
+        """A fresh shared layer for an App resolver or the load-only builder."""
+        return {field.name: _thaw(getattr(self, field.name)) for field in fields(self)}
+
+
+# These keys are set once in [community] and refused in a site (ADR 0006 K3).
 # PV degradation is site-specific, but all monetary escalators are shared.
-SHARED_APP_KEYS = frozenset(
-    {
-        "location",
-        "weather_file",
-        "weather_source",
-        "weather_provider",
-        "weather_year",
-        "start_date",
-        "resolution",
-        "projection_years",
-        "currency",
-        "execution_backend",
-        "discount_rate",
-        "inflation_rate",
-        "import_price_escalation",
-        "om_escalation",
-        "replacement_cost_learning",
-        "sell_price_inflation",
-    }
-)
+SHARED_APP_KEYS = frozenset(field.name for field in fields(SharedSettings))
 _PRICE_KEYS = ("shared_energy_price", "shared_network_charge", "surplus_price")
 _SCHEDULE_KEYS = frozenset({"schedule", "custom_schedule", "boundary_policy", "study_date"})
 _COMMUNITY_KEYS = (
@@ -147,32 +154,6 @@ def _unknown(table: Mapping[str, Any], allowed: frozenset[str], where: str) -> N
     unknown = sorted(set(table) - allowed)
     if unknown:
         raise ValueError(f"'{where}': unknown key(s): {', '.join(unknown)}")
-
-
-@dataclass(frozen=True)
-class SharedSettings:
-    """The settings every site shares (ADR 0006 K3): clock, weather, currency and economics; App defaults apply."""
-
-    location: str | Mapping[str, Any]
-    weather_file: str | None
-    weather_source: str | None
-    weather_provider: str
-    weather_year: str | int
-    start_date: str
-    resolution: Literal["15min"]
-    projection_years: int
-    currency: str
-    execution_backend: str
-    discount_rate: float
-    inflation_rate: float
-    import_price_escalation: float | None
-    om_escalation: float | None
-    replacement_cost_learning: float
-    sell_price_inflation: float
-
-    def app_payload(self) -> dict[str, Any]:
-        """A fresh shared layer for an App resolver or the load-only builder."""
-        return {field.name: _thaw(getattr(self, field.name)) for field in fields(self)}
 
 
 @dataclass(frozen=True)
@@ -353,7 +334,6 @@ def _site_payload(row: dict[str, Any], *, asset: bool) -> dict[str, Any]:
             costs = payload.get("costs")
             if not isinstance(costs, Mapping) or not {"electricity_cost", "daily_power_cost"} <= set(costs):
                 raise ValueError("asset needs explicit costs.electricity_cost and costs.daily_power_cost; 0 is valid")
-    _unknown(payload, ALLOWED_CONFIG_KEYS if asset else ALLOWED_CONFIG_KEYS | {"metered"}, "App payload")
     return payload
 
 

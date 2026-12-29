@@ -162,8 +162,6 @@ def test_a_day_changes_only_decisions_made_after_it_completes(truth):
     assert observed != observed_changed
     assert observed_changed == ObservedCivilDay(
         3,
-        observed.local_date,
-        observed.timezone,
         observed.slot_keys,
         tuple(pv.iloc[day]),
         tuple(load["load"].iloc[day]),
@@ -245,8 +243,6 @@ def _observed(slot_keys) -> ObservedCivilDay:
     n = len(slot_keys)
     return ObservedCivilDay(
         0,
-        "2024-01-01",
-        "Europe/Berlin",
         tuple(slot_keys),
         tuple(float(position) for position in range(n)),
         tuple(10.0 * position for position in range(n)),

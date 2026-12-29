@@ -53,8 +53,6 @@ class ObservedCivilDay:
     """
 
     logical_day_ordinal: int
-    local_date: str
-    timezone: str
     slot_keys: tuple[SlotKey, ...]
     pv_dc_w: tuple[float, ...]
     load_w: tuple[float, ...]
@@ -66,19 +64,15 @@ class PendingObservedCivilDay:
     """A possibly incomplete day; missing observations are represented by None."""
 
     logical_day_ordinal: int
-    local_date: str
-    timezone: str
     slot_keys: tuple[SlotKey, ...]
     pv_dc_w: tuple[float | None, ...]
     load_w: tuple[float | None, ...]
     temperature_c: tuple[float | None, ...]
 
     @classmethod
-    def empty(
-        cls, logical_day_ordinal: int, local_date: str, timezone: str, slot_keys: tuple[SlotKey, ...]
-    ) -> PendingObservedCivilDay:
+    def empty(cls, logical_day_ordinal: int, slot_keys: tuple[SlotKey, ...]) -> PendingObservedCivilDay:
         empty = (None,) * len(slot_keys)
-        return cls(logical_day_ordinal, local_date, timezone, slot_keys, empty, empty, empty)
+        return cls(logical_day_ordinal, slot_keys, empty, empty, empty)
 
     def with_segment(
         self,
@@ -100,8 +94,6 @@ class PendingObservedCivilDay:
 
         return PendingObservedCivilDay(
             self.logical_day_ordinal,
-            self.local_date,
-            self.timezone,
             self.slot_keys,
             splice(self.pv_dc_w, pv_dc_w),
             splice(self.load_w, load_w),
@@ -123,8 +115,6 @@ class PendingObservedCivilDay:
         # Segments are recorded whole, so a complete day holds floats only.
         return ObservedCivilDay(
             self.logical_day_ordinal,
-            self.local_date,
-            self.timezone,
             self.slot_keys,
             cast("tuple[float, ...]", self.pv_dc_w),
             cast("tuple[float, ...]", self.load_w),
@@ -148,15 +138,12 @@ class KnownTariffHorizon:
     These are schedule data, not weather or load observations.
     """
 
-    timezone: str
     slot_keys: tuple[SlotKey, ...]
     period_labels: tuple[str, ...]
-    period_codes: tuple[int, ...]
     import_price_per_kwh: tuple[float, ...]
     export_price_per_kwh: tuple[float, ...]
     civil_day_offsets: tuple[int, ...]
     calendar_positions: tuple[int, ...]
-    schedule_hash: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -164,8 +151,6 @@ class ControllerBatteryState:
     """Detached physical and health state visible when a day is decided."""
 
     energy_wh: float
-    pv_origin_energy_wh: float
-    grid_origin_energy_wh: float
     soh_fraction: float
     resistance_growth: float
     charge_efficiency: float
@@ -176,40 +161,24 @@ class ControllerBatteryState:
 class ControllerDayInput:
     """Causal information supplied to a private daily controller.
 
-    ``expected_slot_keys`` is the whole civil day; the decision covers
-    ``decision_step_count`` of them from ``civil_slot_offset``. The current
-    simulation call dispatches ``segment_step_count`` of those from
-    ``segment_offset``; a day stitched across the year seam dispatches the rest
-    in the next call. ``initial_partial_day`` marks a projection that starts
-    mid-day, ``clipped_start`` and ``clipped_end`` a span that lacks the day's
-    first or last slots for any other reason, such as a ``[period]`` edge.
+    The decision covers ``decision_step_count`` steps. A day stitched across
+    the year seam dispatches some of them in the next call.
 
     ``decision_start`` is True on a step the controller's own
     ``decision_starts`` marks (ADR 0002 A19), whether a civil day starts there
     or not. A decision inside a civil day covers the rest of the logical day
     from its step, and ``observed_today`` holds the day's observations made
-    before it; ``civil_slot_offset`` is then the step's own slot. At a
-    civil-day start ``observed_today`` is None.
+    before it. At a civil-day start ``observed_today`` is None.
     """
 
     projection_year: int
     project_step_ordinal: int
     logical_day_ordinal: int
-    local_date: date
-    timezone: str
-    expected_slot_keys: tuple[SlotKey, ...]
     decision_step_count: int
-    segment_offset: int
-    segment_step_count: int
-    civil_slot_offset: int
-    initial_partial_day: bool
-    clipped_start: bool
-    clipped_end: bool
     tariff: KnownTariffHorizon
     battery_config: Mapping[str, object]
     battery_state: ControllerBatteryState
     last_complete_observed_day: ObservedCivilDay | None
-    complete_days_observed: int
     decision_start: bool = False
     observed_today: PendingObservedCivilDay | None = None
 
@@ -231,8 +200,6 @@ class CarriedDayDecision:
     """
 
     logical_day_ordinal: int
-    local_date: str
-    timezone: str
     expected_slot_keys: tuple[SlotKey, ...]
     civil_slot_offset: int
     instructions: DispatchInstructions
@@ -444,7 +411,6 @@ def concatenate_instructions(parts: Sequence[DispatchInstructions]) -> DispatchI
 @dataclass(slots=True)
 class _ActiveDecision:
     logical_day_ordinal: int
-    local_date: str
     expected_slot_keys: tuple[SlotKey, ...]
     civil_slot_offset: int
     instructions: DispatchInstructions
@@ -488,14 +454,13 @@ class _ControllerSession:
         ):
             raise ValueError("the tariff's civil-day starts must rise from 0 to the simulated length")
         horizon_days = controller.tariff_horizon_days
-        if isinstance(horizon_days, bool) or not isinstance(horizon_days, int) or horizon_days < 1:
-            raise ValueError("a daily controller's tariff_horizon_days must be a positive integer")
 
         self._controller = controller
         self._tariff = tariff
         self._timezone = tariff.timezone
         self._n_steps = n_steps
-        self._day_starts = day_starts
+        # Each civil day's first step, and the simulated length after the last.
+        self.day_starts = day_starts
         self._day_of_start = {start: day for day, start in enumerate(day_starts[:-1])}
         self._n_days = len(day_starts) - 1
         self._utc_ns = utc_ns
@@ -520,9 +485,8 @@ class _ControllerSession:
             positions = np.flatnonzero(self._marks)
             self._next_mark[:n_steps] = np.append(positions, n_steps)[np.searchsorted(positions, np.arange(n_steps))]
         self._labels = np.asarray(tariff.period_labels, dtype=object)
-        self._codes = np.asarray(tariff.period_codes, dtype=np.int64)
-        self._import = np.asarray(tariff.import_price_per_kwh, dtype=np.float64)
-        self._export = np.asarray(tariff.export_price_per_kwh, dtype=np.float64)
+        self.import_prices = np.asarray(tariff.import_price_per_kwh, dtype=np.float64)
+        self.export_prices = np.asarray(tariff.export_price_per_kwh, dtype=np.float64)
 
         carry = carry or ControllerCarry()
         self._carry_in = carry
@@ -537,7 +501,6 @@ class _ControllerSession:
         self._day = -1
         self._segment: tuple[int, int, int] | None = None
         self._seam_head: tuple[SlotKey, ...] | None = None
-        self._day_input: ControllerDayInput | None = None
         self._plan: tuple[tuple[SmartChargingSpec, DispatchInstructions, np.ndarray] | None] | None = None
 
     # -- calendar ---------------------------------------------------------
@@ -550,7 +513,7 @@ class _ControllerSession:
 
     def _expected_slot_keys(self, day: int) -> tuple[SlotKey, ...]:
         """Every slot of the civil day on the simulation's step grid."""
-        lo, hi = self._day_starts[day], self._day_starts[day + 1]
+        lo, hi = self.day_starts[day], self.day_starts[day + 1]
         if 0 < day < self._n_days - 1:
             # A day with neighbours on both sides is whole in a regular index.
             return self._slot_keys(lo, hi)
@@ -568,10 +531,10 @@ class _ControllerSession:
             head: tuple[SlotKey, ...] = ()
             if self._replay_seam and self._n_days >= 2:
                 tail = self._n_days - 1
-                present = self._slot_keys(self._day_starts[tail], self._n_steps)
+                present = self._slot_keys(self.day_starts[tail], self._n_steps)
                 expected = self._expected_slot_keys(tail)
                 remainder = expected[_locate(present, expected) + len(present) :]
-                candidate = self._slot_keys(0, self._day_starts[1])
+                candidate = self._slot_keys(0, self.day_starts[1])
                 if remainder and remainder == candidate:
                     head = candidate
             self._seam_head = head
@@ -585,15 +548,15 @@ class _ControllerSession:
         When the head completes the final day, the two are one logical day. A
         standalone span has no day after its end.
         """
-        end = self._day_starts[self._day_of_start[start] + 1]
+        end = self.day_starts[self._day_of_start[start] + 1]
         ranges = [range(start, end)]
         if end < self._n_steps:
             return ranges, end
         if not self._replay_seam:
             return ranges, None
         if self._head_completes_tail():
-            ranges.append(range(0, self._day_starts[1]))
-            return ranges, self._day_starts[1]
+            ranges.append(range(0, self.day_starts[1]))
+            return ranges, self.day_starts[1]
         return ranges, 0
 
     def _horizon(self, span: list[range], next_start: int | None) -> KnownTariffHorizon:
@@ -607,31 +570,15 @@ class _ControllerSession:
         parts = [part for ranges in days for part in ranges]
         positions = np.concatenate([np.arange(part.start, part.stop) for part in parts])
         return KnownTariffHorizon(
-            timezone=self._timezone,
             slot_keys=tuple(key for part in parts for key in self._slot_keys(part.start, part.stop)),
             period_labels=tuple(self._labels[positions].tolist()),
-            period_codes=tuple(self._codes[positions].tolist()),
-            import_price_per_kwh=tuple(self._import[positions].tolist()),
-            export_price_per_kwh=tuple(self._export[positions].tolist()),
+            import_price_per_kwh=tuple(self.import_prices[positions].tolist()),
+            export_price_per_kwh=tuple(self.export_prices[positions].tolist()),
             civil_day_offsets=tuple(offsets),
             calendar_positions=tuple(positions.tolist()),
-            schedule_hash=self._tariff.schedule_hash,
         )
 
     # -- the compiled pass (breos._planner_span) ---------------------------
-
-    @property
-    def day_starts(self) -> tuple[int, ...]:
-        """Each civil day's first step, and the simulated length after the last."""
-        return self._day_starts
-
-    @property
-    def import_prices(self) -> np.ndarray:
-        return self._import
-
-    @property
-    def export_prices(self) -> np.ndarray:
-        return self._export
 
     @property
     def decided(self) -> bool:
@@ -648,13 +595,13 @@ class _ControllerSession:
         if self._plan is None:
             compiled_plan = getattr(self._controller, "compiled_plan", None)
             # Prices for part of the run only are left to the Python planner, which raises where they end.
-            priced = len(self._import) == len(self._export) == self._n_steps
+            priced = len(self.import_prices) == len(self.export_prices) == self._n_steps
             plan = compiled_plan(self._tariff) if compiled_plan and priced and self._marks is None else None
             self._plan = (None if plan is None else (*plan, self._plain_days()),)
         return self._plan[0]
 
     def _plain_days(self) -> np.ndarray:
-        starts = np.asarray(self._day_starts, dtype=np.int64)
+        starts = np.asarray(self.day_starts, dtype=np.int64)
         widths = np.diff(starts)
         # Whether each day has the slots of the day before it.
         alike = np.zeros(self._n_days, dtype=np.bool_)
@@ -677,7 +624,7 @@ class _ControllerSession:
 
     def hand_over(self, position: int) -> None:
         """Before a compiled pass from ``position``: write the rest of a day decided earlier."""
-        end, active = self._day_starts[self._day + 1], self._active
+        end, active = self.day_starts[self._day + 1], self._active
         if position < end and active is not None:
             self.instructions.write(position, active.instructions, active.cursor, end - position)
 
@@ -699,7 +646,7 @@ class _ControllerSession:
             return
         from breos._daily_targets import daily_target_instructions
 
-        starts = self._day_starts
+        starts = self.day_starts
         # The day that holds ``position``, or that begins there and is not decided yet.
         day = bisect.bisect_right(starts, position) - 1
         completed = day - (bisect.bisect_right(starts, begin) - 1)
@@ -708,9 +655,7 @@ class _ControllerSession:
 
         def seen(which: int, stop: int, which_ordinal: int) -> PendingObservedCivilDay:
             lo, hi = starts[which], starts[which + 1]
-            blank = PendingObservedCivilDay.empty(
-                which_ordinal, self._local_date(lo).isoformat(), self._timezone, self._slot_keys(lo, hi)
-            )
+            blank = PendingObservedCivilDay.empty(which_ordinal, self._slot_keys(lo, hi))
             return blank.with_segment(
                 0, self._slot_keys(lo, stop), *(values[lo:stop].tolist() for values in (pv_dc_w, load_w, temperature_c))
             )
@@ -727,7 +672,6 @@ class _ControllerSession:
                 assert plan is not None and target is not None
                 active = _ActiveDecision(
                     ordinal,
-                    pending.local_date,
                     pending.slot_keys,
                     0,
                     daily_target_instructions(plan[1].take(slice(lo, hi)), (0, hi - lo), [target]),
@@ -746,7 +690,7 @@ class _ControllerSession:
 
     def decides_at(self, position: int) -> bool:
         """Whether a civil day begins at ``position``, which is about to be dispatched, or the controller marks it."""
-        if self._day + 1 < self._n_days and position == self._day_starts[self._day + 1]:
+        if self._day + 1 < self._n_days and position == self.day_starts[self._day + 1]:
             return True
         return self._marks is not None and bool(self._marks[position])
 
@@ -756,13 +700,13 @@ class _ControllerSession:
         On a marked step inside the current day, decide the rest of the day again.
         """
         day = self._day + 1
-        if day >= self._n_days or position != self._day_starts[day]:
+        if day >= self._n_days or position != self.day_starts[day]:
             if self._marks is None or not self._marks[position]:
-                lo = self._day_starts[day] if day < self._n_days else self._n_steps
+                lo = self.day_starts[day] if day < self._n_days else self._n_steps
                 raise RuntimeError(f"civil day {day} begins at step {lo}, not {position}")
             self._decide_within(position, battery_state)
             return
-        lo, hi = self._day_starts[day], self._day_starts[day + 1]
+        lo, hi = self.day_starts[day], self.day_starts[day + 1]
         self._day = day
         present = self._slot_keys(lo, hi)
         if day == 0 and self._continue_carried(present):
@@ -781,43 +725,24 @@ class _ControllerSession:
 
         ranges, next_start = self._logical_day(lo)
         span_count = sum(len(part) for part in ranges)
-        missing_start = offset > 0
-        initial_partial = missing_start and ordinal == 0 and self._replay_seam
-        local = self._local_date(lo)
-        label = local.isoformat()
         day_input = ControllerDayInput(
             projection_year=self._projection_year,
             project_step_ordinal=self._base_step + lo,
             logical_day_ordinal=ordinal,
-            local_date=local,
-            timezone=self._timezone,
-            expected_slot_keys=expected,
             decision_step_count=span_count,
-            segment_offset=0,
-            segment_step_count=hi - lo,
-            civil_slot_offset=offset,
-            initial_partial_day=initial_partial,
-            clipped_start=missing_start and not initial_partial,
-            clipped_end=offset + span_count < len(expected),
             tariff=self._horizon(ranges, next_start),
             battery_config=self._battery_config,
             battery_state=battery_state,
             last_complete_observed_day=self._last_complete,
-            complete_days_observed=self._complete_days,
             decision_start=self._marks is not None and bool(self._marks[lo]),
         )
         instructions = self._ask(day_input, span_count)
-        self._day_input = day_input
-        self._active = _ActiveDecision(ordinal, label, expected, offset, instructions, 0)
-        self._pending = PendingObservedCivilDay.empty(ordinal, label, self._timezone, expected)
+        self._active = _ActiveDecision(ordinal, expected, offset, instructions, 0)
+        self._pending = PendingObservedCivilDay.empty(ordinal, expected)
 
     def _ask(self, day_input: ControllerDayInput, span_count: int) -> DispatchInstructions:
         decision = self._controller.decide_day(day_input, self._policy_state)
-        if not isinstance(decision, ControllerDayDecision):
-            raise TypeError("a daily controller must return a ControllerDayDecision")
         instructions = decision.instructions
-        if not isinstance(instructions, DispatchInstructions):
-            raise TypeError("a daily decision's instructions must be DispatchInstructions")
         if len(instructions) != span_count:
             raise ValueError(f"the daily decision covers {len(instructions)} steps; its decision span has {span_count}")
         self.instructions.bind_scalars(instructions)
@@ -827,43 +752,30 @@ class _ControllerSession:
     def _decide_within(self, position: int, battery_state: ControllerBatteryState) -> None:
         """Decide the rest of the current logical day again from the marked step ``position``."""
         active = self._active
-        if active is None or self._day < 0 or not self._day_starts[self._day] <= position < self._n_steps:
+        if active is None or self._day < 0 or not self.day_starts[self._day] <= position < self._n_steps:
             raise RuntimeError(f"step {position} is not inside a decided civil day")
-        lo = self._day_starts[self._day]
+        lo = self.day_starts[self._day]
         ranges, next_start = self._logical_day(lo)
         ranges[0] = range(position, ranges[0].stop)
         span_count = len(active.instructions) - active.cursor
         if sum(len(part) for part in ranges) != span_count:
             # A day resumed across the year seam is the head part only.
-            ranges = [range(position, self._day_starts[self._day + 1])]
+            ranges = [range(position, self.day_starts[self._day + 1])]
         offset = active.civil_slot_offset + active.cursor
-        base = self._day_input
         day_input = ControllerDayInput(
             projection_year=self._projection_year,
             project_step_ordinal=self._base_step + position,
             logical_day_ordinal=active.logical_day_ordinal,
-            local_date=date.fromisoformat(active.local_date),
-            timezone=self._timezone,
-            expected_slot_keys=active.expected_slot_keys,
             decision_step_count=span_count,
-            segment_offset=0,
-            segment_step_count=self._day_starts[self._day + 1] - position,
-            civil_slot_offset=offset,
-            initial_partial_day=False if base is None else base.initial_partial_day,
-            clipped_start=False if base is None else base.clipped_start,
-            clipped_end=offset + span_count < len(active.expected_slot_keys),
             tariff=self._horizon(ranges, next_start),
             battery_config=self._battery_config,
             battery_state=battery_state,
             last_complete_observed_day=self._last_complete,
-            complete_days_observed=self._complete_days,
             decision_start=True,
             observed_today=self._pending,
         )
         instructions = self._ask(day_input, span_count)
-        self._active = _ActiveDecision(
-            active.logical_day_ordinal, active.local_date, active.expected_slot_keys, offset, instructions, 0
-        )
+        self._active = _ActiveDecision(active.logical_day_ordinal, active.expected_slot_keys, offset, instructions, 0)
 
     def _continue_carried(self, present: tuple[SlotKey, ...]) -> bool:
         """Resume a day that began before this call, when the replay continues it."""
@@ -879,7 +791,6 @@ class _ControllerSession:
         self.instructions.bind_scalars(carried.instructions)
         self._active = _ActiveDecision(
             carried.logical_day_ordinal,
-            carried.local_date,
             carried.expected_slot_keys,
             carried.civil_slot_offset,
             carried.instructions,
@@ -894,7 +805,7 @@ class _ControllerSession:
         if active is None:
             raise RuntimeError("a dispatch segment began before its civil day was decided")
         # A marked step ends the segment, so its decision sees the state there.
-        end = min(window_end, self._day_starts[self._day + 1], int(self._next_mark[position + 1]))
+        end = min(window_end, self.day_starts[self._day + 1], int(self._next_mark[position + 1]))
         count = end - position
         self.instructions.write(position, active.instructions, active.cursor, count)
         self._segment = (position, end, active.civil_slot_offset + active.cursor)
@@ -921,10 +832,6 @@ class _ControllerSession:
         else:
             self._pending = pending
 
-    def executed_instructions(self) -> DispatchInstructions | None:
-        """A copy of the instructions this call dispatched; see :meth:`_InstructionBuffer.executed`."""
-        return self.instructions.executed()
-
     def finish(self) -> ControllerCarry:
         """The carry the next projection-year call resumes from."""
         carried = None
@@ -932,8 +839,6 @@ class _ControllerSession:
         if active is not None and active.cursor < len(active.instructions):
             carried = CarriedDayDecision(
                 logical_day_ordinal=active.logical_day_ordinal,
-                local_date=active.local_date,
-                timezone=self._timezone,
                 expected_slot_keys=active.expected_slot_keys,
                 civil_slot_offset=active.civil_slot_offset,
                 instructions=active.instructions,

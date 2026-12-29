@@ -53,8 +53,8 @@ from breos.utils import (
 from breos.weather import (
     WEATHER_METADATA_KEY,
     AmbiguousWeatherError,
+    _file_sha256,
     _normalised_horizon_metadata,
-    _weather_file_sha256,
     _weather_metadata_sidecar_path,
     build_battery_temperature_series,
     fill_leap_day,
@@ -197,12 +197,9 @@ def remap_tmy_year(df: pd.DataFrame, target_year: int) -> pd.DataFrame:
     offset = target_year - source_year
     if offset == 0:
         return fill_leap_day(df)
-    weather_metadata = deepcopy(df.attrs.get(WEATHER_METADATA_KEY))
     remapped = df.copy()
     remapped.index = idx_shift
     remapped = remap_datetime_index_years(remapped, offset)
-    if weather_metadata is not None:
-        remapped.attrs[WEATHER_METADATA_KEY] = weather_metadata
     # Fill on the clock where the day was dropped, before the target zone's
     # transitions can put a neighbouring day's row on local 29 February.
     remapped = fill_leap_day(remapped)
@@ -1265,8 +1262,8 @@ def _weather_files_fingerprint(cfg: dict[str, Any], resolved: ResolvedAppConfig)
         fingerprint.append(
             (
                 str(path.resolve()),
-                _weather_file_sha256(path) if path.is_file() else "",
-                _weather_file_sha256(sidecar) if sidecar.is_file() else "",
+                _file_sha256(path) if path.is_file() else "",
+                _file_sha256(sidecar) if sidecar.is_file() else "",
             )
         )
     return tuple(fingerprint)

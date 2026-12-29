@@ -186,27 +186,6 @@ def _as_series(series: ArrayLike) -> np.ndarray:
     return values
 
 
-def reversals(series: ArrayLike) -> tuple[np.ndarray, np.ndarray]:
-    """Return the indices and values of the reversal points of a 1-D series.
-
-    A reversal is a sample where the first difference changes sign; a run of
-    equal samples counts as one point, labelled by its last sample. The first
-    and last samples are reversals whenever the series has at least three
-    samples. As in ``rainflow.reversals``, a two-sample series yields only its
-    first sample and a shorter one none, so neither has cycles.
-    """
-    values = _as_series(series)
-    n = values.size
-    if n < 3:
-        first = 1 if n == 2 else 0
-        return np.zeros(first, dtype=np.intp), values[:first].copy()
-    # The counter's own scan, from the second sample, as RainflowCounter.extend starts.
-    found = _scan(values[1:], float(values[1]) - float(values[0]))
-    turns = found[0] + 1 if found is not None else np.zeros(0, dtype=np.intp)
-    indices = np.concatenate(([0], turns, [n - 1])).astype(np.intp)
-    return indices, values[indices]
-
-
 def extract_cycles(series: ArrayLike, tolerance: float = 0.0) -> Iterator[Cycle]:
     """Yield the rainflow cycles of a 1-D series in the order they close.
 

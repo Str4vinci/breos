@@ -140,7 +140,7 @@ def _weather_metadata_sidecar_path(filepath: str | os.PathLike[str]) -> Path:
     return Path(f"{os.fspath(filepath)}.metadata.json")
 
 
-def _weather_file_sha256(filepath: str | os.PathLike[str]) -> str:
+def _file_sha256(filepath: str | os.PathLike[str]) -> str:
     with open(filepath, "rb") as weather_file:
         return hashlib.file_digest(weather_file, "sha256").hexdigest()
 
@@ -161,7 +161,7 @@ def save_weather_csv(weather: pd.DataFrame, filepath: str | os.PathLike[str]) ->
     weather.to_csv(filepath)
     payload = {
         "schema_version": _WEATHER_METADATA_SCHEMA_VERSION,
-        "weather_sha256": _weather_file_sha256(filepath),
+        "weather_sha256": _file_sha256(filepath),
         WEATHER_METADATA_KEY: deepcopy(weather.attrs.get(WEATHER_METADATA_KEY, {})),
     }
     sidecar_path = _weather_metadata_sidecar_path(filepath)
@@ -222,7 +222,7 @@ def weather_metadata(weather: pd.DataFrame) -> dict[str, Any]:
 def _weather_file_sidecar(filepath: str | os.PathLike[str]) -> tuple[str, str, dict[str, Any] | None]:
     """Return a weather file's absolute path, digest and validated sidecar metadata."""
     path = os.path.abspath(os.fspath(filepath))
-    sha256 = _weather_file_sha256(path)
+    sha256 = _file_sha256(path)
     return path, sha256, _load_weather_metadata_sidecar(path, sha256)
 
 

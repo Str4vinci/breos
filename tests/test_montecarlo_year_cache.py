@@ -26,7 +26,7 @@ from breos.montecarlo import (
     build_year_cache,
     run_montecarlo,
 )
-from breos.weather import _weather_file_sha256 as _file_sha256
+from breos.weather import _file_sha256 as _file_sha256
 from tests.test_input_cache import BASE
 from tests.test_input_cache import CHANGES as INPUT_INDEPENDENT_CHANGES
 

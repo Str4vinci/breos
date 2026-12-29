@@ -536,7 +536,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
             'adds `battery_replacement_cost_fixed` and, with `battery_coupling = "ac"`, the battery inverter. The '
             "terminal credit stays the pack's"
         ),
-        # A price, so App.revalue may change it.
         summary="economics.battery_replacement_cost",
     ),
     "cost_preset": AppConfigField(
@@ -1094,8 +1093,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         default_doc="*unset*",
         summary="economics.tariff",
     ),
-    # The [reference_tariff] table. Omitted: the no-system household pays the
-    # system's own prices, the [tariff] or the flat costs.
     "reference_tariff": AppConfigField(
         revalue=True,
         affects_inputs=False,
@@ -1240,7 +1237,6 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         ),
         summary="simulation.weather_year",
     ),
-    # Config-file/API-only fields.
     "costs": AppConfigField(
         revalue=True,
         affects_inputs=False,
@@ -1879,7 +1875,6 @@ class ResolvedAppConfig:
     # The specified inverters, strings and site with their check, or None
     # without a string topology.
     electrical: ElectricalSetup | None = None
-    # The configured [ac_cable], or None.
     ac_cable: AcCable | None = None
     # The inverter's efficiency curve and AC cable as the dispatch runs them,
     # or None for the PVWatts curve and no cable.
@@ -2042,7 +2037,13 @@ def _check_albedo_or_surface(settings: Mapping[str, Any], where: str) -> None:
 
 
 def _shading_table(value: Any, where: str) -> Any:
-    _validate_shading_table(value, where)
+    """``value``, if it is a valid near-shading table; an error names ``where``."""
+    if not isinstance(value, Mapping):
+        raise ValueError(f"'{where}' must be a table of azimuth_deg, elevation_deg and beam_shaded_fraction")
+    try:
+        ShadingTable.from_mapping(value)
+    except ValueError as error:
+        raise ValueError(f"'{where}': {error}") from None
     return value
 
 
@@ -2590,16 +2591,7 @@ def _validate_export(
 
 def _tariff_study_date(value: Any, where: str) -> date:
     # TOML and Python give dates; JSON and the CLI give ISO strings.
-    if isinstance(value, datetime):
-        return value.date()
-    if isinstance(value, date):
-        return value
-    if isinstance(value, str):
-        try:
-            return date.fromisoformat(value)
-        except ValueError as exc:
-            raise ValueError(f"'{where}' must be an ISO date such as 2027-07-01") from exc
-    raise TypeError(f"'{where}' must be a date")
+    return value.date() if isinstance(value, datetime) else _period_date(value, where)
 
 
 def _month(value: Any, where: str) -> int:
@@ -2792,20 +2784,12 @@ ANNUAL_NETWORK_CREDIT_TABLE = TableSpec(
 )
 
 
-def _annual_network_credit(value: Any, where: str) -> dict[str, Any]:
-    return ANNUAL_NETWORK_CREDIT_TABLE.validate(value, where)
-
-
 def _network_credit(table: Mapping[str, Any]) -> AnnualNetworkCredit | None:
     """The annual network credit a validated [tariff] or [reference_tariff] table sets, or None."""
     credit = table.get("annual_network_credit")
     if credit is None:
         return None
-    return AnnualNetworkCredit(
-        amount_per_year=credit["amount_per_year"],
-        network_fixed_per_year=credit["network_fixed_per_year"],
-        network_import_prices=credit["network_import_prices"],
-    )
+    return AnnualNetworkCredit(**credit)
 
 
 def _check_network_credit_periods(table: dict[str, Any], where: str) -> None:
@@ -2827,7 +2811,7 @@ TARIFF_TABLE = TableSpec(
         "fixed_charge_per_day": number(minimum=0),
         "boundary_policy": choice(tuple(sorted(BOUNDARY_POLICIES))),
         "study_date": _tariff_study_date,
-        "annual_network_credit": _annual_network_credit,
+        "annual_network_credit": table(ANNUAL_NETWORK_CREDIT_TABLE),
     },
     required=frozenset({"currency"}),
     check=_check_tariff_prices,
@@ -3018,7 +3002,7 @@ REFERENCE_TARIFF_TABLE = TableSpec(
         "boundary_policy": choice(tuple(sorted(BOUNDARY_POLICIES))),
         "study_date": _tariff_study_date,
         "import_price_escalation": _RATE,
-        "annual_network_credit": _annual_network_credit,
+        "annual_network_credit": table(ANNUAL_NETWORK_CREDIT_TABLE),
     },
     required=frozenset({"currency", "import_prices", "fixed_charge_per_day"}),
     check=_check_reference_prices,
@@ -3422,10 +3406,8 @@ def resolve_smart_charging_spec(
     if cfg.get("smart_charging") is None:
         return None
     value = cfg["smart_charging"]
-    # Decision 18 adds only a site limit. Keep the stationary disabled spec
-    # and its instructions identical, and retain the limit in cfg for the
-    # future vehicle runner. Every other key still goes through the same
-    # table and mode checks.
+    # With [vehicle], the disabled mode also takes the site limit (ADR 0005
+    # decision 18). The vehicle runner reads it from cfg.
     if "vehicle" in cfg and isinstance(value, Mapping) and str(value.get("mode")).strip().lower() == "disabled":
         if "grid_import_limit_w" in value:
             SMART_CHARGING_TABLE.keys["grid_import_limit_w"](
@@ -3601,16 +3583,6 @@ def _module_shaded_arrays(cfg: Mapping[str, Any]) -> set[int]:
         for entry in strings
         if isinstance(entry, Mapping) and entry.get("module_shading") is not None and _is_int(entry.get("array"))
     }
-
-
-def _validate_shading_table(value: Any, where: str) -> None:
-    """Raise unless ``value`` is a valid near-shading table, naming ``where``."""
-    if not isinstance(value, Mapping):
-        raise ValueError(f"'{where}' must be a table of azimuth_deg, elevation_deg and beam_shaded_fraction")
-    try:
-        ShadingTable.from_mapping(value)
-    except ValueError as error:
-        raise ValueError(f"'{where}': {error}") from None
 
 
 def _validate_time_and_weather(cfg: dict[str, Any]) -> None:
@@ -3970,11 +3942,9 @@ def normalise_pv_arrays(
                 if key != "dual_axis_layout" or value is not None:
                     entry[key] = value
         # A key set to None inherits the top-level value, as tilt does.
-        for key in (*PER_ARRAY_MODEL_OPTION_KEYS, *_PV_ARRAY_MOUNTING_KEYS):
+        for key in (*PER_ARRAY_MODEL_OPTION_KEYS, *_PV_ARRAY_MOUNTING_KEYS, "shading"):
             if arr.get(key) is not None:
                 entry[key] = arr[key]
-        if "shading" in arr:
-            entry["shading"] = _plain_shading(arr["shading"])
         if "age_years" in arr:
             entry["age_years"] = float(arr["age_years"])
         normalized.append(entry)
@@ -4003,10 +3973,6 @@ def resolve_pv_system(
     :func:`resolve_orientation`, which the arrays inherit.
 
     The module is returned twice: as its catalogue key and as its parameters.
-
-    Returns the resolved module count rather than writing it back into ``cfg``;
-    the caller materialises it so the dict wrapped by the frozen
-    :class:`ResolvedAppConfig` is built once and not mutated in place.
     """
     pv_arrays = normalise_pv_arrays(cfg["pv_arrays"], cfg, tilt=tilt, azimuth=azimuth, axis_azimuth=axis_azimuth)
     array_modules = tuple(get_module(arr["module"]) for arr in pv_arrays)
@@ -4015,16 +3981,11 @@ def resolve_pv_system(
         total_power_w = sum(arr["modules"] * module.Mpp for arr, module in zip(pv_arrays, array_modules, strict=True))
         avg_module_power_w = total_power_w / n_modules
         system_kwp = total_power_w / 1000
-        module_name = pv_arrays[0]["module"]
+        module_name, pv_params = pv_arrays[0]["module"], array_modules[0]
     else:
         n_modules = cfg["n_modules"]
-        module_name = cfg["pv_module"]
-
-    if module_name is None:
-        module_name = default_module_key()
-    pv_params = array_modules[0] if array_modules else get_module(module_name)
-
-    if not pv_arrays:
+        module_name = default_module_key() if cfg["pv_module"] is None else cfg["pv_module"]
+        pv_params = get_module(module_name)
         avg_module_power_w = pv_params.Mpp
         system_kwp = n_modules * pv_params.Mpp / 1000
     return pv_arrays, array_modules, module_name, pv_params, n_modules, avg_module_power_w, system_kwp
@@ -4423,9 +4384,7 @@ def resolve_app_config(config: dict[str, Any], *, horizon: int | None = None) ->
     validate_temperature_module_metadata(cfg["temperature_model"], pv_arrays, array_modules, pv_params)
     tracking = cfg["tracking"]
 
-    # Materialise the resolved module count (derived from pv_arrays when set)
-    # into a fresh dict rather than mutating the merged config in place.
-    cfg = {**cfg, "n_modules": n_modules}
+    cfg["n_modules"] = n_modules
     cost_params = resolve_costs(cfg)
     battery_inverter_w = battery_inverter_ac_capacity_w(cfg)
     _check_battery_inverter_cost(cost_params, battery_inverter_w)

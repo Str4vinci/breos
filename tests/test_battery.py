@@ -7,9 +7,9 @@ import pandas as pd
 import pytest
 
 from breos._dispatch import lfp_capacity_factor
+from breos._rainflow import extract_cycles
 from breos.battery import (
     BatteryConfig,
-    _datetime_index_ticks,
     align_simulation_inputs,
     resistance_to_efficiency,
     simulate_energy_balance,
@@ -17,10 +17,8 @@ from breos.battery import (
 from breos.constants import (
     DEFAULT_STANDBY_LOSS_WH,
 )
-from breos.degradation.native import (
-    _detect_cycles_rainflow_arrays,
-    _get_degradation_params,
-)
+from breos.degradation._rainflow_kernel import SWING_TOLERANCE_PERCENT
+from breos.degradation.native import _get_degradation_params
 from breos.inverter import calculate_dc_ac_power
 from breos.solar import dc_to_ac
 from breos.weather import apply_indoor_temperature_model
@@ -258,16 +256,9 @@ class TestSimulateEnergyBalance:
         # A caller that asks for the state still gets the open cycles counted, by default.
         results, _, _, _, degradation, state = _simulate(pv_values, load_values, config, return_degradation_state=True)
 
-        ticks, ticks_per_second = _datetime_index_ticks(idx)
-        anchor_tick = int(ticks[0]) - round(3600 * ticks_per_second)
-        continuous_ticks = np.concatenate(([anchor_tick], ticks))
         continuous_soc = np.concatenate(([config.max_soc], results["Battery_SOC_Absolute"].to_numpy()))
-        cycles = _detect_cycles_rainflow_arrays(
-            continuous_soc,
-            continuous_ticks,
-            ticks_per_second,
-        )
-        expected_fec = sum(cycle["doc"] * cycle["count"] for cycle in cycles)
+        cycles = extract_cycles(continuous_soc * 100.0, tolerance=SWING_TOLERANCE_PERCENT)
+        expected_fec = sum(swing / 100.0 * count for swing, _, count, _, _ in cycles if swing >= 1.0)
 
         assert len(degradation) == 2
         assert degradation["Datetime"].iloc[-1] == idx[-1]

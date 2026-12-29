@@ -288,7 +288,7 @@ def test_shared_weather_validation_reaches_all_pv_entrypoints(
         elif entrypoint == "montecarlo":
             config.pop("period")
             monkeypatch.setattr(mc, "_weather_years", lambda *a, **k: {2023: tiny_weather})
-            monkeypatch.setattr(mc, "_weather_file_sha256", lambda path: "in-memory")
+            monkeypatch.setattr(mc, "_file_sha256", lambda path: "in-memory")
             mc.build_year_cache(config, mc.MonteCarloSettings(weather_file="in-memory.csv", n_runs=1, years_per_run=1))
         elif entrypoint == "optimizer":
             evaluate_projected_design(

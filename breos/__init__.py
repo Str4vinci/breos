@@ -178,16 +178,6 @@ _EXPORTS = {
 # The submodules that ``import breos`` alone has always made reachable.
 _SUBMODULES = frozenset(
     {
-        "_controller",
-        "_daily_persistence",
-        "_daily_targets",
-        "_dispatch",
-        "_planner_forecast",
-        "_rainflow",
-        "_restart_file",
-        "_sun_cache",
-        "_timestamps",
-        "_weather_cache",
         "app",
         "app_config",
         "app_inputs",

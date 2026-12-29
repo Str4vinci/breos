@@ -192,15 +192,7 @@ def _battery_day_records(times: "pd.DatetimeIndex", rows: np.ndarray, resistance
 
 
 def _adapter_model(adapter: NativeDegradationAdapter) -> FadeModel:
-    return FadeModel(
-        _CAPACITY_CYCLE_COEFFICIENTS,
-        (
-            float(adapter._k0_fraction),
-            float(adapter._activation_energy),
-            float(adapter._time_exponent),
-            float(adapter._soc_exponent),
-        ),
-    )
+    return FadeModel(_CAPACITY_CYCLE_COEFFICIENTS, adapter.calendar_parameters)
 
 
 def _resistance_model(battery_config: "BatteryConfig") -> ResistanceModel:

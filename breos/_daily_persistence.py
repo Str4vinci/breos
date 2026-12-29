@@ -440,8 +440,6 @@ def observed_day_before(
                 column[position] = float(cast(float, value))
     return ObservedCivilDay(
         today.logical_day_ordinal,
-        today.local_date,
-        today.timezone,
         tuple(keys),
         tuple(series[0]),
         tuple(series[1]),

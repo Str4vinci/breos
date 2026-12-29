@@ -454,7 +454,7 @@ def _build_load(
             df = _instants_to_wall_clock(df, instants, timezone, native_freq, source.label)
         elif source_start is not None:
             df = _place_dated_rows(df, source_start, native_freq, source.label)
-        df = _fit_profile_to_calendar(df, new_index, steps_per_hour, source.label)
+        df = _fit_profile_to_calendar(df, new_index, steps_per_hour)
     df.index = new_index
     df.index.name = "DateTime"
 
@@ -647,21 +647,17 @@ def _check_profile_length(rows: int, steps_per_hour: int, source) -> None:
         )
 
 
-def _fit_profile_to_calendar(
-    df: pd.DataFrame, new_index: pd.DatetimeIndex, steps_per_hour: int, source
-) -> pd.DataFrame:
+def _fit_profile_to_calendar(df: pd.DataFrame, new_index: pd.DatetimeIndex, steps_per_hour: int) -> pd.DataFrame:
     """Fit one calendar year of profile rows to the target year's calendar.
 
     A profile must hold exactly one common or leap year at its native
     resolution. A common-year profile on a leap-year target duplicates
     28 February at the leap-day position, and a leap-year profile on a
     common-year target drops its 29 February, so March onward keeps its
-    alignment either way. Any other length raises: repeating or cutting it
-    would shift the seasons without a message.
+    alignment either way.
     """
     steps_per_day = 24 * steps_per_hour
     common = 365 * steps_per_day
-    _check_profile_length(len(df), steps_per_hour, source)
     if len(df) == len(new_index):
         return df
     # Day 59 (0-based) is 29 February in a leap year and 1 March otherwise.
@@ -1178,14 +1174,9 @@ def scale_to_annual_consumption(
         annual_consumption_kwh: Target annual consumption in kWh
         column: Name of the consumption column
     """
-    if isinstance(load_df.index, pd.DatetimeIndex):
-        if len(load_df) > 1:
-            diff = (load_df.index[1] - load_df.index[0]).total_seconds() / 3600
-            hours_per_step = diff
-        else:
-            hours_per_step = 1.0
-    else:
-        hours_per_step = 1.0  # Assume hourly
+    hours_per_step = 1.0
+    if isinstance(load_df.index, pd.DatetimeIndex) and len(load_df) > 1:
+        hours_per_step = (load_df.index[1] - load_df.index[0]).total_seconds() / 3600
 
     # Current annual in Wh (power * hours_per_step)
     current_annual_wh = load_df[column].sum() * hours_per_step
