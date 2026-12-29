@@ -73,14 +73,8 @@ dev = [
     "ruff>=0.15",
     "mypy>=1.18",
     "pandas-stubs>=2.3",
-    "matplotlib>=3.10.8",
-    "numba>=0.63.1",
-    "openpyxl>=3.1.5",
-    "openmeteo-requests>=1.7.4",
-    "pymoo>=0.6.1.6",
     "rainflow>=3.2.0",
-    "requests-cache>=1.2.1",
-    "timezonefinder>=8.2.1",
+    "breos[fast,excel,plots,optimization,weather]",
 ]
 docs = [
     "sphinx>=8.1",

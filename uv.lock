@@ -228,29 +228,24 @@ weather = [
 
 [package.metadata]
 requires-dist = [
-    { name = "matplotlib", marker = "extra == 'dev'", specifier = ">=3.10.8" },
+    { name = "breos", extras = ["fast", "excel", "plots", "optimization", "weather"], marker = "extra == 'dev'" },
     { name = "matplotlib", marker = "extra == 'docs'", specifier = ">=3.10.8" },
     { name = "matplotlib", marker = "extra == 'plots'", specifier = ">=3.10.8" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.18" },
     { name = "myst-parser", marker = "extra == 'docs'", specifier = ">=4.0" },
-    { name = "numba", marker = "extra == 'dev'", specifier = ">=0.63.1" },
     { name = "numba", marker = "extra == 'fast'", specifier = ">=0.63.1" },
     { name = "numpy", specifier = ">=2.0" },
-    { name = "openmeteo-requests", marker = "extra == 'dev'", specifier = ">=1.7.4" },
     { name = "openmeteo-requests", marker = "extra == 'weather'", specifier = ">=1.7.4" },
-    { name = "openpyxl", marker = "extra == 'dev'", specifier = ">=3.1.5" },
     { name = "openpyxl", marker = "extra == 'excel'", specifier = ">=3.1.5" },
     { name = "pandas", specifier = ">=2.3.3" },
     { name = "pandas-stubs", marker = "extra == 'dev'", specifier = ">=2.3" },
     { name = "pvlib", specifier = ">=0.14.0,<0.16" },
     { name = "pydata-sphinx-theme", marker = "extra == 'docs'", specifier = ">=0.16" },
-    { name = "pymoo", marker = "extra == 'dev'", specifier = ">=0.6.1.6" },
     { name = "pymoo", marker = "extra == 'optimization'", specifier = ">=0.6.1.6" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0" },
     { name = "pytest-cov", marker = "extra == 'dev'", specifier = ">=7.0" },
     { name = "pytest-xdist", marker = "extra == 'dev'", specifier = ">=3.8" },
     { name = "rainflow", marker = "extra == 'dev'", specifier = ">=3.2.0" },
-    { name = "requests-cache", marker = "extra == 'dev'", specifier = ">=1.2.1" },
     { name = "requests-cache", marker = "extra == 'weather'", specifier = ">=1.2.1" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.15" },
     { name = "scipy", specifier = ">=1.14" },
@@ -261,7 +256,6 @@ requires-dist = [
     { name = "sphinx-gallery", marker = "extra == 'docs'", specifier = ">=0.19" },
     { name = "sphinxext-opengraph", marker = "extra == 'docs'", specifier = ">=0.10" },
     { name = "threadpoolctl", specifier = ">=3.5.0" },
-    { name = "timezonefinder", marker = "extra == 'dev'", specifier = ">=8.2.1" },
     { name = "timezonefinder", marker = "extra == 'weather'", specifier = ">=8.2.1" },
 ]
 provides-extras = ["fast", "excel", "plots", "optimization", "weather", "dev", "docs"]
