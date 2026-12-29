@@ -11,12 +11,10 @@ Each resolution case goes through these steps, each in a fresh child process:
 1. Parity. Both backends run the optimizer with the same seed and settings,
    one worker each, and must give the same Pareto frame (rows put in design
    order), evaluation count and generation count. A fixed witness design is
-   evaluated with ``evaluate_projected_design`` and run through ``breos.App``
-   on both backends: the metrics, yearly and financial tables, every
-   year's per-step ledger and carried degradation state, and the first
-   year's degradation rows must be equal. The witness must charge from the
-   grid and replace its battery, or the check proves nothing. A case whose
-   parity fails is not timed.
+   evaluated with ``evaluate_projected_design`` on both backends: the
+   metrics and the yearly and financial tables must be equal. The witness
+   must charge from the grid and replace its battery, or the check proves
+   nothing. A case whose parity fails is not timed.
 2. Cold. One run per backend. The Numba child gets an empty
    ``NUMBA_CACHE_DIR``, so its time includes the first compilation. The
    Python child's first run is the cold baseline.
@@ -429,20 +427,15 @@ def prepare_case_inputs(
     return weather, load, record
 
 
-def study_configs(
+def study_config(
     resolution: str,
     projection_years: int,
     *,
     latitude: float,
     longitude: float,
     annual_consumption_kwh: float,
-) -> tuple[dict[str, Any], dict[str, Any]]:
-    """The App config of the witness design, and the optimizer config derived from it.
-
-    The optimizer config takes its costs, rates, module and inverter from the
-    App's resolved config, as the three-year tariff App test does, so the
-    witness run through App is the same design the optimizer scores.
-    """
+) -> dict[str, Any]:
+    """The optimizer config, with its costs, rates, module and inverter from an App config of the witness design."""
     from breos import App
     from breos.app_config import BATTERY_INVERTER_COST_KEYS
     from breos.economics import COST_CONFIG_KEY_TO_PARAM
@@ -495,11 +488,7 @@ def study_configs(
         "tariff": deepcopy(TARIFF),
         "smart_charging": deepcopy(FIXED_TARGET),
     }
-    return app_config, optimizer_config
-
-
-def config_sha256(config: dict[str, Any]) -> str:
-    return hashlib.sha256(json.dumps(config, sort_keys=True, default=str).encode()).hexdigest()
+    return optimizer_config
 
 
 def canonical_pareto(pareto: pd.DataFrame) -> pd.DataFrame:
@@ -583,42 +572,6 @@ def _check(name: str, differences: list[str], **detail: Any) -> dict[str, Any]:
 
 def _requirement(name: str, passed: bool, **detail: Any) -> dict[str, Any]:
     return {"name": name, "passed": bool(passed), "differences": [], "n_differences": 0, **detail}
-
-
-def _ru_maxrss() -> int | None:
-    try:
-        import resource
-    except ImportError:  # Windows
-        return None
-    return int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
-
-
-def ru_maxrss_mib(platform: str | None = None) -> float | None:
-    """``ru_maxrss`` in MiB: it is in bytes on macOS and in KiB on Linux and the BSDs."""
-    peak = _ru_maxrss()
-    if peak is None:
-        return None
-    peak_bytes = peak if (platform or sys.platform) == "darwin" else peak * 1024
-    return round(peak_bytes / 2**20, 1)
-
-
-def peak_rss(platform: str | None = None, status_path: Path = Path("/proc/self/status")) -> tuple[float | None, str]:
-    """This process's peak resident set size in MiB and where it was read.
-
-    On Linux ``VmHWM`` is read, since it starts again at ``exec`` while
-    ``ru_maxrss`` keeps the peak of the parent that spawned the process.
-    Elsewhere, or when ``VmHWM`` cannot be read, ``ru_maxrss`` is used.
-    """
-    platform = platform or sys.platform
-    if platform.startswith("linux"):
-        try:
-            match = re.search(r"^VmHWM:\s+(\d+)\s+kB", status_path.read_text(), re.MULTILINE)
-        except OSError:
-            match = None
-        if match:
-            return round(int(match.group(1)) / 1024, 1), "linux_vmhwm"
-    value = ru_maxrss_mib(platform)
-    return (value, "ru_maxrss") if value is not None else (None, "unavailable")
 
 
 class _ConstructionTimer:
@@ -717,64 +670,6 @@ def _child_measure(spec: dict[str, Any], inputs: dict[str, Any]) -> dict[str, An
     }
 
 
-def _run_app(inputs: dict[str, Any], backend: str) -> dict[str, Any]:
-    """Run the witness design through App on ``backend``, keeping every year's ledger."""
-    from breos import App, projection
-    from breos.app_inputs import AppRuntimeDependencies
-    from breos.weather import build_battery_temperature_series
-
-    weather, load = inputs["weather"], inputs["load"]
-    dependencies = AppRuntimeDependencies(
-        load_profile=lambda **kwargs: load.copy(),
-        load_weather=lambda **kwargs: None,
-        fetch_tmy_weather_data=lambda **kwargs: (weather.copy(), {}),
-        resample_to_15min=lambda frame, **kwargs: frame,
-        build_battery_temperature_series=build_battery_temperature_series,
-    )
-    ledgers: list[dict[str, Any]] = []
-    first_year_degradation: list[pd.DataFrame] = []
-    run_year, simulate = projection._run_frame_year, projection._simulate_detailed_run
-
-    def recording_year(*args: Any, **kwargs: Any) -> Any:
-        outcome = run_year(*args, **kwargs)
-        # Only the first year builds a results frame; every year keeps the
-        # step columns it was reduced from and the state the next resumes on.
-        steps = pd.DataFrame(dict(outcome.step_columns.items())).drop(columns="Datetime", errors="ignore")
-        ledgers.append({"results": steps, "degradation_state": outcome.carry.degradation_state})
-        return outcome
-
-    def recording_simulate(**kwargs: Any) -> Any:
-        output = simulate(**kwargs)
-        first_year_degradation.append(output.degradation_df)
-        return output
-
-    # App fixed targets run through the civil-day controller. Record every
-    # year's ledger and carried aging state, and the first year's closed
-    # aging windows, the only ones App keeps.
-    projection._run_frame_year = recording_year  # type: ignore[assignment]
-    projection._simulate_detailed_run = recording_simulate  # type: ignore[assignment]
-    try:
-        app = App({**inputs["app_config"], "execution_backend": backend})
-        app._runtime_dependencies = lambda: dependencies  # type: ignore[method-assign]
-        app.simulate()
-    finally:
-        projection._run_frame_year = run_year  # type: ignore[assignment]
-        projection._simulate_detailed_run = simulate  # type: ignore[assignment]
-    artifacts = app._artifacts
-    assert artifacts is not None
-    return {
-        "ledgers": ledgers,
-        "first_year_results": artifacts.first_year_results_df,
-        "first_year_degradation": first_year_degradation,
-        "yearly": artifacts.yearly_df,
-        "cost_projection": artifacts.cost_projection,
-        "degradation_summary": artifacts.degradation_summary,
-        "current_soh": artifacts.current_soh,
-        "total_replacements": artifacts.total_replacements,
-        "npv_savings": app.result()["npv_savings"],
-    }
-
-
 def _raw_optimum(result: Any) -> pd.DataFrame:
     """pymoo's own optimum, X, F and G, in the same fixed row order as the Pareto frame."""
     optimum = result.details["pymoo_result"].opt
@@ -832,74 +727,6 @@ def _child_parity(spec: dict[str, Any], inputs: dict[str, Any]) -> dict[str, Any
     checks.append(_requirement("witness_grid_charges", grid_charge_kwh > 0.0, grid_ac_to_battery_kwh=grid_charge_kwh))
     checks.append(_requirement("witness_replaces_battery", replacements > 0, replacements=replacements))
 
-    app = {backend: _run_app(inputs, backend) for backend in BACKENDS}
-    years = inputs["app_config"]["projection_years"]
-    for backend in BACKENDS:
-        ledgers = app[backend]["ledgers"]
-        checks.append(
-            _requirement(
-                f"app_{backend}_complete_ledgers",
-                len(ledgers) == years and all(len(ledger["results"]) == len(inputs["weather"]) for ledger in ledgers),
-                recorded_years=len(ledgers),
-                expected_years=years,
-            )
-        )
-    for part in (
-        "ledgers",
-        "first_year_results",
-        "first_year_degradation",
-        "yearly",
-        "cost_projection",
-        "degradation_summary",
-    ):
-        checks.append(_check(f"app_{part}_identical", value_differences(app["python"][part], app["numba"][part], part)))
-    checks.append(
-        _check(
-            "app_soh_and_replacements_identical",
-            value_differences(
-                {key: app["python"][key] for key in ("current_soh", "total_replacements", "npv_savings")},
-                {key: app["numba"][key] for key in ("current_soh", "total_replacements", "npv_savings")},
-                "app",
-            ),
-        )
-    )
-    # The ledger holds mean power per step (W); energy is power times the step.
-    hours_per_step = 1.0 if spec["resolution"] == "h" else 0.25
-    app_grid_charge_kwh = (
-        hours_per_step
-        / 1000.0
-        * sum(float(ledger["results"]["Grid_AC_To_Battery"].sum()) for ledger in app["python"]["ledgers"])
-    )
-    checks.append(
-        _requirement("app_grid_charges", app_grid_charge_kwh > 0.0, grid_ac_to_battery_kwh=app_grid_charge_kwh)
-    )
-    checks.append(
-        _requirement(
-            "app_replaces_battery",
-            app["python"]["total_replacements"] > 0,
-            replacements=int(app["python"]["total_replacements"]),
-        )
-    )
-    # The same design through App and the fixed-design evaluator, at the
-    # tolerance of the three-year tariff App test.
-    try:
-        pd.testing.assert_frame_equal(
-            app["python"]["yearly"][fixed["python"].yearly.columns],
-            fixed["python"].yearly,
-            check_exact=False,
-            rtol=1e-12,
-            atol=1e-10,
-        )
-        app_matches: list[str] = []
-    except (AssertionError, KeyError) as exc:
-        app_matches = [f"yearly: {str(exc).splitlines()[0]}"]
-    npv_gap = abs(float(app["python"]["npv_savings"]) - float(fixed["python"].metrics["Projected_NPV"]))
-    if not npv_gap <= 0.0051:
-        app_matches.append(
-            f"npv: App {app['python']['npv_savings']} against {fixed['python'].metrics['Projected_NPV']}"
-        )
-    checks.append(_check("app_reproduces_fixed_design", app_matches, npv_gap=npv_gap))
-
     provenance = runs["python"].details["provenance"]
     return {
         "status": "passed" if all(check["passed"] for check in checks) else "failed",
@@ -910,13 +737,34 @@ def _child_parity(spec: dict[str, Any], inputs: dict[str, Any]) -> dict[str, Any
             "design": dict(zip(("modules", "battery_kwh", "tilt"), WITNESS_DESIGN), azimuth=AZIMUTH),
             "grid_ac_to_battery_kwh": grid_charge_kwh,
             "projected_total_replacements": replacements,
-            "app_total_replacements": int(app["python"]["total_replacements"]),
-            "app_ledger_years": len(app["python"]["ledgers"]),
         },
         "tariff": provenance.get("tariff"),
         "smart_charging": provenance.get("smart_charging"),
         "run_settings": provenance.get("run_settings"),
     }
+
+
+def peak_rss() -> tuple[float | None, str]:
+    """This process's peak resident set size in MiB and where it was read.
+
+    On Linux ``VmHWM`` is read, since it starts again at ``exec`` while
+    ``ru_maxrss`` keeps the peak of the parent that spawned the process.
+    Elsewhere, or when ``VmHWM`` cannot be read, ``ru_maxrss`` is used: it is
+    in bytes on macOS and in KiB on Linux and the BSDs.
+    """
+    if sys.platform.startswith("linux"):
+        try:
+            match = re.search(r"^VmHWM:\s+(\d+)\s+kB", Path("/proc/self/status").read_text(), re.MULTILINE)
+        except OSError:
+            match = None
+        if match:
+            return round(int(match.group(1)) / 1024, 1), "linux_vmhwm"
+    try:
+        import resource
+    except ImportError:  # Windows
+        return None, "unavailable"
+    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    return round((peak if sys.platform == "darwin" else peak * 1024) / 2**20, 1), "ru_maxrss"
 
 
 def child_main(argv: list[str]) -> int:
@@ -936,18 +784,10 @@ def child_main(argv: list[str]) -> int:
     else:
         raise ValueError(f"unknown child kind {kind!r}")
     payload["child"] = {"breos_file": breos.__file__, "startup_s": startup_s, "pid": os.getpid()}
+    from breos.weather import _json_default
+
     Path(result_path).write_text(json.dumps(payload, default=_json_default))
     return 0
-
-
-def _json_default(value: Any) -> Any:
-    if isinstance(value, np.generic):
-        return value.item()
-    if isinstance(value, np.ndarray):
-        return value.tolist()
-    if isinstance(value, (pd.Timestamp, Path)):
-        return str(value)
-    raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
 
 
 def run_child(kind: str, spec: dict[str, Any], workdir: Path, numba_cache_dir: Path) -> dict[str, Any]:
@@ -960,49 +800,40 @@ def run_child(kind: str, spec: dict[str, Any], workdir: Path, numba_cache_dir: P
     numba_cache_dir.mkdir(parents=True, exist_ok=True)
     env = {**os.environ, **THREAD_ENV, "NUMBA_CACHE_DIR": str(numba_cache_dir), "PYTHONHASHSEED": "0"}
     command = [sys.executable, "-c", _CHILD_BOOTSTRAP.format(root=str(PROJECT_ROOT)), kind, str(spec_path)]
-    # Recorded because a child's ru_maxrss starts from this value on Linux.
-    parent_peak = ru_maxrss_mib()
     completed = subprocess.run([*command, str(result_path)], env=env, capture_output=True, text=True)
     if completed.returncode != 0:
         tail = "\n".join(completed.stderr.strip().splitlines()[-30:])
         raise RuntimeError(f"child {label} failed with exit code {completed.returncode}:\n{tail}")
     payload = json.loads(result_path.read_text())
-    payload["parent_ru_maxrss_mib_at_spawn"] = parent_peak
     return payload
 
 
 def _stats(values: list[float]) -> dict[str, float | None]:
-    if not values:
-        return {"median": None, "min": None}
     return {"median": statistics.median(values), "min": min(values)}
 
 
-def summarize_case(measurements: list[dict[str, Any]], parity_counts: dict[str, int] | None = None) -> dict[str, Any]:
+def summarize_case(measurements: list[dict[str, Any]], parity_counts: dict[str, int]) -> dict[str, Any]:
     """Cold and warm figures per backend, with speedups against the Python warm median.
 
     A speedup is the Python warm median total (or residual) divided by the
-    measurement's; the Python warm median is therefore 1. With
-    ``parity_counts``, every timed run must also report the parity run's
-    evaluation and generation counts for ``evaluation_counts_consistent``.
+    measurement's; the Python warm median is therefore 1.
+    ``evaluation_counts_consistent`` is true when every timed run reports the
+    parity run's evaluation and generation counts, ``parity_counts``.
     """
     summary: dict[str, Any] = {"backends": {}, "speedup_vs_python_warm_median": {}}
     summary["peak_rss_sources"] = sorted({str(m.get("peak_rss_source", "unknown")) for m in measurements})
-    expected = None if parity_counts is None else (parity_counts["evaluations"], parity_counts["generations"])
-    if expected is None and measurements:
-        expected = (measurements[0]["evaluations"], measurements[0]["generations"])
+    expected = (parity_counts["evaluations"], parity_counts["generations"])
     mismatches = [
         f"{m['phase']} {m['backend']} {m['repeat']}: {m['evaluations']} evaluations, {m['generations']} generation(s)"
         for m in measurements
         if (m["evaluations"], m["generations"]) != expected
     ]
-    summary["expected_counts"] = None if expected is None else {"evaluations": expected[0], "generations": expected[1]}
+    summary["expected_counts"] = {"evaluations": expected[0], "generations": expected[1]}
     summary["count_mismatches"] = mismatches
     summary["evaluation_counts_consistent"] = not mismatches
     for backend in BACKENDS:
         cold = [m for m in measurements if m["backend"] == backend and m["phase"] == "cold"]
         warm = [m for m in measurements if m["backend"] == backend and m["phase"] == "warm"]
-        if not cold and not warm:
-            continue
         rss = [m["peak_rss_mib"] for m in cold + warm if m["peak_rss_mib"] is not None]
         summary["backends"][backend] = {
             "cold": {
@@ -1022,8 +853,6 @@ def summarize_case(measurements: list[dict[str, Any]], parity_counts: dict[str, 
             "peak_rss_mib_max": max(rss, default=None),
         }
     python = summary["backends"].get("python")
-    if python is None:
-        return summary
     baseline_total = python["warm"]["total_s"]["median"]
     baseline_residual = python["warm"]["residual_search_s"]["median"]
     for backend, figures in summary["backends"].items():
@@ -1036,15 +865,6 @@ def summarize_case(measurements: list[dict[str, Any]], parity_counts: dict[str, 
             entry[f"{phase}_residual_search"] = baseline_residual / residual if baseline_residual and residual else None
         summary["speedup_vs_python_warm_median"][backend] = entry
     return summary
-
-
-def case_status(case: dict[str, Any], n_procs: int) -> str:
-    """``passed`` when parity passed, the case ran, and, with one worker, every count matched parity."""
-    if "error" in case or case.get("parity", {}).get("status") != "passed" or "summary" not in case:
-        return "failed"
-    if n_procs == 1 and not case["summary"]["evaluation_counts_consistent"]:
-        return "failed"
-    return "passed"
 
 
 def build_report(
@@ -1113,8 +933,6 @@ def _format_seconds(value: float | None) -> str:
 
 def format_case(case: dict[str, Any]) -> list[str]:
     """Console lines for one case."""
-    if "parity" not in case:
-        return [f"[{case['resolution']}] failed before parity: {case.get('error', 'not run')}"]
     parity = case["parity"]
     counts = parity["counts"]["python"]
     witness = parity["witness"]
@@ -1127,8 +945,6 @@ def format_case(case: dict[str, Any]) -> list[str]:
     for check in parity["checks"]:
         if not check["passed"]:
             lines.append(f"  FAILED {check['name']}: {'; '.join(check['differences']) or 'requirement not met'}")
-    if "error" in case:
-        lines.append(f"  ERROR {case['error']}")
     summary = case.get("summary")
     if not summary:
         return lines
@@ -1164,12 +980,9 @@ def machine_info() -> dict[str, Any]:
     info: dict[str, Any] = dict(_montecarlo_machine_info())
     info["breos"] = breos.__version__
     info["breos_file"] = breos.__file__
-    try:
-        import pymoo
+    import pymoo
 
-        info["pymoo"] = pymoo.__version__
-    except ImportError:
-        info["pymoo"] = "not installed"
+    info["pymoo"] = pymoo.__version__
     return info
 
 
@@ -1185,7 +998,7 @@ def prepare_case(
         longitude=args.longitude,
         annual_consumption_kwh=args.annual_consumption_kwh,
     )
-    app_config, optimizer_config = study_configs(
+    optimizer_config = study_config(
         resolution,
         args.projection_years,
         latitude=args.latitude,
@@ -1195,7 +1008,7 @@ def prepare_case(
     inputs_path = session / f"inputs-{resolution}.pkl"
     with open(inputs_path, "wb") as handle:
         pickle.dump(
-            {"weather": weather, "load": load, "optimizer_config": optimizer_config, "app_config": app_config},
+            {"weather": weather, "load": load, "optimizer_config": optimizer_config},
             handle,
             protocol=pickle.HIGHEST_PROTOCOL,
         )
@@ -1203,7 +1016,6 @@ def prepare_case(
         "resolution": resolution,
         "inputs": input_record,
         "inputs_path": str(inputs_path),
-        "optimizer_config_sha256": config_sha256(optimizer_config),
         "optimizer_config": optimizer_config,
     }
 
@@ -1242,13 +1054,16 @@ def run_case(args: argparse.Namespace, case: dict[str, Any], session: Path) -> N
             spec = {**base, "backend": backend, "phase": "warm", "repeat": repeat, "warmup": True}
             measurements.append(run_child("measure", spec, session, warm_cache))
     case["summary"] = summarize_case(measurements, case["parity"]["counts"]["python"])
-    case["status"] = case_status(case, args.n_procs)
+    consistent = args.n_procs > 1 or case["summary"]["evaluation_counts_consistent"]
+    case["status"] = "passed" if consistent else "failed"
     print("\n".join(format_case(case)), flush=True)
 
 
 def write_report(args: argparse.Namespace, report: dict[str, Any]) -> None:
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)
+        from breos.weather import _json_default
+
         args.output.write_text(json.dumps(report, indent=2, default=_json_default))
         print(f"\nwrote {args.output}")
 

@@ -22,7 +22,6 @@ extensions = [
     "sphinx.ext.napoleon",
     "sphinx.ext.intersphinx",
     "sphinx.ext.viewcode",
-    "sphinx.ext.mathjax",
     "myst_parser",
     "sphinx_design",
     "sphinx_copybutton",
@@ -64,11 +63,6 @@ if os.environ.get("BREOS_DOCS_OFFLINE"):
 
 myst_enable_extensions = [
     "colon_fence",
-    "deflist",
-    "dollarmath",
-    "fieldlist",
-    "tasklist",
-    "substitution",
 ]
 myst_heading_anchors = 3
 

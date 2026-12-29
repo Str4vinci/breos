@@ -170,18 +170,6 @@ def load_upstream_models(checkout: Path) -> dict[str, type]:
         raise ParityGenerationError(f"upstream BLAST-Lite model export is missing: {exc}") from exc
 
 
-def _json_safe(value: Any) -> Any:
-    if isinstance(value, dict):
-        return {key: _json_safe(item) for key, item in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_json_safe(item) for item in value]
-    if isinstance(value, np.ndarray):
-        return value.tolist()
-    if isinstance(value, np.generic):
-        return value.item()
-    return value
-
-
 def generate_fixture(model_classes: dict[str, type], source_commit: str) -> dict[str, Any]:
     """Run every upstream model over each deterministic stress profile."""
     profiles = build_profiles()
@@ -209,9 +197,9 @@ def generate_fixture(model_classes: dict[str, type], source_commit: str) -> dict
             }
             if model_key not in parameters:
                 parameters[model_key] = {
-                    "cap": _json_safe(model.cap),
-                    "params_life": _json_safe(model._params_life),
-                    "experimental_range": _json_safe(model.experimental_range),
+                    "cap": model.cap,
+                    "params_life": model._params_life,
+                    "experimental_range": model.experimental_range,
                 }
         conditions[condition_name] = {
             "profile": profile,

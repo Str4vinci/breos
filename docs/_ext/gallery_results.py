@@ -44,11 +44,6 @@ def say(*paragraphs: str) -> Html:
     return Html("".join(f"<p>{_inline(paragraph)}</p>" for paragraph in paragraphs))
 
 
-def bullets(*items: str) -> Html:
-    """A bulleted list built from stored numbers."""
-    return Html("<ul>" + "".join(f"<li>{_inline(item)}</li>" for item in items) + "</ul>")
-
-
 GROUPED = re.compile(r"(?<![\d.])\d{5,}")
 
 

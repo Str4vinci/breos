@@ -296,8 +296,8 @@ class LpBoundProblem:
     default to the battery's ``initial_soh``. ``grid_charge_efficiency`` is
     the AC-to-DC conversion a grid charge passes through; None forbids grid
     charge. ``grid_import_limit_w`` bounds grid charge; math.inf is no
-    limit. ``initial_energy_wh`` defaults to a full battery at max SOC, as a
-    fresh simulation starts.
+    limit. The year starts from a full battery at max SOC, as a
+    fresh simulation does.
     """
 
     pv_dc_w: np.ndarray
@@ -311,7 +311,6 @@ class LpBoundProblem:
     grid_import_limit_w: float = math.inf
     soh_fraction: float | None = None
     floor_soh_fraction: float | None = None
-    initial_energy_wh: float | None = None
     tangents: int = DEFAULT_TANGENTS
 
     def __post_init__(self) -> None:
@@ -390,8 +389,6 @@ class LpBoundProblem:
 
     def start_energy_wh(self) -> float:
         config = self.battery_config
-        if self.initial_energy_wh is not None:
-            return float(self.initial_energy_wh)
         return config.nominal_energy_wh * self.health()[0] * config.max_soc
 
     def floor_wh(self) -> np.ndarray:
@@ -521,8 +518,6 @@ def build_linear_program(problem: LpBoundProblem) -> LinearProgram:
     emin, emax = problem.window()
     floor = problem.floor_wh()
     start = problem.start_energy_wh()
-    if not (math.isfinite(start) and 0.0 <= start <= config.nominal_energy_wh):
-        raise ValueError(f"'initial_energy_wh' must be between 0 and {config.nominal_energy_wh:g} Wh")
 
     cap_ac = _step_energy_cap(config.inverter_ac_capacity_w, hours)
     cap_in = _step_energy_cap(config.max_charge_power_w, hours)

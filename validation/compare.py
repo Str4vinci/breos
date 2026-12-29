@@ -294,9 +294,6 @@ def write_report(rows, results):
 
 def main():
     results_path = RESULTS_PATH if RESULTS_PATH.exists() else BASELINE_PATH
-    if not Path(results_path).exists():
-        print("No BREOS results found. Run validation/run_breos.py first.")
-        sys.exit(1)
     with open(results_path) as f:
         results = json.load(f)
 
