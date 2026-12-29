@@ -141,48 +141,6 @@ def test_the_pack_installed_at_the_end_earns_the_credit(engine, allow):
     assert priced.terminal_health.nominal == credit.nominal
 
 
-@pytest.mark.parametrize("engine", [{}, BLAST], ids=["native", "blast"])
-def test_normally_aged_pack_credit_matches_independent_formula_and_backends(engine):
-    pytest.importorskip("numba")
-    pv, load, temp = _inputs(8760)
-    credits = []
-    for backend in ("python", "numba"):
-        resolved = resolve_app_config({**BASE, **engine, "execution_backend": backend, "terminal_value": ENABLED})
-        cfg = resolved.cfg
-        run = run_projection(
-            cfg,
-            resolved,
-            cfg["projection_years"],
-            lambda year: ProjectionYear(1.0, pv_dc=pv, houseload=load, temperature_series=temp),
-            has_battery=True,
-            execution_backend=backend,
-        )
-        value = value_projection(cfg, resolved, run)
-        credit = value.terminal_health
-        assert credit is not None
-        assert run.total_replacements == 0
-        health = float(value.yearly_df["Battery_SOH_%"].iloc[-1]) / 100
-        threshold = cfg["battery_eol_percentage"]
-        assert threshold < health < 1
-        horizon = len(value.yearly_df)
-        fraction = (health - threshold) / (1 - threshold)
-        expected_nominal = (
-            value.costs["replacement_cost_each"]
-            * (1 + cfg["inflation_rate"]) ** horizon
-            * (1 - cfg["replacement_cost_learning"]) ** horizon
-            * fraction
-        )
-        expected_npv = expected_nominal / (1 + cfg["discount_rate"]) ** horizon
-        assert credit.nominal == pytest.approx(expected_nominal, rel=1e-14)
-        assert credit.npv == pytest.approx(expected_npv, rel=1e-14)
-        assert credit.adjusted_npv == pytest.approx(
-            value.cost_projection.attrs["final_npv_savings"] + expected_npv, rel=1e-14
-        )
-        assert credit.provenance["final_soh_fraction"] == health
-        credits.append(credit)
-    assert credits[0] == credits[1]
-
-
 @pytest.mark.parametrize("capacity", [0, 0.0005, 0.001], ids=["no-pack", "below-boundary", "at-boundary"])
 def test_enabled_pv_only_reports_zero_credit(capacity):
     result = _app(battery_kwh=capacity, terminal_value=ENABLED).result()

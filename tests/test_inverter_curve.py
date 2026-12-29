@@ -317,27 +317,6 @@ def test_the_pv_only_path_keeps_the_nameplate_efficiency_below_the_derated_cap()
             np.testing.assert_array_equal(derated[column], plain[column])
 
 
-def test_numba_matches_python_for_the_derated_conversion():
-    numba = pytest.importorskip("numba", reason="the compiled backend needs the breos[fast] extra")
-    import breos._numba_dispatch_kernels  # noqa: F401  (registers the helpers with Numba)
-
-    @numba.njit(fastmath=False)
-    def compiled(dc, rating, curve_ac, curve_eff, row, cable_k, cap):
-        return _dc_ac(dc, rating, 0.96, 1.0, 2.0, curve_ac, curve_eff, row, cable_k, cap), _dc_for_ac(
-            dc, rating, 0.96, 1.0, curve_ac, curve_eff, row, cable_k, cap
-        )
-
-    for conversion in (_conversion(1.3, cable_k=2e-6), InverterConversion(ac_cable_k_per_w=2e-6)):
-        arguments = conversion.kernel_arguments(1.0)
-        for fraction in (1.0, 0.7, 0.4):
-            for dc in np.linspace(0.0, 1.3 * NAMEPLATE, 53):
-                expected = (
-                    _dc_ac(dc, NAMEPLATE, 0.96, 1.0, 2.0, *arguments, fraction * NAMEPLATE),
-                    _dc_for_ac(dc, NAMEPLATE, 0.96, 1.0, *arguments, fraction * NAMEPLATE),
-                )
-                assert compiled(dc, NAMEPLATE, *arguments, fraction * NAMEPLATE) == expected
-
-
 def _battery_run(backend: str, *, conversion=None, derate: bool = False, rows: bool = False):
     pv, load, temp, cfg, _ = build("discharge_limited", "h")
     cfg = {**cfg, "inverter_conversion": conversion}

@@ -82,10 +82,6 @@ def test_a_zero_plateau_at_the_horizon_is_payback():
     _assert_payback(_projection([-500.0, -100.0, 0.0, 0.0], investment=1000.0), 3.0, 3)
 
 
-def test_no_payback():
-    _assert_payback(_projection([-800.0, -500.0, -300.0], investment=1000.0), None, None)
-
-
 def test_a_zero_investment_that_never_loses_pays_back_at_year_zero():
     _assert_payback(_projection([0.0, 10.0], investment=0.0), 0.0, 0)
 

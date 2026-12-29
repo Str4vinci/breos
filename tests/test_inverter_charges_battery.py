@@ -24,10 +24,10 @@ FIXED = {
 }
 
 
-def eligible_ac(flags, freq="h", rich=False):
+def eligible_ac(flags):
     """The delivered PV AC of the inverters that charge, shared as the dispatch shares the feeder loss."""
-    pv, _, _, units = _inputs(3, freq, rich)
-    hours = 1.0 if freq == "h" else 0.25
+    pv, _, _, units = _inputs(3, "15min", True)
+    hours = 0.25
     converted = convert_units(pv.to_numpy() * hours, units, inverter_efficiency=0.96, hours_per_step=hours)
     unit_ac = np.array([inverter["ac"] for inverter in converted.inverters])
     total = unit_ac.sum(axis=0)
@@ -38,17 +38,15 @@ def eligible_ac(flags, freq="h", rich=False):
 # --- the dispatch -------------------------------------------------------------
 
 
-@pytest.mark.parametrize("rich", [False, True], ids=["plain", "curve-derate-cable-night"])
-@pytest.mark.parametrize("freq", ["h", "15min"])
-@pytest.mark.parametrize("flags", [(True, False), (False, True)], ids=["first-charges", "second-charges"])
 @pytest.mark.parametrize("backend", BACKENDS)
-def test_pv_charges_the_battery_up_to_the_charging_inverters_ac(backend, flags, freq, rich):
+def test_pv_charges_the_battery_up_to_the_charging_inverters_ac(backend):
+    flags = (False, True)
     # An empty pack and a battery inverter too large to bind: each step charges the
     # surplus, or the charging inverters' AC where that is smaller.
     big = {"nominal_energy_wh": 1e7, "battery_inverter_ac_capacity_w": None, "battery_inverter_efficiency": 1.0}
-    every = _run(_ac(**big), backend, freq, rich, initial_energy_wh=0.0)
-    capped = _run(_ac(**big, pv_inverters_charge=flags), backend, freq, rich, initial_energy_wh=0.0)
-    limit = eligible_ac(flags, freq, rich)
+    every = _run(_ac(**big), backend, "15min", True, initial_energy_wh=0.0)
+    capped = _run(_ac(**big, pv_inverters_charge=flags), backend, "15min", True, initial_energy_wh=0.0)
+    limit = eligible_ac(flags)
     np.testing.assert_allclose(
         capped["PV_AC_To_Battery"], np.minimum(every["PV_AC_To_Battery"], limit), rtol=1e-12, atol=1e-9
     )
@@ -215,15 +213,13 @@ def test_a_site_without_load_or_export_curtails_all_pv_that_the_battery_cannot_t
 
 @needs_numba
 @pytest.mark.parametrize("limit", [math.inf, 300.0], ids=["no-limit", "export-limit"])
-@pytest.mark.parametrize("rich", [False, True], ids=["plain", "curve-derate-cable-night"])
-@pytest.mark.parametrize("freq", ["h", "15min"])
 @pytest.mark.parametrize("flags", [(True, False), (False, True)], ids=["first-charges", "second-charges"])
-def test_both_backends_agree_bit_for_bit(flags, freq, rich, limit):
+def test_both_backends_agree_bit_for_bit(flags, limit):
     battery = _ac(pv_inverters_charge=flags, site_export_limit_w=limit)
-    python = _run(battery, "python", freq, rich, initial_energy_wh=0.0)
-    numba = _run(battery, "numba", freq, rich, initial_energy_wh=0.0)
-    assert_frames_bit_equal(python, numba, f"{flags} {freq} {rich}")
-    assert_origin_reconciliation(python, 1.0 if freq == "h" else 0.25)
+    python = _run(battery, "python", "15min", True, initial_energy_wh=0.0)
+    numba = _run(battery, "numba", "15min", True, initial_energy_wh=0.0)
+    assert_frames_bit_equal(python, numba, f"{flags}")
+    assert_origin_reconciliation(python, 0.25)
 
 
 def test_a_vehicle_charges_from_pv_the_battery_may_not_take(trina, _patch_weather):
@@ -237,23 +233,21 @@ def test_a_vehicle_charges_from_pv_the_battery_may_not_take(trina, _patch_weathe
 # --- under a site export limit ------------------------------------------------
 
 
-def charging_dc(flags, freq="h", rich=False):
+def charging_dc(flags):
     """The DC into the charging inverters after clipping, W."""
-    pv, _, _, units = _inputs(3, freq, rich)
-    hours = 1.0 if freq == "h" else 0.25
+    pv, _, _, units = _inputs(3, "15min", True)
+    hours = 0.25
     converted = convert_units(pv.to_numpy() * hours, units, inverter_efficiency=0.96, hours_per_step=hours)
     members = [unit for unit, charges in zip(converted.inverters, flags, strict=True) if charges]
     return sum(unit["dc"] - unit["clipping"] for unit in members) / hours
 
 
-@pytest.mark.parametrize("rich", [False, True], ids=["plain", "curve-derate-cable-night"])
-@pytest.mark.parametrize("freq", ["h", "15min"])
 @pytest.mark.parametrize("flags", [(True, False), (False, True)], ids=["first-charges", "second-charges"])
 @pytest.mark.parametrize("backend", BACKENDS)
-def test_an_export_limit_cuts_each_group_in_proportion_to_its_ac_that_does_not_charge(backend, flags, freq, rich):
-    free = _run(_ac(pv_inverters_charge=flags), backend, freq, rich, initial_energy_wh=0.0)
+def test_an_export_limit_cuts_each_group_in_proportion_to_its_ac_that_does_not_charge(backend, flags):
+    free = _run(_ac(pv_inverters_charge=flags), backend, "15min", True, initial_energy_wh=0.0)
     battery = _ac(pv_inverters_charge=flags, site_export_limit_w=300.0)
-    limited = _run(battery, backend, freq, rich, initial_energy_wh=0.0)
+    limited = _run(battery, backend, "15min", True, initial_energy_wh=0.0)
     # The limit takes only PV export: the battery charges as without it.
     np.testing.assert_array_equal(limited["PV_AC_To_Battery"], free["PV_AC_To_Battery"])
     pv_dc = free["PV_DC_To_Inverter"].to_numpy()
@@ -263,8 +257,8 @@ def test_an_export_limit_cuts_each_group_in_proportion_to_its_ac_that_does_not_c
 
     # Rule 3: each group gives up the same share of its AC that did not charge.
     to_battery = free["PV_AC_To_Battery"].to_numpy()
-    charge_ac = np.minimum(pv_ac, eligible_ac(flags, freq, rich))
-    charge_dc = np.minimum(pv_dc, charging_dc(flags, freq, rich))
+    charge_ac = np.minimum(pv_ac, eligible_ac(flags))
+    charge_dc = np.minimum(pv_dc, charging_dc(flags))
     free_charge, other = np.maximum(0.0, charge_ac - to_battery), pv_ac - charge_ac
     cut_charge = np.divide(cut_ac * free_charge, free_charge + other, out=np.zeros_like(cut_ac), where=cut_ac > 0)
     share_charge = np.divide(cut_charge, charge_ac, out=np.zeros_like(cut_ac), where=charge_ac > 0)

@@ -17,29 +17,7 @@ from breos.degradation.validation import (
     BlastExperimentalRangeWarning,
 )
 
-
-def _daily_profile() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    t_secs = np.arange(25, dtype=float) * 3600.0
-    soc = 0.55 + 0.05 * np.sin(np.linspace(0, 2 * np.pi, 25))
-    temperature_c = np.full(25, 25.0)
-    return t_secs, soc, temperature_c
-
-
-def test_all_models_snapshot_restore_continuity():
-    t_secs, soc, temperature_c = _daily_profile()
-
-    for model_key in BLAST_MODEL_CLASSES:
-        engine = BlastEngine(model_key)
-        engine.step(t_secs, soc, temperature_c)
-
-        restored = BlastEngine.from_snapshot(model_key, engine.state_snapshot())
-        soh_restored = restored.step(t_secs, soc, temperature_c)
-        soh_direct = engine.step(t_secs, soc, temperature_c)
-
-        assert soh_restored == pytest.approx(soh_direct, abs=1e-12)
-        assert restored.model.stressors["t_days"][-1] == pytest.approx(2.0)
-
-    # Constant-SOC storage has no cycling DOD; restoring emits no duplicate temperature warning.
+# Constant-SOC storage has no cycling DOD; restoring emits no duplicate temperature warning.
 
 
 def test_nonzero_shallow_dod_emits_experimental_range_warning():

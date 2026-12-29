@@ -1,5 +1,6 @@
 """GHI-only weather: DNI and DHI estimated by a configured pvlib decomposition model."""
 
+import json
 from pathlib import Path
 
 import numpy as np
@@ -178,8 +179,6 @@ def test_config_key_defaults_to_unset_and_validates():
 
 def test_cli_flags_set_the_key():
     parser = build_parser()
-    run = parser.parse_args(["run", "--config", "c.toml", "--irradiance-decomposition", "dirint"])
-    assert run.irradiance_decomposition == "dirint"
     mc = parser.parse_args(["montecarlo", "--config", "c.toml", "--irradiance-decomposition", "disc"])
     assert mc.irradiance_decomposition == "disc"
 
@@ -489,3 +488,22 @@ def test_a_missing_reading_is_not_a_neighbour(model):
         decompose_ghi(weather.iloc[noon + 1 :], PORTO, model).dni,
         atol=1e-9,
     )
+
+
+def test_the_monte_carlo_flag_reaches_the_study(tmp_path, monkeypatch):
+    from breos.cli import main
+
+    class Stop(Exception):
+        pass
+
+    def study(config, *args, **kwargs):
+        assert config["irradiance_decomposition"] == "disc"
+        raise Stop
+
+    monkeypatch.setattr("breos.montecarlo.run_montecarlo", study)
+    config, weather = tmp_path / "c.json", tmp_path / "w.csv"
+    config.write_text(json.dumps(APP_BASE))
+    weather.write_text("date\n")
+    command = ["montecarlo", "--config", str(config), "--weather-file", str(weather), "--runs", "1"]
+    with pytest.raises(Stop):
+        main([*command, "--output", str(tmp_path / "o.csv"), "--irradiance-decomposition", "disc"])

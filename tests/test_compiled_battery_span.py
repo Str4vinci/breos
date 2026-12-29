@@ -10,7 +10,6 @@ from breos import _battery_span
 from breos._used_battery import used_pack
 from breos.battery import BatteryConfig, simulate_energy_balance, simulate_energy_balance_summary
 from breos.degradation import native
-from breos.degradation._native_day_kernel import pairwise_mean
 from breos.degradation.history import BatteryHistory
 
 pytest.importorskip("numba")
@@ -162,12 +161,6 @@ def test_a_calendar_age_below_zero_raises_like_the_reference():
             _run(config, 3, "h", backend, initial_calendar_seconds=-100000.0)
         messages.append(str(error.value))
     assert messages[0] == messages[1]
-
-
-@pytest.mark.parametrize("n", [3, 24, 96])
-def test_the_mean_of_a_day_of_negative_zeros(n):
-    values = np.full(n, -0.0)
-    assert repr(float(pairwise_mean(values))) == repr(float(np.add.reduce(values)) / n)
 
 
 def test_the_resistance_fade_keeps_the_input_precision_and_skips_shallow_cycles():

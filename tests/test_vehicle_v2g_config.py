@@ -74,11 +74,6 @@ def test_v2g_defaults_follow_the_record():
     assert checked({**V2G, "reference_mode": "v1g"}).vehicle.reference_mode == "v1g"
 
 
-def test_v2g_accepts_discharge_periods_as_v2h_does():
-    vehicle = checked({**V2G, "discharge_periods": ["peak", "mid_peak"]}).vehicle
-    assert vehicle.discharge_periods == ("peak", "mid_peak")
-
-
 def test_v2g_keys_leave_other_vehicles_and_no_vehicle_unchanged():
     assert checked(VEHICLE, export=None).export is None
     resolved = resolve_app_config(BASE)

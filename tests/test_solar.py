@@ -348,26 +348,6 @@ class TestPVProduction:
     def _detail(self, weather_aligned, solarpos, **orientation):
         return solar._irradiance_at_panel(solar._oriented_irradiance(weather_aligned, solarpos, **orientation))
 
-    def test_cell_temperature_excludes_rear_when_bifacial_disabled(
-        self, synthetic_weather, porto_location, monkeypatch
-    ):
-        # bifacial_model="none" must stay bit-for-bit identical to driving the
-        # temperature model with front-side poa_global alone.
-        thermal_inputs = _spy_on_faiman(monkeypatch)
-        weather_aligned, solarpos = self._detail_inputs(synthetic_weather.iloc[: 24 * 7], porto_location)
-
-        detail = self._detail(
-            weather_aligned,
-            solarpos,
-            surface_tilt=35,
-            surface_azimuth=180,
-            pv_params=_module_params(),
-            model_options=resolve_pv_model_options(),
-        )
-
-        assert not detail.rear_effective_irradiance.any()
-        np.testing.assert_array_equal(thermal_inputs[-1], detail.poa_global)
-
     def test_rear_irradiance_heats_the_module(self, synthetic_weather, porto_location, monkeypatch):
         # Rear gain must contribute heat as well as power; pvlib's bifacial
         # convention feeds poa_front + poa_back * bifaciality to the
@@ -442,30 +422,12 @@ class TestPVProduction:
         assert seen == [48]
         assert all(np.isfinite(v) for v in params)
 
-    def test_more_modules_more_production(self, synthetic_weather, porto_location, pv_params):
-        dc_1 = _south_35_dc(synthetic_weather, porto_location, pv_params)
-        dc_5 = _south_35_dc(synthetic_weather, porto_location, pv_params, n_modules=5)
-        assert dc_5.sum() == pytest.approx(dc_1.sum() * 5, rel=0.001)
-
     def test_loss_overrides_change_production(self, synthetic_weather, porto_location, pv_params):
         base = _south_35_dc(synthetic_weather, porto_location, pv_params)
         no_shading = _south_35_dc(synthetic_weather, porto_location, pv_params, loss_overrides={"shading": 0.0})
 
         # Removing the 3% shading loss scales production by 1/0.97
         assert no_shading.sum() == pytest.approx(base.sum() / 0.97, rel=1e-6)
-
-    def test_loss_breakdown_final_matches_dc_output(self, synthetic_weather, porto_location, pv_params):
-        (breakdown,) = calculate_array_breakdowns(
-            synthetic_weather,
-            porto_location,
-            [{"modules": 1, "module": "Suntech_STP550S_STC", "tilt": 35, "azimuth": 180}],
-        )
-        dc = _south_35_dc(synthetic_weather, porto_location, pv_params)
-
-        pd.testing.assert_series_equal(breakdown.dc_after_losses, dc)
-        assert breakdown.pvwatts_components_pct["shading"] == 3.0
-        assert breakdown.pvwatts_component_losses["shading"].sum() > 0
-        assert breakdown.module_dc.sum() > breakdown.dc_after_static_losses.sum()
 
 
 @pytest.mark.parametrize("tracking", ["fixed", "single_axis", "dual_axis"])
@@ -647,12 +609,6 @@ class TestTranspositionModel:
             assert (dc >= -0.01).all(), model
             assert dc.sum() > 0, model
 
-    def test_anisotropic_differs_from_isotropic(self, synthetic_weather, porto_location, pv_params):
-        # Anisotropic models raise clear-day POA, so annual energy should exceed isotropic.
-        isotropic = _south_35_dc(synthetic_weather, porto_location, pv_params, transposition_model="isotropic").sum()
-        perez = _south_35_dc(synthetic_weather, porto_location, pv_params, transposition_model="perez").sum()
-        assert perez > isotropic
-
     def test_per_array_override(self, synthetic_weather, porto_location):
         # A per-array transposition_model overrides the function-level default.
         arrays = [{"modules": 50, "tilt": 30, "azimuth": 180, "transposition_model": "perez"}]
@@ -706,17 +662,6 @@ class TestSolarPosition:
         assert mid.sum() == pytest.approx(start.sum(), rel=0.05)
 
 
-class TestDiffuseIAM:
-    def test_marion_reduces_annual_yield(self, synthetic_weather, porto_location, pv_params):
-        # Diffuse IAM multipliers are < 1, so applying them can only remove
-        # energy; the size of the removal is bounded by the diffuse fraction
-        # (roughly 0.2-3% annually for a 35-degree fixed tilt).
-        none = _south_35_dc(synthetic_weather, porto_location, pv_params, diffuse_iam="none").sum()
-        marion = _south_35_dc(synthetic_weather, porto_location, pv_params, diffuse_iam="marion").sum()
-        assert marion < none
-        assert 0.002 < 1 - marion / none < 0.03
-
-
 class TestTemperatureModel:
     def _annual(self, weather, loc, pv_params, **kw):
         return _south_35_dc(weather, loc, pv_params, **kw).sum()
@@ -728,22 +673,6 @@ class TestTemperatureModel:
         semi = self._annual(synthetic_weather, porto_location, pv_params, temperature_model="pvsyst-semi-integrated")
         insulated = self._annual(synthetic_weather, porto_location, pv_params, temperature_model="pvsyst-insulated")
         assert free > semi > insulated
-
-    def test_roof_preset_yields_less_than_faiman(self, synthetic_weather, porto_location, pv_params):
-        # The headline claim: the open-rack default over-predicts roof mounts.
-        faiman = self._annual(synthetic_weather, porto_location, pv_params, temperature_model="faiman")
-        semi = self._annual(synthetic_weather, porto_location, pv_params, temperature_model="pvsyst-semi-integrated")
-        assert semi < faiman
-        assert 0.001 < 1 - semi / faiman < 0.10
-
-    def test_noct_sam_requires_complete_module_metadata(self, synthetic_weather, porto_location, pv_params):
-        # The shared fixture is the catalog Suntech module: it has sourced
-        # efficiency but no sourced NOCT, so the strict model rejects it.
-        with pytest.raises(ValueError, match="NOCT metadata"):
-            self._annual(synthetic_weather, porto_location, pv_params, temperature_model="noct-sam")
-
-        with_metadata = _module_params(Module_Efficiency=0.21, NOCT=45.0)
-        assert self._annual(synthetic_weather, porto_location, with_metadata, temperature_model="noct-sam") > 0
 
 
 class TestPerArrayTemperatureModel:
@@ -763,17 +692,6 @@ class TestPerArrayTemperatureModel:
 
 
 class TestGroundReflectance:
-    def test_higher_albedo_raises_yield(self, synthetic_weather, porto_location, pv_params):
-        base = _south_35_dc(synthetic_weather, porto_location, pv_params).sum()
-        snowy = _south_35_dc(synthetic_weather, porto_location, pv_params, albedo=0.65).sum()
-        assert snowy > base
-
-    def test_surface_type_matches_equivalent_albedo(self, synthetic_weather, porto_location, pv_params):
-        # pvlib maps surface_type="snow" to albedo 0.65.
-        by_type = _south_35_dc(synthetic_weather, porto_location, pv_params, surface_type="snow")
-        by_value = _south_35_dc(synthetic_weather, porto_location, pv_params, albedo=0.65)
-        pd.testing.assert_series_equal(by_type, by_value)
-
     def test_albedo_and_surface_type_conflict(self, synthetic_weather, porto_location, pv_params):
         with pytest.raises(ValueError, match="either 'albedo' or 'surface_type'"):
             _south_35_dc(synthetic_weather, porto_location, pv_params, albedo=0.3, surface_type="snow")

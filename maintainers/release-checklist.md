@@ -133,7 +133,7 @@ following release claims must remain tied to executable checks:
 | --- | --- |
 | Native ageing remains the default | `tests/test_app_golden.py` |
 | Adapter parameters and trajectories match pinned upstream BLAST | `tests/test_blast_multicondition_parity.py` |
-| All 14 models execute and restore snapshots | `tests/test_blast_engine.py` |
+| All 14 models execute and restore snapshots | `tests/test_blast_kernel.py` |
 | One continuous run equals snapshot continuation | `tests/test_battery.py`, `tests/test_projection_restart.py` |
 | Leap-year and 15-minute behavior | `tests/test_load_profiles.py`, `tests/test_weather.py`, `tests/test_battery.py` |
 | Replacement resets model state and battery inventory | `tests/test_battery.py` |

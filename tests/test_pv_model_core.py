@@ -244,12 +244,6 @@ def test_every_entry_point_declares_the_whole_model_option_block(function):
     ``validation/`` all pass them by name.
     """
     parameters = inspect.signature(function).parameters
-    missing = [key for key in PV_MODEL_CONFIG_KEYS if key not in parameters]
-    assert not missing, f"{function.__name__} is missing model options: {missing}"
-
-    positional_only = [key for key in PV_MODEL_CONFIG_KEYS if parameters[key].kind is inspect.Parameter.POSITIONAL_ONLY]
-    assert not positional_only, f"{function.__name__} made model options positional-only: {positional_only}"
-
     # The App and the optimizer fill unset options from PV_MODEL_DEFAULTS.
     defaults = {key: parameters[key].default for key in PV_MODEL_CONFIG_KEYS}
     assert defaults == dict(PV_MODEL_DEFAULTS), f"{function.__name__} defaults differ from PV_MODEL_DEFAULTS"

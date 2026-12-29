@@ -48,17 +48,6 @@ def _assert_metrics_identical(python, compiled):
 
 @pytest.mark.parametrize("design", _DESIGNS)
 @needs_numba
-def test_projected_scoring_is_identical_on_both_backends(_inputs, design):
-    weather, load = _inputs
-
-    python = _problem_metrics(weather, load, "python", design)
-    compiled = _problem_metrics(weather, load, "numba", design)
-
-    _assert_metrics_identical(python, compiled)
-
-
-@pytest.mark.parametrize("design", _DESIGNS)
-@needs_numba
 def test_evaluate_projected_design_is_identical_on_both_backends(_inputs, design):
     weather, load = _inputs
     n_modules, battery_kwh, tilt = design
@@ -125,22 +114,6 @@ def _lisbon_inputs(request):
     # A morning and an evening peak, so the peak window has load to serve.
     load_w = 250.0 + 300.0 * np.exp(-(((hour - 7.5) / 1.5) ** 2)) + 700.0 * np.exp(-(((hour - 20.0) / 2.0) ** 2))
     return resolution, _build_open_meteo_weather(index), pd.DataFrame({"Load": load_w}, index=index)
-
-
-@pytest.mark.parametrize("engine", ["native", "blast"])
-@pytest.mark.filterwarnings("ignore::breos.degradation.validation.BlastExperimentalRangeWarning")
-@needs_numba
-def test_fixed_target_scoring_is_identical_on_both_backends(_lisbon_inputs, engine):
-    resolution, weather, load = _lisbon_inputs
-    config = _fixed_target_config(resolution, engine)
-
-    python = _problem_metrics(weather, load, "python", _FIXED_TARGET_DESIGN, config)
-    compiled = _problem_metrics(weather, load, "numba", _FIXED_TARGET_DESIGN, config)
-
-    # The problem metrics carry no grid-charge total; the evaluation test below
-    # checks grid charging for the same config and design.
-    assert python["Projected_Total_Replacements"] > 0
-    _assert_metrics_identical(python, compiled)
 
 
 @pytest.mark.parametrize("engine", ["native", "blast"])

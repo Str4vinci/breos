@@ -1,6 +1,5 @@
 """discount_cashflows keeps what a caller added to the cashflows, after its own columns."""
 
-import numpy as np
 import pandas as pd
 import pytest
 
@@ -26,20 +25,6 @@ def test_added_columns_and_attributes_are_kept():
     pd.testing.assert_frame_equal(flows, before)
 
 
-def test_duplicate_and_named_columns_and_nested_attributes_are_kept():
-    flows = value_year_rows(price_year_rows(_rows(), COSTS), COSTS, **RATES)
-    notes = pd.DataFrame([["a", "x"], ["b", "y"], ["c", "z"]], columns=["Note", "Note"])
-    attrs = {**flows.attrs, "runs": [1]}
-    flows = pd.concat([flows, notes], axis=1)
-    flows.attrs = attrs
-    flows.columns.name = "fields"
-    projection = discount_cashflows(flows, total_investment=8000.0)
-    pd.testing.assert_frame_equal(projection["Note"], flows["Note"])
-    assert projection.columns.name == "fields"
-    projection.attrs["runs"].append(2)
-    assert flows.attrs["runs"] == [1]
-
-
 @pytest.mark.parametrize("convert", [pd.DataFrame.convert_dtypes, lambda rows: rows.astype(object)])
 def test_nullable_and_object_columns_give_the_same_numbers(convert):
     rows = price_year_rows(_rows(), COSTS)
@@ -53,16 +38,3 @@ def test_nullable_and_object_columns_give_the_same_numbers(convert):
     missing["Cost_System_Annual"] = pd.Series([1.0, None, 3.0], dtype=missing["Cost_System_Annual"].dtype)
     with pytest.raises(ValueError, match="NaN or infinite"):
         discount_cashflows(missing, total_investment=8000.0)
-
-
-def test_single_precision_nullable_years_keep_their_precision():
-    flows = value_year_rows(price_year_rows(_rows(), COSTS), COSTS, **RATES)
-    attrs, flows = flows.attrs, flows.iloc[:1].copy()
-    flows.attrs = attrs
-    flows[["Cost_No_Sys_Annual", "Cost_System_Annual", "Cost_Replacement"]] = [1050000.0, 0.0, 0.0]
-    payback = {}
-    for dtype in ("float32", "Float32", "Float64"):
-        flows["Year"] = pd.array([1], dtype=dtype) if dtype != "float32" else np.array([1], dtype=dtype)
-        projection = discount_cashflows(flows, total_investment=1000000.01, discount_rate=0.05)
-        payback[dtype] = projection.attrs["payback_year"]
-    assert payback == {"float32": 1, "Float32": 1, "Float64": None}

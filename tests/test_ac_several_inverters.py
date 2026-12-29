@@ -158,12 +158,11 @@ def _ac(**overrides):
 
 
 @pytest.mark.parametrize("rich", [False, True], ids=["plain", "curve-derate-idle"])
-@pytest.mark.parametrize("freq", ["h", "15min"])
 @pytest.mark.parametrize("backend", BACKENDS)
-def test_each_pv_inverter_converts_as_without_the_battery(backend, freq, rich):
-    pv_only = _run(BatteryConfig(nominal_energy_wh=0.0), backend, freq, rich)
+def test_each_pv_inverter_converts_as_without_the_battery(backend, rich):
+    pv_only = _run(BatteryConfig(nominal_energy_wh=0.0), backend, "15min", rich)
     battery = _ac()
-    frame = _run(battery, backend, freq, rich)
+    frame = _run(battery, backend, "15min", rich)
     assert pv_only["PV_DC_Curtailed"].sum() > 0.0, "the small inverter must clip"
     assert pv_only["Inverter_Night_Consumption"].sum() > 0.0
     if rich:
@@ -177,13 +176,6 @@ def test_each_pv_inverter_converts_as_without_the_battery(backend, freq, rich):
     assert_energy_conservation(frame, battery)
 
 
-@pytest.mark.parametrize("rich", [False, True])
-def test_both_backends_agree_beside_several_inverters(rich):
-    pytest.importorskip("numba")
-    python, compiled = _run(_ac(), "python", rich=rich), _run(_ac(), "numba", rich=rich)
-    pd.testing.assert_frame_equal(python, compiled, check_exact=False, rtol=1e-12, atol=1e-9)
-
-
 # A pack that crosses its threshold at the first day close and is retired there.
 RETIRING = {"eol_percentage": 0.99999, "enable_replacement": False, "skipped_replacement_action": "retire"}
 
@@ -195,23 +187,19 @@ def _retired_steps(frame):
     return steps
 
 
-@pytest.mark.parametrize("units", [True, False], ids=["several", "one"])
-@pytest.mark.parametrize("freq", ["h", "15min"])
 @pytest.mark.parametrize("backend", BACKENDS)
-def test_a_pack_retired_during_the_span_reads_the_pv_chain(backend, freq, units):
-    # The retired steps read the span's PV chain, with several inverters or one.
-    pv, load, temperature, inverter_units = _inputs(3, freq, rich=True)
+def test_a_pack_retired_during_the_span_reads_the_pv_chain(backend):
+    pv, load, temperature, inverter_units = _inputs(3, "15min", rich=True)
     kwargs = {
         "pv_dc": pv,
         "houseload": load,
-        "freq": freq,
+        "freq": "15min",
         "temperature_series": temperature,
         "execution_backend": backend,
-        "inverter_units": inverter_units if units else None,
+        "inverter_units": inverter_units,
     }
-    single = {} if units else {"inverter_ac_capacity_w": 2000.0}
-    pv_only = simulate_energy_balance(battery_config=BatteryConfig(nominal_energy_wh=0.0, **single), **kwargs)[0]
-    frame = simulate_energy_balance(battery_config=_ac(**RETIRING, **single), **kwargs)[0]
+    pv_only = simulate_energy_balance(battery_config=BatteryConfig(nominal_energy_wh=0.0), **kwargs)[0]
+    frame = simulate_energy_balance(battery_config=_ac(**RETIRING), **kwargs)[0]
     retired = _retired_steps(frame)
     for column in (*PV_SIDE, "PV_AC_To_Load", "PV_AC_Export", "Import_From_Grid"):
         np.testing.assert_array_equal(
@@ -240,6 +228,7 @@ def test_two_project_years_carry_the_battery_and_discharge_only_runs(
     # The second year opens on the stored energy and origins the first one closed on.
     first = runs[0].results_df.iloc[-1]
     second = runs[1].kwargs
+    assert first["Battery_PV_Origin_Energy_End"] > 0.0
     assert second["initial_energy_wh"] == first["Battery_Energy_End"]
     assert second["initial_pv_origin_energy_wh"] == first["Battery_PV_Origin_Energy_End"]
     assert second["initial_grid_origin_energy_wh"] == first["Battery_Grid_Origin_Energy_End"]

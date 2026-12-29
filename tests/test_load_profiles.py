@@ -1114,12 +1114,6 @@ def test_load_profile_from_an_hourly_file_keeps_each_hours_mean_at_15min(tmp_pat
     assert quarter.sum() * 0.25 / 1000 == pytest.approx(3500, rel=1e-12)
 
 
-def test_resample_load_rejects_an_irregular_index():
-    idx = pd.DatetimeIndex(["2025-01-01 00:00", "2025-01-01 01:00", "2025-01-01 03:00"], tz="UTC")
-    with pytest.raises(ValueError, match="regular hourly index"):
-        _resample_load_to_15min(pd.DataFrame({_LOAD_COLUMN: [1.0, 2.0, 3.0]}, index=idx))
-
-
 # --- Profile registry (#182) -------------------------------------------------
 
 

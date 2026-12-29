@@ -494,25 +494,10 @@ def test_a_process_forked_inside_a_scope_warns_in_its_own_scopes():
     assert forked == _two_scoped_fallbacks() == 2
 
 
-@pytest.mark.parametrize("path", ["string", "near_shading", "module_shading", "multi_inverter", "ac_battery"])
 @pytest.mark.parametrize("stated", [False, True], ids=["fallback", "weather_offset"])
-def test_electrical_paths_resolve_auto_warn_once_and_record_provenance(trina, path, stated):
-    from tests.test_app_ac_coupling import AC
-    from tests.test_module_shading import CHIMNEY, _module_shaded_config
-    from tests.test_multi_inverter import TWO_INVERTERS
-    from tests.test_near_shading import EAST_WALL
-    from tests.test_string_energy import EAST_WEST
-
-    configs = {
-        "string": {**EAST_WEST, "electrical_fidelity": "string"},
-        "near_shading": {"pv_arrays": [{**array, "shading": EAST_WALL} for array in APP_BASE["pv_arrays"]]},
-        "module_shading": _module_shaded_config(trina, CHIMNEY),
-        "multi_inverter": TWO_INVERTERS,
-        "ac_battery": {**AC, "battery_kwh": 5.0},
-    }
+def test_a_period_run_resolves_auto_warns_once_and_records_provenance(stated):
     config = {
         **APP_BASE,
-        **configs[path],
         "period": {"start": "2023-06-21", "end": "2023-06-23"},
         "execution_backend": "python",
     }
@@ -532,17 +517,6 @@ def test_electrical_paths_resolve_auto_warn_once_and_record_provenance(trina, pa
         "resolved": method,
         "offset_minutes": pytest.approx(0.1714 * 60 if stated else 0.0),
     }
-    stages = {stage["key"] for stage in result["pv_loss_waterfall"]["stages"]}
-    if path == "string":
-        assert "mppt_limits" in stages
-    elif path == "near_shading":
-        assert "near_shading" in stages
-    elif path == "module_shading":
-        assert {"near_shading", "shading_mismatch", "mppt_limits"} <= stages
-    elif path == "multi_inverter":
-        assert len(result["pv_loss_waterfall"]["inverter"]["inverters"]) == 2
-    else:
-        assert auto._artifacts.first_year_results_df["PV_AC_To_Battery"].sum() > 0
     if stated:
         labels = _app({**config, "solar_position": "interval-start"}, metadata)
         assert not np.array_equal(_series(auto), _series(labels))

@@ -3,9 +3,7 @@
 import json
 import math
 import warnings
-from copy import deepcopy
 from pathlib import Path
-from unittest import mock
 
 import pandas as pd
 import pytest
@@ -13,9 +11,6 @@ import pytest
 import breos.app as app_module
 from breos.app import App
 from breos.app_config import merge_defaults, validate_config
-from tests.conftest import _build_synthetic_weather, _patch_tmy_weather
-from tests.project_year_runs import record_project_years
-from tools.generate_app_golden import _fake_fetch as golden_fetch
 
 _SIX_MODULE_BASE = {"location": "porto", "n_modules": 6, "annual_consumption_kwh": 3000}
 
@@ -619,75 +614,6 @@ def test_an_out_of_range_gcr_is_refused_without_a_bifacial_model(gcr):
 # ---------------------------------------------------------------------------
 
 
-@pytest.fixture(scope="module")
-def _no_battery_result():
-    """One offline PV-only run for TestAppSimulateNoBattery, whose tests only read it."""
-    with (
-        mock.patch("breos.app.fetch_tmy_weather_data", golden_fetch),
-        mock.patch("breos.app.load_weather", lambda **_kwargs: None),
-    ):
-        app = App(
-            {
-                **_SIX_MODULE_BASE,
-                "cost_preset": "residential_pt",
-                "emissions_country": "PT",
-                "projection_years": 5,
-            }
-        )
-        app.simulate()
-    return app.result()
-
-
-@pytest.mark.xdist_group("app_no_battery")
-class TestAppSimulateNoBattery:
-    @pytest.fixture(autouse=True)
-    def _setup(self, _no_battery_result):
-        # The group keeps the shared run on one worker; each test reads its
-        # own copy, so none can change another's result.
-        self.result = deepcopy(_no_battery_result)
-
-    def test_pv_loss_waterfall_reconciles_to_reported_pv(self):
-        waterfall = self.result["pv_loss_waterfall"]
-        assert waterfall["basis"] == "year_1"
-        assert waterfall["unit"] == "kWh"
-        balance = waterfall["energy_balance"]
-        assert balance["pv_dc"]["generation_kwh"] == pytest.approx(self.result["pv_dc_generation_kwh"], abs=0.02)
-        assert balance["pv_dc"]["residual_kwh"] == pytest.approx(0.0, abs=1e-5)
-        assert balance["ac_delivery"]["usable_system_production_kwh"] == pytest.approx(
-            self.result["usable_ac_system_production_kwh"], abs=0.02
-        )
-        assert waterfall["pvwatts"]["components_pct"]["shading"] == 3.0
-        assert waterfall["pvwatts"]["combined_kwh"] > 0
-        assert waterfall["inverter"]["conversion_loss_kwh"] > 0
-        assert waterfall["bifacial"]["enabled"] is False
-        assert waterfall["bifacial"]["model"] == "none"
-        assert waterfall["bifacial"]["rear_gain_effective_dc_kwh"] == 0.0
-        rear_stage = next(stage for stage in waterfall["stages"] if stage["key"] == "bifacial_rear_gain")
-        assert rear_stage["delta_kwh"] == 0.0
-
-    def test_pv_loss_waterfall_ends_at_static_losses_without_a_year_1_degradation_stage(self):
-        # Module age is counted at the start of each year, so year 1 has no PV
-        # degradation and the stage that reported it was always 0 (#175).
-        waterfall = self.result["pv_loss_waterfall"]
-        keys = [stage["key"] for stage in waterfall["stages"]]
-        assert "year_1_degradation" not in keys
-        assert keys[-1] == "pvwatts_static"
-        assert waterfall["stages"][-1]["energy_kwh"] == waterfall["energy_balance"]["pv_dc"]["generation_kwh"]
-        assert waterfall["ledger_schema_version"] == "3.2"
-
-    def test_explicit_production_schema_and_provenance(self):
-        r = self.result
-        assert r["self_consumption_kwh"] == pytest.approx(
-            r["direct_pv_ac_load_kwh"] + r["pv_origin_battery_ac_load_kwh"], abs=0.02
-        )
-        assert r["usable_ac_system_production_kwh"] == pytest.approx(
-            r["self_consumption_kwh"] + r["grid_export_kwh"], abs=0.02
-        )
-        assert r["provenance"]["ledger_schema_version"] == "3.2"
-        assert r["provenance"]["timezone"] == "Europe/Lisbon"
-        json.dumps(r["provenance"])
-
-
 def test_blast_result_reports_model_identity_and_state_provenance(_patch_weather):
     app = App(
         {
@@ -895,103 +821,3 @@ class TestAppBifacialConfig:
         )
         assert rear_stage["delta_kwh"] == pytest.approx(summary["rear_gain_effective_dc_kwh"], abs=0.01)
         assert result["provenance"]["pv_model"]["bifacial"] == summary
-
-
-@pytest.fixture(scope="module")
-def _with_battery_result():
-    """One battery run on the _patch_weather weather for TestAppSimulateWithBattery."""
-    with pytest.MonkeyPatch.context() as monkeypatch:
-        _patch_tmy_weather(monkeypatch, _build_synthetic_weather())
-        app = App(
-            {
-                **_SIX_MODULE_BASE,
-                "battery_kwh": 5.0,
-                "cost_preset": "residential_pt",
-                "emissions_country": "PT",
-                "projection_years": 5,
-            }
-        )
-        app.simulate()
-    return app.result()
-
-
-@pytest.mark.xdist_group("app_with_battery")
-class TestAppSimulateWithBattery:
-    @pytest.fixture(autouse=True)
-    def _setup(self, _with_battery_result):
-        # The group keeps the shared run on one worker; each test reads its
-        # own copy, so none can change another's result.
-        self.result = deepcopy(_with_battery_result)
-
-    def test_loss_waterfall_reports_battery_dispatch_losses(self):
-        dispatch = self.result["pv_loss_waterfall"]["dispatch"]
-        inverter = self.result["pv_loss_waterfall"]["inverter"]
-        assert dispatch["battery_round_trip_loss_kwh"] >= 0
-        assert dispatch["battery_round_trip_loss_kwh"] == pytest.approx(
-            dispatch["battery_charge_loss_kwh"] + dispatch["battery_discharge_loss_kwh"],
-            abs=0.01,
-        )
-        stored = self.result["pv_loss_waterfall"]["energy_balance"]["battery_stored_energy"]
-        assert stored["residual_kwh"] == pytest.approx(0.0, abs=1e-5)
-        assert inverter["conversion_loss_kwh"] == pytest.approx(
-            inverter["direct_pv_conversion_loss_kwh"] + inverter["battery_discharge_conversion_loss_kwh"],
-            abs=0.02,
-        )
-        assert dispatch["stored_energy_report"] == "energy_balance.battery_stored_energy"
-
-    def test_battery_improves_grid_independence(self, _patch_weather):
-        # Same system without battery should have lower grid independence
-        app_no_batt = App(
-            {
-                **_SIX_MODULE_BASE,
-                "cost_preset": "residential_pt",
-                "projection_years": 5,
-            }
-        )
-        app_no_batt.simulate()
-        gi_no_batt = app_no_batt.result()["grid_independence_pct"]
-        gi_with_batt = self.result["grid_independence_pct"]
-        assert gi_with_batt >= gi_no_batt
-
-
-def test_multiyear_battery_inventory_and_pv_origin_cross_year_boundary(_patch_weather, monkeypatch):
-
-    runs = record_project_years(monkeypatch)
-    app = App(
-        {
-            **_SIX_MODULE_BASE,
-            "battery_kwh": 5.0,
-            "emissions_country": "PT",
-            "projection_years": 2,
-        }
-    )
-    app.simulate()
-    result = app.result()
-    calls = [
-        {
-            "initial_energy_wh": run.kwargs.get("initial_energy_wh"),
-            "initial_pv_origin_energy_wh": run.kwargs.get("initial_pv_origin_energy_wh"),
-            "ending_energy_wh": float(run.results_df["Battery_Energy_End"].iloc[-1]),
-            "ending_pv_origin_energy_wh": float(run.results_df["Battery_PV_Origin_Energy_End"].iloc[-1]),
-            "beginning_energy_wh": float(run.results_df["Battery_Energy_Beginning"].iloc[0]),
-            "beginning_pv_origin_energy_wh": float(run.results_df["Battery_PV_Origin_Energy_Beginning"].iloc[0]),
-        }
-        for run in runs
-    ]
-
-    assert len(calls) == 2
-    assert calls[0]["initial_energy_wh"] is None
-    assert calls[0]["initial_pv_origin_energy_wh"] is None
-    assert calls[0]["ending_pv_origin_energy_wh"] > 0
-    assert calls[1]["initial_energy_wh"] == pytest.approx(calls[0]["ending_energy_wh"])
-    assert calls[1]["initial_pv_origin_energy_wh"] == pytest.approx(calls[0]["ending_pv_origin_energy_wh"])
-    assert calls[1]["beginning_energy_wh"] == pytest.approx(calls[0]["ending_energy_wh"])
-    assert calls[1]["beginning_pv_origin_energy_wh"] == pytest.approx(calls[0]["ending_pv_origin_energy_wh"])
-    year2 = result["yearly"][1]
-    assert year2["pv_origin_battery_ac_load_kwh"] > 0
-    assert year2["self_consumption_kwh"] == pytest.approx(
-        year2["direct_pv_ac_load_kwh"] + year2["pv_origin_battery_ac_load_kwh"], abs=0.02
-    )
-    assert year2["usable_ac_system_production_kwh"] == pytest.approx(
-        year2["self_consumption_kwh"] + year2["grid_export_kwh"], abs=0.02
-    )

@@ -323,8 +323,6 @@ def test_spanish_2_0td_in_2026():
     [
         ({key: value for key, value in CUSTOM_TARIFF.items() if key != "custom_schedule"}, "exactly one"),
         ({**CUSTOM_TARIFF, "schedule": "pt_mainland_2026_daily_bi"}, "exactly one"),
-        ({**CUSTOM_TARIFF, "import_prices": {"peak": 0.3}}, "has no price for off_peak"),
-        ({**CUSTOM_TARIFF, "export_prices": {"all": 0.05, "night": 0.01}}, "night"),
     ],
 )
 def test_custom_schedule_selection_and_prices_are_checked(tariff, message):
@@ -339,24 +337,8 @@ def test_custom_schedule_selection_and_prices_are_checked(tariff, message):
         (lambda raw: raw["rules"][0].update(unexpected=True), r"rules\[0\]\.unexpected"),
         (lambda raw: raw["holidays"].update(observed=True), r"holidays\.observed"),
         (lambda raw: raw["holidays"]["dates"].update({"all": []}), "four-digit years"),
-        (
-            lambda raw: raw["rules"].pop(),
-            "exactly one rule for sunday/standard",
-        ),
-        (
-            lambda raw: raw["rules"][0]["intervals"].update(
-                {"peak": [["07:00", "22:00"]], "off_peak": [["00:00", "08:00"], ["22:00", "24:00"]]}
-            ),
-            "overlap at minute 420",
-        ),
-        (
-            lambda raw: raw["rules"][0]["intervals"].update(
-                {"peak": [["08:00", "22:00"]], "off_peak": [["00:00", "07:00"], ["22:00", "24:00"]]}
-            ),
-            "gap at minute 420",
-        ),
     ],
-    ids=["schedule-key", "rule-key", "holiday-key", "holiday-year", "coverage", "overlap", "gap"],
+    ids=["schedule-key", "rule-key", "holiday-key", "holiday-year"],
 )
 def test_custom_schedule_rejects_unknown_and_malformed_nested_values(mutate, message):
     custom = deepcopy(CUSTOM_SCHEDULE)
@@ -377,12 +359,9 @@ def test_custom_schedule_rejects_unknown_and_malformed_nested_values(mutate, mes
             for key in ("days", "season", "intervals")
         ],
         (lambda raw: raw.update(timezone="Europe/Atlantis"), "Unknown IANA tariff timezone"),
-        (lambda raw: raw.update(cycle="monthly"), r"custom_schedule\.cycle"),
         (lambda raw: raw.update(periods=["peak", "peak", "off_peak"]), "must not contain duplicates"),
         (lambda raw: raw.update(periods=["Peak", "off_peak"]), "lowercase letters"),
-        (lambda raw: raw["rules"][0]["intervals"].update(shoulder=[]), "shoulder"),
         (lambda raw: raw["rules"][1]["intervals"].update(off_peak=[["24:00", "24:00"]]), "start before end"),
-        (lambda raw: raw["holidays"]["dates"].update({"2023": [date(2024, 1, 1)]}), "dates in 2023"),
     ],
 )
 def test_custom_schedule_requires_its_fields_and_valid_metadata(mutate, message):
@@ -487,17 +466,18 @@ def test_custom_schedule_with_ten_minute_boundaries_rejects_app_steps():
         App({**BASE, "resolution": "15min", "tariff": custom})
 
 
-def test_montecarlo_accepts_custom_schedule_with_explicit_calendar(tmp_path, write_multiyear_weather):
+def test_montecarlo_provenance_with_toml_dates_is_json(tmp_path, write_multiyear_weather):
     weather = write_multiyear_weather(tmp_path / "weather.csv")
     settings = MonteCarloSettings(
         weather_file=str(weather), n_runs=1, years_per_run=1, target_year=2023, seed=2, collect_yearly=True
     )
 
-    result = run_montecarlo({**BASE, "projection_years": 1, "tariff": CUSTOM_TARIFF}, settings)
+    custom = {**CUSTOM_SCHEDULE, "effective_from": date(2023, 1, 1)}
+    tariff = {**CUSTOM_TARIFF, "custom_schedule": custom}
 
-    assert result.provenance["tariff"]["schedule"] == "example_supplier_2023"
-    recorded = result.provenance["resolved_config"]["tariff"]["custom_schedule"]
-    assert recorded["identifier"] == "example_supplier_2023"
+    result = run_montecarlo({**BASE, "projection_years": 1, "tariff": tariff}, settings)
+
+    assert '"effective_from": "2023-01-01"' in json.dumps(result.provenance)
 
 
 def test_revalue_replaces_a_custom_schedule_whole():

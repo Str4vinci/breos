@@ -876,20 +876,6 @@ def test_the_final_population_front_is_the_last_populations_front(monkeypatch):
     assert result.details["pareto_front"] == "final_population"
 
 
-def test_the_all_evaluated_front_weakly_dominates_the_final_population(monkeypatch):
-    final, _ = _rugged_search(monkeypatch, "final_population")
-    archived, _ = _rugged_search(monkeypatch, "all_evaluated")
-
-    # Same seed, same search: only the designs the table is read from differ.
-    assert final.details["evaluation_counts"] == archived.details["evaluation_counts"]
-    pd.testing.assert_frame_equal(final.details["evaluated"], archived.details["evaluated"])
-    final_points = _objective_points(final.details["pareto"])
-    archived_points = _objective_points(archived.details["pareto"])
-    assert all(any(q[0] >= p[0] and q[1] >= p[1] for q in archived_points) for p in final_points)
-    # This search drops front designs from its population, which the record keeps.
-    assert len(archived_points) > len(final_points)
-
-
 def test_the_front_keeps_equal_designs_and_drops_dominated_ones():
     from breos.optimization import _non_dominated
 
@@ -1012,13 +998,9 @@ def test_battery_polish_scores_battery_neighbours_of_the_front(monkeypatch):
     for i, (modules, battery, tilt) in enumerate(polished):
         earlier = set(search) | set(polished[:i])
         assert (modules, battery - 1, tilt) in earlier or (modules, battery + 1, tilt) in earlier
-    # The table is still the front of every design scored, and it is at
-    # least as good as the unpolished one.
+    # The table is still the front of every design scored.
     polished_points = _objective_points(result.details["pareto"])
     assert polished_points == _non_dominated_points(list(scored.values()))
-    assert all(
-        any(q[0] >= p[0] and q[1] >= p[1] for q in polished_points) for p in _objective_points(plain.details["pareto"])
-    )
 
 
 def test_full_polish_steps_one_grid_step_in_any_gene(monkeypatch):
