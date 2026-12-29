@@ -1,0 +1,161 @@
+year,home,offer,bill,taken
+1,with the system,"simple, new customers",-33.59,True
+2,with the system,"simple, new customers",-22.79,True
+3,with the system,"simple, new customers",,False
+4,with the system,"simple, new customers",,False
+5,with the system,"simple, new customers",,False
+6,with the system,"simple, new customers",,False
+7,with the system,"simple, new customers",,False
+8,with the system,"simple, new customers",,False
+9,with the system,"simple, new customers",,False
+10,with the system,"simple, new customers",,False
+11,with the system,"simple, new customers",,False
+12,with the system,"simple, new customers",,False
+13,with the system,"simple, new customers",,False
+14,with the system,"simple, new customers",,False
+15,with the system,"simple, new customers",,False
+16,with the system,"simple, new customers",,False
+17,with the system,"simple, new customers",,False
+18,with the system,"simple, new customers",,False
+19,with the system,"simple, new customers",,False
+20,with the system,"simple, new customers",,False
+1,with the system,simple,7.69,False
+2,with the system,simple,21.5,False
+3,with the system,simple,33.89,False
+4,with the system,simple,46.0,False
+5,with the system,simple,58.05,False
+6,with the system,simple,70.14,False
+7,with the system,simple,82.33,False
+8,with the system,simple,94.67,False
+9,with the system,simple,107.22,False
+10,with the system,simple,119.93,False
+11,with the system,simple,132.85,False
+12,with the system,simple,145.99,False
+13,with the system,simple,159.38,False
+14,with the system,simple,173.02,False
+15,with the system,simple,186.9,False
+16,with the system,simple,164.16,False
+17,with the system,simple,154.78,False
+18,with the system,simple,171.81,False
+19,with the system,simple,188.16,False
+20,with the system,simple,204.25,False
+1,with the system,bi-hourly,-29.64,False
+2,with the system,bi-hourly,-18.45,False
+3,with the system,bi-hourly,-8.18,False
+4,with the system,bi-hourly,2.0,False
+5,with the system,bi-hourly,12.18,False
+6,with the system,bi-hourly,22.48,False
+7,with the system,bi-hourly,32.93,False
+8,with the system,bi-hourly,43.53,False
+9,with the system,bi-hourly,54.34,False
+10,with the system,bi-hourly,65.32,False
+11,with the system,bi-hourly,76.5,False
+12,with the system,bi-hourly,87.87,False
+13,with the system,bi-hourly,99.46,False
+14,with the system,bi-hourly,111.28,False
+15,with the system,bi-hourly,123.31,False
+16,with the system,bi-hourly,109.94,False
+17,with the system,bi-hourly,101.75,False
+18,with the system,bi-hourly,115.8,False
+19,with the system,bi-hourly,129.5,False
+20,with the system,bi-hourly,143.07,False
+1,with the system,tri-hourly,-31.67,False
+2,with the system,tri-hourly,-20.83,False
+3,with the system,tri-hourly,-10.85,True
+4,with the system,tri-hourly,-0.93,True
+5,with the system,tri-hourly,9.02,True
+6,with the system,tri-hourly,19.1,True
+7,with the system,tri-hourly,29.35,True
+8,with the system,tri-hourly,39.77,True
+9,with the system,tri-hourly,50.43,True
+10,with the system,tri-hourly,61.32,True
+11,with the system,tri-hourly,72.45,True
+12,with the system,tri-hourly,83.81,True
+13,with the system,tri-hourly,95.41,True
+14,with the system,tri-hourly,107.29,True
+15,with the system,tri-hourly,119.42,True
+16,with the system,tri-hourly,106.58,True
+17,with the system,tri-hourly,99.08,True
+18,with the system,tri-hourly,112.74,True
+19,with the system,tri-hourly,126.09,True
+20,with the system,tri-hourly,139.34,True
+1,without,"simple, new customers",689.5,True
+2,without,"simple, new customers",703.29,True
+3,without,"simple, new customers",,False
+4,without,"simple, new customers",,False
+5,without,"simple, new customers",,False
+6,without,"simple, new customers",,False
+7,without,"simple, new customers",,False
+8,without,"simple, new customers",,False
+9,without,"simple, new customers",,False
+10,without,"simple, new customers",,False
+11,without,"simple, new customers",,False
+12,without,"simple, new customers",,False
+13,without,"simple, new customers",,False
+14,without,"simple, new customers",,False
+15,without,"simple, new customers",,False
+16,without,"simple, new customers",,False
+17,without,"simple, new customers",,False
+18,without,"simple, new customers",,False
+19,without,"simple, new customers",,False
+20,without,"simple, new customers",,False
+1,without,simple,889.5,False
+2,without,simple,907.29,False
+3,without,simple,925.44,True
+4,without,simple,943.94,True
+5,without,simple,962.82,True
+6,without,simple,982.08,True
+7,without,simple,1001.72,True
+8,without,simple,1021.76,True
+9,without,simple,1042.19,True
+10,without,simple,1063.03,True
+11,without,simple,1084.3,True
+12,without,simple,1105.98,True
+13,without,simple,1128.1,True
+14,without,simple,1150.66,True
+15,without,simple,1173.68,True
+16,without,simple,1197.15,True
+17,without,simple,1221.09,True
+18,without,simple,1245.51,True
+19,without,simple,1270.43,True
+20,without,simple,1295.83,True
+1,without,bi-hourly,916.64,False
+2,without,bi-hourly,934.97,False
+3,without,bi-hourly,953.67,False
+4,without,bi-hourly,972.75,False
+5,without,bi-hourly,992.2,False
+6,without,bi-hourly,1012.05,False
+7,without,bi-hourly,1032.29,False
+8,without,bi-hourly,1052.93,False
+9,without,bi-hourly,1073.99,False
+10,without,bi-hourly,1095.47,False
+11,without,bi-hourly,1117.38,False
+12,without,bi-hourly,1139.73,False
+13,without,bi-hourly,1162.52,False
+14,without,bi-hourly,1185.77,False
+15,without,bi-hourly,1209.49,False
+16,without,bi-hourly,1233.68,False
+17,without,bi-hourly,1258.35,False
+18,without,bi-hourly,1283.52,False
+19,without,bi-hourly,1309.19,False
+20,without,bi-hourly,1335.37,False
+1,without,tri-hourly,893.72,False
+2,without,tri-hourly,911.6,False
+3,without,tri-hourly,929.83,False
+4,without,tri-hourly,948.43,False
+5,without,tri-hourly,967.4,False
+6,without,tri-hourly,986.74,False
+7,without,tri-hourly,1006.48,False
+8,without,tri-hourly,1026.61,False
+9,without,tri-hourly,1047.14,False
+10,without,tri-hourly,1068.08,False
+11,without,tri-hourly,1089.45,False
+12,without,tri-hourly,1111.23,False
+13,without,tri-hourly,1133.46,False
+14,without,tri-hourly,1156.13,False
+15,without,tri-hourly,1179.25,False
+16,without,tri-hourly,1202.84,False
+17,without,tri-hourly,1226.89,False
+18,without,tri-hourly,1251.43,False
+19,without,tri-hourly,1276.46,False
+20,without,tri-hourly,1301.99,False

@@ -94,6 +94,7 @@ breos list load-profiles
 | [`quarterly-tariff-berlin.toml`](examples/quarterly-tariff-berlin.toml) | The `germany-berlin.toml` system on calendar-month (quarterly) seasons with illustrative §14a-style windows |
 | [`smart-charging-portugal.toml`](examples/smart-charging-portugal.toml) | The `time-of-use-portugal.toml` system with fixed-target grid charging off peak |
 | [`tariff-comparison.toml`](examples/tariff-comparison.toml) | Three offers, with and without a battery, in one `breos sweep` |
+| [`cheapest-tariff.toml`](examples/cheapest-tariff.toml) | Each project year on the cheapest of several offers (`[[tariff_option]]`) |
 | [`vehicle-to-home-portugal.toml`](examples/vehicle-to-home-portugal.toml) | An electric car that supplies the house (`[vehicle]`) |
 | [`vehicle-to-grid-portugal.toml`](examples/vehicle-to-grid-portugal.toml) | An electric car that also exports to the grid |
 | [`community-portugal.toml`](examples/community-portugal.toml) | An energy community with shared PV, for `breos.Community` in Python |

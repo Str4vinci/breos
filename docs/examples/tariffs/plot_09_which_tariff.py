@@ -136,6 +136,36 @@ say(*lines)
 # sphinx_gallery_end_ignore
 
 # %%
+# The cheapest offer in each year
+# -------------------------------
+# A home can also change its offer. With ``[[tariff_option]]`` tables, BREOS
+# bills each project year at the cheapest offer, for the home with the system
+# and for the same home without it. This run adds a discount for new customers
+# that ends after two years.
+#
+# .. literalinclude:: /../configs/examples/cheapest-tariff.toml
+#    :language: toml
+#    :caption: configs/examples/cheapest-tariff.toml
+#    :start-at: [[tariff_option]]
+#
+# The bills are the lowest possible: the home knows each year in advance and
+# changes for free.
+
+cheapest = case.csv("cheapest.csv")
+fig, axes = plt.subplots(1, 2, figsize=(11, 4))
+for ax, (home, bills) in zip(axes, cheapest.groupby("home", sort=False), strict=True):
+    for name, offer in bills.groupby("offer", sort=False):
+        (line,) = ax.plot(offer["year"], offer["bill"], lw=1.5, label=name)
+        taken = offer[offer["taken"]]
+        ax.plot(taken["year"], taken["bill"], "o", ms=5, color=line.get_color())
+    ax.set_title(f"Home {home}")
+    ax.set_xlabel("Project year")
+    ax.grid(alpha=0.3)
+axes[0].set_ylabel(f"Bill of the year ({currency})")
+axes[1].legend(title="Dots: the offer taken")
+fig.tight_layout()
+
+# %%
 # In Python
 # ---------
 # The same comparison with :class:`breos.App`: run each offer once, and price

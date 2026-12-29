@@ -1,0 +1,52 @@
+# Bill each project year at the cheapest of several electricity offers.
+#
+#   breos run --config configs/examples/cheapest-tariff.toml --output cheapest.json
+#
+# Each [[tariff_option]] is one offer. BREOS prices the same energy on every
+# offer and takes the lowest bill of each year, for the home with the system
+# and for the same home without it. tariff_by_year and
+# reference_tariff_by_year in the result name the offers taken, and
+# provenance.tariff_options has every bill. The schedules are bundled
+# (Diretiva ERSE n.º 1/2026); the prices are illustrative, not a supplier's
+# offer. List only offers that the home can sign with and without the system.
+location = "porto"
+n_modules = 10
+annual_consumption_kwh = 4000
+battery_kwh = 5.0
+cost_preset = "residential_pt"
+emissions_country = "PT"
+# The tri-hourly schedule changes on the half hour, so it needs 15-minute steps.
+resolution = "15min"
+
+# Without a schedule: one price at all hours. A discount for new customers,
+# on offer for the first two years only.
+[[tariff_option]]
+name = "simple, new customers"
+until_year = 2
+currency = "EUR"
+import_prices = { all = 0.1450 }
+export_prices = { all = 0.0500 }
+fixed_charge_per_day = 0.30
+
+[[tariff_option]]
+name = "simple"
+currency = "EUR"
+import_prices = { all = 0.1950 }
+export_prices = { all = 0.0500 }
+fixed_charge_per_day = 0.30
+
+[[tariff_option]]
+name = "bi-hourly"
+schedule = "pt_mainland_2026_daily_bi"
+currency = "EUR"
+import_prices = { peak = 0.2310, off_peak = 0.1210 }
+export_prices = { all = 0.0500 }
+fixed_charge_per_day = 0.30
+
+[[tariff_option]]
+name = "tri-hourly"
+schedule = "pt_mainland_2026_daily_tri"
+currency = "EUR"
+import_prices = { peak = 0.2890, mid_peak = 0.1920, off_peak = 0.1210 }
+export_prices = { all = 0.0500 }
+fixed_charge_per_day = 0.30

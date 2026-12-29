@@ -1,7 +1,7 @@
 # 0002 — Tariffs are resolved values; smart charging is an instruction layer
 
-- **Status:** Accepted; amendments A1–A23 Accepted.
-  Implemented in 0.7.0, A15–A20 in 0.7.1, A21–A23 in 0.11.0,
+- **Status:** Accepted; amendments A1–A24 Accepted.
+  Implemented in 0.7.0, A15–A20 in 0.7.1, A21–A24 in 0.11.0,
   with two additions that no amendment accepted: discharge-only mode and
   calendar-month seasons (see
   [Additions without an amendment](#additions-without-an-amendment)).
@@ -9,7 +9,8 @@
   A1–A5 and A7–A10 accepted 2026-09-27; A11 and A12 accepted 2026-09-30;
   A13 and A14 accepted 2026-10-01; A15–A17 accepted 2026-10-02; A18 and
   A19 proposed 2026-10-03; A20 proposed 2026-10-14; A18–A20 accepted
-  2026-11-12; A21–A23 proposed 2026-12-27, accepted 2026-12-29
+  2026-11-12; A21–A23 proposed 2026-12-27, accepted 2026-12-29; A24
+  accepted 2026-12-29
 
 ## Context
 
@@ -588,7 +589,9 @@ system, independently of the system's `[tariff]` or flat costs:
   prices each trajectory's own sampled load, so the paired differences stay
   consistent. The projected optimizer's NPV objective uses it. Choosing the
   cheapest reference a household is eligible for is a study decision, not a
-  BREOS feature.
+  BREOS feature. *(Amended by A24, accepted 2026-12-29: with
+  `[[tariff_option]]` BREOS chooses the cheapest of the offers listed; which
+  offers a household is eligible for stays the user's decision.)*
 
 Results report the baseline components with or without a
 reference, and `provenance.reference_tariff` only when one is configured.
@@ -1075,6 +1078,35 @@ A tariff can take a price for each hour or quarter hour from a file.
 - **Refused for now:** Monte Carlo, the optimizer, communities, a vehicle and sweep
   restart files.
 - **Unchanged:** every configuration accepted before.
+
+### A24. The cheapest tariff in each year — Accepted 2026-12-29
+
+`[[tariff_option]]` lists the offers a household can take. Each project year is
+billed at the cheapest.
+
+- **One simulation.** Self-consumption never reads a price, so each option prices
+  the same step flows. A battery that follows a tariff would need a simulation for
+  each option, and its stored energy would tie the years together: refused.
+- **The bill** of a year is import plus fixed charge, less export and less the
+  annual network credit, each at the prices of that year. Year-1 prices are not
+  enough: import and export escalate at different rates, which alone can change
+  the order.
+- **Exact comparison.** The lowest unrounded bill wins. A tie keeps the offer of
+  the year before, or else takes the first listed.
+- **The home without the system chooses for itself**, unlike under A21, where a
+  strategy of the system must not change the baseline. Here both homes meet the
+  same market. A `[reference_tariff]` fixes the baseline instead.
+- **Perfect foresight and free switching.** The result is the lowest bill possible,
+  and the documentation says so. Exit fees and minimum terms are not modelled.
+- **Eligibility is the user's.** BREOS does not check it.
+- **Years.** `from_year` and `until_year`, both included. A year without an offer is
+  an error.
+- **Revaluation simulates again.**
+- **Refused for now:** `[tariff]`, `[[tariff_change]]`, `price_file`,
+  `[smart_charging]`, `[export].prices`, `[vehicle]`, `[period]`, economic
+  replacement, Monte Carlo, the optimizer, communities and sweep restart files.
+- **Unchanged:** every configuration without the key, also its recorded
+  configuration.
 
 ## Note of 2026-12-18
 

@@ -1594,6 +1594,8 @@ Monte Carlo prices every trajectory with the same tariff. Projected
 optimization accepts the same tariff table in its nested config; see
 [Optimization](optimization.md#price-a-design-with-a-time-of-use-tariff).
 To compare several offers, see {doc}`Simple, bi-hourly and tri-hourly tariffs <../gallery/tariffs/plot_09_which_tariff>`.
+To let the home change between them, see
+[Take the cheapest tariff each year](#take-the-cheapest-tariff-each-year).
 
 ## Change the tariff in a later year
 
@@ -1634,6 +1636,63 @@ fixed_charge_per_day = 0.30
 - `daily_persistence`, export from storage, a vehicle, a `[period]` window,
   Monte Carlo, the optimizer, energy communities and `--restart-file` do not
   support it yet.
+
+## Take the cheapest tariff each year
+
+A home can move to another tariff when it pays less there. `[[tariff_option]]`
+lists the offers, and BREOS bills each project year at the cheapest:
+
+```toml
+[[tariff_option]]          # one table for each offer
+name = "simple"
+currency = "EUR"
+import_prices = { all = 0.195 }
+export_prices = { all = 0.05 }
+fixed_charge_per_day = 0.30
+
+[[tariff_option]]
+name = "bi-hourly"
+until_year = 10            # no longer on offer from year 11
+schedule = "pt_mainland_2026_daily_bi"
+currency = "EUR"
+import_prices = { peak = 0.231, off_peak = 0.121 }
+export_prices = { all = 0.05 }
+fixed_charge_per_day = 0.30
+```
+
+A complete file is `configs/examples/cheapest-tariff.toml`.
+
+- An offer takes the keys of `[tariff]`, except `price_file`. Without a schedule
+  it is one flat price.
+- `from_year` and `until_year` are the first and the last project year in which
+  the home can take the offer. Without them it can in every year. Each year needs
+  at least one offer.
+- State the prices at year-1 prices, as in `[tariff]`. BREOS compares the bills at
+  the prices of their own year. The import and export prices can rise at different
+  rates, so the cheapest offer can change with the years.
+- The bill is the import and the fixed charge, less the export and the annual
+  network credit. With equal bills the home keeps the offer of the year before.
+- The home without the system also takes its cheapest offer. It can differ from
+  that of the home with the system. A `[reference_tariff]` keeps the home without
+  the system on one tariff instead. **List only offers that both homes can sign.**
+  BREOS does not check who is eligible.
+
+The result has the offer of each year in `tariff_by_year` and
+`reference_tariff_by_year`, and the bills of every offer in
+`provenance.tariff_options`.
+
+These are the lowest bills possible, not a forecast. They belong to a home that
+knows each year in advance and changes for free on its first day. A real home
+decides from the readings of the last year, and a contract can have a minimum
+term or an exit fee. A bill below zero is money received for export. It does not
+mean that the system has paid itself back.
+
+The battery runs on self-consumption, which does not look at prices.
+`[smart_charging]`, `[tariff]`, `[[tariff_change]]`, export prices for storage, a
+vehicle, a `[period]` window, `battery_replacement_decision = "economic"`, Monte
+Carlo, the optimizer, energy communities and `--restart-file` do not support
+`[[tariff_option]]` yet. {py:meth}`App.revalue <breos.App.revalue>` simulates the
+run again.
 
 ## Support and loans
 

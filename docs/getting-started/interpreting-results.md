@@ -68,6 +68,7 @@ Money is in the currency named in the economics line (`provenance.currency`).
 | `electrical` | How energy was modelled and the result of the string topology check (see [Electrical check](#electrical-check)) |
 | `degradation` | Battery degradation engine, model, initial and final state of health and replacement events. With `battery_initial_soh` below 1 also `battery_history`: the past of the [used battery](configuration.md#a-used-battery), with the `years` and `full_cycles` it implies. With `battery_replacement_soh` below 1 also `battery_replacement`: the health and past of the used replacement |
 | `smart_charging` | Present with [smart charging](configuration.md#smart-charging): grid charging, delivery by origin and stored energy by origin |
+| `tariff_by_year`, `reference_tariff_by_year` | Present with [`[[tariff_option]]`](configuration.md#take-the-cheapest-tariff-each-year): the cheapest offer of each project year for the home with the system and for the home without it. The second is `None` with a `[reference_tariff]` |
 | `pv_arrays` | Present with `pv_arrays` (see [Multi-array systems](#multi-array-systems)) |
 | `period` | Present on a [period run](#period-runs) |
 | `provenance` | BREOS version, currency, normalized resolved config, ledger schema version, weather/location metadata, resolution, timezone, and start date; `input_repairs` holds the reports passed as `App(..., input_repairs=...)`, and is present only then (see [Repairing measured data](inputs.md#repairing-measured-data)) |

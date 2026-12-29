@@ -31,6 +31,11 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 - `[[tariff_change]]` moves the system to another tariff, flat or time-of-use, and
   to other smart charging from a given project year. The household without the
   system keeps its tariff. `provenance.tariff_changes` records each change (#402).
+- `[[tariff_option]]` lists the tariffs on offer, and `App` bills each project year
+  at the cheapest, for the home with the system and for the one without.
+  `tariff_by_year` and `reference_tariff_by_year` name them, and
+  `provenance.tariff_options` has the bills of every offer. For self-consumption
+  only.
 - `cost_analysis_projection` records its discount rate in `attrs["discount_rate"]`.
 - The optimizer takes the experimental `smart_charging.mode = "daily_persistence"`:
   each design with a battery plans its own days, as in `App`. Not with BLAST

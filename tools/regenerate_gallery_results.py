@@ -1276,8 +1276,25 @@ def which_tariff(ctx: Context) -> Output:
                         "grid_import_kwh": result["grid_import_kwh"],
                     }
                 )
+    # Every bill of the offers a home changes between.
+    result = ctx.simulate(ctx.config("configs/examples/cheapest-tariff.toml")).result()
+    yearly = [
+        {
+            "year": year,
+            "home": home,
+            "offer": option["name"],
+            "bill": None if bill is None else round(bill, 2),
+            "taken": option["name"] == taken,
+        }
+        for home, bills, names in (
+            ("with the system", "bill_by_year", result["tariff_by_year"]),
+            ("without", "no_system_bill_by_year", result["reference_tariff_by_year"]),
+        )
+        for option in result["provenance"]["tariff_options"]
+        for year, (bill, taken) in enumerate(zip(option[bills], names, strict=True), start=1)
+    ]
     return Output(
-        {"offers.csv": pd.DataFrame(rows)},
+        {"offers.csv": pd.DataFrame(rows), "cheapest.csv": pd.DataFrame(yearly)},
         {"offers": offers, "reference_tariff": reference, "battery_kwh": sweep["battery_kwh"]},
     )
 

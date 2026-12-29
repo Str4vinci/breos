@@ -111,6 +111,7 @@ is a `breos run` option that overrides the config file.
 | `sweep` | *unset* | — | Parameter grid, read by `breos sweep`; see [Run a parameter sweep](../how-to/parameter-sweep.md) |
 | `tariff` | *unset* | — | Time-of-use import and export prices on a bundled or custom schedule, replacing the flat `costs.electricity_cost`, `costs.electricity_sold_cost` and `costs.daily_power_cost`; see [`[tariff]`](#tariff) and [Time-of-use tariffs](configuration.md#time-of-use-tariffs) |
 | `tariff_change` | *unset* | — | List of later tariffs, each a `[[tariff_change]]` table with the project year it starts in; see [`[[tariff_change]]`](#tariff_change) and [Change the tariff in a later year](configuration.md#change-the-tariff-in-a-later-year) |
+| `tariff_option` | *unset* | — | List of tariffs on offer, each a `[[tariff_option]]` table; every project year is billed at the cheapest. See [`[[tariff_option]]`](#tariff_option) and [Take the cheapest tariff each year](configuration.md#take-the-cheapest-tariff-each-year) |
 | `temperature_model` | `"faiman"` | `--temperature-model` | Cell-temperature model and mounting preset. `"pvsyst-*"` and `"sapm-*"` use documented mounting coefficients; `"noct-sam"` needs sourced module NOCT and efficiency metadata, which no bundled module has yet. The default is Faiman, open rack. A `pv_arrays` entry may set its own. One of `"faiman"`, `"pvsyst-freestanding"`, `"pvsyst-semi-integrated"`, `"pvsyst-insulated"`, `"sapm-open-rack-glass-glass"`, `"sapm-close-mount-glass-glass"`, `"sapm-open-rack-glass-polymer"`, `"sapm-insulated-back-glass-polymer"`, `"noct-sam"` |
 | `terminal_value` | *unset (basis = none)* | — | Optional estimate of the final battery pack's residual value from its capacity health; see [`[terminal_value]`](#terminal_value) and [Estimated battery residual value](configuration.md#estimated-battery-residual-value) |
 | `tilt` | `None` | `--tilt` | Tilt angle (degrees). `None` estimates it from the latitude |
@@ -402,6 +403,25 @@ A later tariff of the system, as one `[[tariff_change]]` table each in TOML; see
 | `from_year` | yes | First project year on this tariff, from 2 to `projection_years`; each change later than the last |
 | `tariff` | yes | The keys of [`[tariff]`](#tariff), at year-1 prices. Without `schedule` and `custom_schedule` it is one flat price |
 | `smart_charging` |  | The keys of [`[smart_charging]`](#smart_charging) from that year, on the periods of this tariff. Required when the battery used smart charging until then |
+
+## tariff_option
+
+A tariff on offer, as one `[[tariff_option]]` table each in TOML; see [Take the cheapest tariff each year](configuration.md#take-the-cheapest-tariff-each-year).
+
+| Key | Required | Description |
+|---|---|---|
+| `currency` | yes | ISO 4217 code of the prices, the same for every offer; BREOS does not convert |
+| `export_prices` | yes | Export price per kWh by period name, at year-1 prices; `all` prices every period. With month seasons, a table of period prices for every season instead |
+| `import_prices` | yes | Import price per kWh by period name, at year-1 prices; `all` prices every period. With month seasons, a table of period prices for every season instead |
+| `name` | yes | Name of the offer in the results, different from the others |
+| `annual_network_credit` |  | Annual network credit of each household on this offer, capped at its own network charges; see [`annual_network_credit`](#annual_network_credit) |
+| `boundary_policy` |  | How a period boundary inside a step is handled. `strict`, the default, refuses it. One of `strict` |
+| `custom_schedule` |  | Inline schedule definition, in the shape of `tariff.custom_schedule`; set this, `schedule`, or neither for one flat price |
+| `fixed_charge_per_day` |  | Fixed charge per day, at year-1 prices (default 0) |
+| `from_year` |  | First project year in which the offer can be taken (default 1) |
+| `schedule` |  | Bundled schedule key; see [Bundled schedules](../api/tariffs.md#bundled-schedules). Set this, `custom_schedule`, or neither for one flat price |
+| `study_date` |  | A date in the schedule's effective window, needed when the simulated year is outside it |
+| `until_year` |  | Last project year in which it can be taken (default `projection_years`) |
 
 ## smart_charging
 
