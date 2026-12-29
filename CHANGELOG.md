@@ -79,6 +79,9 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   `BatteryConfig`, `simulate_energy_balance` and the battery of a vehicle keep
   the default `0`.
 
+- The result format, `result_schema_version`, is `"2"`: some result fields are gone
+  (see Removed). No field has a new name or meaning.
+
 ### Removed
 
 - `breos.export_results`. Write the frames with `DataFrame.to_csv`.

@@ -947,8 +947,10 @@ renamed or removed, a change that breaks existing readers. Added fields do
 not change it: the
 [changelog](https://github.com/Str4vinci/breos/blob/develop/CHANGELOG.md)
 of each release lists them, and `breos_version` in App, Monte Carlo and optimizer
-provenance identifies the release that wrote a result. BREOS 0.7.0 writes format `"1"`, the first
-released format. Results from earlier BREOS versions carry no format number;
+provenance identifies the release that wrote a result. BREOS 0.7.0 to 0.10 write format `"1"`, the first
+released format. BREOS 0.11.0 writes format `"2"`, which removes the fields
+listed under "Removed" in its changelog and renames none. Results from versions
+before 0.7.0 carry no format number;
 the [migration table](#migrating-from-breos-062) maps their names.
 
 ## Provenance records

@@ -173,7 +173,7 @@ def test_full_app_three_households_schema_and_energy_closure(trina, backend, fre
     }
     assert result["provenance"]["vehicle"]["schedule_hash"] == households.schedule.schedule_hash()
     assert result["provenance"]["vehicle"]["config"]["allow_terminal_replacement"] is True
-    assert result["result_schema_version"] == "1"
+    assert result["result_schema_version"] == "2"
     assert result["yearly"][0]["vehicle"]["drive_served_kwh"] > 0
     assert result["vehicle"]["households"]["R2"]["totals"]["away_purchased_kwh"] > 0
     assert result["self_consumption_kwh"] == pytest.approx(

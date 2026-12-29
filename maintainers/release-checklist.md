@@ -74,6 +74,9 @@ The test suite compares the App golden outputs to 1e-9 relative tolerance;
 quickstart gallery case (`tools/regenerate_gallery_results.py --check
 first_home --cross-machine`).
 
+If the release removes or renames a result field, raise `RESULT_SCHEMA_VERSION`
+in `breos/result_schema.py` by one and say so in the changelog.
+
 The release artifact verifier must build both wheel and sdist, confirm packaged
 runtime data is present, confirm generated docs are not shipped, and import
 BREOS from the installed wheel instead of the source checkout. It also imports
@@ -142,7 +145,8 @@ following release claims must remain tied to executable checks:
 | Legacy PV defaults remain stable while IAM, temperature, and recommended/equal-nameplate rows are reproducible | `tests/test_pv_model_core.py`, `tests/test_solar.py`, `tests/test_validation_drift.py` |
 | Saved battery states survive a file, and a file of another version is refused | `tests/test_restart_file.py` |
 | Installed wheel contains models, provenance, license, and notice | `tools/verify_release_artifacts.py` |
-| App results match the committed golden outputs bit for bit | `tests/test_app_golden.py` |
+| App results match the committed golden outputs to 1e-9 | `tests/test_app_golden.py` |
+| App results match them bit for bit, on the maintainer's machine | `tools/generate_app_golden.py --check` |
 | Tariff valuation, reference tariff, and smart charging | `tests/test_app_tariff.py`, `tests/test_reference_tariff.py`, `tests/test_smart_charging.py` |
 | Python and Numba dispatch backends are bit-identical | `tests/test_numba_dispatch_parity.py` |
 | Importing BREOS does not need Numba, and the Python backend passes its tests | `no-numba` job in `.github/workflows/tests.yml` |

@@ -695,7 +695,7 @@
   "pv_loss_waterfall.state_unit": "kWh at period boundary",
   "pv_loss_waterfall.unit": "kWh",
   "pv_origin_battery_ac_load_kwh": 255.11,
-  "result_schema_version": "1",
+  "result_schema_version": "2",
   "self_consumption_kwh": 2005.73,
   "self_consumption_pct": 51.74,
   "site_baseline_grid_import_kwh": 3990.59,
