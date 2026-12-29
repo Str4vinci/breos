@@ -1058,7 +1058,7 @@ def _montecarlo(args: argparse.Namespace) -> int:
         inputs.append(sidecar)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")  # The study gives the same warnings.
-        inputs += _load_and_vehicle_files(resolve_app_config(config))
+        inputs += _load_and_vehicle_files(resolve_app_config(config, horizon=settings.years_per_run))
     _check_output_paths(inputs, outputs)
     if args.plots:
         # Fail before the run, not after it, when the plots extra is missing.

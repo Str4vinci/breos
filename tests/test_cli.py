@@ -209,6 +209,29 @@ def test_montecarlo_refuses_collisions_before_writing(tmp_path, monkeypatch, cap
     assert not (tmp_path / "runs.csv").exists()
 
 
+@pytest.mark.parametrize(("years", "code"), [("6", 0), ("4", 1)])
+def test_montecarlo_checks_support_against_the_years_of_the_study(tmp_path, monkeypatch, capsys, years, code):
+    from breos import montecarlo
+
+    class Reached(Exception):
+        pass
+
+    def reached(*_args, **_kwargs):
+        raise Reached
+
+    monkeypatch.setattr(montecarlo, "run_montecarlo", reached)
+    config_path = _montecarlo_config(tmp_path)
+    support = "projection_years = 3\nsupport = [{ amount = 500, paid_in_years = [5] }]\n"
+    config_path.write_text(support + config_path.read_text(encoding="utf-8"), encoding="utf-8")
+    argv = ["montecarlo", "--config", str(config_path), "--years", years, "--output", str(tmp_path / "runs.csv")]
+    if code == 0:
+        with pytest.raises(Reached):
+            cli.main(argv)
+    else:
+        assert cli.main(argv) == 1
+        assert "after the project of 4 years" in capsys.readouterr().err
+
+
 def test_montecarlo_plots_without_the_extra_fail_before_the_run(tmp_path, monkeypatch, capsys):
     import sys
 
