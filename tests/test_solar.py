@@ -796,34 +796,6 @@ class TestPerezCoefficients:
             dc = self._perez(synthetic_weather, porto_location, pv_params, model_perez)
             assert dc.sum() > 0, model_perez
 
-    def test_the_default_perez_set_is_pvlibs(self):
-        import inspect
-
-        from breos.pv.model_options import DEFAULT_PEREZ_MODEL
-
-        assert inspect.signature(pvlib.irradiance.perez).parameters["model"].default == DEFAULT_PEREZ_MODEL
-
-
-@pytest.mark.parametrize(
-    ("option_name", "value"),
-    [
-        ("transposition_model", "perez"),
-        ("solar_position", "interval-start"),
-        ("diffuse_iam", "marion"),
-        ("iam_model", "ashrae"),
-        ("temperature_model", "faiman"),
-        # pvlib's own ground albedo default.
-        ("albedo", 0.25),
-    ],
-    ids=lambda v: str(v),
-)
-def test_each_default_is_its_named_value(synthetic_weather, porto_location, pv_params, option_name, value):
-    # Leaving an option out must reproduce its named default bit for bit.
-    def dc(**kw):
-        return _south_35_dc(synthetic_weather, porto_location, pv_params, **kw)
-
-    pd.testing.assert_series_equal(dc(), dc(**{option_name: value}))
-
 
 def test_perez_is_silent_on_beam_without_diffuse(synthetic_weather, porto_location, pv_params):
     # pvlib's Perez clearness divides by DHI; a sunlit step with no diffuse

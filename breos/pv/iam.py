@@ -31,12 +31,6 @@ _IAM_MODELS = {
 # finer than the ~0.5-1% effect the diffuse IAM itself corrects for.
 _MARION_DIFFUSE_GRID_STEP_DEG = 0.5
 
-# (lo, hi, step) -> (tilt grid, {"sky"/"ground": multipliers}). Keyed by the
-# rounded-out tilt span so repeated years or Monte Carlo runs over the same
-# tracker geometry reuse one grid. Unbounded, but each entry is a few thousand
-# floats and the number of distinct spans in a session is tiny.
-_marion_diffuse_grid_cache: dict[tuple[str, float, float, float], tuple[np.ndarray, dict[str, np.ndarray]]] = {}
-
 
 def _marion_sky_ground(surface_tilt, iam_model: str) -> dict[str, Any]:
     """pvlib's ``marion_diffuse`` sky and ground multipliers, without its horizon.
@@ -45,7 +39,7 @@ def _marion_sky_ground(surface_tilt, iam_model: str) -> dict[str, Any]:
     the horizon, so this makes the same two ``marion_integrate`` calls and
     returns the same floats for about a fifth less work.
     """
-    iam_function = functools.partial(_IAM_MODELS[iam_model])
+    iam_function = _IAM_MODELS[iam_model]
     return {region: pvlib.iam.marion_integrate(iam_function, surface_tilt, region) for region in ("sky", "ground")}
 
 
@@ -86,18 +80,12 @@ def _marion_diffuse(surface_tilt, iam_model: str) -> dict[str, Any]:
     step = _MARION_DIFFUSE_GRID_STEP_DEG
     lo = math.floor(float(finite.min()) / step) * step
     hi = math.ceil(float(finite.max()) / step) * step
-    key = (iam_model, lo, hi, step)
-
-    if key not in _marion_diffuse_grid_cache:
-        grid = np.arange(lo, hi + step / 2.0, step)
-        points = np.array([_marion_sky_ground_at(float(tilt), iam_model) for tilt in grid])
-        _marion_diffuse_grid_cache[key] = (grid, {"sky": points[:, 0].copy(), "ground": points[:, 1].copy()})
-
-    grid, values = _marion_diffuse_grid_cache[key]
+    grid = np.arange(lo, hi + step / 2.0, step)
+    sky, ground = np.array([_marion_sky_ground_at(float(tilt), iam_model) for tilt in grid]).T
     # NaN tilts (below-horizon tracker steps) are pinned to the grid floor;
     # their POA components are zeroed by the caller, so the value is unused.
     interp_tilt = np.nan_to_num(tilt_array, nan=lo)
-    return {region: np.interp(interp_tilt, grid, region_values) for region, region_values in values.items()}
+    return {"sky": np.interp(interp_tilt, grid, sky), "ground": np.interp(interp_tilt, grid, ground)}
 
 
 @dataclass(frozen=True)

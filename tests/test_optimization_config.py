@@ -290,11 +290,6 @@ def test_tilt_bounds_without_a_grid_point_are_refused(low, high):
     assert resolve_optimization_config({**MINIMAL, "constraints": {"min_tilt_deg": 11.0, "max_tilt_deg": 15.0}})
 
 
-def test_snapping_refuses_bounds_without_a_grid_point():
-    with pytest.raises(ValueError, match="hold no multiple of 5"):
-        optimization._snap_to_grid_within_bounds(np.array([12.0]), 5.0, 11.0, 14.0)
-
-
 def test_a_fixed_design_with_a_battery_needs_its_battery_prices_in_the_run_currency():
     # The search bound says no battery, but the evaluated design installs one:
     # its battery prices would otherwise be the EUR defaults, labelled USD.

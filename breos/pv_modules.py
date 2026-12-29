@@ -164,7 +164,6 @@ class PVModuleParams:
         minimum: Optional[float] = None,
         maximum: Optional[float] = None,
         minimum_strict: bool = False,
-        maximum_strict: bool = False,
     ) -> None:
         if isinstance(value, (bool, np.bool_)) or not isinstance(value, Real) or not math.isfinite(float(value)):
             raise ValueError(f"{name} must be a finite number")
@@ -172,9 +171,8 @@ class PVModuleParams:
         if minimum is not None and (number <= minimum if minimum_strict else number < minimum):
             bracket = "greater than" if minimum_strict else "at least"
             raise ValueError(f"{name} must be {bracket} {minimum}")
-        if maximum is not None and (number >= maximum if maximum_strict else number > maximum):
-            bracket = "less than" if maximum_strict else "at most"
-            raise ValueError(f"{name} must be {bracket} {maximum}")
+        if maximum is not None and number > maximum:
+            raise ValueError(f"{name} must be at most {maximum}")
 
     @classmethod
     def _validate_stc_point(cls, mpp: float, vmp: float, imp: float) -> None:

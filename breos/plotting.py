@@ -59,7 +59,6 @@ def _finish(
     fig: Figure,
     results_directory: Optional[str],
     filename: str,
-    dpi: int = 300,
     bbox_inches: Optional[str] = None,
 ) -> Figure:
     """Save ``fig`` as ``filename`` in ``results_directory`` and close it; with None, leave it open.
@@ -69,7 +68,7 @@ def _finish(
     if results_directory is None:
         return fig
     os.makedirs(results_directory, exist_ok=True)
-    fig.savefig(os.path.join(results_directory, filename), dpi=dpi, bbox_inches=bbox_inches)
+    fig.savefig(os.path.join(results_directory, filename), dpi=300, bbox_inches=bbox_inches)
     plt.close(fig)
     return fig
 
@@ -295,8 +294,7 @@ _FLOW_MIN_KWH = 0.05
 
 def _flow_number(value: float, decimals: int = 0) -> str:
     """``value`` as 5000, 12 345 (narrow space) or −150: never a comma, a real minus sign."""
-    text = f"{abs(value):,.{decimals}f}"
-    text = text.replace(",", " " if len(text.split(".")[0]) > 5 else "")
+    text = _grouped(abs(value), decimals).replace(" ", "\N{NARROW NO-BREAK SPACE}")
     return ("−" if round(value, decimals) < 0 else "") + text
 
 
@@ -343,7 +341,6 @@ def _flow_rows(waterfall: Mapping[str, Any], stages: Sequence[Mapping[str, Any]]
     ac = balance.get("ac_delivery") or {}
     if not ac:
         return rows
-    _flow_end_uses(ac)  # Validate every delivery field before drawing.
     vehicle = _flow_vehicle_charging(ac)
     usable = _flow_kwh(
         ac.get("usable_system_production_kwh", sum(_flow_kwh(ac.get(k, 0), k) for k, _, _ in _FLOW_END_USES)),
@@ -692,9 +689,7 @@ def plot_pv_loss_waterfall(
         )
 
     if output_path:
-        output_dir = os.path.dirname(os.path.abspath(output_path))
-        if output_dir:
-            os.makedirs(output_dir, exist_ok=True)
+        os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
         fig.savefig(output_path, dpi=200, bbox_inches="tight")
         plt.close(fig)
 
@@ -965,32 +960,19 @@ def degradation_plots(degradation_df: pd.DataFrame, results_directory: Optional[
         x, degradation_df["SOH"], "b-", "SOH (%)", results_directory, "battery_degradation_soh.png"
     )
 
-    def _plot_degradation_components(cycle_data, calendar_data, filename, ylabel):
-        if cycle_data is None and calendar_data is None:
-            return
-
-        fig, ax = plt.subplots(figsize=(10, 6))
-
-        if cycle_data is not None:
-            ax.fill_between(x, 0, cycle_data, alpha=0.5, label="Cycle")
-
-        if calendar_data is not None and not isinstance(calendar_data, (int, float)):
-            base = cycle_data if cycle_data is not None else 0
-            ax.fill_between(x, base, base + calendar_data, alpha=0.5, label="Calendar")
-
-        ax.set_ylabel(ylabel)
-        ax.legend()
-        ax.grid(True, alpha=0.3)
-        fig.tight_layout()
-        figures[filename.removesuffix(".png")] = _finish(fig, results_directory, filename)
-
     # These production columns reset when the battery is replaced.
     if "Cumulative_Cycle_Degradation" in degradation_df.columns:
         cum_cyc = degradation_df["Cumulative_Cycle_Degradation"] * 100
-        cum_cal = degradation_df.get("Cumulative_Calendar_Degradation", 0) * 100
-        _plot_degradation_components(
-            cum_cyc, cum_cal, "battery_degradation_components_per_battery.png", "Per-Battery Cumulative Degradation (%)"
-        )
+        cum_cal = degradation_df["Cumulative_Calendar_Degradation"] * 100
+        fig, ax = plt.subplots(figsize=(10, 6))
+        ax.fill_between(x, 0, cum_cyc, alpha=0.5, label="Cycle")
+        ax.fill_between(x, cum_cyc, cum_cyc + cum_cal, alpha=0.5, label="Calendar")
+        ax.set_ylabel("Per-Battery Cumulative Degradation (%)")
+        ax.legend()
+        ax.grid(True, alpha=0.3)
+        fig.tight_layout()
+        name = "battery_degradation_components_per_battery"
+        figures[name] = _finish(fig, results_directory, f"{name}.png")
 
     if "Cumulative_FEC" in degradation_df.columns:
         figures["battery_degradation_fec"] = _line_figure(
@@ -1090,8 +1072,6 @@ def plot_cell_temperature(
     min_by_month = min_by_month.reindex(months)
     max_by_month = max_by_month.reindex(months)
 
-    month_names = MONTH_LABELS
-
     fig, ax = plt.subplots(figsize=(12, 5))
     ax.fill_between(
         months, _values(min_by_month), _values(max_by_month), alpha=0.25, color="red", label="Min–Max range"
@@ -1101,7 +1081,7 @@ def plot_cell_temperature(
     ax.plot(months, _values(max_by_month), "r--", linewidth=1, alpha=0.7, label="Max")
 
     ax.set_xticks(months)
-    ax.set_xticklabels(month_names)
+    ax.set_xticklabels(MONTH_LABELS)
     ax.set_xlabel("Month", fontsize=12)
     ax.set_ylabel("Cell Temperature (\u00b0C)", fontsize=12)
     ax.grid(True, alpha=0.3)
@@ -1191,7 +1171,6 @@ def plot_breakeven(
         be_months = int((be_year_interpolated - be_years) * 12)
         be_text = f"{be_years} years {be_months} months"
 
-    # First panel: cumulative costs
     fig1, ax1 = plt.subplots(figsize=(12, 6))
 
     ax1.plot(years, no_sys, "r-", linewidth=2.5, marker="o", markersize=4, label=f"No System{label_suffix}")
@@ -1224,7 +1203,6 @@ def plot_breakeven(
     fig1.tight_layout()
     _finish(fig1, results_directory, f"breakeven_cumulative{suffix}.png")
 
-    # Second panel: annual savings
     fig2, ax2 = plt.subplots(figsize=(12, 6))
 
     # The cumulative system cost starts from the investment, which is not a cost of year 1.
@@ -1468,13 +1446,11 @@ def plot_monthly_balance(results_df: pd.DataFrame, results_directory: Optional[s
     monthly_avg = monthly_avg.reindex(np.arange(1, 13), fill_value=0.0)
 
     months = np.arange(1, 13)
-    month_names = MONTH_LABELS
 
     fig, ax = plt.subplots(figsize=(12, 6))
 
     width = 0.35
 
-    # Positives
     ax.bar(
         months - width / 2, monthly_avg["PV_Production"], width, label=labels["PV_Production"], color="gold", alpha=0.9
     )
@@ -1492,7 +1468,6 @@ def plot_monthly_balance(results_df: pd.DataFrame, results_directory: Optional[s
             alpha=0.9,
         )
 
-    # Negatives (Load and Import)
     ax.bar(
         months - width / 2, -monthly_avg["Houseload"], width, label=labels["Houseload"], color="steelblue", alpha=0.9
     )
@@ -1508,7 +1483,7 @@ def plot_monthly_balance(results_df: pd.DataFrame, results_directory: Optional[s
     ax.axhline(0, color="black", linewidth=0.8)
 
     ax.set_xticks(months)
-    ax.set_xticklabels(month_names)
+    ax.set_xticklabels(MONTH_LABELS)
     ax.set_ylabel(_energy_ylabel(frame))
     ax.grid(True, alpha=0.3, axis="y")
     ax.legend(loc="upper right", ncol=2)
@@ -1554,7 +1529,6 @@ def _plot_montecarlo_distribution(
     leaves the line out, a note says that every run is on one side of it,
     so the axis keeps the distribution's scale.
     """
-    values = pd.to_numeric(values, errors="coerce").replace([np.inf, -np.inf], np.nan).dropna()
     if values.empty:
         return None
 
@@ -1656,8 +1630,6 @@ def plot_montecarlo_simulation(
 
     suffix = _scenario_suffix(scenario_name)
     plots_folder = None if results_directory is None else os.path.join(results_directory, "plots")
-    if plots_folder is not None:
-        os.makedirs(plots_folder, exist_ok=True)
 
     drawn = {
         "montecarlo_npv_distribution": plot_montecarlo_npv_distribution(runs, plots_folder, suffix),
@@ -2115,7 +2087,6 @@ def plot_weather_monthly_comparison(
 
     fig, ax = plt.subplots(figsize=(14, 7))
 
-    # Monthly minimum / maximum over the historical years
     ax.plot(
         x,
         hist_min,
@@ -3042,7 +3013,6 @@ def plot_co2_savings(
 
     bar_width = 0.35
 
-    # First panel: yearly CO2 avoided, as bars
     fig, ax = plt.subplots(figsize=(12, 6))
 
     x = np.arange(len(years))
@@ -3059,7 +3029,6 @@ def plot_co2_savings(
     fig.tight_layout()
     yearly_fig = _finish(fig, results_directory, f"co2_avoided_yearly{suffix}.png", bbox_inches="tight")
 
-    # Second panel: cumulative CO2 avoided, as lines
     fig, ax = plt.subplots(figsize=(12, 6))
 
     ax.plot(years, co2_total_cum / 1000, "b-", linewidth=2.5, marker="o", markersize=4, label="Total PV Production")

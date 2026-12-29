@@ -8,22 +8,8 @@ cannot fix safely, and returns an :class:`InputRepairReport` of every change.
 Pass the report to :class:`breos.App` as ``input_repairs`` so the repaired
 input stays visible in the run's provenance.
 
-Two repairs exist in this version:
-
-- Negative readings within a repair tolerance are clipped to zero. By
-  default readings down to -10 W, in stretches lasting at most one hour, are
-  within the tolerance. This is a tolerance, not evidence that the readings
-  are noise. More negative or longer stretches are refused: for load they
-  usually mean the meter recorded net flow (load minus on-site PV), and gross
-  demand cannot be recovered without the PV data. The caller investigates
-  them, or raises the limits explicitly.
-- Gaps (missing timestamps on an otherwise regular index, NaN, and ±inf) are
-  refused by default. ``gap_fill="nearby_days"`` fills each missing step with
-  the mean of the same time of day on the nearest days that have a valid
-  original reading. The donor search is bounded to a window of days either
-  side of the step; the gap itself may be longer than one window.
-
-Duplicate timestamps and an irregular index are refused, not repaired.
+Small negative readings are clipped to zero and gaps can be filled from nearby
+days. Duplicate timestamps and an irregular index are refused, not repaired.
 """
 
 from __future__ import annotations
@@ -45,14 +31,8 @@ SERIES_KINDS = ("load", "pv")
 # 15-minute resolution, so 10 W covers two counts of interval rounding, while
 # a net-meter reading during useful PV output is far more negative.
 DEFAULT_NEGATIVE_CLIP_W = 10.0
-# Longest negative stretch within the tolerance, measured as interval duration
-# (steps x step length). A longer stretch is refused even when every reading
-# is within DEFAULT_NEGATIVE_CLIP_W; the caller investigates the data or raises
-# max_negative_run explicitly.
+# Longest negative stretch within the tolerance (steps x step length).
 DEFAULT_MAX_NEGATIVE_RUN = "1h"
-# Donor search for gap_fill="nearby_days": days either side of each gap step,
-# and how many donor days are averaged. window_days bounds where donors are
-# looked for, not how long a gap may be.
 DEFAULT_WINDOW_DAYS = 7
 DEFAULT_NEIGHBOUR_DAYS = 2
 

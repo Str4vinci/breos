@@ -686,10 +686,7 @@ class ShadedStringCurve:
         return voltage, saturation, (*polynomial, -current)
 
     def _terminal_voltage(self, current: np.ndarray, select: np.ndarray, cabled: bool) -> np.ndarray:
-        voltage = self._voltage(current, select)
-        if cabled:
-            voltage = voltage - self.scale[self.mismatched[select]] * self.cable_ohm * current
-        return voltage
+        return self.terminal_voltage(current, select) if cabled else self._voltage(current, select)
 
     def _refine(
         self,
@@ -1139,22 +1136,14 @@ def _table_position(table_v: np.ndarray, select: np.ndarray, voltage: np.ndarray
     return low
 
 
-def _table_current(table_v: np.ndarray, table_i: np.ndarray, voltage: np.ndarray, signed: bool = False) -> np.ndarray:
+def _table_current(table_v: np.ndarray, table_i: np.ndarray, voltage: np.ndarray) -> np.ndarray:
     """Each row's current at ``voltage`` on its curve, the voltages falling along the row.
 
-    Above the open-circuit voltage the current is 0, or, when ``signed``,
-    the curve's first segment extended into negative current.
+    Above the open-circuit voltage the current is 0.
     """
     points = table_v.shape[1]
     index = np.arange(len(voltage))
-    low, high = np.zeros(len(voltage), dtype=int), np.full(len(voltage), points, dtype=int)
-    for _ in range(points.bit_length()):
-        middle = (low + high) // 2
-        greater = table_v[index, np.minimum(middle, points - 1)] > voltage
-        active = low < high
-        low = np.where(active & greater, middle + 1, low)
-        high = np.where(active & ~greater, middle, high)
-    above = low
+    above = _table_position(table_v, index, voltage)
     upper = np.clip(above, 1, points - 1)
     lower = upper - 1
     v0, v1 = table_v[index, lower], table_v[index, upper]
@@ -1162,17 +1151,8 @@ def _table_current(table_v: np.ndarray, table_i: np.ndarray, voltage: np.ndarray
     with np.errstate(divide="ignore", invalid="ignore"):
         weight = np.clip(np.where(v0 != v1, (v0 - voltage) / (v0 - v1), 0.0), 0.0, 1.0)
         current = i0 + weight * (i1 - i0)
-        if signed:
-            # Above open circuit, extend the curve's first segment of falling
-            # voltage into negative current.
-            first = np.argmax(table_v < table_v[:, :1] - 1e-9, axis=1)
-            vf, i_first = table_v[index, first], table_i[index, first]
-            slope = np.where(first > 0, (i_first - table_i[:, 0]) / (vf - table_v[:, 0]), 0.0)
-            extended = table_i[:, 0] + slope * (voltage - table_v[:, 0])
-            current = np.where(above == 0, extended, current)
-        else:
-            # The reverse-current part of the table lies above open circuit.
-            current = np.clip(np.where(above == 0, 0.0, current), 0.0, None)
+        # The reverse-current part of the table lies above open circuit.
+        current = np.clip(np.where(above == 0, 0.0, current), 0.0, None)
     return np.where(above >= points, table_i[:, -1], current)
 
 

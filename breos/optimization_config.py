@@ -49,6 +49,7 @@ from breos.config_schema import (
     integer,
     list_of,
     number,
+    optional,
     table,
     text,
 )
@@ -150,10 +151,6 @@ def _app_check(key: str) -> Any:
     return check
 
 
-def _optional(checker: Any) -> Any:
-    return lambda value, where: None if value is None else checker(value, where)
-
-
 def _real(minimum: float, maximum: float) -> Any:
     """A number in range, returned as given, so an integer stays one where it is reported."""
     check = number(minimum=minimum, maximum=maximum)
@@ -247,7 +244,7 @@ LOCATION_TABLE = TableSpec(
         "latitude": number(minimum=-90, maximum=90),
         "longitude": number(minimum=-180, maximum=180),
         "timezone": text,
-        "altitude": _optional(number()),
+        "altitude": optional(number()),
         "name": anything,
     },
     required=frozenset({"latitude", "longitude"}),
@@ -255,7 +252,7 @@ LOCATION_TABLE = TableSpec(
 PV_TABLE = TableSpec(
     "pv",
     keys={
-        "module": _optional(text),
+        "module": optional(text),
         "params": table(_MODULE_PARAMS_TABLE),
         "dimensions": table(_DIMENSIONS_TABLE),
         "module_width_m": number(minimum=0, min_exclusive=True),
@@ -295,11 +292,11 @@ BATTERY_TABLE = TableSpec(
         "calendar_model": check_calendar_model,
         # Read by the battery temperature builder, which checks it.
         "temperature": anything,
-        "indoor_model": _optional(table(INDOOR_MODEL_TABLE)),
+        "indoor_model": optional(table(INDOOR_MODEL_TABLE)),
         "degradation_engine": choice(DEGRADATION_ENGINES),
         "blast_model": anything,
         "replacement_cost": anything,
-        "replacement_cost_per_kwh": _optional(number(minimum=0)),
+        "replacement_cost_per_kwh": optional(number(minimum=0)),
         "enable_replacement": boolean,
         # The final period of the last project year only; earlier years
         # always replace, since the next year inherits the pack.
@@ -313,13 +310,13 @@ BATTERY_TABLE = TableSpec(
         "replacement_decision": choice(REPLACEMENT_DECISIONS),
         "initial_soh": _soh_fraction,
         "replacement_soh": _soh_fraction,
-        "history": _optional(table(BATTERY_HISTORY_TABLE)),
+        "history": optional(table(BATTERY_HISTORY_TABLE)),
         # The battery's topology, fixed for a study (ADR 0004 C2, C13), and
         # an AC-coupled battery's own inverter.
         "coupling": choice(BATTERY_COUPLINGS),
-        "inverter_ac_rating_kw": _optional(number(minimum=0, min_exclusive=True)),
-        "inverter_kw_per_kwh": _optional(number(minimum=0, min_exclusive=True)),
-        "inverter_efficiency": _optional(number(minimum=0, maximum=1, min_exclusive=True)),
+        "inverter_ac_rating_kw": optional(number(minimum=0, min_exclusive=True)),
+        "inverter_kw_per_kwh": optional(number(minimum=0, min_exclusive=True)),
+        "inverter_efficiency": optional(number(minimum=0, maximum=1, min_exclusive=True)),
         "inverter_lifetime_years": _app_check("battery_inverter_lifetime_years"),
     },
 )
@@ -342,7 +339,7 @@ FINANCIALS_TABLE = TableSpec(
             key: _app_check(key)
             for key in ("inflation_rate", "sell_price_inflation", "import_price_escalation", "om_escalation")
         },
-        "replacement_cost_learning": _optional(_app_check("replacement_cost_learning")),
+        "replacement_cost_learning": optional(_app_check("replacement_cost_learning")),
         "discount_rate": _app_check("discount_rate"),
         "inverter_lifetime_years": _app_check("inverter_lifetime_years"),
         "project_lifespan": _integer(1),
@@ -388,7 +385,7 @@ def _layouts(value: Any, where: str) -> list[str]:
 MODE_TABLE = TableSpec(
     "mode",
     keys={
-        "fixed_azimuth": _optional(_real(-360, 360)),
+        "fixed_azimuth": optional(_real(-360, 360)),
         "layouts": _layouts,
         "east_west_tilt_deg": number(minimum=0, maximum=90),
     },
@@ -428,7 +425,7 @@ OPTIMIZATION_TABLE = TableSpec(
         "polish": choice(POLISH_GENES),
         "pop_size": _integer(1),
         "n_gen": _integer(1),
-        "n_offsprings": _optional(_integer(1)),
+        "n_offsprings": optional(_integer(1)),
         "seed": _integer(0),
     },
 )
@@ -438,14 +435,14 @@ SIMULATION_TABLE = TableSpec(
         "resolution": choice(RESOLUTIONS),
         "years_projection": _integer(1),
         "irradiance_resampling": choice(IRRADIANCE_RESAMPLING_POLICIES),
-        "irradiance_decomposition": _optional(choice(DECOMPOSITION_MODELS)),
+        "irradiance_decomposition": optional(choice(DECOMPOSITION_MODELS)),
     },
 )
 INVERTER_TABLE = TableSpec("inverter", keys={"efficiency": number(minimum=0, maximum=1, min_exclusive=True)})
 EMISSIONS_TABLE = TableSpec(
     "emissions",
     keys={
-        field.name: _optional(number(minimum=0)) if field.name.endswith("_gco2_kwh") else anything
+        field.name: optional(number(minimum=0)) if field.name.endswith("_gco2_kwh") else anything
         for field in fields(EmissionsParams)
     },
 )
@@ -484,7 +481,7 @@ def _support(value: Any, where: str) -> list[dict[str, Any]] | None:
 # Other top-level keys, which the optimizer reads under the App's name.
 OPTIMIZATION_SCALARS: Mapping[str, Any] = {
     # The run's currency, as the App's top-level key.
-    "currency": _optional(check_currency),
+    "currency": optional(check_currency),
     "support": _support,
     "pv_module": text,
     "inverter_efficiency": number(minimum=0, maximum=1, min_exclusive=True),
@@ -583,6 +580,14 @@ def _currency(resolved: Mapping[str, Any], *, battery_kwh: float | None = None) 
 def adjusted_max_tilt_deg(latitude: float, margin_deg: float) -> float:
     """The ``max_tilt_deg = "adjust"`` bound: 5° × round((|latitude| + margin) / 5), within 60–90°."""
     return float(min(max(5.0 * round((abs(float(latitude)) + float(margin_deg)) / 5.0), 60.0), 90.0))
+
+
+def resolve_max_tilt_deg(constraints: Mapping[str, Any], latitude: float) -> float:
+    """The search's upper tilt bound; ``"adjust"`` takes it from the latitude."""
+    value = constraints["max_tilt_deg"]
+    if value == "adjust":
+        return adjusted_max_tilt_deg(latitude, constraints["tilt_margin_deg"])
+    return float(value)
 
 
 def _check_battery_coupling(battery: Mapping[str, Any], costs: Mapping[str, Any], max_battery_kwh: float) -> None:
@@ -717,27 +722,22 @@ def resolve_optimization_config(config: Mapping[str, Any], *, battery_kwh: float
     location.setdefault("altitude", None)
     location.setdefault("name", "")
 
-    pv = resolved.setdefault("pv", {}) or {}
-    resolved["pv"] = pv
-    financials = resolved.setdefault("financials", {}) or {}
-    resolved["financials"] = financials
+    pv = resolved["pv"] = resolved.get("pv") or {}
+    financials = resolved["financials"] = resolved.get("financials") or {}
     financials.setdefault("inflation_rate", DEFAULT_INFLATION_RATE)
     financials.setdefault("sell_price_inflation", 0.0)
     financials.setdefault("discount_rate", DEFAULT_DISCOUNT_RATE)
     financials.setdefault("npv_objective", NPV_OBJECTIVES[0])
     financials.setdefault("inverter_lifetime_years", DEFAULTS["inverter_lifetime_years"])
-    simulation = resolved.setdefault("simulation", {}) or {}
-    resolved["simulation"] = simulation
+    simulation = resolved["simulation"] = resolved.get("simulation") or {}
     inverter = resolved.pop("inverter", None) or {}
 
     simulation.setdefault("resolution", DEFAULT_RESOLUTION)
     simulation.setdefault("irradiance_resampling", DEFAULTS["irradiance_resampling"])
     simulation.setdefault("irradiance_decomposition", DEFAULTS["irradiance_decomposition"])
-    # simulation.years_projection, else financials.project_lifespan.
     simulation["years_projection"] = _first_set(
         simulation.get("years_projection"), financials.get("project_lifespan"), default=DEFAULTS["projection_years"]
     )
-    # pv.degradation_rate, else financials.pv_degradation_rate.
     pv["degradation_rate"] = _first_set(
         pv.get("degradation_rate"), financials.get("pv_degradation_rate"), default=DEFAULTS["pv_degradation_rate"]
     )
@@ -747,11 +747,9 @@ def resolve_optimization_config(config: Mapping[str, Any], *, battery_kwh: float
         for key in _TRACKER_GEOMETRY_KEYS:
             if pv.get(key) is None:
                 pv[key] = default_azimuth(location["latitude"]) if key == "axis_azimuth" else DEFAULTS[key]
-    # inverter_efficiency, else inverter.efficiency.
     resolved["inverter_efficiency"] = _first_set(
         resolved.get("inverter_efficiency"), inverter.get("efficiency"), default=DEFAULTS["inverter_efficiency"]
     )
-    # pv.module, else pv_module.
     module = _first_set(pv.get("module"), resolved.pop("pv_module", None), default=None)
     if "params" not in pv:
         pv["module"] = module or default_module_key()
@@ -760,8 +758,7 @@ def resolve_optimization_config(config: Mapping[str, Any], *, battery_kwh: float
     resolved.setdefault("dc_output_scale", 1.0)
     resolved.setdefault("ac_output_scale", 1.0)
 
-    battery = resolved.setdefault("battery", {}) or {}
-    resolved["battery"] = battery
+    battery = resolved["battery"] = resolved.get("battery") or {}
     battery.setdefault("temperature", DEFAULTS["battery_temperature"])
     battery.setdefault("indoor_model", None)
     battery.setdefault("degradation_engine", "native")
@@ -783,8 +780,7 @@ def resolve_optimization_config(config: Mapping[str, Any], *, battery_kwh: float
         battery.setdefault(name, None)
     resolved["costs"] = resolved.get("costs") or {}
 
-    constraints = resolved.setdefault("constraints", {}) or {}
-    resolved["constraints"] = constraints
+    constraints = resolved["constraints"] = resolved.get("constraints") or {}
     resolved["currency"] = _currency(resolved, battery_kwh=battery_kwh)
     if battery_kwh is None and resolved["currency"] != DEFAULT_CURRENCY and "budget" not in constraints:
         raise ValueError(
@@ -809,17 +805,14 @@ def resolve_optimization_config(config: Mapping[str, Any], *, battery_kwh: float
     _check_battery_coupling(
         battery, resolved["costs"], constraints["max_battery_kwh"] if battery_kwh is None else battery_kwh
     )
-    max_tilt = constraints["max_tilt_deg"]
-    if max_tilt == "adjust":
-        max_tilt = adjusted_max_tilt_deg(location["latitude"], constraints["tilt_margin_deg"])
+    max_tilt = resolve_max_tilt_deg(constraints, location["latitude"])
     if constraints["min_tilt_deg"] > max_tilt:
         raise ValueError(
             f"constraints.min_tilt_deg ({constraints['min_tilt_deg']:g}) is above the maximum tilt "
             f"({max_tilt:g}); lower it or raise constraints.max_tilt_deg"
         )
 
-    mode = resolved.setdefault("mode", {}) or {}
-    resolved["mode"] = mode
+    mode = resolved["mode"] = resolved.get("mode") or {}
     mode.setdefault("fixed_azimuth", None)
     mode.setdefault("layouts", list(DEFAULT_LAYOUTS))
     mode.setdefault("east_west_tilt_deg", DEFAULT_EAST_WEST_TILT_DEG)
@@ -847,8 +840,7 @@ def resolve_optimization_config(config: Mapping[str, Any], *, battery_kwh: float
             "search's tilt grid; widen constraints.min_tilt_deg or constraints.max_tilt_deg to include one"
         )
 
-    optimization = resolved.setdefault("optimization", {}) or {}
-    resolved["optimization"] = optimization
+    optimization = resolved["optimization"] = resolved.get("optimization") or {}
     optimization.setdefault("early_stop", None)
     early_stop = optimization["early_stop"]
     if isinstance(early_stop, Mapping) and early_stop.get("metric") == "front_hypervolume":

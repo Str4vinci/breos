@@ -109,7 +109,7 @@ def test_front_irradiance_kernel_dispatches_selected_beam_and_marion_models(iam_
 def test_marion_sky_and_ground_are_pvlibs_bit_for_bit(iam_model):
     # BREOS skips pvlib's horizon integration and caches each tilt; the sky
     # and ground multipliers must stay pvlib's own floats.
-    from breos.pv.iam import _marion_diffuse, _marion_diffuse_grid_cache
+    from breos.pv.iam import _marion_diffuse
 
     def bits(value):
         return np.asarray(value, dtype=float).view(np.uint64)
@@ -124,11 +124,12 @@ def test_marion_sky_and_ground_are_pvlibs_bit_for_bit(iam_model):
         np.testing.assert_array_equal(bits(got[region]), bits(want[region]))
     # A tracker's many tilts read a 0.5 degree grid of pvlib's scalar values.
     tracker = np.linspace(-0.2, 2.2, 40)
-    _marion_diffuse(tracker, iam_model)
-    grid, values = _marion_diffuse_grid_cache[(iam_model, -0.5, 2.5, 0.5)]
-    for tilt, sky, ground in zip(grid, values["sky"], values["ground"], strict=True):
-        exact = pvlib.iam.marion_diffuse(iam_model, float(tilt))
-        assert bits(sky) == bits(exact["sky"]) and bits(ground) == bits(exact["ground"])
+    grid = np.arange(-0.5, 2.75, 0.5)
+    exact = [pvlib.iam.marion_diffuse(iam_model, float(tilt)) for tilt in grid]
+    got = _marion_diffuse(tracker, iam_model)
+    for region in ("sky", "ground"):
+        want = np.interp(tracker, grid, [point[region] for point in exact])
+        np.testing.assert_array_equal(bits(got[region]), bits(want))
 
 
 def test_marion_skips_the_horizon_and_shares_tilts(monkeypatch):
@@ -145,7 +146,6 @@ def test_marion_skips_the_horizon_and_shares_tilts(monkeypatch):
 
     monkeypatch.setattr(pvlib.iam, "marion_integrate", spy)
     iam._marion_sky_ground_at.cache_clear()
-    monkeypatch.setattr(iam, "_marion_diffuse_grid_cache", {})
     iam._marion_diffuse(np.linspace(30.0, 40.0, 50), "ashrae")
     assert {region for _, region in regions} == {"sky", "ground"}
     assert len(regions) == 2 * 21  # 30 to 40 degrees in 0.5 degree steps

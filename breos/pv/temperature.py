@@ -42,8 +42,8 @@ _SAPM_MOUNTING = {
 #
 # pvlib's own default is 0.1, a legacy placeholder that claims 90% of absorbed
 # energy becomes heat. No crystalline-silicon module has been near that in
-# decades, and inheriting it silently biases every pvsyst-* run cool-side-down
-# by roughly 2.5 C at 800 W/m2 (~0.9% DC). 0.20 sits mid-band for modern c-Si
+# decades, and inheriting it silently makes the cells of every pvsyst-* run
+# roughly 2.5 C too hot at 800 W/m2 (~0.9% less DC). 0.20 sits mid-band for modern c-Si
 # (~19-22%); anywhere in that band moves cell temperature by at most ~0.5 C
 # (~0.2% DC), so the exact figure matters far less than not using 0.1.
 #
@@ -85,10 +85,7 @@ def calculate_cell_temperature(
     unrecognised name raises ``KeyError`` here rather than being validated,
     because :func:`breos.pv.model_options.resolve_pv_model_options` owns that
     check. PVsyst's heat balance uses a sourced ``module_efficiency`` when the
-    module carries one and :data:`DEFAULT_MODULE_EFFICIENCY` otherwise, so every
-    module is modelled with a realistic conversion efficiency rather than
-    inheriting pvlib's legacy 0.1 for whichever catalog entries happen to lack
-    the metadata. ``noct-sam`` refuses to run unless both of its datasheet
+    module carries one and :data:`DEFAULT_MODULE_EFFICIENCY` otherwise. ``noct-sam`` refuses to run unless both of its datasheet
     inputs are present, rather than inventing thermal metadata.
     """
     if temperature_model == "faiman":
@@ -97,10 +94,7 @@ def calculate_cell_temperature(
 
     if temperature_model in _PVSYST_MOUNTING:
         params = dict(pvlib.temperature.TEMPERATURE_MODEL_PARAMETERS["pvsyst"][_PVSYST_MOUNTING[temperature_model]])
-        # Always forward an explicit efficiency. Omitting the keyword would fall
-        # through to pvlib's 0.1, which would model two catalog modules under
-        # visibly different physics for the same preset purely by which one has
-        # datasheet metadata.
+        # Without the keyword pvlib uses 0.1; see DEFAULT_MODULE_EFFICIENCY.
         params["module_efficiency"] = module_efficiency if module_efficiency is not None else DEFAULT_MODULE_EFFICIENCY
         return pvlib.temperature.pvsyst_cell(poa_global, temp_air, wind_speed, **params)
 

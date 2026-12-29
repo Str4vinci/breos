@@ -44,8 +44,7 @@ TRANSPOSITION_MODELS = (
 DEFAULT_TRANSPOSITION_MODEL = "perez"
 
 # Perez sky-diffusion coefficient sets accepted by pvlib's perez model. Only
-# used when ``transposition_model == "perez"``; the default is pvlib's
-# (pinned by tests/test_solar.py).
+# used when ``transposition_model == "perez"``; the default is pvlib's.
 PEREZ_MODELS = (
     "allsitescomposite1990",
     "allsitescomposite1988",
@@ -188,16 +187,9 @@ PER_ARRAY_MODEL_OPTION_KEYS = (
 # --------------------------------------------------------------------------
 # Shared predicates
 #
-# These carry the *rules* only, never the phrasing. ``breos.app_config`` and
-# the resolvers below check the same conditions but must report them
-# differently: config validation speaks in config keys ("'pv_arrays[0].gcr'
-# must be ...") and treats ``None`` as "not set" for per-array overrides,
-# while the resolvers speak in argument names ("gcr must be ...") and treat
-# ``None`` as a value. Folding the messages together would flatten one of
-# those behaviours, so each caller formats its own error and only the
-# predicate is shared. Adding a selectable model in a later slice means
-# adding one tuple above and using ``is_known_model`` against it — not a
-# third copy of the membership rule.
+# The rules only: callers word their own errors, as config validation names
+# config keys and may read ``None`` as "not set", and the resolvers name
+# arguments.
 # --------------------------------------------------------------------------
 
 

@@ -10,6 +10,7 @@ and keeps the first year's per-step frame; Monte Carlo runs summaries.
 from __future__ import annotations
 
 import calendar
+import functools
 import math
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
@@ -472,10 +473,6 @@ _PRICED_FLOWS: dict[str, tuple[str, str]] = {
 _PRICED_FLOW_COLUMNS = (*dict.fromkeys(column for column, _kind in _PRICED_FLOWS.values()), "Netted_At_Meter")
 
 
-def _billed_column(column: str) -> str:
-    return column if column == "Houseload" else _BILLED_PREFIX + column
-
-
 def site_demand_kwh(yearly: pd.DataFrame | YearColumns) -> Any:
     """Each year's demand on the home meter, the base of ``Grid_Independence_%``.
 
@@ -517,18 +514,18 @@ def _tariff_weights(
         "import": tariff.import_prices,
         "export": tariff.export_prices,
     }
-    weights = {name: (_billed_column(column), prices[kind]) for name, (column, kind) in _PRICED_FLOWS.items()}
+    weights = {name: (_BILLED_PREFIX + column, prices[kind]) for name, (column, kind) in _PRICED_FLOWS.items()}
     weights["Baseline_Import_Cost"] = (baseline_flow, prices["import"])
     if export is not None and storage_columns:
         storage_prices = export.resolve(tariff)
         weights.update(
-            {_STORAGE_EXPORT_FLOWS[column]: (_billed_column(column), storage_prices) for column in storage_columns}
+            {_STORAGE_EXPORT_FLOWS[column]: (_BILLED_PREFIX + column, storage_prices) for column in storage_columns}
         )
     network_prices = tariff.network_prices
     if network_prices is not None:
         # The network part of each household's import, which caps its annual
         # network credit (ADR 0002 A15).
-        weights[_NETWORK_IMPORT] = (_billed_column("Import_From_Grid"), network_prices)
+        weights[_NETWORK_IMPORT] = (_BILLED_PREFIX + "Import_From_Grid", network_prices)
         weights[_BASELINE_NETWORK_IMPORT] = (baseline_flow, network_prices)
     return weights
 
@@ -601,7 +598,7 @@ def _period_weights(tariff: ResolvedTariff, baseline_flow: str = "Houseload") ->
     for bucket in dict.fromkeys(buckets):
         mask = (labels == bucket).astype(float)
         for money_column, (column, _price) in _PRICED_FLOWS.items():
-            weighted_column = baseline_flow if column == "Houseload" else _billed_column(column)
+            weighted_column = baseline_flow if column == "Houseload" else _BILLED_PREFIX + column
             weights[_period_energy_name(money_column, bucket)] = (weighted_column, mask)
     return weights
 
@@ -2093,7 +2090,7 @@ def run_projection(
     economic = has_battery and cfg.get("battery_replacement_decision", "threshold") == "economic"
     # Every economic branch runs the years the threshold run drew: Monte
     # Carlo samples a year each time it is asked for one.
-    inputs = _drawn_once(year_inputs) if economic else year_inputs
+    inputs = functools.cache(year_inputs) if economic else year_inputs
     boundaries: list[YearBoundary] | None = [] if economic else None
 
     def run(replacement_limit: tuple[int, str] | None) -> ProjectionRun:
@@ -2137,18 +2134,6 @@ def run_projection(
             run, lambda projection: projection_npv(cfg, resolved, projection), objective=npv_objective(cfg, resolved)
         )
     return run(None)
-
-
-def _drawn_once(year_inputs: Callable[[int], ProjectionYear]) -> Callable[[int], ProjectionYear]:
-    """``year_inputs`` asked once per year; later asks return the same year."""
-    drawn: dict[int, ProjectionYear] = {}
-
-    def inputs(year_idx: int) -> ProjectionYear:
-        if year_idx not in drawn:
-            drawn[year_idx] = year_inputs(year_idx)
-        return drawn[year_idx]
-
-    return inputs
 
 
 # The alternatives to a new pack at an end-of-life crossing (ADR 0003 E14).

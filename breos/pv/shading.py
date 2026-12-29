@@ -86,8 +86,6 @@ class ShadingTable:
     def __post_init__(self) -> None:
         azimuth = _axis(self.azimuth_deg, "azimuth_deg", 0.0, 360.0)
         elevation = _axis(self.elevation_deg, "elevation_deg", 0.0, 90.0)
-        if azimuth[-1] - azimuth[0] > 360.0:
-            raise ValueError("'azimuth_deg' must span at most 360 degrees")
         rows = self.beam_shaded_fraction
         if not isinstance(rows, Sequence) or isinstance(rows, (str, bytes)) or len(rows) != len(elevation):
             raise ValueError("'beam_shaded_fraction' must have one row per elevation_deg value")

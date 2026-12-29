@@ -25,8 +25,7 @@ from pvlib.location import Location
 
 from breos.pv.model_options import (
     DEFAULT_SOLAR_POSITION,
-    is_known_model,
-    normalise_model_name,
+    _resolve_choice,
     solar_position_at_labels,
 )
 from breos.utils import find_irradiance_column
@@ -59,10 +58,7 @@ _DIFFUSE_FRACTION_MODELS = ("erbs_driesse", "erbs", "boland", "orgill_hollands",
 
 def resolve_decomposition_model(model: str) -> str:
     """Normalise and validate a decomposition model name."""
-    if not is_known_model(model, DECOMPOSITION_MODELS):
-        valid = ", ".join(DECOMPOSITION_MODELS)
-        raise ValueError(f"Unknown irradiance decomposition model {model!r}. Valid models: {valid}")
-    return normalise_model_name(model)
+    return _resolve_choice(model, DECOMPOSITION_MODELS, "irradiance decomposition model")
 
 
 def weather_step(index: pd.DatetimeIndex) -> pd.Timedelta | None:

@@ -128,10 +128,7 @@ def apply_terrain_horizon_profile(
     dhi_column = _weather_column(weather, "dhi")
     validate_weather_irradiance(weather)
     solarpos, position_method = solar_position_at_labels(location, weather.index, weather, freq, solar_position)
-    if "apparent_elevation" in solarpos:
-        solar_elevation = np.asarray(solarpos["apparent_elevation"], dtype=float)
-    else:
-        solar_elevation = 90.0 - np.asarray(solarpos["apparent_zenith"], dtype=float)
+    solar_elevation = np.asarray(solarpos["apparent_elevation"], dtype=float)
     horizon_elevation = interpolate_horizon_elevation(normalised, solarpos["azimuth"])
 
     result = weather.copy()

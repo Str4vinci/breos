@@ -76,8 +76,8 @@ from breos.optimization_config import (
     ORIENTATION_STEP_DEG,
     PV_TABLE,
     TRACKER_LAYOUT,
-    adjusted_max_tilt_deg,
     positive_integer,
+    resolve_max_tilt_deg,
     resolve_optimization_config,
     resolve_run_settings,
     uses_daily_planner,
@@ -176,32 +176,13 @@ def _serial_elementwise_runner(func: Callable[[Any], Any], args: list[Any]) -> l
     return [func(arg) for arg in args]
 
 
-def _resolve_max_tilt_deg(constraints: Dict[str, Any], latitude: float) -> float:
-    """Resolve the optimization tilt upper bound from constraints."""
-    value = constraints["max_tilt_deg"]
-    if value == "adjust":
-        return adjusted_max_tilt_deg(latitude, constraints["tilt_margin_deg"])
-    return float(value)
-
-
-# Constants for defaults (can be overridden by config)
 DEFAULT_MODULE_AREA = 1.134 * 2.278
 
 
 def _pv_params_from_config(params: Dict[str, Any]) -> PVModuleParams:
     """Build PVModuleParams from an inline config mapping."""
-    return PVModuleParams(
-        Mpp=params["Mpp"],
-        Vmp=params["Vmp"],
-        Imp=params["Imp"],
-        Voc=params["Voc"],
-        Isc=params["Isc"],
-        T_Pmax_pct=params.get("T_Pmax_pct", -0.34),
-        T_Voc_pct=params.get("T_Voc_pct", -0.26),
-        T_Isc_pct=params.get("T_Isc_pct", 0.05),
-        N_Cells=params.get("N_Cells", 144),
-        celltype=params.get("celltype", "monoSi"),
-    )
+    defaults = {"T_Pmax_pct": -0.34, "T_Voc_pct": -0.26, "T_Isc_pct": 0.05, "N_Cells": 144}
+    return PVModuleParams(**{**defaults, **params})
 
 
 def _dimensions_from_section(section: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -431,9 +412,6 @@ def _safe_ratio(numerator: float, denominator: float) -> float:
 
 def _summarize_projected_lifetime_metrics(yearly: Union[pd.DataFrame, YearColumns]) -> Dict[str, float]:
     """Summarize lifetime metrics from actual simulated yearly values, as a frame or by column."""
-    if len(yearly) == 0:
-        raise ValueError("the yearly summary must contain at least one year")
-
     load = np.asarray(yearly["Load_kWh"], dtype=float)
     production = np.asarray(yearly["PV_Production_kWh"], dtype=float)
     # Load a site limit leaves unserved is not independence, as in the yearly figure.
@@ -584,20 +562,12 @@ def _evaluate_projected_design_metrics(
     same design and whether this run has another end-of-life rule, simulates
     only the years that :func:`~breos.projection.restart_year` names.
     """
-    if years_projection < 1:
-        raise ValueError("projected optimization requires at least one project year")
     aligned_year = base_dc_power if isinstance(base_dc_power, AlignedSimulationInputs) else None
     dc_by_year: Sequence[pd.Series] = ()
     if isinstance(base_dc_power, pd.Series):
         dc_by_year = [base_dc_power] * years_projection
     elif not isinstance(base_dc_power, AlignedSimulationInputs):
         dc_by_year = list(base_dc_power)
-        if len(dc_by_year) != years_projection:
-            raise ValueError(f"projected weather sequence has {len(dc_by_year)} years, expected {years_projection}")
-        if not all(isinstance(series, pd.Series) for series in dc_by_year):
-            raise ValueError("every projected weather-sequence entry must be a pandas Series")
-    if not 0.0 <= float(degradation_rate) < 1.0:
-        raise ValueError("projected PV degradation rate must be between 0 and 1")
 
     cost_params = cost_params_from_config(costs_cfg, fin_cfg)
     battery_inverter_w = _battery_inverter_ac_capacity_w(batt_spec, battery_kwh)
@@ -971,9 +941,7 @@ def _site_location(location: dict[str, Any]) -> Any:
     Without an ``altitude`` key pvlib looks the elevation up from the
     coordinates, exactly as App's ``Location(lat, lon, tz=...)`` does. The
     elevation sets the air pressure behind the refraction correction of the
-    solar position, so modelling every site at sea level (the old default of
-    0 m) gave the optimizer slightly different PV output from App for the same
-    design.
+    solar position.
     """
     from pvlib.location import Location
 
@@ -1215,9 +1183,6 @@ class _WorkerPoolRunner:
     def __call__(self, f: Any, X: np.ndarray) -> list[Dict[str, Any]]:
         return list(self.pool.map(_score_in_worker, [(x, f.args, f.kwargs) for x in X]))
 
-    def __getstate__(self) -> Dict[str, Any]:
-        return {}
-
 
 class _RestartFileRunner:
     """An elementwise runner that saves each new design to a restart file and restarts each saved one.
@@ -1269,9 +1234,7 @@ def _search_workers(problem: Any, n_procs: int) -> Iterator[Any]:
     """The pool that scores ``problem``'s designs, or None for one process. An error stops it at once."""
     pool = None
     if n_procs > 1:
-        from multiprocessing import Pool
-
-        pool = Pool(n_procs, initializer=_initialize_search_worker, initargs=(problem,))
+        pool = multiprocessing.Pool(n_procs, initializer=_initialize_search_worker, initargs=(problem,))
         problem.elementwise_runner = _WorkerPoolRunner(pool)
     runner = problem.elementwise_runner
     try:
@@ -1758,8 +1721,6 @@ def _snap_to_grid_within_bounds(values: np.ndarray, step: float, lower: float, u
     """
     lowest = np.ceil(lower / step) * step
     highest = np.floor(upper / step) * step
-    if np.any(lowest > highest):
-        raise ValueError(f"the bounds {lower}–{upper} hold no multiple of {step:g}")
     return np.clip(np.round(values / step) * step, lowest, highest)
 
 
@@ -1782,8 +1743,7 @@ try:
         ``period`` generations. Both fronts are measured in the current
         front's own normalization, its ideal and nadir mapped to 0 and 1 and
         the reference point at 1.1, so the rule needs no knowledge of the
-        true front. Defined at module level so an optimizer result that
-        stores it pickles.
+        true front.
         """
 
         def __init__(self, tol: float, period: int) -> None:
@@ -1810,10 +1770,7 @@ try:
             return 1.0 if _relative_front_growth(self.history[0], self.front) <= self.tol else 0.0
 
     class _MinGenerationTermination(Termination):
-        """Hold another termination's progress at zero until ``minimum`` generations.
-
-        Defined at module level so an optimizer result that stores it pickles.
-        """
+        """Hold another termination's progress at zero until ``minimum`` generations."""
 
         def __init__(self, termination, minimum: int) -> None:
             super().__init__()
@@ -1906,7 +1863,7 @@ try:
             if "single" in self.layouts:
                 # x[2]: surface_tilt (min_tilt_deg-max_tilt_deg)
                 lower.append(float(constraints["min_tilt_deg"]))
-                upper.append(_resolve_max_tilt_deg(constraints, config["location"]["latitude"]))
+                upper.append(resolve_max_tilt_deg(constraints, config["location"]["latitude"]))
                 if self.fixed_azimuth is None:
                     # x[3]: azimuth; the bounds depend on the hemisphere
                     if config["location"]["latitude"] >= 0:
@@ -1974,8 +1931,7 @@ try:
 
         def __getstate__(self):
             # Exclude elementwise_runner from pickling as it contains the Pool object.
-            # The scored designs stay in the parent: every worker task pickles
-            # the problem, and the record grows with the search.
+            # The scored designs stay in the parent.
             state = self.__dict__.copy()
             state["elementwise_runner"] = None
             state["scored"] = {}

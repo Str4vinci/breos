@@ -104,7 +104,7 @@ from breos.pv.model_options import (
 )
 from breos.result_schema import RESULT_SCHEMA_VERSION
 from breos.smart_charging import PLANNER_MODES, resolve_instructions, smart_charging_provenance
-from breos.tariffs import ResolvedTariff, refuse_price_file
+from breos.tariffs import ReferenceTariffSpec, ResolvedTariff, TariffSpec, refuse_price_file
 from breos.utils import find_irradiance_column, irradiance_component, package_version
 from breos.vehicle import VehicleConfig, VehicleSchedule, resolve_vehicle_schedule
 from breos.vehicle.households import (
@@ -340,10 +340,8 @@ def _sample_load_scale(
     """Draw a demand multiplier and enforce the configured physical bounds."""
     if distribution == "normal":
         scale = float(rng.normal(1.0, load_uncertainty))
-    elif distribution == "uniform":
-        scale = float(rng.uniform(1.0 - load_uncertainty, 1.0 + load_uncertainty))
     else:
-        raise ValueError("load_distribution must be 'normal' or 'uniform'")
+        scale = float(rng.uniform(1.0 - load_uncertainty, 1.0 + load_uncertainty))
     scale = max(float(min_scale), scale)
     if max_scale is not None:
         scale = min(float(max_scale), scale)
@@ -821,13 +819,8 @@ def _align_years(
 ) -> dict[int, AlignedSimulationInputs]:
     """Align each weather year's inputs once for the whole study.
 
-    Every trajectory simulates the same nineteen-odd weather years against
-    the same load profile, differing only by two scalars: a PV degradation
-    factor set by the project year and a sampled load multiplier. The
-    alignment behind that -- building the calendar, reindexing three series
-    onto it and year-shifting the load profile onto the weather year -- does
-    not depend on either, so a study was deriving one of nineteen answers
-    once per simulated year of every trajectory.
+    Trajectories differ by two scalars, a PV degradation factor and a sampled
+    load multiplier, and the alignment depends on neither.
 
     Aligning here rather than in the worker matters twice: the work happens
     once for the study instead of once per worker, and on a forking platform
@@ -895,11 +888,10 @@ def _prepare_pv_chains(
 
     A PV-only trajectory converts DC to AC before it looks at the load, so
     the conversion depends only on which weather year was drawn and which
-    project year it is being aged to -- a few hundred distinct answers that a
-    ten-thousand-trajectory study was recomputing two hundred thousand times.
+    project year it is being aged to.
 
     Returns ``None`` when the study is not shaped to benefit, in which case
-    every run computes its own conversion exactly as before.
+    every run computes its own conversion.
     """
     if config_has_battery(cfg) or resolved.vehicle is not None or settings.model_uncertainty_pct:
         # Vehicle households use the frame path to retain exchanges for App's
@@ -907,9 +899,7 @@ def _prepare_pv_chains(
         # A trajectory's model factor scales its PV, which a memoized
         # conversion cannot follow.
         return None
-    any_year = next(iter(aligned_by_year.values()), None)
-    if any_year is None:
-        return None
+    any_year = next(iter(aligned_by_year.values()))
     if not _pv_chain_cache_is_worthwhile(
         settings.n_runs,
         len(aligned_by_year),
@@ -988,11 +978,8 @@ def _vehicle_run_metrics(block: dict[str, Any]) -> dict[str, Any]:
         "vehicle_benefit_comparable": None if benefit is None else benefit["comparable"],
     }
     for label, comparison in (("r2_r0", adjusted), ("r2_r1", benefit)):
-        for output, source in (
-            ("wear", "wear_npv"),
-            ("replacement_outlays_difference", "replacement_outlays_difference_npv"),
-        ):
-            metrics[f"vehicle_{output}_{label}_npv"] = math.nan if comparison is None else comparison[source]
+        for output in ("wear", "replacement_outlays_difference"):
+            metrics[f"vehicle_{output}_{label}_npv"] = math.nan if comparison is None else comparison[f"{output}_npv"]
     for name in ("away_cost_difference_npv", "unserved_cost_difference_npv"):
         metrics[f"vehicle_household_adjusted_{name}"] = adjusted[name]
     if benefit is not None:
@@ -1408,25 +1395,16 @@ def _yield_exceedance(
 
 
 def _resolve_study_tariff(
-    resolved: ResolvedAppConfig, aligned_by_year: dict[int, AlignedSimulationInputs]
+    tariff: TariffSpec | ReferenceTariffSpec | None,
+    timezone: str,
+    aligned_by_year: dict[int, AlignedSimulationInputs],
 ) -> ResolvedTariff | None:
-    """Resolve the configured tariff once for the whole study.
+    """Resolve the configured tariff, or the reference tariff, once for the whole study.
 
     Every sampled weather year is restamped to the target year, so all of them
     share one calendar and one resolved tariff (ADR 0002 A2).
     """
-    if resolved.tariff is None:
-        return None
-    return resolved.tariff.resolve(_study_calendar(aligned_by_year), resolved.timezone)
-
-
-def _resolve_study_reference_tariff(
-    resolved: ResolvedAppConfig, aligned_by_year: dict[int, AlignedSimulationInputs]
-) -> ResolvedTariff | None:
-    """Resolve the configured no-system reference tariff once for the whole study, as the tariff is."""
-    if resolved.reference_tariff is None:
-        return None
-    return resolved.reference_tariff.resolve(_study_calendar(aligned_by_year), resolved.timezone)
+    return None if tariff is None else tariff.resolve(_study_calendar(aligned_by_year), timezone)
 
 
 def _study_calendar(aligned_by_year: dict[int, AlignedSimulationInputs]) -> pd.DatetimeIndex:
@@ -1437,18 +1415,13 @@ def _study_calendar(aligned_by_year: dict[int, AlignedSimulationInputs]) -> pd.D
     return pd.DatetimeIndex(calendar)
 
 
-def _initialize_worker(study: _Study) -> None:
-    """Install read-only trajectory inputs once per worker process."""
-    global _WORKER_STUDY
-    _WORKER_STUDY = study
-
-
 def _initialize_pool_worker(study: _Study) -> None:
     """Initialise a pool worker: one native thread, then the trajectory inputs."""
+    global _WORKER_STUDY
     # Ctrl-C reaches every process of the terminal. The parent stops the workers.
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     limit_worker_threads()
-    _initialize_worker(study)
+    _WORKER_STUDY = study
 
 
 def _run_trajectory_index(
@@ -1548,8 +1521,6 @@ def _restart_header(
     config = {
         **{key: value for key, value in cfg.items() if key != "projection_years"},
         "study": "Monte Carlo",
-        # What ran, not what the config or the settings asked for.
-        "execution_backend": settings.execution_backend,
         "montecarlo": {
             **{key: value for key, value in asdict(settings).items() if key not in left_out},
             "years_per_run": years_per_run,
@@ -1789,8 +1760,8 @@ def run_montecarlo(
             reference_year=settings.target_year,
         )
     pv_chains = _prepare_pv_chains(cfg, resolved, aligned_by_year, settings, years_per_run)
-    tariff = _resolve_study_tariff(resolved, aligned_by_year)
-    reference_tariff = _resolve_study_reference_tariff(resolved, aligned_by_year)
+    tariff = _resolve_study_tariff(resolved.tariff, resolved.timezone, aligned_by_year)
+    reference_tariff = _resolve_study_tariff(resolved.reference_tariff, resolved.timezone, aligned_by_year)
     # Every sampled weather year shares the tariff's calendar, so one set of
     # smart-charging instructions serves every trajectory and year.
     spec = resolved.smart_charging
