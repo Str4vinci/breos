@@ -2925,7 +2925,11 @@ def resolve_tariff_spec(
     """
     if cfg["tariff"] is None:
         return None
-    if cfg.get("tariff_change") and not {"schedule", "custom_schedule", "price_file"} & cfg["tariff"].keys():
+    if (
+        cfg.get("tariff_change")
+        and isinstance(cfg["tariff"], dict)
+        and not {"schedule", "custom_schedule", "price_file"} & cfg["tariff"].keys()
+    ):
         # One price, all day: the project moves from or to a flat tariff.
         flat = {**FLAT_SYSTEM_SCHEDULE, "timezone": timezone}
         cfg = {**cfg, "tariff": {**cfg["tariff"], "custom_schedule": flat}}

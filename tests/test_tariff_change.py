@@ -132,3 +132,8 @@ def test_monte_carlo_refuses_a_change():
 
     with pytest.raises(ValueError, match="'tariff_change' is not supported with Monte Carlo"):
         run_montecarlo({**TARIFF_RUN, "tariff_change": _change()}, MonteCarloSettings(weather_file="unused.csv"))
+
+
+def test_a_tariff_that_is_not_a_table_is_refused_by_name():
+    with pytest.raises(TypeError, match="'tariff' must be a table"):
+        App({**BASE, "tariff": "flat", "tariff_change": _change()})
