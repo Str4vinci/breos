@@ -1,7 +1,7 @@
 # 0002 — Tariffs are resolved values; smart charging is an instruction layer
 
-- **Status:** Accepted; amendments A1–A20 Accepted; A21 to A23 Proposed.
-  Implemented in 0.7.0, A15–A20 in 0.7.1,
+- **Status:** Accepted; amendments A1–A23 Accepted.
+  Implemented in 0.7.0, A15–A20 in 0.7.1, A21–A23 in 0.11.0,
   with two additions that no amendment accepted: discharge-only mode and
   calendar-month seasons (see
   [Additions without an amendment](#additions-without-an-amendment)).
@@ -9,7 +9,7 @@
   A1–A5 and A7–A10 accepted 2026-09-27; A11 and A12 accepted 2026-09-30;
   A13 and A14 accepted 2026-10-01; A15–A17 accepted 2026-10-02; A18 and
   A19 proposed 2026-10-03; A20 proposed 2026-10-14; A18–A20 accepted
-  2026-11-12
+  2026-11-12; A21–A23 proposed 2026-12-27, accepted 2026-12-29
 
 ## Context
 
@@ -1006,7 +1006,7 @@ oracle.
 - **Unchanged.** The dispatch kernel, the planner's solve, and every
   configuration accepted before; App goldens are bit-identical.
 
-### A21. The tariff can change in a later year (#402) — Proposed 2026-12-27
+### A21. The tariff can change in a later year (#402) — Accepted 2026-12-29
 
 A2 prices every project year on one tariff. `[[tariff_change]]` (#402) gives a
 later tariff and the project year it starts in.
@@ -1031,9 +1031,9 @@ later tariff and the project year it starts in.
   `[period]`, Monte Carlo, the optimizer, communities and sweep restart files.
 - **Unchanged:** every run without the key.
 
-## Amendment 22 (2026-12-27, proposed): one planned target per hour
+## Amendment 22 (2026-12-27): one planned target per hour
 
-### A22. One planned target per hour — Proposed 2026-12-27
+### A22. One planned target per hour — Accepted 2026-12-29
 
 A12 gives a civil day one target. `target_interval = "hour"` gives each hour its
 own, planned together at the same midnight.
@@ -1053,7 +1053,7 @@ own, planned together at the same midnight.
 - **Provenance:** `target_interval` and planner version `"3"`, only on such runs.
 - **Unchanged:** every configuration accepted before.
 
-### A23. Prices from a file — Proposed 2026-12-27
+### A23. Prices from a file — Accepted 2026-12-29
 
 A tariff can take a price for each hour or quarter hour from a file.
 

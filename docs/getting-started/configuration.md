@@ -1624,7 +1624,9 @@ fixed_charge_per_day = 0.30
   or `mode = "disabled"` for self-consumption only.
 - The household without the system does not change its tariff. It pays
   `[reference_tariff]`, or else `[tariff]`, in every year. Runs with different
-  changes are therefore compared with the same household.
+  changes are therefore compared with the same household. When every household
+  must leave the tariff, for example because it is withdrawn, the savings
+  include the difference between the old and the new prices.
 - The year is yours to choose. It does not follow the replacement or the
   retirement of the battery.
 - {py:meth}`App.revalue <breos.App.revalue>` simulates the run again. The result
@@ -1706,7 +1708,9 @@ date,import_price_per_kwh,export_price_per_kwh
   BREOS does not use prices of another year.
 - An hourly price serves the four steps of a 15-minute run. Quarter-hour prices
   need `resolution = "15min"`.
-- Every project year repeats these prices, raised as all prices are.
+- Every project year repeats these prices, raised as all prices are. A year with
+  unusual prices therefore shapes the whole project: compare files of several
+  years.
 - Without `[smart_charging]` the battery covers the load as always, and the prices
   change only the bill. With `mode = "daily_persistence"` BREOS plans each hour of
   the next day at local midnight: charge from the grid, hold, or serve the load.
