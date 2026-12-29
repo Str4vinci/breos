@@ -23,14 +23,8 @@ class BlastAgingHorizonWarning(UserWarning):
     """A BLAST simulation extends beyond a sourced aging-data horizon."""
 
 
-def experimental_range_code(field: str) -> str:
-    """Return the stable warning code for one experimental-range field."""
-
-    return f"{EXPERIMENTAL_RANGE_CATEGORY}.{field}"
-
-
 _RANGE_FIELDS = ("temperature_c", "soc", "dod", "c_rate_charge", "c_rate_discharge")
-_RANGE_CODES = {field: experimental_range_code(field) for field in _RANGE_FIELDS}
+_RANGE_CODES = {field: f"{EXPERIMENTAL_RANGE_CATEGORY}.{field}" for field in _RANGE_FIELDS}
 
 
 WARNING_CLASSES: dict[str, type[Warning]] = {
@@ -68,7 +62,6 @@ class BlastWarningCollector:
         code: str,
         message: str,
         category: str,
-        warning_class: type[Warning],
         **details: Any,
     ) -> None:
         if code in self._records:
@@ -79,7 +72,7 @@ class BlastWarningCollector:
             "category": category,
             **details,
         }
-        warnings.warn(message, warning_class, stacklevel=3)
+        warnings.warn(message, WARNING_CLASSES[category], stacklevel=3)
 
     def pending_limits(self) -> list[float]:
         """The bounds :meth:`check_experimental_range` would still warn outside of.
@@ -145,10 +138,9 @@ class BlastWarningCollector:
                     f"[{supported_min:.6g}, {supported_max:.6g}]."
                 )
                 self._record(
-                    experimental_range_code(field),
+                    _RANGE_CODES[field],
                     message,
                     EXPERIMENTAL_RANGE_CATEGORY,
-                    BlastExperimentalRangeWarning,
                     field=field,
                     observed=[observed_min, observed_max],
                     supported=[supported_min, supported_max],
@@ -172,10 +164,9 @@ class BlastWarningCollector:
                     f"above experimental maximum {supported:.6g} C."
                 )
                 self._record(
-                    experimental_range_code(field),
+                    _RANGE_CODES[field],
                     message,
                     EXPERIMENTAL_RANGE_CATEGORY,
-                    BlastExperimentalRangeWarning,
                     field=field,
                     observed=observed,
                     supported=supported,
@@ -195,7 +186,6 @@ class BlastWarningCollector:
             AGING_HORIZON_CODE,
             message,
             AGING_HORIZON_CATEGORY,
-            BlastAgingHorizonWarning,
             observed_days=simulated_days,
             supported_days=horizon_days,
         )

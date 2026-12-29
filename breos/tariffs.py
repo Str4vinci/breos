@@ -22,7 +22,6 @@ import threading
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from functools import cached_property, lru_cache
-from numbers import Real
 from types import MappingProxyType
 from typing import Any, Iterable, Mapping, Sequence, cast
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -30,6 +29,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import numpy as np
 import pandas as pd
 
+from breos.config_schema import number
 from breos.holidays import NAMED_HOLIDAY_CALENDARS
 from breos.price_file import PriceSeries, read_price_file
 from breos.resources import load_config_json
@@ -104,15 +104,7 @@ def _period_labels(period_labels: Sequence[object]) -> tuple[str, ...]:
     return tuple(map(names.__getitem__, texts))
 
 
-def _nonnegative_price(value: object, where: str) -> float:
-    if isinstance(value, bool) or not isinstance(value, Real):
-        raise TypeError(f"'{where}' must be a finite number")
-    result = float(value)
-    if not math.isfinite(result):
-        raise ValueError(f"'{where}' must be a finite number")
-    if result < 0:
-        raise ValueError(f"'{where}' must be >= 0")
-    return result
+_nonnegative_price = number(minimum=0.0)
 
 
 def _date_range(effective_from: date | None, effective_to: date | None, where: str) -> None:

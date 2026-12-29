@@ -105,7 +105,6 @@ from breos._daily_targets import (
     DEFAULT_TARGET_LEVELS,
     DailyTargetPlan,
     DailyTargetProblem,
-    check_wear_cost,
     daily_target_instructions,
     full_terminal_energy_wh,
     solve_daily_targets,
@@ -119,6 +118,7 @@ from breos.battery import (
     _step_energy_cap,
     align_simulation_inputs,
 )
+from breos.config_schema import number  # noqa: E402
 from breos.dispatch_instructions import DispatchInstructions
 from breos.projection import YearStart
 from breos.smart_charging import DECISION_BOUNDARIES
@@ -417,7 +417,7 @@ def run_daily_target_oracle(
         raise ValueError(f"'planning' must be one of {', '.join(PLANNING_MODES)}")
     if decision_boundary not in DECISION_BOUNDARIES:
         raise ValueError(f"'decision_boundary' must be one of {', '.join(DECISION_BOUNDARIES)}")
-    wear = check_wear_cost(wear_cost_per_kwh)
+    wear = number(minimum=0.0)(wear_cost_per_kwh, "wear_cost_per_kwh")
     backend = execution_backend or case.resolved.cfg.get("execution_backend", "python")
     if planning == "yearly":
         daily_target_problem(case)  # the same table check as the first-year mode
@@ -630,7 +630,7 @@ def year_days_frame(result: DailyTargetOracleResult, case: ReplayCase) -> pd.Dat
 
 def _wear_cost(text: str) -> float:
     try:
-        return check_wear_cost(float(text))
+        return number(minimum=0.0)(float(text), "wear_cost_per_kwh")
     except ValueError as error:
         raise argparse.ArgumentTypeError(f"must be a finite number of at least 0, not {text!r}") from error
 

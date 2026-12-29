@@ -43,9 +43,7 @@ class BatteryModelProfile:
     experimental_range: Mapping[str, Any]
     citations: tuple[str, ...]
     output_keys: tuple[str, ...]
-    release_phase: str = "phase3"
     aging_horizon_days: float | None = None
-    notes: str = ""
 
     @property
     def supports_capacity(self) -> bool:
@@ -67,9 +65,7 @@ class BatteryModelProfile:
             "experimental_range": _json_metadata(self.experimental_range),
             "citations": list(self.citations),
             "output_keys": list(self.output_keys),
-            "release_phase": self.release_phase,
             "aging_horizon_days": self.aging_horizon_days,
-            "notes": self.notes,
             "supports_capacity": self.supports_capacity,
             "supports_resistance": self.supports_resistance,
             "calibration_basis": "cell-model",
@@ -102,7 +98,6 @@ _PROFILES = {
         },
         _COMMON_EST_2023,
         ("q", "q_t", "q_EFC"),
-        release_phase="core",
     ),
     "nca_gr_panasonic_3ah": BatteryModelProfile(
         "nca_gr_panasonic_3ah",
@@ -121,7 +116,6 @@ _PROFILES = {
         },
         ("https://doi.org/10.1149/2.0411609jes", "https://doi.org/10.1149/1945-7111/abae37"),
         ("q", "q_t", "q_EFC"),
-        release_phase="core",
         aging_horizon_days=300.0,
     ),
     "lmo_gr_nissanleaf_66ah_2nd": BatteryModelProfile(
@@ -359,7 +353,6 @@ BATTERY_MODEL_REGISTRY: Mapping[str, BatteryModelProfile] = MappingProxyType(
     }
 )
 
-CORE_BLAST_MODEL_KEYS = tuple(key for key, profile in BATTERY_MODEL_REGISTRY.items() if profile.release_phase == "core")
 ENABLED_BLAST_MODEL_KEYS = tuple(BATTERY_MODEL_REGISTRY)
 # Fitted to cells that were already used, so its full health is that of a used pack.
 SECOND_LIFE_BLAST_MODEL = "lmo_gr_nissanleaf_66ah_2nd"

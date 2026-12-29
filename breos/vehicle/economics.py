@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 from typing import Any, Mapping, Sequence
 
 import numpy as np
@@ -19,22 +18,6 @@ VEHICLE_MONEY_KEYS = (
 )
 
 
-def require_vehicle_prices(config: VehicleConfig) -> None:
-    """Refuse missing equipment prices even at economics entry points."""
-    required_by_mode = {"charger_cost": ("v2h", "v2g"), "v2g_cost": ("v2g",)}
-    for name in ("battery_cost_per_kwh", "charger_cost", "v2g_cost"):
-        value = getattr(config, name)
-        required = name == "battery_cost_per_kwh" or config.mode in required_by_mode.get(name, ())
-        if value is None and not required:
-            continue
-        if value is None:
-            raise ValueError(
-                f"Vehicle economics needs 'vehicle.{name}'; it has no default. Set 0 explicitly if appropriate"
-            )
-        if isinstance(value, bool) or not math.isfinite(value) or value < 0.0:
-            raise ValueError(f"vehicle.{name} must be a finite non-negative price")
-
-
 def vehicle_pack_value(
     config: VehicleConfig,
     events: Sequence[Mapping[str, Any]],
@@ -49,7 +32,6 @@ def vehicle_pack_value(
 
     Every invoice is booked at its own swap instant.
     """
-    require_vehicle_prices(config)
     invoice = replacement_event_cost(config.battery_kwh, config.battery_cost_per_kwh, config.battery_replacement_cost)
     history = []
     for event in events:

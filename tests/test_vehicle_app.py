@@ -9,7 +9,7 @@ import pandas as pd
 import pytest
 
 from breos.app import App, _revalued_config
-from breos.app_config import build_costs_dict, resolve_app_config
+from breos.app_config import resolve_app_config
 from breos.projection import build_battery_config, build_pv_only_battery_config
 from breos.vehicle import VehicleConfig
 from breos.vehicle.economics import vehicle_pack_value, vehicle_wear
@@ -235,14 +235,6 @@ def test_r0_baseline_reaches_every_pricing_path(tariff, reference):
             )
             assert row["Baseline_Network_Charge"] == pytest.approx(charge)
             assert row["Baseline_Network_Credit"] == pytest.approx(min(credit.amount_per_year, charge))
-
-
-@pytest.mark.parametrize("name", ["charger_cost", "battery_cost_per_kwh"])
-def test_economics_defensively_refuses_missing_vehicle_price(name):
-    resolved = resolve_app_config(CONFIG)
-    object.__setattr__(resolved.vehicle, name, None)
-    with pytest.raises(ValueError, match=f"vehicle.{name}"):
-        build_costs_dict(resolved.cfg, resolved)
 
 
 def test_charger_premium_counted_once_and_wear_does_not_change_system_npv(app):

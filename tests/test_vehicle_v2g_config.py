@@ -14,7 +14,6 @@ from breos.app_config import merge_defaults, resolve_app_config, resolve_app_rev
 from breos.projection import tariff_records
 from breos.tariffs import ExportSpec, resolve_export_prices
 from breos.vehicle import VehicleConfig
-from breos.vehicle.economics import require_vehicle_prices
 from breos.vehicle.export import EXPORT_CAP_NOTE, vehicle_export_record, vehicle_round_trip_efficiency
 from breos.vehicle.households import household_configs, vehicle_provenance
 from tests.test_tariff_month_seasons import _quarterly
@@ -95,18 +94,6 @@ def test_references_of_a_v2g_study_never_export():
         assert configs[key].export_periods == () and configs[key].v2g_min_soc is None
         assert configs[key].v2g_cost is None
     assert configs["R1"].v2h_min_soc == 0.3 and configs["R1"].discharge_periods == ("peak",)
-
-
-def test_economics_needs_both_v2g_prices():
-    vehicle = checked().vehicle
-    require_vehicle_prices(vehicle)
-    for name in ("charger_cost", "v2g_cost"):
-        broken = VehicleConfig.__new__(VehicleConfig)
-        for field, value in vars(vehicle).items():
-            object.__setattr__(broken, field, value)
-        object.__setattr__(broken, name, None)
-        with pytest.raises(ValueError, match=f"vehicle.{name}"):
-            require_vehicle_prices(broken)
 
 
 # --- refusals --------------------------------------------------------------

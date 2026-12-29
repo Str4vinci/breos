@@ -1116,14 +1116,8 @@ def plot_breakeven(
 
     years = cost_projection["Year"]
 
-    if "Cost_No_Sys_Cumulative_NPV" in cost_projection.columns:
-        no_sys = cost_projection["Cost_No_Sys_Cumulative_NPV"]
-        with_sys = cost_projection["Cost_System_Cumulative_NPV"]
-        label_suffix = " (NPV)"
-    else:
-        no_sys = cost_projection["Cost_No_Sys_Cumulative"]
-        with_sys = cost_projection["Cost_System_Cumulative"]
-        label_suffix = ""
+    no_sys = cost_projection["Cost_No_Sys_Cumulative_NPV"]
+    with_sys = cost_projection["Cost_System_Cumulative_NPV"]
 
     # The year-0 investment anchors the break-even curve, as in the library.
     initial_investment = _initial_investment(cost_projection)
@@ -1140,8 +1134,8 @@ def plot_breakeven(
 
     fig1, ax1 = plt.subplots(figsize=(12, 6))
 
-    ax1.plot(years, no_sys, "r-", linewidth=2.5, marker="o", markersize=4, label=f"No System{label_suffix}")
-    ax1.plot(years, with_sys, "g-", linewidth=2.5, marker="s", markersize=4, label=f"PV System{label_suffix}")
+    ax1.plot(years, no_sys, "r-", linewidth=2.5, marker="o", markersize=4, label="No System (NPV)")
+    ax1.plot(years, with_sys, "g-", linewidth=2.5, marker="s", markersize=4, label="PV System (NPV)")
 
     if be_year_interpolated is not None:
         # Interpolate the cost at break-even, from the year-0 investment when

@@ -42,7 +42,8 @@ from typing import Any, Collection, Sequence
 
 import numpy as np
 
-from breos._daily_targets import DEFAULT_HORIZON_DAYS, DEFAULT_SOC_STATES, DEFAULT_TARGET_LEVELS, check_wear_cost
+from breos._daily_targets import DEFAULT_HORIZON_DAYS, DEFAULT_SOC_STATES, DEFAULT_TARGET_LEVELS
+from breos.config_schema import number
 from breos.constants import BATTERY_COUPLINGS
 from breos.dispatch_instructions import DispatchInstructions
 from breos.tariffs import ExportMargin, ResolvedTariff
@@ -285,7 +286,7 @@ class SmartChargingSpec:
                     raise ValueError(f"'smart_charging.{name}' must be an integer of at least {minimum}")
                 object.__setattr__(self, name, int(value))
             wear = 0.0 if self.wear_cost_per_kwh is None else self.wear_cost_per_kwh
-            object.__setattr__(self, WEAR_COST_KEY, check_wear_cost(wear, f"smart_charging.{WEAR_COST_KEY}"))
+            object.__setattr__(self, WEAR_COST_KEY, number(minimum=0.0)(wear, f"smart_charging.{WEAR_COST_KEY}"))
             boundary = "civil_day" if self.decision_boundary is None else self.decision_boundary
             if boundary not in DECISION_BOUNDARIES:
                 raise ValueError(

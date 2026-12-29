@@ -123,8 +123,8 @@ class DispatchInstructions:
         object.__setattr__(self, "grid_charge_efficiency", efficiency)
         object.__setattr__(self, "grid_import_limit_w", limit)
 
-    @classmethod
-    def noop(cls, n: int) -> DispatchInstructions:
+    @staticmethod
+    def noop(n: int) -> DispatchInstructions:
         """Instructions that change nothing: greedy self-consumption dispatch for ``n`` steps.
 
         The set is immutable, so one per length is built and then shared:
@@ -133,19 +133,7 @@ class DispatchInstructions:
         """
         if isinstance(n, bool) or not isinstance(n, Integral) or n < 0:
             raise ValueError("'n' must be a non-negative integer")
-        if cls is DispatchInstructions:
-            return _shared_noop(int(n))
-        return cls._build_noop(int(n))
-
-    @classmethod
-    def _build_noop(cls, n: int) -> DispatchInstructions:
-        return cls(
-            discharge_allowed=np.ones(n, dtype=np.bool_),
-            reserve_fraction=np.zeros(n),
-            grid_target_fraction=np.full(n, np.nan),
-            grid_charge_efficiency=1.0,
-            grid_import_limit_w=math.inf,
-        )
+        return _shared_noop(int(n))
 
     def __len__(self) -> int:
         return len(self.discharge_allowed)
@@ -200,4 +188,10 @@ class DispatchInstructions:
 
 @lru_cache(maxsize=8)
 def _shared_noop(n: int) -> DispatchInstructions:
-    return DispatchInstructions._build_noop(n)
+    return DispatchInstructions(
+        discharge_allowed=np.ones(n, dtype=np.bool_),
+        reserve_fraction=np.zeros(n),
+        grid_target_fraction=np.full(n, np.nan),
+        grid_charge_efficiency=1.0,
+        grid_import_limit_w=math.inf,
+    )

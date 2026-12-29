@@ -376,13 +376,8 @@ class BatteryConfig:
         ):
             value = getattr(self, name)
             if value is not None:
-                if isinstance(value, (bool, np.bool_)):
-                    raise ValueError(f"{name} must be a finite non-negative number or None")
-                try:
-                    value = float(value)
-                except (TypeError, ValueError) as exc:
-                    raise ValueError(f"{name} must be a finite non-negative number or None") from exc
-                if not math.isfinite(value) or value < 0.0:
+                value = _finite(name, value)
+                if value < 0.0:
                     raise ValueError(f"{name} must be a finite non-negative number or None")
                 setattr(self, name, value)
         absolute_limit = self.max_charge_power_w is not None or self.max_discharge_power_w is not None

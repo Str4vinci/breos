@@ -58,7 +58,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, replace
-from numbers import Integral, Real
+from numbers import Integral
 from typing import Any, Callable, Sequence
 
 import numpy as np
@@ -75,6 +75,7 @@ from breos.battery import (
     _ResultBuffers,
     _step_energy_cap,
 )
+from breos.config_schema import number
 from breos.dispatch_instructions import DispatchInstructions
 from breos.execution import validate_execution_backend
 from breos.tariffs import ResolvedTariff
@@ -521,16 +522,6 @@ def _neighbours(grid: np.ndarray, energies_wh: np.ndarray) -> np.ndarray:
     return np.flatnonzero(used[: len(grid)])
 
 
-def check_wear_cost(value: float, name: str = "wear_cost_per_kwh") -> float:
-    """``value`` as a float, if it is a finite wear cost of at least 0."""
-    if isinstance(value, bool) or not isinstance(value, Real):
-        raise TypeError(f"'{name}' must be a finite number of at least 0")
-    result = float(value)
-    if not (math.isfinite(result) and result >= 0.0):
-        raise ValueError(f"'{name}' must be a finite number of at least 0")
-    return result
-
-
 def solve_daily_targets(
     problem: DailyTargetProblem,
     *,
@@ -566,7 +557,7 @@ def solve_daily_targets(
     With a single level there is nothing to choose: the days are chained at it.
     """
     levels = target_grid(target_levels)
-    wear_per_kwh = check_wear_cost(wear_cost_per_kwh)
+    wear_per_kwh = number(minimum=0.0)(wear_cost_per_kwh, "wear_cost_per_kwh")
     if isinstance(soc_states, bool) or not isinstance(soc_states, Integral) or soc_states < 2:
         raise ValueError("'soc_states' must be an integer of at least 2")
     config = problem.battery_config

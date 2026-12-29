@@ -366,7 +366,6 @@ def _run_pv_site(site: ResolvedAppConfig, deps: AppRuntimeDependencies, *, retai
             "load_profile": deepcopy(
                 inputs.load_data.attrs.get(LOAD_PROFILE_METADATA_KEY) or unknown_source_metadata("load-profile")
             ),
-            "solar_position": solar_position,
             "execution": execution,
             **extra_provenance,
         },

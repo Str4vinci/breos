@@ -85,7 +85,6 @@ DEFAULT_TILT_MARGIN_DEG = 15.0
 ORIENTATION_STEP_DEG = 5.0
 DEFAULT_TIMEZONE = "UTC"
 DEFAULT_RESOLUTION = "h"
-DEFAULT_OBJECTIVE_BASIS = "projected"
 
 # PV layouts the search can choose between (#384), in gene order. "single" is
 # one array whose tilt and azimuth are searched; "east_west" is two arrays at

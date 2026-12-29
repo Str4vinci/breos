@@ -352,7 +352,6 @@ def test_list_battery_models_exposes_scientific_metadata(capsys):
     assert lfp["chemistry"] == "LFP/graphite"
     assert lfp["cell_format"] == "prismatic"
     assert lfp["experimental_range"]["cycling_temperature_c"] == [10, 45]
-    assert lfp["release_phase"] == "core"
 
 
 def test_validate_config_summarizes_without_simulation(tmp_path, capsys):

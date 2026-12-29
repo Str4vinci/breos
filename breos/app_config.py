@@ -3447,6 +3447,24 @@ def resolve_smart_charging_spec(
     )
 
 
+def check_custom_location(loc: Mapping[str, Any], where: str) -> None:
+    """Refuse a location table without a usable latitude, longitude and timezone."""
+    for field in ("latitude", "longitude", "timezone"):
+        if field not in loc:
+            near = difflib.get_close_matches(field, [str(key) for key in loc], n=1, cutoff=0.6)
+            found = f" (found '{where}.{near[0]}': a misspelling?)" if near else ""
+            raise ValueError(f"Custom location must include '{field}'{found}")
+    check_location_keys(loc, where)
+    number(minimum=-90, maximum=90)(loc["latitude"], f"{where}.latitude")
+    number(minimum=-180, maximum=180)(loc["longitude"], f"{where}.longitude")
+    if not isinstance(loc["timezone"], str):
+        raise TypeError(f"'{where}.timezone' must be an IANA timezone string")
+    try:
+        ZoneInfo(loc["timezone"])
+    except ZoneInfoNotFoundError as exc:
+        raise ValueError(f"Unknown IANA timezone: {loc['timezone']!r}") from exc
+
+
 def _validate_structure_and_location(cfg: dict[str, Any]) -> bool:
     """Validate top-level keys, required inputs, and location structure."""
     if "community" in cfg:
@@ -3470,20 +3488,7 @@ def _validate_structure_and_location(cfg: dict[str, Any]) -> bool:
 
     loc = cfg["location"]
     if isinstance(loc, dict):
-        for field in ("latitude", "longitude", "timezone"):
-            if field not in loc:
-                near = difflib.get_close_matches(field, [str(key) for key in loc], n=1, cutoff=0.6)
-                found = f" (found 'location.{near[0]}': a misspelling?)" if near else ""
-                raise ValueError(f"Custom location must include '{field}'{found}")
-        check_location_keys(loc, "location")
-        number(minimum=-90, maximum=90)(loc["latitude"], "location.latitude")
-        number(minimum=-180, maximum=180)(loc["longitude"], "location.longitude")
-        if not isinstance(loc["timezone"], str):
-            raise TypeError("'location.timezone' must be an IANA timezone string")
-        try:
-            ZoneInfo(loc["timezone"])
-        except ZoneInfoNotFoundError as exc:
-            raise ValueError(f"Unknown IANA timezone: {loc['timezone']!r}") from exc
+        check_custom_location(loc, "location")
     elif not isinstance(loc, str):
         raise TypeError("'location' must be a string key or a dict with latitude/longitude/timezone")
 
@@ -4147,10 +4152,6 @@ def build_costs_dict(cfg: dict[str, Any], resolved: ResolvedAppConfig) -> dict[s
     the optimizer uses too, unless ``battery_replacement_cost`` states the
     price of one (ADR 0004 C9).
     """
-    if resolved.vehicle is not None:
-        from breos.vehicle.economics import require_vehicle_prices
-
-        require_vehicle_prices(resolved.vehicle)
     costs = calculate_costs(
         n_modules=cfg["n_modules"],
         module_power_w=resolved.avg_module_power_w,

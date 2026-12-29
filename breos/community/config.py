@@ -17,7 +17,6 @@ from dataclasses import asdict, dataclass, fields, replace
 from datetime import date
 from types import MappingProxyType
 from typing import Any, Literal, cast
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from breos.app_config import (
     ALLOWED_CONFIG_KEYS,
@@ -30,7 +29,7 @@ from breos.app_config import (
     _validate_load_profile,
     _validate_time_and_weather,
     check_cost_currency,
-    check_location_keys,
+    check_custom_location,
     merge_defaults,
     normalize_config_keys,
     resolve_app_config,
@@ -230,18 +229,7 @@ def _shared_settings(raw: Mapping[str, Any]) -> SharedSettings:
     _check_fields(cfg)
     location = cfg["location"]
     if isinstance(location, dict):
-        check_location_keys(location, "community.location")
-        for name, low, high in (("latitude", -90, 90), ("longitude", -180, 180)):
-            if name not in location:
-                raise ValueError(f"'community.location' needs {name}")
-            number(minimum=low, maximum=high)(location[name], f"community.location.{name}")
-        try:
-            timezone = location["timezone"]
-            if not isinstance(timezone, str):
-                raise TypeError("'community.location.timezone' must be an IANA timezone string")
-            ZoneInfo(timezone)
-        except (KeyError, ZoneInfoNotFoundError) as exc:
-            raise ValueError("'community.location.timezone' must name an IANA timezone") from exc
+        check_custom_location(location, "community.location")
     elif not isinstance(location, str):
         raise TypeError("'community.location' must be a preset or a location table")
     _, longitude, zone, _ = resolve_location(cfg)

@@ -42,7 +42,6 @@ def test_projected_scoring_is_the_default_with_two_objectives_and_an_optional_ze
 
     problem = SolarDesignProblem(tmy_data, houseload, _config(constraints={"enforce_zeb": True}))
 
-    assert problem.objective_basis == "projected"
     assert problem.n_obj == 2
     assert problem.n_ieq_constr == 3
 

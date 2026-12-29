@@ -341,10 +341,7 @@ def _format_options(category: str, rows: list[dict[str, Any]]) -> str:
             lines.append(f"{row['key']}: {row['name']} ({status})")
         return "\n".join(lines)
     if category == "battery-models":
-        return "\n".join(
-            f"{row['key']}: {row['name']} ({row['chemistry']}, {row['cell_format']}; {row['release_phase']})"
-            for row in rows
-        )
+        return "\n".join(f"{row['key']}: {row['name']} ({row['chemistry']}, {row['cell_format']})" for row in rows)
     raise ValueError(f"Unknown list category: {category}")
 
 
@@ -1075,7 +1072,6 @@ def _montecarlo(args: argparse.Namespace) -> int:
     # may have changed by the time a long simulation finishes.
     metadata = result.provenance.get("runtime_weather", {}).get("metadata", {})
     weather_digest = metadata.get("sha256") or _file_sha256(weather_path)
-    profile = result.provenance.get("load_profile", {})
     # Links and folders may have changed during a long study.
     _check_output_paths(inputs, outputs)
 
@@ -1103,12 +1099,6 @@ def _montecarlo(args: argparse.Namespace) -> int:
         "yield_exceedance": result.yield_exceedance,
         "solver": result.solver,
     }
-    # The load profile's file and hash come from the run's provenance
-    # (load_profile.file, load_profile.sha256); these keys repeat them for an
-    # external file.
-    external = profile.get("file") if profile.get("packaged") is False else None
-    provenance["external_rlp_file"] = external
-    provenance["external_rlp_file_sha256"] = profile.get("sha256") if external is not None else None
     provenance_path.parent.mkdir(parents=True, exist_ok=True)
     provenance_path.write_text(_json_text(provenance, "the Monte Carlo provenance", indent=2, default=str) + "\n")
 

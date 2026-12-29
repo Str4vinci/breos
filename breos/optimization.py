@@ -69,7 +69,6 @@ from breos.financing import (
 )
 from breos.inverter import inverter_ac_capacity_w as inverter_ac_capacity_w_for
 from breos.optimization_config import (
-    DEFAULT_OBJECTIVE_BASIS,
     EARLY_STOP_DEFAULTS,
     EARLY_STOP_FTOL,
     LAYOUTS,
@@ -1838,9 +1837,6 @@ try:
                 execution_backend=backend,
                 installs_battery=installs_battery,
             )
-            # Candidates are scored over the project lifetime only; the
-            # resolver refuses the removed annual basis.
-            self.objective_basis = DEFAULT_OBJECTIVE_BASIS
 
             self.fixed_azimuth = config["mode"]["fixed_azimuth"]
             # The layouts searched, in LAYOUTS order, and the fixed tilt of
@@ -2798,7 +2794,6 @@ def optimize_system_multi_objective(
             "evaluation_counts": evaluation_counts,
             "pymoo_result": result,
             "problem": problem,
-            "objective_basis": problem.objective_basis,
             "objective_names": ["Projected_Grid_Independence_%", problem.npv_column],
             "early_stop": early_stop_metadata,
             "pareto_front": pareto_front,
@@ -2856,7 +2851,6 @@ def _given_designs_result(
             "evaluation_counts": counts,
             **details,
             "problem": problem,
-            "objective_basis": problem.objective_basis,
             "objective_names": ["Projected_Grid_Independence_%", problem.npv_column],
             "early_stop": None,
             "pareto_front": "all_evaluated",
