@@ -262,6 +262,7 @@ def test_revaluation_keys_are_the_prices():
         "support",
         "tariff",
         "tariff_change",
+        "tariff_option",
         "vehicle",
     }
 

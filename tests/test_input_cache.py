@@ -99,6 +99,7 @@ CHANGES = {
     "discount_rate": {"discount_rate": 0.05},
     "tariff": {"tariff": TOU},
     "tariff_change": {"tariff": TOU, "tariff_change": [{"from_year": 2, "tariff": TOU}]},
+    "tariff_option": {"tariff_option": [{"name": "a", **TOU}]},
     "reference_tariff": {
         "reference_tariff": {
             "currency": "EUR",

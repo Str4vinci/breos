@@ -234,8 +234,9 @@ class App:
         ``cost_preset``, ``currency``, ``tariff``, ``reference_tariff``,
         ``export``, the discount rate, the escalators, the inverter lifetimes,
         ``battery_replacement_cost``, ``terminal_value``, ``support``,
-        ``loan`` and ``tariff_change``. A ``support`` or ``tariff_change``
-        list replaces the old one whole. The ``vehicle``
+        ``loan``, ``tariff_change`` and ``tariff_option``. A ``support``,
+        ``tariff_change`` or ``tariff_option`` list replaces the old one
+        whole. The ``vehicle``
         table may change only its charger, V2G, pack, replacement,
         away-charging and unserved-driving prices.
         Vehicle equipment, schedules, modes and replacement policy stay fixed.
@@ -266,7 +267,8 @@ class App:
         it prices only the no-system household, which the dispatch never
         sees. A run with ``battery_replacement_decision = "economic"`` is
         always simulated again, since its replacements depend on the prices,
-        and so is a run with a ``tariff_change`` before or after the change.
+        and so is a run with a ``tariff_change`` or ``tariff_option`` before
+        or after the change.
         The result records the method in
         ``provenance["revaluation"]``, with the keys that changed. Flat
         prices and ``"repriced_by_step"`` give the same floats as a new
