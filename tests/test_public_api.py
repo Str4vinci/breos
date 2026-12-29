@@ -1,11 +1,14 @@
 """Tests for the documented top-level BREOS API surface."""
 
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
+
+import breos
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -135,3 +138,12 @@ def test_keyword_only_boundaries_are_pinned():
     from breos.optimization import SolarDesignProblem
 
     assert positional(SolarDesignProblem.__init__) == ["tmy_data", "houseload", "config"]
+
+
+def test_documented_modules_are_reachable_from_the_package():
+    """``breos.financing.financed_projection`` works after a plain ``import breos``, as the API pages write it."""
+    pages = (_REPO_ROOT / "docs" / "api").glob("*.md")
+    names = {name for page in pages for name in re.findall(r"^ +breos\.([a-z_]+)\.", page.read_text("utf-8"), re.M)}
+    # Plotting needs the plots extra, so it is imported on its own.
+    assert {"financing", "price_file"} <= names
+    assert names - {"plotting"} <= breos._SUBMODULES

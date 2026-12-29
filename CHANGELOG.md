@@ -104,6 +104,7 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 
 ### Fixed
 
+- `breos.nasa_power` can be used after `import breos`, without its own import.
 - `value_year_rows`, `discount_cashflows` and `calculate_lcoe_from_projection` compute
   in double precision when a column holds 32-bit floats. Rounding could report a
   payback for a system that falls a cent short of it. Only callers that pass such
