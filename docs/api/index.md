@@ -155,4 +155,5 @@ appendix
 
 /getting-started/config-reference
 /getting-started/options
+/getting-started/price-sources
 ```

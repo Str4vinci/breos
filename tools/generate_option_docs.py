@@ -78,6 +78,7 @@ SECTIONS: list[dict[str, Any]] = [
             "Preset keys for the `cost_preset` config key, from `breos/data/configs/costs.json`. The prices named under"
             " Provisional have no survey, regulator or public body behind them, or their source leaves open what they"
             " include: check them before you rely on a result. Subsidies and tax credits are not included."
+            " The [sources of the prices](price-sources.md) have links."
         ),
         "columns": [
             ("key", "Key", "code"),
