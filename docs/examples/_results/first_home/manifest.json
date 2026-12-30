@@ -2,8 +2,8 @@
  "case": "first_home",
  "title": "PV and battery system in Porto",
  "breos_version": "0.10.0",
- "git_describe": "v0.9.1-384-g0488e242-dirty",
- "generated_utc": "2026-12-30T17:41:21+00:00",
+ "git_describe": "v0.9.1-386-ga23113eb",
+ "generated_utc": "2026-12-30T17:48:02+00:00",
  "runtime_s": 1.9,
  "cheap": true,
  "configs": {
