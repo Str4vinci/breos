@@ -272,6 +272,34 @@ cost preset give other financial results than in 0.9.1.
   Totals change only where there is such an offset, for example when a vehicle
   charges while the battery exports, and a separate export factor. Yearly tables
   of a vehicle without its reference household can also change with one factor (#635).
+- `breos run --output` refuses a path that is the config, weather, load, battery
+  temperature or car trip file of the run. It used to write the result over that
+  file.
+- `breos montecarlo` checks its outputs against the load, battery temperature and
+  car trip files before the study. It used to refuse them only after the last run,
+  so the results were lost.
+- The battery export margin in `provenance.smart_charging.export_margin_table`, and
+  its warning, use the efficiency stated in `[[inverters]]`. They used the top-level
+  `inverter_efficiency`, 0.96 by default. Energy and money results do not change.
+- The `resolved_config` of a run with `[[inverters]]` can be run again. BREOS accepts
+  `inverter_ac_rating_kw` and `inverter_efficiency` beside `[[inverters]]` when they
+  equal the values the inverters give, and still refuses other values.
+- The optimizer refuses a grid carbon intensity in `[emissions]` that is negative,
+  not finite or not a number. A negative one gave avoided emissions with the wrong
+  sign.
+- In 15-minute runs on hourly PVGIS weather, PV came too early against the load and the
+  tariff: by 22 minutes with PVGIS-ERA5 and about 3 minutes with PVGIS-SARAH3. Each
+  quarter-hour is now read at its own middle. Yearly PV energy hardly changes. With a
+  battery and a day and night tariff, the net present value of a Melbourne example falls
+  by 1.7 %. Hourly runs do not change.
+- The Portuguese tariff examples sell at 0.027 EUR/kWh, as the `residential_pt` preset
+  does. They sold at 0.05.
+- When PVGIS or NASA POWER is down, the error says so and names the other service. A
+  failed NASA POWER download showed only the network error.
+- `dual_axis_layout` on panels without `tracking = "dual_axis"` gives a warning. It had
+  no effect, and BREOS did not say so.
+- `Site_Baseline_Grid_Import` in `App.timeseries()` is the load when the site has no
+  limit. It was 0. No result used it.
 
 ## [0.9.1] - 2026-12-22
 

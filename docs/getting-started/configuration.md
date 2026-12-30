@@ -81,7 +81,8 @@ optimization reads the same values from `simulation.irradiance_resampling`:
   GHI, DNI and DHI must agree in every step, not for accuracy.
 
 PVGIS TMY is instantaneous with a provider offset, so `"auto"` resolves to
-`"clear_sky"`. Open-Meteo interval means and EPW use hourly conservation.
+`"clear_sky"`. The offset places each hourly sample at the time it was taken, and
+each quarter-hour is then read at its own middle. Open-Meteo interval means and EPW use hourly conservation.
 Without coordinates, direct interpolation replaces clear-sky reconstruction;
 the policy still controls hourly conservation. Already-quarter-hour weather
 is unchanged.
@@ -645,11 +646,13 @@ is the mean of the hour that starts at it.
   it does not, the sun is taken at the step labels, as with
   `"interval-start"`, and the run warns once.
 - `"weather"` reads the time basis from the weather metadata: the provider
-  offset of instantaneous samples, or the midpoint of left- or right-labelled
+  offset of instantaneous samples (the middle of each step after resampling to
+  15 minutes), or the midpoint of left- or right-labelled
   interval means. It raises when the metadata states no
   `radiation_time_basis`.
 - `"interval-start"` takes the sun at the step label. It was the default
-  before 0.8.0 and reproduces those results bit for bit.
+  before 0.8.0. In a 15-minute run on hourly PVGIS weather, its results differ from
+  those of earlier versions.
 - `"mid-interval"` takes the sun half a timestep after the label, the
   PVWatts/SAM convention for interval means labelled at the start of their
   interval.
@@ -978,7 +981,9 @@ mounting differs.
 The inverters replace `inverter_loading_ratio` and `inverter_ac_rating_kw`:
 the AC rating is the sum of `nominal_power_w`. When every inverter sets
 `inverter_efficiency`, their nameplate-weighted mean replaces the top-level
-`inverter_efficiency`. Modules may set `T_Vmp_pct` and `Max_System_Voltage`
+`inverter_efficiency`. A top-level value beside `inverters` is accepted only
+when it equals the value they give, so that the `resolved_config` of a result can
+be run again. Modules may set `T_Vmp_pct` and `Max_System_Voltage`
 (see {py:class}`~breos.pv_modules.PVModuleParams`). The check derives an
 unpublished Vmp coefficient from `T_Pmax_pct - T_Isc_pct`, and reports a
 missing module voltage rating.
@@ -1537,7 +1542,7 @@ you give the prices, which BREOS does not bundle:
 schedule = "pt_mainland_2026_daily_bi"   # see the schedule list in the Tariffs API page
 currency = "EUR"
 import_prices = { peak = 0.28, off_peak = 0.11 }
-export_prices = { all = 0.05 }
+export_prices = { all = 0.027 }
 fixed_charge_per_day = 0.25              # optional, default 0
 # study_date = 2027-07-01                # needed for a 2027 schedule on an earlier simulated year
 ```

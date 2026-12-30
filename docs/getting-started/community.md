@@ -130,7 +130,7 @@ its measured import and export in place of a load and PV:
 ```toml
 [[participants]]
 id = "house-with-pv"
-costs = { electricity_cost = 0.20, electricity_sold_cost = 0.05, daily_power_cost = 0.30 }
+costs = { electricity_cost = 0.20, electricity_sold_cost = 0.027, daily_power_cost = 0.30 }
 
 [participants.metered]
 file = "house.csv"

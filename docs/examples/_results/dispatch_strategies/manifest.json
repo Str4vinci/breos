@@ -2,12 +2,12 @@
  "case": "dispatch_strategies",
  "title": "Dispatch strategies on a bi-hourly tariff",
  "breos_version": "0.10.0",
- "git_describe": "v0.9.1-386-ga23113eb",
- "generated_utc": "2026-12-30T17:51:28+00:00",
- "runtime_s": 6.9,
+ "git_describe": "v0.9.1-395-g19fb674e",
+ "generated_utc": "2026-12-30T19:40:42+00:00",
+ "runtime_s": 11.9,
  "cheap": false,
  "configs": {
-  "configs/examples/smart-charging-portugal.toml": "a07d92cece2557fe891c02ebb36c770e80f5fbf675d71bc018f2110125a1ca6e"
+  "configs/examples/smart-charging-portugal.toml": "88675c60108885e86ea0c7b61bd9afa348bdf6f3cd2ef9a48ff47448986cb4d0"
  },
  "weather": {
   "validation/data/weather/porto_tmy_2005_2023_pvgis-sarah3.csv.gz": {
@@ -58,7 +58,7 @@
  },
  "iso_week": 6,
  "files": {
-  "strategies.csv": "f9508386ea76955a26ffbf44f34b3f954afa3257e304082800166019fb78ecb6",
+  "strategies.csv": "0b1bd1f512d0b21cc49f39c1ac8fbe9b635c3f3d3df12316c7c9941570520832",
   "week_winter.csv": "c355535a4c9def624b2bb855d3aa32607f65cf34296e65643ee6fb9739574440"
  }
 }

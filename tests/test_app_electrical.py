@@ -1,5 +1,6 @@
 """App runs a string-topology check when it is given specified equipment."""
 
+import json
 import math
 import re
 import tomllib
@@ -8,6 +9,7 @@ import pytest
 
 from breos import App
 from breos.app_config import resolve_app_config
+from tests.offline_app import simulate_offline
 
 # Fronius Symo GEN24 6.0, technical data, retrieved 2026-10-11:
 # https://www.fronius.com/en-gb/uk/solar-energy/installers-partners/technical-data/all-products/inverters/fronius-symo-gen24/fronius-symo-gen24-6-0
@@ -182,7 +184,7 @@ def test_toml_can_state_an_unbounded_limit(east_west):
         ({"pv_strings": None}, "go together; set 'pv_strings'"),
         ({"electrical_environment": None}, "set 'electrical_environment'"),
         ({"inverter_loading_ratio": 1.2}, "remove 'inverter_loading_ratio'"),
-        ({"inverter_ac_rating_kw": 6.0}, "remove 'inverter_ac_rating_kw'"),
+        ({"inverter_ac_rating_kw": 5.0}, "remove 'inverter_ac_rating_kw'"),
         ({"inverter_efficiency": 0.97}, "remove 'inverter_efficiency'"),
         ({"inverters": []}, "at least one inverter"),
         ({"inverters": [{**FRONIUS_GEN24_6, "colour": "red"}]}, "inverters[0].colour"),
@@ -308,3 +310,15 @@ def test_cables_on_some_strings_only_are_refused(east_west):
     east_west["pv_strings"][0].update(CABLE)
     with pytest.raises(ValueError, match="or none"):
         resolve_app_config(east_west)
+
+
+@pytest.mark.parametrize("efficiency", [0.982, None])
+def test_the_resolved_config_of_a_run_with_inverters_replays(east_west, efficiency):
+    east_west["inverters"] = [{**FRONIUS_GEN24_6, "inverter_efficiency": efficiency}]
+    first = simulate_offline({**east_west, "projection_years": 1}).result()
+    stored = json.loads(json.dumps(first["provenance"]["resolved_config"]))
+    again = simulate_offline(stored).result()
+    replayed = again["provenance"]["resolved_config"]
+    # The replay names the place by its coordinates, so its preset key is unset.
+    assert {**replayed, "location": None} == {**first["provenance"]["resolved_config"], "location": None}
+    assert again["npv_savings"] == first["npv_savings"]

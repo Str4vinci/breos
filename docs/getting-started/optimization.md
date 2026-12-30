@@ -397,7 +397,7 @@ Add the same `[tariff]` table accepted by App to the optimizer config:
 schedule = "pt_mainland_2026_daily_bi"
 currency = "EUR"
 import_prices = { peak = 0.28, off_peak = 0.11 }
-export_prices = { all = 0.05 }
+export_prices = { all = 0.027 }
 fixed_charge_per_day = 0.30
 ```
 
