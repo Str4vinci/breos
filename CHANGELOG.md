@@ -156,7 +156,7 @@ cost preset give other financial results than in 0.9.1.
 - The electricity prices of the `residential_pt` cost preset are the regulated
   ones for 2027 at 6.9 kVA (ERSE). Import costs 0.2153 EUR/kWh (was 0.2582) and
   the fixed charge is 0.4576 EUR per day (was 0.30). Export pays 0.027 EUR/kWh
-  (was 0.04): the hourly market price less 25 %, weighted by the surplus of a
+  (was 0.04), the middle of three offers of two suppliers for the surplus of a
   home, which is sold when solar power is cheap. The PV and battery prices stay
   and are provisional.
 - The `residential_de` and `residential_es` cost presets have new prices, each

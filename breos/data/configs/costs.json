@@ -459,7 +459,7 @@
     },
     "residential_pt": {
         "currency": "EUR",
-        "sources": "Prices with VAT, except the inverters. Import and fixed charge: regulated simple tariff for 6.9 kVA, 2027 (ERSE). Export: the hourly market price less 25 %, the EDP Comercial formula, weighted by the surplus of a home, December 2025 to November 2026. Inverters: sun.store PV Index, July 2025, below 15 kW. No source recorded for the PV and battery prices.",
+        "sources": "Prices with VAT, except the inverters. Import and fixed charge: regulated simple tariff for 6.9 kVA, 2027 (ERSE). Export: the middle of three offers of 2026, 0.025 fixed (Goldenergy), 0.027 (EDP Comercial, market price less 25 %) and 0.029 (Goldenergy, market price less 0.0066), with the hourly market price weighted by the surplus of a home, December 2025 to November 2026. Inverters: sun.store PV Index, July 2025, below 15 kW. No source recorded for the PV and battery prices.",
         "provisional": ["pv", "battery"],
         "electricity_cost": 0.2153,
         "electricity_sold_cost": 0.027,
