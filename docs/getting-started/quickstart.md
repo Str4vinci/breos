@@ -35,7 +35,7 @@ Battery over 20 years
 Economics, 20 years, EUR, 3 % discount rate
   Prices from               cost preset residential_pt
   Investment                    7788 EUR
-  Net present value             1538 EUR
+  Net present value             1012 EUR
   Discounted payback              18 years
   LCOE                         0.106 EUR/kWh
 ```

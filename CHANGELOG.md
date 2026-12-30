@@ -155,16 +155,17 @@ cost preset give other financial results than in 0.9.1.
   The run continues, and its results do not change.
 - The electricity prices of the `residential_pt` cost preset are the regulated
   ones for 2027 at 6.9 kVA (ERSE). Import costs 0.2153 EUR/kWh (was 0.2582) and
-  the fixed charge is 0.4576 EUR per day (was 0.30). Export pays 0.0345 EUR/kWh
-  (was 0.04), the market price of the last twelve months less 25 %. The PV and
-  battery prices stay and are provisional.
+  the fixed charge is 0.4576 EUR per day (was 0.30). Export pays 0.027 EUR/kWh
+  (was 0.04), the middle of three offers of two suppliers for the surplus of a
+  home, which is sold when solar power is cheap. The PV and battery prices stay
+  and are provisional.
 - The `residential_de` and `residential_es` cost presets have new prices, each
   with a source. In Germany, import costs 0.33 EUR/kWh (was 0.4042), export pays
   0.07 (was 0.079), the fixed charge is 0.4904 EUR per day (was 0.30), PV costs
   6900 EUR plus 722 EUR/kWp and a battery 1321 EUR plus 268 EUR/kWh (was 400 EUR
   plus 500 EUR/kWh). For a small plug-in system, set `installation_cost_pv` to 0,
   so that the 6900 EUR do not apply. In Spain, import costs 0.1949 (was 0.2841),
-  export pays 0.044 (was 0.08), the fixed charge is 0.5056 EUR per day (was 0.30),
+  export pays 0.03 (was 0.08), the fixed charge is 0.5056 EUR per day (was 0.30),
   PV costs 1487 EUR/kWp and a battery 780 EUR/kWh. Both PV prices include a simple
   inverter of 0.8 kW per kWp.
 - The price of a hybrid inverter is now 102.48 EUR/kW by default and in the
