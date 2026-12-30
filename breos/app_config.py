@@ -4082,6 +4082,20 @@ def warn_timezone_far_from_longitude(longitude: float, timezone: str) -> None:
         )
 
 
+def _warn_unused_dual_axis_layout(cfg: dict[str, Any], pv_arrays: list[dict[str, Any]]) -> None:
+    """Warn about each ``dual_axis_layout`` that no dual-axis array uses."""
+    tracking = [arr["tracking"] for arr in pv_arrays] or [cfg["tracking"]]
+    unused = [
+        f"'pv_arrays[{i}].dual_axis_layout'"
+        for i, arr in enumerate(cfg["pv_arrays"] or [])
+        if arr.get("dual_axis_layout") is not None and tracking[i] != "dual_axis"
+    ]
+    if cfg["dual_axis_layout"] is not None and "dual_axis" not in tracking:
+        unused.insert(0, "'dual_axis_layout'")
+    for name in unused:
+        warn_caller(f'{name} has no effect: it needs tracking = "dual_axis"')
+
+
 def resolve_app_config(config: dict[str, Any]) -> ResolvedAppConfig:
     """Merge, validate, and resolve App configuration."""
     module_catalogue = catalogue_snapshot()
@@ -4112,6 +4126,7 @@ def resolve_app_config(config: dict[str, Any]) -> ResolvedAppConfig:
     pv_arrays, array_modules, pv_module_key, pv_params, n_modules, avg_module_power_w, system_kwp = resolve_pv_system(
         cfg, tilt=tilt, azimuth=azimuth, axis_azimuth=axis_azimuth
     )
+    _warn_unused_dual_axis_layout(cfg, pv_arrays)
     validate_temperature_module_metadata(cfg["temperature_model"], pv_arrays, array_modules, pv_params)
     tracking = cfg["tracking"]
 

@@ -1845,6 +1845,15 @@ def project_years(
             )
             if first_year_results_df is None:
                 first_year_results_df = outcome.results_df
+                if (
+                    first_year_results_df is not None
+                    and "Site_Baseline_Grid_Import" in first_year_results_df
+                    and not batt_cfg.has_site_limit
+                ):
+                    # The dispatch writes this row only under a site limit. Without one, the grid serves the whole load.
+                    first_year_results_df["Site_Baseline_Grid_Import"] = first_year_results_df["Houseload"].to_numpy(
+                        copy=True
+                    )
             if record_priced_flows:
                 assert outcome.step_columns is not None
                 priced_flows.append(
