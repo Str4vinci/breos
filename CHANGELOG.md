@@ -287,6 +287,13 @@ cost preset give other financial results than in 0.9.1.
 - The optimizer refuses a grid carbon intensity in `[emissions]` that is negative,
   not finite or not a number. A negative one gave avoided emissions with the wrong
   sign.
+- In 15-minute runs on hourly PVGIS weather, PV came too early against the load and the
+  tariff: by 22 minutes with PVGIS-ERA5 and about 3 minutes with PVGIS-SARAH3. Each
+  quarter-hour is now read at its own middle. Yearly PV energy hardly changes. With a
+  battery and a day and night tariff, the net present value of a Melbourne example falls
+  by 1.7 %. Hourly runs do not change.
+- The Portuguese tariff examples sell at 0.027 EUR/kWh, as the `residential_pt` preset
+  does. They sold at 0.05.
 - When PVGIS or NASA POWER is down, the error says so and names the other service. A
   failed NASA POWER download showed only the network error.
 - `dual_axis_layout` on panels without `tracking = "dual_axis"` gives a warning. It had

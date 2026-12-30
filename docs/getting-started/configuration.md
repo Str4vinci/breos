@@ -81,7 +81,8 @@ optimization reads the same values from `simulation.irradiance_resampling`:
   GHI, DNI and DHI must agree in every step, not for accuracy.
 
 PVGIS TMY is instantaneous with a provider offset, so `"auto"` resolves to
-`"clear_sky"`. Open-Meteo interval means and EPW use hourly conservation.
+`"clear_sky"`. The offset places each hourly sample at the time it was taken, and
+each quarter-hour is then read at its own middle. Open-Meteo interval means and EPW use hourly conservation.
 Without coordinates, direct interpolation replaces clear-sky reconstruction;
 the policy still controls hourly conservation. Already-quarter-hour weather
 is unchanged.
@@ -645,7 +646,8 @@ is the mean of the hour that starts at it.
   it does not, the sun is taken at the step labels, as with
   `"interval-start"`, and the run warns once.
 - `"weather"` reads the time basis from the weather metadata: the provider
-  offset of instantaneous samples, or the midpoint of left- or right-labelled
+  offset of instantaneous samples (the middle of each step after resampling to
+  15 minutes), or the midpoint of left- or right-labelled
   interval means. It raises when the metadata states no
   `radiation_time_basis`.
 - `"interval-start"` takes the sun at the step label. It was the default
