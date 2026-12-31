@@ -18,6 +18,7 @@ import pandas as pd
 import pytest
 
 from breos import App, fetch_forecast_archive, fetch_satellite_weather
+from breos._daily_persistence import DailyPersistenceController, PastDay, PastDays
 from breos._planner_forecast import (
     PERSISTENCE_LEAD,
     RESAMPLING_REACH_HOURS,
@@ -89,8 +90,19 @@ def _leads(n: int) -> list[str]:
     return [f"lead{k}.csv" for k in range(1, n + 1)]
 
 
+# A plan for each hour, made on the forecast plus its past errors (ADR 0002 A22).
+HOURLY = {
+    "target_interval": "hour",
+    "charge_periods": ["off_peak", "peak"],
+    "discharge_periods": ["off_peak", "peak"],
+    "overlap_policy": "hold_target",
+    "soc_states": None,
+}
+
+
 def _run(table: dict, window: dict = WINDOW, **extra) -> dict:
-    app = App({**BASE, "period": window, "smart_charging": {**DAILY, **table}, **extra})
+    smart = {key: value for key, value in {**DAILY, **table}.items() if value is not None}
+    app = App({**BASE, "period": window, "smart_charging": smart, **extra})
     app.simulate()
     return app.result()
 
@@ -442,9 +454,47 @@ def test_a_weather_forecast_records_its_files_and_leads(site):
     assert set(record["planned_steps_by_lead"]) <= {"0", "1", "2", "3"} and record["decisions"] > 0
 
 
-def test_the_planner_never_reads_a_lead_it_could_not_have(site):
+def test_the_hourly_plan_records_what_it_learns_from(site):
+    record = _run({**HOURLY, "forecast": "weather", "forecast_weather_files": _leads(3)})["provenance"][
+        "smart_charging"
+    ]
+    assert (record["past_days"], record["past_day_weight"], record["planner_version"]) == (28, 0.9, "4")
+    assert record["forecast_policy"] == "weather_forecast_pv_with_errors_of_recent_days_load_of_recent_days"
+    record = _run({**HOURLY, "forecast": "perfect"})["provenance"]["smart_charging"]
+    assert record["warm_start_policy"] == "plan_at_first_decision" and "past_days" not in record
+
+
+def test_a_possible_day_is_the_forecast_plus_a_past_error():
+    keys = tuple((3600 * hour, 0) for hour in range(24))
+    forecast = SimpleNamespace(kind="weather", series=lambda day, count, pv, load, _: (np.full(count, 500.0), load, _))
+    spec = SmartChargingSpec(
+        mode="daily_persistence", charge_periods=("a",), discharge_periods=("b",), grid_charge_efficiency=0.95,
+        forecast="weather", forecast_weather_files=("lead1.csv",), target_interval="hour",
+    )  # fmt: skip
+    controller = DailyPersistenceController(spec, 1.0, "python", forecast)
+    known = [(0, 900.0, None), (1, 700.0, 400.0), (2, 100.0, 800.0), (3, 0.0, 50.0)]
+    past = PastDays(
+        tuple(
+            PastDay(day, keys, np.full(24, pv), np.full(24, 10.0 * day), told if told is None else np.full(24, told))
+            for day, pv, told in known
+        )
+    )
+    today = SimpleNamespace(tariff=SimpleNamespace(slot_keys=keys * 2), decision_step_count=24, logical_day_ordinal=4)
+    pv, load, weights, after = controller._possible_days(today, past, 0.9)
+    # Day 0 had no forecast. The others were 300 above, 700 below and 50 below it; PV is never negative.
+    assert pv[:, 0].tolist() == [800.0, 0.0, 450.0] and pv.shape == (3, 48)
+    assert load[:, 0].tolist() == [10.0, 20.0, 30.0]
+    assert weights == pytest.approx([0.81, 0.9, 1.0])
+    assert after.forecast[0] == 4 and len(after.forecast[2]) == 24
+    # Without any past error the forecast stands alone.
+    pv, load, _, _ = controller._possible_days(today, PastDays(past.days[:1]), 0.9)
+    assert pv.shape == (1, 48) and (pv == 500.0).all()
+
+
+@pytest.mark.parametrize("interval", [{}, HOURLY], ids=["day", "hour"])
+def test_the_planner_never_reads_a_lead_it_could_not_have(site, interval):
     """Leads beyond what a one-day horizon reaches do not change the run; lead 1 does."""
-    table = {"forecast": "weather", "forecast_weather_files": _leads(7), "forecast_horizon_days": 1}
+    table = {"forecast": "weather", "forecast_weather_files": _leads(7), "forecast_horizon_days": 1, **interval}
     base = _run(table, SUMMER)
     used = {int(k) for k in base["provenance"]["smart_charging"]["planner_forecast"]["planned_steps_by_lead"]}
     unused = [lead for lead in range(1, 8) if lead not in used]

@@ -10,7 +10,7 @@
   A13 and A14 accepted 2026-10-01; A15–A17 accepted 2026-10-02; A18 and
   A19 proposed 2026-10-03; A20 proposed 2026-10-14; A18–A20 accepted
   2026-11-12; A21–A23 proposed 2026-12-27, accepted 2026-12-29; A24
-  accepted 2026-12-29
+  accepted 2026-12-29; the planner of A22 replaced 2026-12-31
 
 ## Context
 
@@ -932,6 +932,8 @@ when charging starts.
 
 ### A20. Daily targets can be planned on a day-ahead weather forecast (#430) — Accepted 2026-11-12
 
+*(Extended by A22, 2026-12-31: an hourly plan also uses the errors of past forecasts.)*
+
 Extends A12 and A19 and replaces neither. A12's forecast repeats the day
 before the decision: the standard naive baseline, and the only causal
 forecast a TMY run can have. A household controller would plan on a weather
@@ -1036,25 +1038,44 @@ later tariff and the project year it starts in.
 
 ## Amendment 22 (2026-12-27): one planned target per hour
 
-### A22. One planned target per hour — Accepted 2026-12-29
+### A22. A plan for each hour — Accepted 2026-12-29, planner replaced 2026-12-31
 
-A12 gives a civil day one target. `target_interval = "hour"` gives each hour its
-own, planned together at the same midnight.
+A12 gives a civil day one target. `target_interval = "hour"` plans each hour of the
+day at the same midnight.
 
-- **The same planner.** Its stages are hours instead of days; the transition is
-  still the production dispatch step. There is no second planner.
-- **One number covers every action.** With every period in both lists and
-  `hold_target` (A14, A18), a target above the stored energy charges, one near it
-  holds, and one below it discharges to it.
-- **An hour** is an hour of the local clock; the repeated hour of a clock change is
-  one of its own.
-- **The horizon** keeps its unit, civil days. Day 1 is executed, the rest is
-  planned again.
-- **Refused** with `charge_window_start`, whose stage is a window, and with a site
-  import limit, where the planner compares unserved load exactly over two stages
-  only.
-- **Provenance:** `target_interval` and planner version `"3"`, only on such runs.
-- **Unchanged:** every configuration accepted before.
+The first version ran the planner of A12 with hours as its stages. In 36 homes with
+measured use it lost money against plain self-consumption in 17: it took yesterday
+as the forecast for today and trusted it. It was never released.
+
+- **The last days at once.** The plan prepares for up to ten past days, each with its
+  own PV and load. A day counts 0.75 times as much as the day after it. The cheapest
+  order on average wins.
+- **Two numbers for each hour:** a reserve, which the battery keeps, and a grid target
+  only where buying pays. With one number for both, the battery could not keep energy
+  for a dearer hour without also buying up to that level.
+- **One order for every stored energy:** the highest reserve and target that any level
+  asks for. It can buy a little that a fuller battery did not need. Two rules that
+  chose only for the levels the day can reach saved no more.
+- **The end of the plan has no value and no rule.** Asking the battery to end as full
+  as it started cost money.
+- **The horizon** is two civil days, or one with a price file (A23): tomorrow's prices
+  are not known then, and today's in their place made the plan worse. Only today is
+  executed.
+- **A weather forecast (A20)** gives one possible day for each of the last 28: the
+  forecast plus the error it made that day, with that day's load. A day counts 0.9
+  times as much as the day after it.
+- **A second battery model.** The plan uses constant efficiencies and power limits, no
+  standby loss, minimum power, export limit or cold capacity. It only gives orders;
+  the canonical dispatch step still decides every flow and applies every limit.
+- **An hour** is an hour of the local clock, cut where the permission to charge or
+  discharge changes. The repeated hour of a clock change is one of its own.
+- **Refused:** `charge_window_start`, a site import limit, `soc_states`, fewer than two
+  `target_levels`, and a horizon of more than two days.
+- **Left out after measuring them:** a second plan at 14:00, when tomorrow's prices are
+  out, and a forecast of the home's use. Each brought less than 1 EUR a year.
+- **Provenance:** `target_interval`, the past days and their weight, and planner version
+  `"4"`, only on such runs. Version `"3"` was the first version.
+- **Unchanged:** daily targets and charge windows.
 
 ### A23. Prices from a file — Accepted 2026-12-29
 
@@ -1070,9 +1091,7 @@ A tariff can take a price for each hour or quarter hour from a file.
   steps have their own prices. Every project year repeats them (A2).
 - **Charging** uses A22 with a horizon of one civil day, since the prices of the day
   after are not known at midnight. The periods are fixed by BREOS and not asked.
-- **Negative prices** are paid as they are. The planner's price for energy missing at
-  the end of a plan is never below zero, or a negative price would reward an empty
-  battery. Export is not stopped at a negative price.
+- **Negative prices** are paid as they are. Export is not stopped at a negative price.
 - **Revaluation** prices the stored flows step by step, or simulates again when the
   battery follows the prices.
 - **Refused for now:** Monte Carlo, the optimizer, communities, a vehicle and sweep

@@ -1005,7 +1005,9 @@ by feature:
   `final_stored_energy` by origin. Under
   `decision_boundary = "charge_window_start"` the planner version is `"2"`,
   and the controller version is `"2"` with persistence or weather. A
-  perfect forecast records controller version `"3"` for either boundary.
+  perfect forecast records controller version `"3"` for either boundary. With
+  `target_interval = "hour"` the planner version is `"4"`, `soc_states` is left
+  out, and `past_days` and `past_day_weight` say which past days the plan uses.
 - **Battery replacement at the end of the horizon.**
   `battery_allow_terminal_replacement` and
   `battery_replacement_min_remaining_years` are in the `resolved_config` of

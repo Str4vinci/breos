@@ -45,11 +45,10 @@ target when the forecast uses persistence, and holds none until the next window.
 A perfect forecast plans at the first decision because its inputs are already available.
 
 With ``target_interval = "hour"`` (ADR 0002 A22) the plan of each midnight
-holds one target per hour instead of one per day, and its first day is
-executed. The planner is the same: its stages are hours. With every period in
-both period lists and ``hold_target``, an hour's target covers all that the
-battery can do: below it the grid charges, above it the battery serves the
-load down to it.
+holds a plan for each hour instead of one target per day, and its first day is
+executed. Another planner makes it, :mod:`breos._hourly_plan`: it prepares for
+the last ten local days at once instead of repeating one, and gives each hour a
+reserve, which the battery keeps, and a grid target only where buying pays.
 
 The controller runs through the private civil-day seam in
 :mod:`breos._controller`: it sees no current or future PV, load or
@@ -60,8 +59,9 @@ remains the only simulation of the battery.
 from __future__ import annotations
 
 import bisect
+import functools
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Sequence, cast
 
 import numpy as np
@@ -85,6 +85,7 @@ from breos._daily_targets import (
     solve_daily_targets,
     target_grid,
 )
+from breos._hourly_plan import plan_battery, plan_hours, stage_starts
 from breos._planner_forecast import PlannerForecast
 from breos.battery import BatteryConfig
 from breos.dispatch_instructions import DispatchInstructions
@@ -116,6 +117,18 @@ FORECAST_POLICIES = {
     "weather": "weather_forecast_pv_by_published_lead_load_temperature_persistence",
     "perfect": "perfect_information_reference",
 }
+# The hourly plan (ADR 0002 A22): how many past days it prepares for at once,
+# and how much a day counts against the day after it.
+PAST_DAYS = {"persistence": (10, 0.75), "weather": (28, 0.9)}
+# PV under a weather forecast stays below the forecast or this many times the
+# most of the past days in that hour, whichever is more.
+FORECAST_HEADROOM = 1.05
+HOURLY_POLICY = {
+    "planner_version": "4",
+    "forecast_policy": "recent_complete_local_days_as_scenarios",
+    "planner_terminal_policy": "free",
+}
+HOURLY_WEATHER_POLICY = "weather_forecast_pv_with_errors_of_recent_days_load_of_recent_days"
 # The candidate targets' placeholder on the layout: any finite value marks a
 # charge step; the planner replaces it with each day's target, and with it
 # the held floor of a step that also discharges.
@@ -137,39 +150,84 @@ def persistence_forecast(
     the observed slots on either side (the nearest one when only one side
     has a slot).
     """
-    position = {key: index for index, key in enumerate(observed.slot_keys)}
+    left, right, weight = _slot_sources(observed.slot_keys, tuple(slot_keys))
+    pv, load, temperature = (
+        _on_slots(np.asarray(series, dtype=np.float64), left, right, weight)
+        for series in (observed.pv_dc_w, observed.load_w, observed.temperature_c)
+    )
+    return pv, load, temperature
+
+
+def _on_slots(values: np.ndarray, left: np.ndarray, right: np.ndarray, weight: np.ndarray) -> np.ndarray:
+    return values[left] + weight * (values[right] - values[left])
+
+
+@functools.lru_cache(maxsize=256)
+def _slot_sources(
+    observed: tuple[SlotKey, ...], wanted: tuple[SlotKey, ...]
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The two observed slots each wanted slot lies between, and the weight of the second (:func:`persistence_forecast`)."""
+    position = {key: index for index, key in enumerate(observed)}
     # Each wall time's first occurrence, in wall-time order, for interpolation.
     first: dict[int, int] = {}
-    for index, (wall, _fold) in enumerate(observed.slot_keys):
+    for index, (wall, _fold) in enumerate(observed):
         first.setdefault(wall, index)
     walls = sorted(first.items())
     wall_times = [wall for wall, _ in walls]
-    series = (
-        np.asarray(observed.pv_dc_w, dtype=np.float64),
-        np.asarray(observed.load_w, dtype=np.float64),
-        np.asarray(observed.temperature_c, dtype=np.float64),
-    )
-    out = tuple(np.empty(len(slot_keys), dtype=np.float64) for _ in series)
-    for target, (wall, fold) in enumerate(slot_keys):
+    left, right = (np.empty(len(wanted), dtype=np.int64) for _ in range(2))
+    weight = np.zeros(len(wanted))
+    for target, (wall, fold) in enumerate(wanted):
         source = position.get((wall, fold))
         if source is None and fold:
             source = position.get((wall, 0))
-        if source is not None:
-            for values, result in zip(series, out, strict=True):
-                result[target] = values[source]
-            continue
-        right = bisect.bisect_left(wall_times, wall)
-        if right == 0 or right == len(walls):
-            nearest = walls[min(right, len(walls) - 1)][1]
-            for values, result in zip(series, out, strict=True):
-                result[target] = values[nearest]
-            continue
-        (left_wall, left), (right_wall, right_index) = walls[right - 1], walls[right]
-        weight = (wall - left_wall) / (right_wall - left_wall)
-        for values, result in zip(series, out, strict=True):
-            result[target] = values[left] + weight * (values[right_index] - values[left])
-    pv, load, temperature = out
-    return pv, load, temperature
+        if source is None:
+            above = bisect.bisect_left(wall_times, wall)
+            if 0 < above < len(walls):
+                (left_wall, left[target]), (right_wall, right[target]) = walls[above - 1], walls[above]
+                weight[target] = (wall - left_wall) / (right_wall - left_wall)
+                continue
+            source = walls[min(above, len(walls) - 1)][1]
+        left[target] = right[target] = source
+    return left, right, weight
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class PastDay:
+    """A complete local day as the hourly plan remembers it, and the PV forecast it was planned on."""
+
+    logical_day_ordinal: int
+    slot_keys: tuple[SlotKey, ...]
+    pv_dc_w: np.ndarray
+    load_w: np.ndarray
+    forecast_pv_dc_w: np.ndarray | None = None
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class PastDays:
+    """The policy state of the hourly plan: the last days, newest last, and today's PV forecast.
+
+    ``forecast`` waits for its day to end: the error it made is known only then.
+    """
+
+    days: tuple[PastDay, ...] = ()
+    forecast: tuple[int, tuple[SlotKey, ...], np.ndarray] | None = None
+
+    def with_day(self, observed: ObservedCivilDay | None, kept: int) -> PastDays:
+        """The state once ``observed`` is over, holding the last ``kept`` days."""
+        if observed is None or (self.days and self.days[-1].logical_day_ordinal == observed.logical_day_ordinal):
+            return self
+        forecast = None
+        if self.forecast is not None and self.forecast[0] == observed.logical_day_ordinal:
+            _, keys, values = self.forecast
+            forecast = _on_slots(values, *_slot_sources(keys, observed.slot_keys))
+        day = PastDay(
+            observed.logical_day_ordinal,
+            observed.slot_keys,
+            np.asarray(observed.pv_dc_w, dtype=np.float64),
+            np.asarray(observed.load_w, dtype=np.float64),
+            forecast,
+        )
+        return PastDays((*self.days, day)[-kept:], self.forecast)
 
 
 @dataclass(frozen=True)
@@ -180,8 +238,9 @@ class DailyPersistenceController:
     efficiency and import limit fix the instruction layout, and its planner
     settings the solve. ``hours_per_step`` is the simulation's step and
     ``execution_backend`` the backend the planner's day transitions run on,
-    the simulation's own. Under ``civil_day`` it keeps no policy state:
-    every decision follows from the day's input. Under
+    the simulation's own. With a target per civil day it keeps no policy state:
+    every decision follows from the day's input. With one per hour the policy
+    state is the last days (:class:`PastDays`). Under
     ``charge_window_start`` the policy state is the target in force (None for
     none), carried across midnights and the year seam (ADR 0002 A2) until the
     next window starts.
@@ -314,6 +373,8 @@ class DailyPersistenceController:
     def decide_day(self, day: ControllerDayInput, policy_state: object | None) -> ControllerDayDecision:
         if self.windowed:
             return self._decide_window(day, policy_state)
+        if self.hourly:
+            return self._decide_hours(day, policy_state)
         horizon = day.tariff
         count = day.decision_step_count
         layout = period_layout(self.spec, horizon.period_labels, _CHARGE_STEP)
@@ -325,13 +386,91 @@ class DailyPersistenceController:
             return ControllerDayDecision(today, policy_state)
 
         stages = horizon.civil_day_offsets
-        if self.hourly:
-            stages = hour_starts(stages, horizon.slot_keys)
         plan = self._solve(day, observed, layout, len(horizon.slot_keys), stages)
         # Only today's targets are executed; tomorrow is planned again.
         executed = [start for start in stages[:-1] if start < count]
         today = daily_target_instructions(layout.take(slice(count)), (*executed, count), plan.targets[: len(executed)])
         return ControllerDayDecision(today, policy_state)
+
+    def _decide_hours(self, day: ControllerDayInput, policy_state: object | None) -> ControllerDayDecision:
+        """A reserve and a grid target for each hour, planned on the last days at once (ADR 0002 A22).
+
+        ``policy_state`` is a :class:`PastDays`, None before the first decision.
+        """
+        horizon = day.tariff
+        count = day.decision_step_count
+        layout = period_layout(self.spec, horizon.period_labels, _CHARGE_STEP)
+        kept, day_weight = PAST_DAYS["persistence" if self.forecast is None else "weather"]
+        past = PastDays() if policy_state is None else cast(PastDays, policy_state)
+        past = past.with_day(day.last_complete_observed_day, kept)
+        reserve, target = np.zeros(count), np.full(count, np.nan)
+        # Warm start: with no complete day to learn from, the battery serves the load and buys nothing.
+        if past.days or self._uses_perfect_forecast:
+            pv, load, weights, past = self._possible_days(day, past, day_weight)
+            config = BatteryConfig(**cast("dict[str, Any]", dict(day.battery_config)))
+            state = day.battery_state
+            charge = ~np.isnan(layout.grid_target_fraction)
+            stages = stage_starts(horizon.civil_day_offsets, horizon.slot_keys, charge, layout.discharge_allowed)
+            planned = plan_hours(
+                pv,
+                load,
+                weights,
+                np.asarray(horizon.import_price_per_kwh, dtype=np.float64),
+                np.asarray(horizon.export_price_per_kwh, dtype=np.float64),
+                charge,
+                layout.discharge_allowed,
+                stages,
+                hours_per_step=self.hours_per_step,
+                battery=plan_battery(
+                    config,
+                    state.soh_fraction,
+                    state.charge_efficiency,
+                    state.discharge_efficiency,
+                    layout.grid_charge_efficiency,
+                    layout.grid_import_limit_w,
+                ),
+                levels=self._setting("target_levels"),
+                wear_cost_per_kwh=self._wear_cost(),
+                execution_backend=self.execution_backend,
+            )
+            # Only today is executed; tomorrow is planned again.
+            reserve, target = (values[:count] for values in planned)
+        today = replace(layout.take(slice(count)), reserve_fraction=reserve, grid_target_fraction=target)
+        return ControllerDayDecision(today, past)
+
+    def _possible_days(
+        self, day: ControllerDayInput, past: PastDays, day_weight: float
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, PastDays]:
+        """The PV and load of the days the plan prepares for, one per row, their weights, and the state to keep.
+
+        Under persistence they are the past days themselves. Under a weather
+        forecast each is the forecast plus the error it made on a past day,
+        with that day's load; a past day that had no forecast is left out.
+        """
+        keys = day.tariff.slot_keys
+        if self._uses_perfect_forecast:
+            assert self.forecast is not None
+            pv, load, _ = self.forecast.series(day, len(keys))
+            return pv[None], load[None], np.ones(1), past
+        sources = [_slot_sources(known.slot_keys, keys) for known in past.days]
+        pv = np.array([_on_slots(known.pv_dc_w, *slots) for known, slots in zip(past.days, sources, strict=True)])
+        load = np.array([_on_slots(known.load_w, *slots) for known, slots in zip(past.days, sources, strict=True)])
+        weights = day_weight ** np.arange(len(past.days))[::-1]
+        if self.forecast is None:
+            return pv, load, weights, past
+        forecast, _, _ = self.forecast.series(day, len(keys), pv[-1], load[-1], np.zeros(len(keys)))
+        today = slice(day.decision_step_count)
+        past = replace(past, forecast=(day.logical_day_ordinal, keys[today], forecast[today]))
+        told = [
+            None if known.forecast_pv_dc_w is None else _on_slots(known.forecast_pv_dc_w, *slots)
+            for known, slots in zip(past.days, sources, strict=True)
+        ]
+        with_forecast = [index for index, values in enumerate(told) if values is not None]
+        if not with_forecast:
+            return forecast[None], load[-1:], np.ones(1), past
+        most = np.maximum(FORECAST_HEADROOM * pv.max(axis=0), forecast)
+        error = pv[with_forecast] - np.array([told[index] for index in with_forecast])
+        return np.clip(forecast + error, 0.0, most), load[with_forecast], weights[with_forecast], past
 
     def _decide_window(self, day: ControllerDayInput, policy_state: object | None) -> ControllerDayDecision:
         """One target per charge window, decided at its start and held until the next starts.
@@ -469,16 +608,6 @@ def window_plan_span(
     return end, tuple(start for start in starts if start < end) + (end,)
 
 
-def hour_starts(day_starts: Sequence[int], slot_keys: Sequence[SlotKey]) -> tuple[int, ...]:
-    """The first step of each hour of the local clock in each day of ``day_starts``, followed by the step count.
-
-    A repeated hour of a clock change is an hour of its own.
-    """
-    hours = [(wall // 3600, fold) for wall, fold in slot_keys[: day_starts[-1]]]
-    firsts = {step for step in range(1, len(hours)) if hours[step] != hours[step - 1]}
-    return tuple(sorted(firsts | set(day_starts)))
-
-
 def daily_persistence_provenance(
     spec: SmartChargingSpec,
     tariff: ResolvedTariff,
@@ -530,13 +659,19 @@ def daily_persistence_provenance(
         record["instruction_hash"] = executed.instruction_hash()
         record["initial_stored_energy"] = dict(initial_stored_energy)
         record["final_stored_energy"] = dict(final_stored_energy)
-    if spec.target_interval == "hour":
-        # Only these runs carry it, so the others' records are unchanged.
-        record["target_interval"] = "hour"
-        record["planner_version"] = "3"
+    hourly = spec.target_interval == "hour"
+    if hourly:
+        # Only these runs carry the interval and the past days, so the others' records are unchanged.
+        record.update(HOURLY_POLICY, target_interval="hour")
+        # The plan's levels are its stored-energy grid.
+        del record["soc_states"]
+        if forecast is None or forecast.kind == "weather":
+            record["past_days"], record["past_day_weight"] = PAST_DAYS["persistence" if forecast is None else "weather"]
     if forecast is not None:
         record["forecast_policy"] = FORECAST_POLICIES[forecast.kind]
         record["planner_forecast"] = forecast.record()
+        if forecast.kind == "weather" and hourly:
+            record["forecast_policy"] = HOURLY_WEATHER_POLICY
         if forecast.kind == "perfect":
             record["controller_version"] = "3"
             record["warm_start_policy"] = "plan_at_first_decision"

@@ -2509,7 +2509,7 @@ def resolve_tariff_controls(
         raise ValueError("'tariff.price_file' is not supported with [vehicle]")
     if smart_charging is not None and smart_charging.target_interval == "hour":
         if export is not None and export.site_import_limit_kva is not None:
-            # The planner weighs unserved load exactly over two stages only.
+            # The hourly plan knows no unserved load.
             raise ValueError("'smart_charging.target_interval' = 'hour' is not supported with a site import limit")
     if smart_charging is not None and smart_charging.charge_periods and smart_charging.export_periods:
         assert tariff_spec is not None and export is not None
@@ -3264,16 +3264,18 @@ SMART_CHARGING_TABLE = TableSpec(
             f"`daily_persistence` only: civil days the planner looks ahead, today included; under "
             f"`charge_window_start`, the windows that start within that many days. An integer of at "
             f"least {PLANNER_SETTINGS['forecast_horizon_days'][1]}; default "
-            f"{PLANNER_SETTINGS['forecast_horizon_days'][0]}"
+            f'{PLANNER_SETTINGS["forecast_horizon_days"][0]}. At most 2 with `target_interval = "hour"`, and 1 with '
+            "`tariff.price_file`"
         ),
         "target_levels": (
             f"`daily_persistence` only: candidate targets, evenly spaced from 0 to 1 of the usable window. An "
-            f"integer of at least {PLANNER_SETTINGS['target_levels'][1]} (one level selects target 0); default "
-            f"{PLANNER_SETTINGS['target_levels'][0]}"
+            f"integer of at least {PLANNER_SETTINGS['target_levels'][1]} (one level selects target 0), or 2 with "
+            f'`target_interval = "hour"`; default {PLANNER_SETTINGS["target_levels"][0]}'
         ),
         "soc_states": (
             f"`daily_persistence` only: stored-energy grid points of the planner's value function. An integer of "
-            f"at least {PLANNER_SETTINGS['soc_states'][1]}; default {PLANNER_SETTINGS['soc_states'][0]}"
+            f"at least {PLANNER_SETTINGS['soc_states'][1]}; default {PLANNER_SETTINGS['soc_states'][0]}. "
+            'Not with `target_interval = "hour"`'
         ),
         WEAR_COST_KEY: (
             "`daily_persistence` only: a planning weight, in the tariff's currency per kWh of DC energy the "
@@ -3288,8 +3290,9 @@ SMART_CHARGING_TABLE = TableSpec(
         ),
         TARGET_INTERVAL_KEY: (
             "`daily_persistence` only: how long one target holds. `day` (default) plans one per civil day or charge "
-            "window; `hour` plans one per hour of the day, all at local midnight. Use it with every period in both "
-            'period lists and `overlap_policy = "hold_target"`, so that each hour can charge, hold or discharge. '
+            "window; `hour` plans a reserve and a grid target for each hour, all at local midnight, on the last ten "
+            "days at once. Use it with every period in both period lists and "
+            '`overlap_policy = "hold_target"`, so that each hour can charge, hold or discharge. '
             "Not with `charge_window_start` or a site import limit"
         ),
         FORECAST_KEY: (

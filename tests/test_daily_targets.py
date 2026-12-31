@@ -371,3 +371,65 @@ def test_a_two_day_plan_leaves_no_load_unserved_that_a_schedule_can_serve(backen
     )
     plan = solve_daily_targets(problem, initial_energy_wh=3410.0, execution_backend=backend)
     assert plan.targets[0] == 0.0 and plan.unserved_wh == pytest.approx(0.0, abs=1e-6)
+
+
+def test_a_plan_over_many_stages_is_the_cheapest_of_every_schedule():
+    """Each combination of three levels over six hours, run through the same dispatch."""
+    n = 6
+    layout = DispatchInstructions(np.ones(n, bool), np.ones(n), np.ones(n), 0.95, np.inf)
+    problem = DailyTargetProblem(
+        pv_dc_w=np.array([0.0, 0.0, 900.0, 0.0, 0.0, 0.0]),
+        load_w=np.array([200.0, 300.0, 400.0, 900.0, 200.0, 900.0]),
+        temperature_c=np.full(n, 25.0),
+        import_price_per_kwh=np.array([0.10, 0.02, 0.15, 0.40, 0.05, 0.50]),
+        export_price_per_kwh=np.full(n, 0.03),
+        day_starts=tuple(range(n + 1)),
+        instructions=layout,
+        battery_config=BatteryConfig(nominal_energy_wh=2000.0, inverter_ac_capacity_w=3000.0),
+        hours_per_step=1.0,
+    )
+    settings = {"initial_energy_wh": 500.0, "target_levels": 3, "free_terminal": True}
+    plan = solve_daily_targets(problem, **settings, soc_states=401)
+    costs = []
+    for levels in itertools.product((0.0, 0.5, 1.0), repeat=n):
+        energy, cost = 500.0, 0.0
+        for step, level in enumerate(levels):
+            stage = solve_daily_targets(
+                problem.horizon(step, 1), initial_energy_wh=energy, target_levels=[level], free_terminal=True
+            )
+            energy, cost = stage.end_energy_wh, cost + stage.stage_cost
+        costs.append(cost)
+    assert plan.stage_cost == pytest.approx(min(costs), abs=1e-4)
+    assert len(set(plan.targets)) > 1
+
+
+def test_a_plan_counts_every_stage_it_plans():
+    """An hour that starts between the energies that were run once ended where no cost was known, and cost nothing."""
+    rng, n = np.random.default_rng(51), 24
+    hours = np.arange(n)
+    problem = DailyTargetProblem(
+        pv_dc_w=np.round(np.maximum(0, 2500 * np.sin((hours - 6) / 12 * np.pi)) * rng.uniform(0, 1), 0),
+        load_w=rng.integers(1, 30, n) * 100.0,
+        temperature_c=np.full(n, 25.0),
+        import_price_per_kwh=rng.integers(1, 40, n) / 100.0,
+        export_price_per_kwh=rng.integers(0, 10, n) / 100.0,
+        day_starts=tuple(range(n + 1)),
+        instructions=DispatchInstructions(np.ones(n, bool), np.ones(n), np.ones(n), 0.95, np.inf),
+        battery_config=BatteryConfig(
+            nominal_energy_wh=5000.0,
+            inverter_ac_capacity_w=3000.0,
+            coupling="ac",
+            battery_inverter_ac_capacity_w=2500.0,
+            battery_inverter_efficiency=0.95,
+        ),
+        hours_per_step=1.0,
+        soh_fraction=0.76,
+    )
+    plan = solve_daily_targets(problem, initial_energy_wh=1500.0, free_terminal=True)
+    energy, cost = 1500.0, 0.0
+    for step, level in enumerate(plan.targets):
+        hour = solve_daily_targets(
+            problem.horizon(step, 1), initial_energy_wh=energy, target_levels=[level], free_terminal=True
+        )
+        energy, cost = hour.end_energy_wh, cost + hour.stage_cost
+    assert (plan.stage_cost, plan.end_energy_wh) == pytest.approx((cost, energy))

@@ -1777,8 +1777,9 @@ date,import_price_per_kwh,export_price_per_kwh
 - Without `[smart_charging]` the battery covers the load as always, and the prices
   change only the bill. With `mode = "daily_persistence"` BREOS plans each hour of
   the next day at local midnight: charge from the grid, hold, or serve the load.
-  It knows the prices of that day, and takes the PV and the load of the day before
-  as its forecast. The other modes follow named periods and do not work here.
+  It knows the prices of that day, and prepares for the PV and the load of the last
+  ten days at once; see [A plan for each hour](#a-plan-for-each-hour). The other
+  modes follow named periods and do not work here.
 - Prices can be negative. BREOS still exports PV at a negative price, and the
   household pays for it.
 - A typical weather year has no link with the prices of a real year: cheap sunny or
@@ -2443,7 +2444,8 @@ booleans or `2.0`), `wear_cost_per_kwh` is a number of at least 0 (see
 "Wear cost in the planner" below), and `decision_boundary` is `"civil_day"`
 or `"charge_window_start"` (see "Deciding at the start of each charge
 window" below); `fixed_target`,
-`discharge_only` and `disabled` refuse every planner setting. `target_levels = 1` is valid and selects the sole target 0.
+`discharge_only` and `disabled` refuse every planner setting. `target_levels = 1` is valid and selects the sole target 0, except with
+`target_interval = "hour"`.
 With `forecast = "persistence"` or `"weather"`, the run sets no grid target
 until one complete local day has been observed
 (`warm_start_policy = "no_grid_until_one_complete_local_day"`); PV charging
@@ -2523,12 +2525,11 @@ the run, several hundred times a day, so the mode is much slower than
 `fixed_target`. Use `execution_backend = "numba"` (the `breos[fast]` extra); the Python
 backend at 15 minutes gives a warning.
 
-#### One target for each hour
+#### A plan for each hour
 
-`target_interval = "hour"` plans a target for each hour of the day instead of one
-for the whole day. The planner still decides at local midnight, on the same
-forecast. List every period in both lists, so that each hour can charge, hold or
-discharge:
+`target_interval = "hour"` plans each hour of the day instead of one target for the
+whole day. The planner still decides at local midnight. List every period in both
+lists, so that each hour can charge, hold or discharge:
 
 ```toml
 [smart_charging]
@@ -2540,20 +2541,31 @@ overlap_policy = "hold_target"
 grid_charge_efficiency = 0.95
 ```
 
-In each hour the grid charges the battery up to the target when it holds less, and
-the battery serves the load down to the target when it holds more. A target of 0
-is self-consumption.
+Each hour gets a reserve and, where buying pays, a grid target. The battery serves
+the load down to the reserve. The grid charges it up to the target. A reserve of 0
+with no target is self-consumption.
+
+This is another planner than the one for daily targets. It does not repeat
+yesterday. It prepares for the last ten local days at once, the recent ones counting
+more, and picks the orders that are cheapest on average:
 
 - It can buy in the cheapest hours only, and keep energy for the dearest ones.
-- A run takes longer than with one target per day: use
-  `execution_backend = "numba"`. One design of a sizing search takes about 20 s
-  for 20 years at hourly resolution, so check the chosen designs with it, not
-  the whole search.
-- At 15-minute resolution the four steps of an hour share its target.
+- It looks two days ahead, or one with [`tariff.price_file`](#hourly-prices-from-a-file).
+  Set `forecast_horizon_days = 1` to plan today alone.
+- Energy left at the end of the plan has no value to it.
+- With `forecast = "weather"` it plans on the forecast plus the errors that the
+  forecast made on the last 28 days, with the load of those days.
+- `target_levels` (at least 2) is also its grid of stored energy, so it does not take
+  `soc_states`.
+- At 15-minute resolution the four steps of an hour share its orders, and their mean
+  price decides.
+- It assumes constant efficiencies and power limits. The run itself uses the full
+  battery and inverter models.
 - It does not work with `decision_boundary = "charge_window_start"` or with
   `[export].site_import_limit_kva`.
-- `provenance.smart_charging` records `target_interval` and planner version
-  `"3"`. Runs with one target per day keep their record.
+- `provenance.smart_charging` records `target_interval`, `past_days`,
+  `past_day_weight` and planner version `"4"`. Runs with one target per day keep
+  their record.
 
 #### Wear cost in the planner
 

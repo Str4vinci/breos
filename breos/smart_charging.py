@@ -281,10 +281,13 @@ class SmartChargingSpec:
         check_mode_settings(self.mode, given, self.battery_coupling, self.forecast)
         if self.mode in PLANNER_MODES:
             for name, (default, minimum) in PLANNER_SETTINGS.items():
+                if name == "soc_states" and self.target_interval == "hour":
+                    continue
                 value = default if getattr(self, name) is None else getattr(self, name)
                 if isinstance(value, bool) or not isinstance(value, Integral) or value < minimum:
                     raise ValueError(f"'smart_charging.{name}' must be an integer of at least {minimum}")
                 object.__setattr__(self, name, int(value))
+            check_hourly_settings(self.target_interval, self.target_levels, self.soc_states, self.forecast_horizon_days)
             wear = 0.0 if self.wear_cost_per_kwh is None else self.wear_cost_per_kwh
             object.__setattr__(self, WEAR_COST_KEY, number(minimum=0.0)(wear, f"smart_charging.{WEAR_COST_KEY}"))
             boundary = "civil_day" if self.decision_boundary is None else self.decision_boundary
@@ -335,6 +338,22 @@ def check_target_interval(interval: str | None, decision_boundary: str | None) -
             f"'smart_charging.{TARGET_INTERVAL_KEY}' = 'hour' plans each civil day; remove "
             f"smart_charging.{DECISION_BOUNDARY_KEY} = 'charge_window_start'"
         )
+
+
+def check_hourly_settings(interval: Any, target_levels: Any, soc_states: Any, horizon_days: Any) -> None:
+    """Raise ValueError for a planner setting that the hourly plan does not take (ADR 0002 A22); None is unset."""
+    if interval != "hour":
+        return
+    hourly = f"with smart_charging.{TARGET_INTERVAL_KEY} = 'hour'"
+    if soc_states is not None:
+        raise ValueError(
+            f"'smart_charging.soc_states' has no effect {hourly}, whose target_levels are its stored-energy grid; "
+            "remove it"
+        )
+    if target_levels is not None and target_levels < 2:
+        raise ValueError(f"'smart_charging.target_levels' must be at least 2 {hourly}")
+    if horizon_days is not None and horizon_days not in (1, 2):
+        raise ValueError(f"'smart_charging.forecast_horizon_days' must be 1 or 2 {hourly}")
 
 
 def check_overlap_policy(mode: str, policy: str) -> None:

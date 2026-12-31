@@ -400,7 +400,6 @@ SCENARIOS |= {
             "mode": "daily_persistence",
             "grid_charge_efficiency": 0.95,
             "target_levels": 5,
-            "soc_states": 7,
         },
     },
     # Twelve monthly targets on one tariff, then self-consumption on a flat one.

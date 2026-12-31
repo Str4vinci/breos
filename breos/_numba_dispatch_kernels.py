@@ -41,7 +41,7 @@ from numba import njit
 from numba.core.options import DefaultOptions
 from numba.extending import register_jitable
 
-from breos import _dispatch
+from breos import _dispatch, _hourly_plan
 from breos.degradation import _rainflow_kernel
 
 # These functions use the arrays they are given and allocate none, so they are built without Numba's
@@ -85,6 +85,10 @@ for _helper in (
 _dispatch_day_kernel = njit(cache=True, nogil=True, **_OPTIONS)(_dispatch._dispatch_day)
 # This one allocates its work arrays.
 _dispatch_day_candidates_kernel = njit(cache=True, fastmath=False, nogil=True)(_dispatch._dispatch_day_candidates)
+for _plan_helper in (_hourly_plan.stage_flows, _hourly_plan.cost_at):
+    register_jitable(**_OPTIONS)(_plan_helper)
+
+_hourly_plan_kernel = njit(cache=True, nogil=True, **_OPTIONS)(_hourly_plan.plan_stages)
 _dc_ac_steps_kernel = njit(cache=True, nogil=True, **_OPTIONS)(_dispatch._dc_ac_steps)
 
 for _rainflow_helper in (_rainflow_kernel._emit_cycle, _rainflow_kernel._push_reversal):
