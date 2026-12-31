@@ -42,9 +42,8 @@ from breos.pv.shading import (
     as_shading_table,
 )
 from breos.pv.tracker_shading import DualAxisLayout
-from breos.pv_modules import PVModuleParams, get_module
+from breos.pv_modules import DEFAULT_MODULE, PVModuleParams, get_module
 from breos.solar import (
-    _DEFAULT_MODULE,
     _cec_diode_parameters,
     _get_cec_params,
     _irradiance_at_panel,
@@ -97,7 +96,7 @@ class PreparedSite:
         *,
         tilt: float | None = None,
         azimuth: float | None = None,
-        module: str | PVModuleParams = _DEFAULT_MODULE,
+        module: str | PVModuleParams = DEFAULT_MODULE,
         tracking: str = "fixed",
         axis_tilt: float = 0.0,
         axis_azimuth: float | None = None,

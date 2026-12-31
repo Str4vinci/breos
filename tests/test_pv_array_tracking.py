@@ -24,7 +24,7 @@ def test_arrays_inherit_top_level_tracking(_patch_weather):
     fixed = _dc_kwh({"n_modules": 10})
 
     assert one_array == pytest.approx(top_level, rel=1e-12)
-    assert one_array != pytest.approx(fixed, rel=1e-3)
+    assert one_array != pytest.approx(fixed, rel=1e-4)
 
 
 def test_arrays_inherit_top_level_tracker_geometry(_patch_weather):

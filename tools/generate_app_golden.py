@@ -65,6 +65,8 @@ EXCLUDED_PATTERN = re.compile(r"(?:^|\.)model_profile\.|\.(?:message|label)$|\.p
 _COMMON = {
     "location": "porto",
     "n_modules": 8,
+    # Named, so the stored results do not follow the default module.
+    "pv_module": "Suntech_STP550S_STC",
     "annual_consumption_kwh": 4000,
     "start_date": "2025-01-01",
     "projection_years": 3,
@@ -297,6 +299,7 @@ SCENARIOS |= {
             {
                 "id": "shared-roof",
                 "n_modules": 12,
+                "pv_module": "Suntech_STP550S_STC",
                 "ownership": {"home-pv": 0.7, "home-load": 0.3},
                 "cost_preset": "residential_pt",
                 "costs": {"electricity_cost": 0.20, "daily_power_cost": 0.0},
@@ -308,6 +311,7 @@ SCENARIOS |= {
                 "coefficient": 0.35,
                 "annual_consumption_kwh": 3500,
                 "n_modules": 6,
+                "pv_module": "Suntech_STP550S_STC",
                 "battery_kwh": 5,
                 "cost_preset": "residential_pt",
                 "tariff": {**_TOU, "import_prices": {"peak": 0.28, "off_peak": 0.11}, "fixed_charge_per_day": 0.25},

@@ -7,9 +7,12 @@ import pytest
 pytest.importorskip("pymoo")
 
 from breos.optimization import (
+    DEFAULT_MODULE_AREA,
     SolarDesignProblem,
+    _module_area,
     optimize_system_multi_objective,
 )
+from breos.pv_modules import DEFAULT_MODULE, get_module
 from breos.solar import _apply_pvwatts_loss_series, calculate_pv_production_dc
 from tests.conftest import _stub_projection_balance, declare_instant_at_labels
 
@@ -75,6 +78,14 @@ def test_solar_design_problem_area_constraint_uses_pv_dimensions(monkeypatch, ti
     problem._evaluate(np.array([2.0, 0.0, 10.0], dtype=float), out)
 
     assert out["G"][1] == pytest.approx(2.0)
+
+
+def test_a_module_without_dimensions_takes_its_area_from_its_efficiency():
+    trina = get_module(DEFAULT_MODULE)
+    assert _module_area({}, trina) == pytest.approx(1.762 * 1.134, rel=2e-3)
+    assert _module_area({}, get_module("Suntech_STP550S_STC")) == pytest.approx(1.134 * 2.278, rel=1e-3)
+    assert _module_area({}, get_module("Generic_400W")) == DEFAULT_MODULE_AREA
+    assert _module_area({"module_width_m": 1.0, "module_length_m": 2.0}, trina) == 2.0
 
 
 def test_the_search_bounds_and_tilt_floor_are_the_resolved_ones(tiny_inputs):

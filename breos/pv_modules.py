@@ -8,18 +8,18 @@ Usage:
     from breos.pv_modules import get_module, list_modules
 
     # Get a pre-defined module
-    pv_params = get_module("Suntech_STP550S_STC")
+    pv_params = get_module("Trina_TSM_460NEG9R28")
 
     # List available modules
     list_modules()
 
     # Override a parameter
-    custom = get_module("Suntech_STP550S_STC")
-    custom.Mpp = 545  # Slightly different power (must stay within 2% of Vmp * Imp)
+    custom = get_module("Trina_TSM_460NEG9R28")
+    custom.Mpp = 455  # Slightly different power (must stay within 2% of Vmp * Imp)
 
     # Change the STC point together
     from dataclasses import replace
-    resized = replace(custom, Mpp=560, Vmp=42.4, Imp=13.21)
+    resized = replace(custom, Mpp=470, Vmp=46.1, Imp=10.20)
 """
 
 import json
@@ -243,6 +243,30 @@ class PVModuleParams:
 
 
 MODULES: Dict[str, PVModuleParams] = {
+    # -------------------------------------------------------------------------
+    # 460 W home panel, 1762 x 1134 mm: the default. Trina Vertex S+
+    # TSM-NEG9R.28, 460 W class, datasheet TSM_DE_2026_A:
+    # https://www-cdn.trinasolar.com/wwwstorage/sites/8/260227_Datasheet_Vertex-S_NEG9R.28_DE_2026_A_web.pdf
+    # -------------------------------------------------------------------------
+    "Trina_TSM_460NEG9R28": PVModuleParams(
+        Mpp=460,
+        Vmp=45.4,
+        Imp=10.14,
+        Voc=53.8,
+        Isc=10.81,
+        celltype="monoSi",
+        Module_Efficiency=0.230,
+        T_Pmax_pct=-0.29,
+        T_Voc_pct=-0.24,
+        T_Isc_pct=0.04,
+        # 144 cells at a 53.8 V open circuit are 72 in series.
+        N_Cells=144,
+        cell_strings_in_parallel=2,
+        NOCT=43.0,
+        Max_System_Voltage=1500.0,
+        Max_Series_Fuse_A=25.0,
+        Name="Trina Vertex S+ TSM-460NEG9R.28",
+    ),
     "Suntech_STP550S_STC": PVModuleParams(
         Mpp=550,  # W - Maximum Power Point
         Vmp=42.05,  # V - Voltage at MPP
@@ -333,6 +357,9 @@ MODULES: Dict[str, PVModuleParams] = {
     ),
 }
 
+# The module of a setup that names none.
+DEFAULT_MODULE = "Trina_TSM_460NEG9R28"
+
 
 def get_module(name: str) -> PVModuleParams:
     """
@@ -348,9 +375,9 @@ def get_module(name: str) -> PVModuleParams:
         KeyError: If module name not found
 
     Example:
-        >>> pv_params = get_module("Suntech_STP550S_STC")
+        >>> pv_params = get_module("Trina_TSM_460NEG9R28")
         >>> pv_params.Mpp
-        550
+        460
     """
     name_lower = name.lower()
     for key, value in MODULES.items():
@@ -371,7 +398,7 @@ def list_modules() -> List[str]:
 
     Example:
         >>> list_modules()
-        ['Suntech_STP550S_STC', 'Erlangen_445W', 'Generic_400W', 'Generic_600W_Bifacial']
+        ['Trina_TSM_460NEG9R28', 'Suntech_STP550S_STC', 'Erlangen_445W', 'Generic_400W', 'Generic_600W_Bifacial']
     """
     return list(MODULES.keys())
 

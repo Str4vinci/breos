@@ -94,7 +94,7 @@ is a `breos run` option that overrides the config file.
 | `pv_arrays` | `None` | — | List of arrays, each with at least `modules`; other keys inherit from the top level. The array module total replaces `n_modules`; see [`[[pv_arrays]]`](#pv_arrays) |
 | `pv_degradation_rate` | `0.005` | `--pv-degradation-rate` | Annual PV degradation rate, compounded and counted from the start of each year, so year 1 has none unless an array sets `age_years`; see [Module aging](../api/pv.md#module-aging) |
 | `pv_loss_overrides` | `None` | — | Per-component overrides (percent) for the fixed PVWatts system losses, e.g. `{"shading": 0.0}` |
-| `pv_module` | `None` | `--pv-module` | Module key from the built-in catalogue. `None` uses the catalogue's first entry, `Suntech_STP550S_STC` |
+| `pv_module` | `None` | `--pv-module` | Module key from the built-in catalogue. `None` uses `Trina_TSM_460NEG9R28`, a 460 W home panel |
 | `pv_strings` | `None` | — | String topology: which modules of which array connect to which inverter input; see [`[[pv_strings]]`](#pv_strings). Set with `inverters` and `electrical_environment` |
 | `pvrow_height` | `None` | `--pvrow-height` | Height of the PV row center above ground; required by `"infinite_sheds"`, in the same unit as `pvrow_pitch` |
 | `pvrow_pitch` | `None` | `--pvrow-pitch` | Distance between adjacent PV rows; required by `"infinite_sheds"`, in the same unit as `pvrow_height` |

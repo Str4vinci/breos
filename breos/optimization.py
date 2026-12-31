@@ -175,6 +175,7 @@ def _serial_elementwise_runner(func: Callable[[Any], Any], args: list[Any]) -> l
     return [func(arg) for arg in args]
 
 
+# For a module whose size and efficiency are both unknown.
 DEFAULT_MODULE_AREA = 1.134 * 2.278
 
 
@@ -184,12 +185,12 @@ def _pv_params_from_config(params: Dict[str, Any]) -> PVModuleParams:
     return PVModuleParams(**{**defaults, **params})
 
 
-def _module_area(pv: Mapping[str, Any]) -> float:
-    """One module's footprint in m²: ``dimensions``, else the two flat keys, else the default."""
+def _module_area(pv: Mapping[str, Any], module: PVModuleParams) -> float:
+    """One module's footprint in m²: ``dimensions``, else the two flat keys, else from its power and efficiency."""
     dimensions = pv.get("dimensions") or {"width": pv.get("module_width_m"), "length": pv.get("module_length_m")}
     missing = [key for key in ("length", "width") if dimensions.get(key) is None]
     if len(missing) == 2:
-        return DEFAULT_MODULE_AREA
+        return module.Mpp / (1000.0 * module.Module_Efficiency) if module.Module_Efficiency else DEFAULT_MODULE_AREA
     if missing:
         raise ValueError(f"PV module dimensions missing required key(s): {missing[0]}")
     area = float(dimensions["width"]) * float(dimensions["length"])
@@ -1343,7 +1344,7 @@ class _DesignStudy:
             houseload=houseload,
             pricing=pricing,
             pv_params=pv_params,
-            module_area_m2=_module_area(pv_cfg),
+            module_area_m2=_module_area(pv_cfg, pv_params),
             model_options=model_options,
             solar_position=solar_position,
             # The inverter each design pays for is the one that clips its

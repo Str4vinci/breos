@@ -1,8 +1,12 @@
 """Tests for the PV module catalog."""
 
+import inspect
+
 import pytest
 
-from breos.pv_modules import MODULES, get_module, get_module_info
+from breos.app_config import default_module_key
+from breos.prepared_site import PreparedSite
+from breos.pv_modules import DEFAULT_MODULE, MODULES, get_module, get_module_info
 
 
 class TestCatalog:
@@ -12,6 +16,13 @@ class TestCatalog:
         module.T_Pmax_pct = -0.5
         assert MODULES["Suntech_STP550S_STC"].Mpp == 550
         assert MODULES["Suntech_STP550S_STC"].gamma_pmp_effective == pytest.approx(-0.34)
+
+    def test_the_app_and_the_pv_functions_share_one_default(self):
+        assert default_module_key() == DEFAULT_MODULE
+        assert inspect.signature(PreparedSite.orientation).parameters["module"].default == DEFAULT_MODULE
+        module = get_module(DEFAULT_MODULE)
+        # Trina TSM-460NEG9R.28, datasheet TSM_DE_2026_A.
+        assert (module.Mpp, module.Module_Efficiency, module.NOCT) == (460, 0.230, 43.0)
 
     def test_unknown_module_error_lists_available(self):
         with pytest.raises(KeyError, match="not found. Available:"):

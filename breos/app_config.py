@@ -101,7 +101,7 @@ from breos.pv.model_options import PER_ARRAY_MODEL_OPTION_KEYS, is_valid_albedo,
 from breos.pv.shading import ShadingTable
 from breos.pv.temperature import validate_temperature_inputs
 from breos.pv.tracker_shading import MAX_TRACKERS_PER_DIRECTION, DualAxisLayout
-from breos.pv_modules import MODULES, PVModuleParams, catalogue_snapshot, get_module
+from breos.pv_modules import DEFAULT_MODULE, MODULES, PVModuleParams, catalogue_snapshot, get_module
 from breos.resources import load_config_json
 from breos.smart_charging import (
     DECISION_BOUNDARIES,
@@ -579,7 +579,7 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         check=optional(_module_key),
         default=None,
         cli_help="PV module catalogue key.",
-        doc="Module key from the built-in catalogue. `None` uses the catalogue's first entry, `Suntech_STP550S_STC`",
+        doc="Module key from the built-in catalogue. `None` uses `Trina_TSM_460NEG9R28`, a 460 W home panel",
         summary="pv.module",
     ),
     "load_profile": AppConfigField(
@@ -1978,14 +1978,8 @@ def merge_defaults(config: dict[str, Any]) -> dict[str, Any]:
 
 
 def default_module_key() -> str:
-    """Return the catalog key used when a config names no PV module.
-
-    ``DEFAULTS["pv_module"]`` is ``None`` rather than a key, so the real
-    default is the catalog's insertion order. Resolving it here keeps the
-    validation, resolution, and results layers from each re-deriving it and
-    silently disagreeing if the catalog is reordered.
-    """
-    return next(iter(MODULES))
+    """Return the catalog key used when a config names no PV module."""
+    return DEFAULT_MODULE
 
 
 # Tracker geometry, inherited by every tracking array that does not set it.

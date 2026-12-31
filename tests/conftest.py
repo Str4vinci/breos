@@ -311,6 +311,7 @@ def tou_optimizer_case(monkeypatch):
     monkeypatch.setattr(optimization, "_layout_dc_production", lambda arrays, array_dc: pv.copy())
     config = {
         "location": {"latitude": 41.15, "longitude": -8.61, "timezone": "Europe/Lisbon", "altitude": 100},
+        "pv": {"module": "Suntech_STP550S_STC"},
         "simulation": {"resolution": "h", "years_projection": 2},
         "financials": {"inflation_rate": 0.02, "discount_rate": 0.05},
         "battery": {"temperature": 20.0},

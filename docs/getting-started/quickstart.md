@@ -20,24 +20,25 @@ After a few seconds the terminal shows a summary of the run. Below a header
 line with the BREOS version, the location and the weather source, it reads:
 
 ```text
-System: 5.5 kWp PV (10 modules), 4.4 kW inverter, 5 kWh battery (DC)
+System: 4.6 kWp PV (10 modules), 3.7 kW inverter, 5 kWh battery (DC)
 
 Year 1 energy
-  PV delivered (AC)             7968 kWh
+  PV delivered (AC)             6718 kWh
   House load                    4000 kWh
-  Self-consumed PV              3094 kWh       38.8 % of delivered PV
-  Grid import                    903 kWh       77.4 % grid independence
-  Grid export                   4875 kWh
+  Self-consumed PV              3029 kWh       45.1 % of delivered PV
+  Grid import                    967 kWh       75.8 % grid independence
+  Grid export                   3689 kWh
 
 Battery over 20 years
-  Health at the end             88.1 %         replaced in year 17
+  Health at the end             90.2 %         replaced in year 17
 
 Economics, 20 years, EUR, 3 % discount rate
   Prices from               cost preset residential_pt
-  Investment                    7788 EUR
-  Net present value             1538 EUR
-  Discounted payback              18 years
-  LCOE                         0.106 EUR/kWh
+  Investment                    7602 EUR
+  Net present value              967 EUR
+  Discounted payback              19 years
+  Yearly return                  4.6 %
+  LCOE                         0.123 EUR/kWh
 ```
 
 Your last digits can differ: PVGIS updates its typical year from time to

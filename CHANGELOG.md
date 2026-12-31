@@ -76,6 +76,15 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 
 ### Changed
 
+- A setup that names no solar panel now gets a 460 W home panel of 1762 × 1134 mm,
+  `Trina_TSM_460NEG9R28`, instead of the 550 W `Suntech_STP550S_STC`, a large
+  commercial format. The same number of panels gives about 16 % less power: ten
+  panels are 4.6 kWp, not 5.5. Set `pv_module = "Suntech_STP550S_STC"`
+  (`[pv] module` in the optimizer) for the results of 0.10. The PV functions and
+  `PreparedSite.orientation` have the same default, in place of `Generic_400W`.
+- Without module dimensions, the optimizer takes the panel area from its power and
+  efficiency. Before, every panel counted as 2.58 m². `Generic_600W_Bifacial` is now
+  2.83 m². Panels without an efficiency still count as 2.58 m².
 - BREOS no longer buys a replacement battery in the last three years of the
   project. The old battery stays in service below its end-of-life threshold.
   Before, a battery that wore out a few months before the end was replaced at

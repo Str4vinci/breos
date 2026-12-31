@@ -23,6 +23,7 @@ from tests.backend_parity import needs_numba  # noqa: E402
 
 RUN = {"pop_size": 4, "n_gen": 3, "seed": 2}
 CONFIG = {
+    "pv": {"module": "Suntech_STP550S_STC"},
     "location": {"latitude": 41.15, "longitude": -8.61, "timezone": "UTC"},
     "constraints": {"budget": 100000.0, "max_area_m2": 100.0, "max_modules": 12, "max_battery_kwh": 4.0},
     "simulation": {"resolution": "h", "years_projection": 3},

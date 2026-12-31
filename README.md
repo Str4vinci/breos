@@ -42,17 +42,17 @@ The run fetches a typical weather year from PVGIS and prints a summary:
 
 ```text
 Year 1 energy
-  PV delivered (AC)             7968 kWh
+  PV delivered (AC)             6718 kWh
   House load                    4000 kWh
-  Self-consumed PV              3094 kWh       38.8 % of delivered PV
-  Grid import                    903 kWh       77.4 % grid independence
-  Grid export                   4875 kWh
+  Self-consumed PV              3029 kWh       45.1 % of delivered PV
+  Grid import                    967 kWh       75.8 % grid independence
+  Grid export                   3689 kWh
 ...
 Economics, 20 years, EUR, 3 % discount rate
   Prices from               cost preset residential_pt
-  Investment                    7788 EUR
-  Net present value             1538 EUR
-  Discounted payback              18 years
+  Investment                    7602 EUR
+  Net present value              967 EUR
+  Discounted payback              19 years
 ```
 
 Add `--output result.json` to save every result field. The

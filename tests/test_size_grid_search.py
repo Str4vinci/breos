@@ -95,8 +95,8 @@ def test_the_grid_covers_the_sizes_of_each_layout_at_a_usual_orientation(search,
 
 
 def test_a_tight_limit_moves_the_grid_inside_it(search):
-    # Room for 7 modules of 2.58 m2, of the 60 that max_modules allows.
-    result = search({"constraints": {"max_modules": 60, "max_area_m2": 20.0}, "optimization": {"max_designs": 60}})
+    # Room for 7 modules of 2.0 m2, of the 60 that max_modules allows.
+    result = search({"constraints": {"max_modules": 60, "max_area_m2": 15.0}, "optimization": {"max_designs": 60}})
 
     evaluated = result.details["evaluated"]
     assert set(evaluated["Modules"].iloc[: result.details["size_grid"]["grid_designs"]]) == {1, 2, 3, 4, 5, 6, 7}

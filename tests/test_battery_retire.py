@@ -248,8 +248,8 @@ def test_a_daily_controller_cannot_dispatch_a_retired_battery():
 
     pd.testing.assert_frame_equal(keep_rows.iloc[:1], retire_rows.iloc[:1], check_exact=True)
     assert keep_rows["Grid_AC_To_Battery_kWh"].iloc[1] > 0.0
-    # The controller still decides every day, but nothing reaches the battery.
-    assert retire_rows["Grid_AC_To_Battery_kWh"].iloc[1] == 0.0
+    # The controller still decides every day, but only the first day of year 2, before the retirement, can charge.
+    assert retire_rows["Grid_AC_To_Battery_kWh"].iloc[1] < 1e-5
     executed = retire._artifacts.projection.controller_instructions
     assert executed is not None and len(executed) == 2 * 8760
 

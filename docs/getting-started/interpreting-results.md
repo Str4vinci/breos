@@ -837,11 +837,11 @@ saved run of the quickstart system; your own values depend on the weather and
 the prices:
 
 ```python
-{"year": 0, "balance": -7788.41, "reference": 0.0}
-{"year": 1, "balance": -7048.55, "reference": 0.0, "cost_with_system": 8046.82,
+{"year": 0, "balance": -7602.13, "reference": 0.0}
+{"year": 1, "balance": -6941.66, "reference": 0.0, "cost_with_system": 7939.93,
  "cost_without_system": 998.28, "no_system_cost_import": 861.2,
- "no_system_cost_fixed_charge": 167.02, "cost_import": 180.24,
- "revenue_export": 181.1, "cost_operation": 100.0, "cost_fixed_charge": 167.02,
+ "no_system_cost_fixed_charge": 167.02, "cost_import": 208.18,
+ "revenue_export": 127.26, "cost_operation": 100.0, "cost_fixed_charge": 167.02,
  "cost_replacement": 0.0, "replacement_time_years": None,
  "cost_inverter_replacement": 0.0}
 # ...

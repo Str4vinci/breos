@@ -115,6 +115,7 @@ def test_a_retired_pack_is_out_of_service_and_keeps_its_last_state():
 def test_a_kept_pack_at_zero_health_is_retired(model, years, zero_year):
     app, frames = _app_with_frames(
         projection_years=years,
+        pv_module="Suntech_STP550S_STC",
         battery_enable_replacement=False,
         degradation_engine="blast",
         blast_model=model,

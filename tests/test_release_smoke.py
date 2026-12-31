@@ -76,7 +76,7 @@ def test_montecarlo_example_config_smoke(tmp_path, write_multiyear_weather):
     for key in ("load_uncertainty", "load_distribution", "target_year", "seed", "collect_yearly", "n_procs"):
         assert settings[key] == section[key], key
     assert provenance["available_weather_years"] == [2021]
-    assert provenance["resolved_config"]["pv_module"] == "Suntech_STP550S_STC"
+    assert provenance["resolved_config"]["pv_module"] == "Trina_TSM_460NEG9R28"
     assert provenance["weather_file_sha256"] == hashlib.sha256(weather_file.read_bytes()).hexdigest()
 
 

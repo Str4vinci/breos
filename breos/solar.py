@@ -63,7 +63,7 @@ from breos.pv.model_options import (
 from breos.pv.shading import CIRCUMSOLAR_MODELS, ArrayShading, ModuleMeanShading, PanelShade, as_shading_table
 from breos.pv.temperature import calculate_cell_temperature
 from breos.pv.tracker_shading import DualAxisLayout
-from breos.pv_modules import PVModuleParams, get_module
+from breos.pv_modules import DEFAULT_MODULE, PVModuleParams, get_module
 from breos.utils import (
     IRRADIANCE_COLUMN_ALIASES,
     MET_COLUMN_ALIASES,
@@ -74,7 +74,6 @@ from breos.utils import (
 from breos.weather import validate_weather_irradiance
 
 # The module an entry point models when it is given none.
-_DEFAULT_MODULE = "Generic_400W"
 _TRACKERS = ("single_axis", "dual_axis")
 
 # Module-level cache for CEC model parameters (depends only on module specs, not weather)
@@ -1116,7 +1115,7 @@ def _one_array_breakdown(
     """
     options = dict(model_kwargs)
     grid = _prepare_solarpos_and_weather(weather_data, location, freq, options.pop("solar_position"))
-    array = _PVArray(n_modules, pv_params if pv_params is not None else get_module(_DEFAULT_MODULE), options, **mount)
+    array = _PVArray(n_modules, pv_params if pv_params is not None else get_module(DEFAULT_MODULE), options, **mount)
     return _array_breakdown(
         grid,
         array,
@@ -1451,7 +1450,7 @@ def calculate_pv_production_ac(
     model_kwargs = _model_option_kwargs(locals())
 
     if pv_params is None:
-        pv_params = get_module(_DEFAULT_MODULE)
+        pv_params = get_module(DEFAULT_MODULE)
 
     dc_power = calculate_pv_production_dc(
         weather_data=weather_data,
@@ -1644,7 +1643,7 @@ def _configured_array(
         if arr.get(chosen) is not None and arr.get(other) is None and other in options:
             options[other] = None
     if pv_params is None:
-        pv_params = get_module(arr.get("module", _DEFAULT_MODULE))
+        pv_params = get_module(arr.get("module", DEFAULT_MODULE))
     tracking = arr.get("tracking", "fixed")
     shading = arr.get("shading")
     if tracking == "fixed":

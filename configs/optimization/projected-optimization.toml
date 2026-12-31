@@ -30,9 +30,9 @@ timezone = "Europe/Lisbon"
 name = "Porto, Portugal"
 
 [pv]
-module = "Suntech_STP550S_STC"   # `breos list modules` shows the catalogue
+module = "Trina_TSM_460NEG9R28"   # `breos list modules` shows the catalogue
 module_width_m = 1.134
-module_length_m = 2.278
+module_length_m = 1.762
 degradation_rate = 0.005         # fraction per year
 # tracking = "single_axis"       # or "dual_axis": every design is on that tracker; remove [mode]
 
