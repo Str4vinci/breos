@@ -50,7 +50,7 @@ LAM_SOC_EXPONENT_N = 0.75  # Assumed, the same as NAUMANN_SOC_EXPONENT_N
 
 # === Laboratory storage fit, three LFP cell types ===
 # One power law fitted to the storage tests of Lam et al. (2025), two cell types
-# for up to 7.8 years at 24 and 45 °C, and of Naumann et al. (2018), one cell
+# for up to 7.8 years at 24 °C and 4.3 at 45 °C, and of Naumann et al. (2018), one cell
 # type for up to 2.4 years at 0 to 40 °C. The capacity lost to the check-up cycles
 # is counted with Naumann's cycle law. Ea, b and the SOC response are shared; k0
 # is the cell type's own. The central k0 is the geometric mean of the two

@@ -11,6 +11,7 @@ import pytest
 import breos.app as app_module
 from breos.app import App
 from breos.app_config import merge_defaults, validate_config
+from breos.degradation.native import CALENDAR_PARAMETERS
 
 _SIX_MODULE_BASE = {"location": "porto", "n_modules": 6, "annual_consumption_kwh": 3000}
 
@@ -662,6 +663,22 @@ def test_native_result_reports_the_normalised_calendar_model(_patch_weather, spe
 
     assert result["degradation"]["model_key"] == "naumann_lam"
     assert result["provenance"]["resolved_config"]["calendar_model"] == "naumann_lam"
+
+
+def test_the_laboratory_calendar_models_age_a_battery_in_their_order(_patch_weather):
+    def health(model):
+        app = App({**_SIX_MODULE_BASE, "battery_kwh": 5.0, "projection_years": 5, "calendar_model": model})
+        app.simulate()
+        degradation = app.result()["degradation"]
+        assert degradation["model_key"] == model
+        return degradation["final_soh_pct"]
+
+    low, middle, high = (health(model) for model in ("lfp_lab_low", "lfp_lab", "lfp_lab_high"))
+    assert low > middle > high
+    # The models differ in the rate only, so the losses keep the ratio of the rates.
+    rate = {model: CALENDAR_PARAMETERS[model][0] for model in ("lfp_lab_low", "lfp_lab", "lfp_lab_high")}
+    expected = (rate["lfp_lab_high"] - rate["lfp_lab"]) / (rate["lfp_lab"] - rate["lfp_lab_low"])
+    assert (middle - high) / (low - middle) == pytest.approx(expected, rel=0.03)
 
 
 def test_monthly_rows_follow_the_local_year_of_fixed_offset_weather(monkeypatch, synthetic_weather):
