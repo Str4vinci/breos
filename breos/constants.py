@@ -48,6 +48,22 @@ LAM_EA_J_MOL = 38500.0  # Activation Energy (0.4 eV converted to J/mol)
 LAM_EXPONENT_B = 0.75  # Time exponent (Based on Lam Fig 5A LFP cluster)
 LAM_SOC_EXPONENT_N = 0.75  # Assumed, the same as NAUMANN_SOC_EXPONENT_N
 
+# === Laboratory storage fit, three LFP cell types ===
+# One power law fitted to the storage tests of Lam et al. (2025), two cell types
+# for up to 7.8 years at 24 and 45 °C, and of Naumann et al. (2018), one cell
+# type for up to 2.4 years at 0 to 40 °C. The capacity lost to the check-up cycles
+# is counted with Naumann's cycle law. Ea, b and the SOC response are shared; k0
+# is the cell type's own. The central k0 is the geometric mean of the two
+# manufacturers; low and high are the slowest and the fastest cell type.
+# SOC stress = floor + (1 - floor) * SOC^n.
+LFP_LAB_K0_FRAC = 7.2773e-08
+LFP_LAB_LOW_K0_FRAC = 6.6210e-08
+LFP_LAB_HIGH_K0_FRAC = 8.7775e-08
+LFP_LAB_EA_J_MOL = 40660.0
+LFP_LAB_EXPONENT_B = 0.7434
+LFP_LAB_SOC_EXPONENT_N = 0.504
+LFP_LAB_SOC_FLOOR = 0.0473
+
 # === Naumann + Lam field-calibrated parameters v1 (15-min) ===
 # Selected by "naumann_lam_field_calibrated_v1" and the unversioned
 # "naumann_lam_field_calibrated", which stays v1 so that older configs give

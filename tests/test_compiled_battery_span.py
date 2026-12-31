@@ -56,6 +56,7 @@ CASES = {
     "retired": {"eol_percentage": 0.985, "enable_replacement": False, "skipped_replacement_action": "retire"},
     "too late to replace": {"eol_percentage": 0.98, "replacement_min_remaining_years": 0.6},
     "another calendar model": {"calendar_model": "naumann", "eol_percentage": 0.98},
+    "a calendar model with an SOC floor": {"calendar_model": "lfp_lab_high", "eol_percentage": 0.98},
     "two replacements at most": {"eol_percentage": 0.992, "replacement_limit": 2},
 }
 

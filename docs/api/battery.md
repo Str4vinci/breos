@@ -7,6 +7,8 @@ The default calendar model, `naumann_lam_field_calibrated_v2`, is the v2
 field-calibrated fit, with Lam `Ea`/`n` fixed and `k0`/`b` fitted to field
 data. `naumann_lam_field_calibrated_v1` and the unversioned
 `naumann_lam_field_calibrated` select the v1 fit, the default before 0.9.0.
+`lfp_lab`, `lfp_lab_low` and `lfp_lab_high` are fitted to laboratory storage
+tests of three LFP cell types.
 
 ## Configuration
 

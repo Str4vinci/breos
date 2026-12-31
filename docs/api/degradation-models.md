@@ -49,7 +49,7 @@ present value by thousands of euros. Run the study again with one of these
 models and report both results:
 
 ```toml
-calendar_model = "naumann"                 # native, based on Naumann's laboratory calendar fit
+calendar_model = "lfp_lab"                 # native, fitted to laboratory storage tests
 ```
 
 ```toml
@@ -64,11 +64,43 @@ models needed none. The
 gives the full comparison. No model in BREOS has a late-life knee or failures
 other than capacity fade.
 
+### The laboratory storage models
+
+`lfp_lab` is one calendar law fitted to the storage tests of three LFP cell
+types: two of [Lam et al. (2025)](https://doi.org/10.1016/j.joule.2024.11.013),
+stored for up to 7.8 years at 24 and 45 °C, and the cell of
+[Naumann et al. (2018)](https://doi.org/10.1016/j.est.2018.01.019), stored for
+up to 2.4 years at 0 to 40 °C. `lfp_lab` uses the middle ageing rate,
+`lfp_lab_low` that of the slowest cell type and `lfp_lab_high` that of the
+fastest. The three differ in that rate only. Run all three to see how much the
+choice of cell matters; they are not a confidence interval.
+
+| Test | Measured loss | `lfp_lab` | Low to high |
+| --- | ---: | ---: | ---: |
+| 180 Ah cells stored at 35 °C for 2.2 years, time average | 4.7 % | 5.1 % | 4.7 to 6.0 % |
+| The same cells stored at 50 °C, outside the fitted range | 9.3 % | 10.5 % | 9.6 to 12.5 % |
+
+These cells ([Yagci et al. 2025](https://doi.org/10.1016/j.est.2025.116774),
+[data](https://doi.org/10.5281/zenodo.22010995)) were not used in the fit, and
+their capacities were read only after the model was fixed. On the five home
+storage systems of the field data, `lfp_lab` predicts about 2 percentage points
+less loss than the capacity tests show, the default about 3 points more, and
+`naumann` about as much. After 20 years the quickstart home, without replacement, keeps:
+
+| Calendar model | State of health |
+| --- | ---: |
+| `naumann_lam_field_calibrated_v2` (default) | 66.5 % |
+| `naumann` | 77.9 % |
+| `lfp_lab_high` | 76.8 % |
+| `lfp_lab` | 79.4 % |
+| `lfp_lab_low` | 80.5 % |
+| `naumann_lam` | 82.2 % |
+
 ### Comparing charging targets and SOC windows
 
 Do not choose a charging target, a reserve or an SOC window with a native
 model alone. The default calendar model, `naumann` and `naumann_lam` assume
-that ageing grows with SOC^0.75. Laboratory tests of one LFP cell type at
+that ageing grows with SOC^0.75, and the `lfp_lab` models with about SOC^0.5. Laboratory tests of one LFP cell type at
 40 °C (Naumann et al. 2018) found it almost flat at medium SOC, so these
 models may overstate the ageing from holding more charge there. The v1 fit
 hardly responds to SOC.

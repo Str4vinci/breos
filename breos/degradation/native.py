@@ -25,6 +25,13 @@ from breos.constants import (
     LAM_EXPONENT_B,
     LAM_K0_FRAC,
     LAM_SOC_EXPONENT_N,
+    LFP_LAB_EA_J_MOL,
+    LFP_LAB_EXPONENT_B,
+    LFP_LAB_HIGH_K0_FRAC,
+    LFP_LAB_K0_FRAC,
+    LFP_LAB_LOW_K0_FRAC,
+    LFP_LAB_SOC_EXPONENT_N,
+    LFP_LAB_SOC_FLOOR,
     NAUMANN_EA_J_MOL,
     NAUMANN_EA_R_J_MOL,
     NAUMANN_EXPONENT_B,
@@ -53,16 +60,18 @@ _FIELD_CALIBRATED_V1 = (
     NAUMANN_LAM_FIELD_CALIBRATED_EA_J_MOL,
     NAUMANN_LAM_FIELD_CALIBRATED_EXPONENT_B,
     NAUMANN_LAM_FIELD_CALIBRATED_SOC_EXPONENT_N,
+    0.0,
 )
+_LFP_LAB_SHAPE = (LFP_LAB_EA_J_MOL, LFP_LAB_EXPONENT_B, LFP_LAB_SOC_EXPONENT_N, LFP_LAB_SOC_FLOOR)
 # Each calendar model's (k0 fraction, activation energy J/mol, time exponent
-# b, SOC exponent n). Every model shares Naumann's cycle aging. The keys are
+# b, SOC exponent n, SOC floor). Every model shares Naumann's cycle aging. The keys are
 # the configurable names (breos.app_config.CALENDAR_MODELS).
-CALENDAR_PARAMETERS: Mapping[str, Tuple[float, float, float, float]] = {
+CALENDAR_PARAMETERS: Mapping[str, Tuple[float, float, float, float, float]] = {
     # Naumann's laboratory calendar fit, with an assumed SOC power law for the
     # published cubic, and Naumann's cycle aging.
-    "naumann": (NAUMANN_K0_PERCENT / 100.0, NAUMANN_EA_J_MOL, NAUMANN_EXPONENT_B, NAUMANN_SOC_EXPONENT_N),
+    "naumann": (NAUMANN_K0_PERCENT / 100.0, NAUMANN_EA_J_MOL, NAUMANN_EXPONENT_B, NAUMANN_SOC_EXPONENT_N, 0.0),
     # Naumann cycle + Lam 2025 lab-derived calendar.
-    "naumann_lam": (LAM_K0_FRAC, LAM_EA_J_MOL, LAM_EXPONENT_B, LAM_SOC_EXPONENT_N),
+    "naumann_lam": (LAM_K0_FRAC, LAM_EA_J_MOL, LAM_EXPONENT_B, LAM_SOC_EXPONENT_N, 0.0),
     # The v1 field-calibrated fit, under its own name and the unversioned one.
     "naumann_lam_field_calibrated": _FIELD_CALIBRATED_V1,
     "naumann_lam_field_calibrated_v1": _FIELD_CALIBRATED_V1,
@@ -72,7 +81,13 @@ CALENDAR_PARAMETERS: Mapping[str, Tuple[float, float, float, float]] = {
         NAUMANN_LAM_FIELD_CALIBRATED_V2_EA_J_MOL,
         NAUMANN_LAM_FIELD_CALIBRATED_V2_EXPONENT_B,
         NAUMANN_LAM_FIELD_CALIBRATED_V2_SOC_EXPONENT_N,
+        0.0,
     ),
+    # The fit to laboratory storage tests of three LFP cell types: the central
+    # rate, and the slowest and the fastest cell type.
+    "lfp_lab": (LFP_LAB_K0_FRAC, *_LFP_LAB_SHAPE),
+    "lfp_lab_low": (LFP_LAB_LOW_K0_FRAC, *_LFP_LAB_SHAPE),
+    "lfp_lab_high": (LFP_LAB_HIGH_K0_FRAC, *_LFP_LAB_SHAPE),
 }
 
 # Naumann's cycle coefficients (A, B, C_DOC, D_DOC, Z, and the cube's exponent) for capacity and for resistance.
@@ -84,19 +99,15 @@ _RESISTANCE_CALENDAR_PARAMETERS = (
     NAUMANN_EA_R_J_MOL,
     NAUMANN_EXPONENT_B_R,
     NAUMANN_SOC_EXPONENT_N_R,
+    0.0,
 )
 
 
-def _get_degradation_params(model: str) -> Tuple[float, float, float, float]:
-    """A calendar model's (k0 fraction, Ea, b, n) from :data:`CALENDAR_PARAMETERS`; case and hyphens are ignored."""
+def _get_degradation_params(model: str) -> Tuple[float, float, float, float, float]:
+    """A calendar model's (k0 fraction, Ea, b, n, SOC floor) from :data:`CALENDAR_PARAMETERS`; case and hyphens are ignored."""
     params = CALENDAR_PARAMETERS.get(model.lower().replace("-", "_"))
     if params is None:
-        raise ValueError(
-            f"Unknown calendar model: {model}. Use 'naumann_lam_field_calibrated', "
-            f"'naumann_lam_field_calibrated_v1', "
-            f"'naumann_lam_field_calibrated_v2', "
-            f"'naumann_lam', or 'naumann'."
-        )
+        raise ValueError(f"Unknown calendar model: {model}. Use one of: {', '.join(CALENDAR_PARAMETERS)}.")
     return params
 
 
@@ -163,7 +174,7 @@ def _cycle_fade(
 
 
 def _calendar_fade(
-    parameters: Tuple[float, float, float, float],
+    parameters: Tuple[float, float, float, float, float],
     t_cell_c: float,
     cumulative_seconds: float,
     dt_seconds: float,
@@ -171,15 +182,15 @@ def _calendar_fade(
 ) -> Tuple[float, float]:
     """The Arrhenius power-law calendar step: the fade (fraction) over ``dt_seconds``, and the seconds after it.
 
-    ``k0 * Arr(T) * ((t + dt)^b - t^b) * SOC^n``, with ``Arr`` relative to 25 °C.
+    ``k0 * Arr(T) * ((t + dt)^b - t^b) * (floor + (1 - floor) * SOC^n)``, with ``Arr`` relative to 25 °C.
     """
-    k0_frac, activation_energy, time_exponent, soc_exponent = parameters
+    k0_frac, activation_energy, time_exponent, soc_exponent, soc_floor = parameters
     t_k = t_cell_c + 273.15
     arr_factor = math.exp(-activation_energy / R_GAS * (1.0 / t_k - 1.0 / T_REF_K))
     t_new = cumulative_seconds + dt_seconds
     term_old = math.pow(cumulative_seconds, time_exponent) if cumulative_seconds > 0 else 0.0
     delta_time = math.pow(t_new, time_exponent) - term_old
-    soc_stress = max(0.0, mean_soc_absolute) ** soc_exponent
+    soc_stress = soc_floor + (1.0 - soc_floor) * max(0.0, mean_soc_absolute) ** soc_exponent
     return k0_frac * arr_factor * delta_time * soc_stress, t_new
 
 
@@ -296,11 +307,13 @@ def update_battery_soh_calendar(
     cumulative_cal_seconds: float = 0.0,
     dt_days: float = 1.0,
     mean_soc_absolute: float = 0.5,
+    soc_floor: float = 0.0,
 ) -> Tuple[float, float, float]:
     """
     Generalized calendar aging using power law physics (Naumann / Lam 2025).
 
-    dSOH = k0_frac * Arr * ((t+dt)^b - t^b) * SOC_stress
+    dSOH = k0_frac * Arr * ((t+dt)^b - t^b) * SOC_stress, with
+    SOC_stress = soc_floor + (1 - soc_floor) * SOC^n
 
     Args:
         soh_start_fraction: Starting SOH as fraction
@@ -312,6 +325,7 @@ def update_battery_soh_calendar(
         cumulative_cal_seconds: Total elapsed seconds
         dt_days: Time step in days
         mean_soc_absolute: Mean SOC during period
+        soc_floor: Share of the ageing at full charge that remains at 0 % SOC
 
     Returns:
         Tuple of (soh_after, dsoh_fraction, new_cumulative_seconds)
@@ -320,6 +334,6 @@ def update_battery_soh_calendar(
     if dt_seconds <= 0:
         return soh_start_fraction, 0.0, cumulative_cal_seconds
     d_soh_fraction, t_new = _calendar_fade(
-        (k0_frac, Ea, cal_b, n), T_cell_C, cumulative_cal_seconds, dt_seconds, mean_soc_absolute
+        (k0_frac, Ea, cal_b, n, soc_floor), T_cell_C, cumulative_cal_seconds, dt_seconds, mean_soc_absolute
     )
     return max(0.0, soh_start_fraction - d_soh_fraction), d_soh_fraction, t_new

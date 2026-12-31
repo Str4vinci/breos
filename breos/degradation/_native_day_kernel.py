@@ -65,8 +65,8 @@ class FadeModel(NamedTuple):
 
     # Naumann's A, B, C_DOC, D_DOC and Z, and the cube's exponent.
     cycle: tuple[float, float, float, float, float, float]
-    # k0 (fraction), Ea, the time exponent and the SOC exponent.
-    calendar: tuple[float, float, float, float]
+    # k0 (fraction), Ea, the time exponent, the SOC exponent and the SOC floor.
+    calendar: tuple[float, float, float, float, float]
 
 
 class RainflowArrays(NamedTuple):

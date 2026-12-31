@@ -94,6 +94,38 @@ documentation asks users to run a laboratory or BLAST model beside the
 default. No model here has a late-life knee or failures other than capacity
 fade, and the field data stop at 8 years.
 
+## Laboratory storage models
+
+`lfp_lab`, `lfp_lab_low` and `lfp_lab_high` were added in 0.11 beside the
+default. The model form, the data and three pass conditions were fixed before the
+fit:
+
+1. On data left out of the fit, at least 0.2 points better than `naumann` with a
+   refitted rate. Later ages left out: 1.1 against 3.3 points. One cell type left
+   out: 1.4 against 2.3 points.
+2. The calendar loss after 20 years in eight example homes moves by at most 3
+   points when the 60 °C tests are added, the 0 and 10 °C tests or the first six
+   months are left out, or the cells are resampled. The largest shift was 1.8.
+3. The 180 Ah cells of Yagci et al. (2025), stored at 35 °C and not used in the
+   fit, lie between the low and the high model, or at most 1 point outside.
+   Measured 4.7, low to high 4.7 to 6.0 points.
+
+Traps for a later fit:
+
+- The capacity lost to the check-up cycles is not measured. Without counting it,
+  the loss after 20 years rises by 3.4 to 4.9 points.
+- A time exponent fixed at 0.5 lowers the loss after 20 years by 3 to 6 points
+  and fits the later ages worse. No storage test here is longer than 7.8 years.
+- Leaving out the faster of Lam's cell types lowers it by 3 to 5 points. The low
+  and high models are cell types, not a confidence interval.
+- Lam's data have no stated licence. Only the fitted numbers are in this
+  repository.
+
+The laboratory cells lose less than the default predicts, and the five field
+systems lose more than `lfp_lab` predicts, by 2.2 points on average (RMSE 4.6
+points; the default 5.3, `naumann` 3.8). These systems are the default's own
+fitting data, so they cannot decide between the two.
+
 Further default changes still need the full evidence. Do not change the
 generic default based only on synthetic trajectories, in-sample fit, or
 upstream BLAST parity. A default change requires frozen model choices,

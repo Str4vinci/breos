@@ -6,6 +6,9 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 
 ### Added
 
+- `calendar_model` accepts `lfp_lab`, `lfp_lab_low` and `lfp_lab_high`: one
+  calendar ageing law fitted to laboratory storage tests of three LFP cell types,
+  with the middle, the slowest and the fastest rate. The default does not change.
 - `breos.pick_designs` names a few designs of a sizing search: the one with the
   best NPV, and the one with the best NPV at each level of grid independence you
   give, with the NPV each gives up. It simulates nothing.

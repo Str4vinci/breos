@@ -18,7 +18,7 @@ from breos.constants import (
     DEFAULT_STANDBY_LOSS_WH,
 )
 from breos.degradation._rainflow_kernel import SWING_TOLERANCE_PERCENT
-from breos.degradation.native import _get_degradation_params
+from breos.degradation.native import CALENDAR_PARAMETERS, _get_degradation_params, update_battery_soh_calendar
 from breos.inverter import calculate_dc_ac_power
 from breos.solar import dc_to_ac
 from breos.weather import apply_indoor_temperature_model
@@ -93,6 +93,25 @@ class TestBatteryConfig:
         assert _get_degradation_params("naumann_lam_field_calibrated") == _get_degradation_params(
             "naumann_lam_field_calibrated_v1"
         )
+
+    @pytest.mark.parametrize(
+        ("model", "after_a_year"), [("lfp_lab_low", 2.487), ("lfp_lab", 2.734), ("lfp_lab_high", 3.298)]
+    )
+    def test_laboratory_models_give_the_fitted_loss_after_a_year_at_full_charge(self, model, after_a_year):
+        k0, ea, b, n, floor = _get_degradation_params(model)
+
+        def loss(soc, temperature=25.0):
+            return 100 * update_battery_soh_calendar(1.0, k0, ea, n, b, temperature, 0.0, 365.25, soc, floor)[1]
+
+        assert loss(1.0) == pytest.approx(after_a_year, abs=0.001)
+        assert loss(0.0) == pytest.approx(0.0473 * loss(1.0))
+        assert loss(0.5) == pytest.approx((0.0473 + 0.9527 * 0.5**0.504) * loss(1.0))
+        # 40.66 kJ/mol: a cell at 35 °C ages 1.70 times as fast as one at 25 °C.
+        assert loss(1.0, 35.0) / loss(1.0) == pytest.approx(1.703, abs=0.001)
+
+    def test_the_older_models_have_no_soc_floor(self):
+        for model, parameters in CALENDAR_PARAMETERS.items():
+            assert (parameters[4] > 0) == model.startswith("lfp_lab")
 
 
 class TestResistanceToEfficiency:

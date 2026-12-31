@@ -405,7 +405,7 @@ class NativeDegradationAdapter:
         )
 
     def step(self, day: DegradationDay) -> DegradationStep:
-        k0_fraction, activation_energy, time_exponent, soc_exponent = self.calendar_parameters
+        k0_fraction, activation_energy, time_exponent, soc_exponent, soc_floor = self.calendar_parameters
         cycles = self._rainflow.step(day)
         soh_after_cycle, cycle_degradation, self._fec = _update_battery_soh_from_cycles(
             self._soh,
@@ -422,6 +422,7 @@ class NativeDegradationAdapter:
             cumulative_cal_seconds=self._calendar_seconds,
             dt_days=(len(day.soc) * day.step_seconds) / 86400.0,
             mean_soc_absolute=day.mean_soc,
+            soc_floor=soc_floor,
         )
         return DegradationStep(
             soh_fraction=self._soh,
