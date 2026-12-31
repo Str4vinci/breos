@@ -464,18 +464,29 @@ def test_the_hourly_plan_records_what_it_learns_from(site):
     assert record["warm_start_policy"] == "plan_at_first_decision" and "past_days" not in record
 
 
-def test_a_possible_day_is_the_forecast_plus_a_past_error():
+@pytest.mark.parametrize("published_until", [48, 18])
+def test_a_possible_day_is_the_forecast_plus_a_past_error(published_until):
+    """An hour whose forecast is not out yet repeats the day before, with no error added."""
     keys = tuple((3600 * hour, 0) for hour in range(24))
-    forecast = SimpleNamespace(kind="weather", series=lambda day, count, pv, load, _: (np.full(count, 500.0), load, _))
+    out = np.arange(48) < published_until
+    forecast = SimpleNamespace(
+        kind="weather", series=lambda day, count, pv, load, temperature: (np.where(out, 500.0, pv), load, temperature)
+    )
     spec = SmartChargingSpec(
         mode="daily_persistence", charge_periods=("a",), discharge_periods=("b",), grid_charge_efficiency=0.95,
         forecast="weather", forecast_weather_files=("lead1.csv",), target_interval="hour",
     )  # fmt: skip
     controller = DailyPersistenceController(spec, 1.0, "python", forecast)
-    known = [(0, 900.0, None), (1, 700.0, 400.0), (2, 100.0, 800.0), (3, 0.0, 50.0)]
+    known = [(0, 900.0, None), (1, 700.0, 400.0), (2, 100.0, 800.0), (3, 20.0, 70.0)]
     past = PastDays(
         tuple(
-            PastDay(day, keys, np.full(24, pv), np.full(24, 10.0 * day), told if told is None else np.full(24, told))
+            PastDay(
+                day,
+                keys,
+                np.full(24, pv),
+                np.full(24, 10.0 * day),
+                None if told is None else np.where(out[:24], told, np.nan),
+            )
             for day, pv, told in known
         )
     )
@@ -485,10 +496,11 @@ def test_a_possible_day_is_the_forecast_plus_a_past_error():
     assert pv[:, 0].tolist() == [800.0, 0.0, 450.0] and pv.shape == (3, 48)
     assert load[:, 0].tolist() == [10.0, 20.0, 30.0]
     assert weights == pytest.approx([0.81, 0.9, 1.0])
-    assert after.forecast[0] == 4 and len(after.forecast[2]) == 24
+    assert (pv[:, ~out] == 20.0).all()
+    assert after.forecast[0] == 4 and np.isnan(after.forecast[2]).tolist() == (~out[:24]).tolist()
     # Without any past error the forecast stands alone.
     pv, load, _, _ = controller._possible_days(today, PastDays(past.days[:1]), 0.9)
-    assert pv.shape == (1, 48) and (pv == 500.0).all()
+    np.testing.assert_array_equal(pv, np.where(out, 500.0, 900.0)[None])
 
 
 @pytest.mark.parametrize("interval", [{}, HOURLY], ids=["day", "hour"])

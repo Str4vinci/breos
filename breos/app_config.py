@@ -3249,7 +3249,8 @@ SMART_CHARGING_TABLE = TableSpec(
             "Default `reject`: charge and discharge periods must be disjoint. `hold_target` (`fixed_target` and "
             "`daily_persistence`) uses the grid target as the discharge floor on overlapping steps. Above it the "
             "battery may discharge; below it the grid may charge; PV may charge above it. Under "
-            "`daily_persistence` the floor is each day's planned target, and 0 on a day with no grid target"
+            "`daily_persistence` the floor is each day's planned target, and 0 on a day with no grid target; with "
+            '`target_interval = "hour"` each hour has its own floor'
         ),
         "mode": (
             "`fixed_target` charges from the grid toward a fixed target; `daily_persistence` (experimental, not in "
@@ -3301,7 +3302,8 @@ SMART_CHARGING_TABLE = TableSpec(
             f"`{FORECAST_FILES_KEY}` and takes, for each planned step, the youngest forecast published before "
             "the decision, keeping persistence beyond the last lead; `perfect` plans on the run's own PV, load "
             "and temperature, a perfect-information reference no controller can have. Load and temperature are "
-            "persistence under `persistence` and `weather`"
+            'persistence under `persistence` and `weather`. With `target_interval = "hour"`, persistence is the last '
+            "ten days at once, and `weather` adds the errors of its last 28 days"
         ),
         FORECAST_FILES_KEY: (
             f'`{FORECAST_KEY} = "weather"` only: forecast weather files, the first for lead day 1 (the values '

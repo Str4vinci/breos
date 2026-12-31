@@ -33,8 +33,6 @@ class PlanBattery(NamedTuple):
 
     usable_wh: float
     ac_coupled: bool
-    # Whether PV may charge an AC-coupled battery (ADR 0004 C15).
-    pv_charges: bool
     pv_inverter_efficiency: float
     pv_inverter_w: float
     ac_output_scale: float
@@ -70,7 +68,6 @@ def plan_battery(
     return PlanBattery(
         usable_wh=float(config.nominal_energy_wh * soh * (config.max_soc - config.min_soc)),
         ac_coupled=ac,
-        pv_charges=not config.pv_inverters_charge or any(config.pv_inverters_charge),
         pv_inverter_efficiency=float(config.inverter_efficiency),
         pv_inverter_w=limit(config.inverter_ac_capacity_w),
         ac_output_scale=float(config.ac_output_scale),
@@ -114,8 +111,7 @@ def stage_flows(
         own = battery.battery_inverter_efficiency
         own_rating = battery.battery_inverter_w * hours
         surplus = max(0.0, pv_ac - load)
-        if battery.pv_charges:
-            drawn = min(surplus, own_rating, min(cap_in, room / charged) / own) * own
+        drawn = min(surplus, own_rating, min(cap_in, room / charged) / own) * own
         export = surplus - drawn / own
         if missing > 0.0:
             out = min(missing, cap_out, own_rating)

@@ -445,7 +445,9 @@ class DailyPersistenceController:
 
         Under persistence they are the past days themselves. Under a weather
         forecast each is the forecast plus the error it made on a past day,
-        with that day's load; a past day that had no forecast is left out.
+        with that day's load; a past day that had no forecast is left out. A
+        step without a published forecast repeats the day before, as for
+        daily targets, and has no error.
         """
         keys = day.tariff.slot_keys
         if self._uses_perfect_forecast:
@@ -458,19 +460,23 @@ class DailyPersistenceController:
         weights = day_weight ** np.arange(len(past.days))[::-1]
         if self.forecast is None:
             return pv, load, weights, past
-        forecast, _, _ = self.forecast.series(day, len(keys), pv[-1], load[-1], np.zeros(len(keys)))
+        # NaN marks the steps that no published forecast covers, today and on the past days.
+        unpublished = np.full(len(keys), np.nan)
+        forecast, _, _ = self.forecast.series(day, len(keys), unpublished, load[-1], unpublished)
         today = slice(day.decision_step_count)
         past = replace(past, forecast=(day.logical_day_ordinal, keys[today], forecast[today]))
         told = [
             None if known.forecast_pv_dc_w is None else _on_slots(known.forecast_pv_dc_w, *slots)
             for known, slots in zip(past.days, sources, strict=True)
         ]
-        with_forecast = [index for index, values in enumerate(told) if values is not None]
+        published = ~np.isnan(forecast)
+        with_forecast = [i for i, values in enumerate(told) if values is not None and not np.isnan(values).all()]
         if not with_forecast:
-            return forecast[None], load[-1:], np.ones(1), past
+            return np.where(published, forecast, pv[-1])[None], load[-1:], np.ones(1), past
         most = np.maximum(FORECAST_HEADROOM * pv.max(axis=0), forecast)
-        error = pv[with_forecast] - np.array([told[index] for index in with_forecast])
-        return np.clip(forecast + error, 0.0, most), load[with_forecast], weights[with_forecast], past
+        error = np.nan_to_num(pv[with_forecast] - np.array([told[index] for index in with_forecast]))
+        expected = np.where(published, np.clip(forecast + error, 0.0, most), pv[-1])
+        return expected, load[with_forecast], weights[with_forecast], past
 
     def _decide_window(self, day: ControllerDayInput, policy_state: object | None) -> ControllerDayDecision:
         """One target per charge window, decided at its start and held until the next starts.

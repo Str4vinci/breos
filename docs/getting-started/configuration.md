@@ -2554,11 +2554,12 @@ more, and picks the orders that are cheapest on average:
   Set `forecast_horizon_days = 1` to plan today alone.
 - Energy left at the end of the plan has no value to it.
 - With `forecast = "weather"` it plans on the forecast plus the errors that the
-  forecast made on the last 28 days, with the load of those days.
+  forecast made on the last 28 days, with the load of those days. An hour whose
+  forecast is not published yet repeats yesterday's PV.
 - `target_levels` (at least 2) is also its grid of stored energy, so it does not take
   `soc_states`.
 - At 15-minute resolution the four steps of an hour share its orders, and their mean
-  price decides.
+  price decides. An hour in which a period begins is planned in two parts.
 - It assumes constant efficiencies and power limits. The run itself uses the full
   battery and inverter models.
 - It does not work with `decision_boundary = "charge_window_start"` or with

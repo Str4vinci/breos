@@ -187,9 +187,21 @@ def test_a_negative_price_fills_the_battery():
 def test_cheap_hours_on_both_sides_of_midnight_are_used_with_two_days():
     hour = np.arange(48) % 24
     prices, load = np.where((hour >= 22) | (hour < 8), 0.10, 0.30), np.full(48, 500.0)
-    one, two = (_plan(0.0, load[:n], prices[:n])[1] for n in (24, 48))
-    assert np.isnan(one[22:24]).all()
-    assert np.isnan(two[8:22]).all() and np.nanmax(two[24:32]) == 1.0
+    # Too slow to fill between midnight and 8:00, so the hours before midnight are needed.
+    slow = BATTERY._replace(max_stored_w=450.0)
+    one, two = (_plan(0.0, load[:n], prices[:n], battery=slow)[1] for n in (24, 48))
+    assert np.isnan(one[8:24]).all()
+    assert np.isnan(two[8:22]).all() and np.nanmin(two[22:24]) > 0.0
+    # They are bought for tomorrow's prices, not for today's.
+    flat = np.where(np.arange(48) < 24, prices, 0.10)
+    assert np.isnan(_plan(0.0, load, flat, battery=slow)[1][8:]).all()
+
+
+def test_periods_that_only_charge_can_fill_for_periods_that_only_discharge():
+    cheap = np.arange(4) < 2
+    reserve, target = _plan(0.0, [300, 300, 2000, 2000], [0.1, 0.1, 0.4, 0.4], charge=cheap, discharge=~cheap)
+    assert np.nanmax(target[:2]) >= 0.9 and np.isnan(target[2:]).all()
+    assert (reserve == 0.0).all()
 
 
 def test_an_empty_battery_orders_nothing():
@@ -262,7 +274,7 @@ def test_a_day_changes_only_plans_made_after_it(truth):
 # -- in a run ---------------------------------------------------------------------
 
 
-def test_hourly_targets_lower_the_bill_and_both_backends_agree():
+def test_hourly_plans_lower_the_bill():
     pytest.importorskip("numba")
     hourly = _app(HOUR, execution_backend="numba")
     assert _bill(hourly) < _bill(_app(DAY, execution_backend="numba"))
@@ -273,7 +285,7 @@ def test_hourly_targets_lower_the_bill_and_both_backends_agree():
 
 
 @pytest.mark.parametrize("dates", [("2025-03-27", "2025-04-02"), ("2025-10-24", "2025-10-29")])
-@pytest.mark.parametrize("coupling", ["dc", "ac"])
+@pytest.mark.parametrize("coupling", ["dc", "ac", "capped export", "two arrays"])
 def test_both_backends_agree_across_a_clock_change(dates, coupling):
     pytest.importorskip("numba")
     smart, extra = {**HOUR, "target_levels": 5}, {}
@@ -284,6 +296,17 @@ def test_both_backends_agree_across_a_clock_change(dates, coupling):
             "battery_inverter_ac_rating_kw": 2.5,
             "costs": {"battery_inverter_cost_per_kw": 120.0},
             "battery_inverter_efficiency": 0.95,
+        }
+    elif coupling == "capped export":
+        extra = {"export": {"site_export_limit_kva": 0.5}}
+    elif coupling == "two arrays":
+        module = "Generic_400W"
+        extra = {
+            "n_modules": None,
+            "pv_arrays": [
+                {"modules": 4, "module": module, "tilt": 30, "azimuth": 90},
+                {"modules": 4, "module": module, "tilt": 30, "azimuth": 270},
+            ],
         }
     window = {"period": dict(zip(("start", "end"), dates, strict=True))}
     python, numba = (_app(smart, execution_backend=name, **window, **extra) for name in ("python", "numba"))
@@ -299,7 +322,18 @@ def test_a_plan_passes_the_year_and_a_new_battery():
     target = app._artifacts.projection.controller_instructions.grid_target_fraction
     per_year = target.reshape(3, -1)
     assert np.isnan(per_year[0, :24]).all()  # Nothing to learn from on the first day only.
-    assert (~np.isnan(per_year)).any(axis=1).all() and (~np.isnan(per_year[1:, :24])).any()
+    # Both later years open with the days that the year before ended with.
+    assert (~np.isnan(per_year)).any(axis=1).all() and (~np.isnan(per_year[1:, :24])).any(axis=1).all()
+
+
+@pytest.mark.slow
+def test_twenty_years_of_plans():
+    pytest.importorskip("numba")
+    yearly = _app(HOUR, execution_backend="numba", projection_years=20)._artifacts.yearly_df
+    assert yearly["Replacements"].sum() > 1
+    self_use = _app(None, execution_backend="numba", projection_years=20)._artifacts.yearly_df
+    bills = (frame["Import_Cost"] - frame["Export_Revenue"] for frame in (yearly, self_use))
+    assert (next(bills) < next(bills)).all()
 
 
 def test_quarter_hours_of_one_hour_share_a_target():
