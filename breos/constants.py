@@ -64,6 +64,25 @@ LFP_LAB_EXPONENT_B = 0.7434
 LFP_LAB_SOC_EXPONENT_N = 0.504
 LFP_LAB_SOC_FLOOR = 0.0473
 
+# === The equation of Xu et al. (2018) on the same laboratory tests ===
+# Loss = 1 - a*exp(-B*f) - (1 - a)*exp(-f): a share `a` is lost fast, the rest
+# at a constant rate. f grows with time, temperature and state of charge. Xu's
+# published numbers are for an LMO cell and are not used; these are fitted to the
+# tests above. k0 is per second at 25 °C and full charge.
+LFP_LAB_XU_K0 = 3.8171e-10
+LFP_LAB_XU_EA_J_MOL = 55598.0
+LFP_LAB_XU_SOC_EXPONENT_N = 0.7226
+LFP_LAB_XU_SOC_FLOOR = 0.0541
+LFP_LAB_XU_FAST_SHARE = 0.04499
+LFP_LAB_XU_FAST_SPEED = 30.97
+
+# === Naumann's cycle law with another loss over full equivalent cycles (FEC) ===
+# scale * (sqrt(FEC) + linear * FEC) instead of sqrt(FEC), fitted to 100 and
+# 180 Ah cells of two data sets up to 1600 FEC. Seven data sets together, up to
+# 3700 FEC, do not show the linear part: it is a pessimistic check.
+CYCLE_LINEAR_SCALE = 0.46
+CYCLE_LINEAR_PER_FEC = 0.0316
+
 # === Naumann + Lam field-calibrated parameters v1 (15-min) ===
 # Selected by "naumann_lam_field_calibrated_v1" and the unversioned
 # "naumann_lam_field_calibrated", which stays v1 so that older configs give

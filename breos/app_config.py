@@ -57,7 +57,7 @@ from breos.constants import (
     default_power_limit_c_rate,
 )
 from breos.degradation.history import MAX_CYCLES_PER_DAY, BatteryHistory
-from breos.degradation.native import CALENDAR_PARAMETERS
+from breos.degradation.native import CALENDAR_PARAMETERS, CYCLE_PARAMETERS
 from breos.degradation.profiles import ENABLED_BLAST_MODEL_KEYS, SECOND_LIFE_BLAST_MODEL
 from breos.economics import (
     COST_CONFIG_KEY_TO_PARAM,
@@ -377,6 +377,17 @@ def check_calendar_model(value: Any, where: str) -> str:
     key = _model_key(value)
     if not isinstance(key, str) or key not in CALENDAR_MODELS:
         raise ValueError(f"'{where}' must be one of: {', '.join(CALENDAR_MODELS)}")
+    return key
+
+
+CYCLE_MODELS: tuple[str, ...] = tuple(CYCLE_PARAMETERS)
+
+
+def check_cycle_model(value: Any, where: str) -> str:
+    """Return a cycle aging model name as the aging model looks it up; see :func:`check_calendar_model`."""
+    key = _model_key(value)
+    if not isinstance(key, str) or key not in CYCLE_MODELS:
+        raise ValueError(f"'{where}' must be one of: {', '.join(CYCLE_MODELS)}")
     return key
 
 
@@ -952,6 +963,19 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
             "(../api/degradation-models.md#checking-a-result-with-a-second-model)"
         ),
         summary="battery.calendar_model",
+    ),
+    "cycle_model": AppConfigField(
+        affects_inputs=False,
+        default="naumann",
+        cli_help="Battery cycle aging model.",
+        normalizer=_model_key,
+        doc=(
+            'Battery cycle aging model of the native engine. `"naumann"` grows with the square root of the full '
+            'cycles and less for shallow ones; `"naumann_throughput"` has no credit for shallow cycles and '
+            '`"naumann_linear"` is a pessimistic check with a part in proportion to the cycles; see '
+            "[Cycle ageing](../api/degradation-models.md#cycle-ageing)"
+        ),
+        summary="battery.cycle_model",
     ),
     "degradation_engine": AppConfigField(
         affects_inputs=False,
@@ -3873,6 +3897,7 @@ def _validate_battery_and_degradation(cfg: dict[str, Any]) -> None:
         )
     _check_used_replacement_price(cfg)
     check_calendar_model(cfg["calendar_model"], "calendar_model")
+    check_cycle_model(cfg["cycle_model"], "cycle_model")
     cfg["battery_replacement_min_remaining_years"] = float(cfg["battery_replacement_min_remaining_years"])
 
     # Validated through breos.execution so App and Monte Carlo cannot disagree

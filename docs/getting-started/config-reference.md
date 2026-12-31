@@ -54,6 +54,7 @@ is a `breos run` option that overrides the config file.
 | `costs` | *unset* | — | Cost overrides layered over the selected preset and the built-in defaults; see [`[costs]`](#costs) |
 | `cross_axis_tilt` | `0.0` | — | Cross-axis terrain slope for single-axis tracking (degrees) |
 | `currency` | *the `[tariff]` currency, else `"EUR"`* | `--currency` | ISO 4217 code of the run's money, such as `"USD"`. Every money input must be in it, and every money output is; BREOS does not convert. Unset, the run takes the `[tariff]` currency, else EUR. A run in another currency than EUR gives its costs in that currency; see [Currency](configuration.md#currency) |
+| `cycle_model` | `"naumann"` | `--cycle-model` | Battery cycle aging model of the native engine. `"naumann"` grows with the square root of the full cycles and less for shallow ones; `"naumann_throughput"` has no credit for shallow cycles and `"naumann_linear"` is a pessimistic check with a part in proportion to the cycles; see [Cycle ageing](../api/degradation-models.md#cycle-ageing) |
 | `degradation_engine` | `"native"` | `--degradation-engine` | `"native"` keeps Naumann/Lam; `"blast"` opts into a vendored BLAST cell model. One of `"native"`, `"blast"` |
 | `diffuse_iam` | `"marion"` | `--diffuse-iam` | Whether the incidence-angle modifier also applies to the diffuse POA components. `"marion"` weighs sky- and ground-diffuse with the view-factor-integrated selected IAM model (Marion 2017); `none` applies IAM to beam only, a known ~0.5-1% overestimate. One of `"none"`, `"marion"` |
 | `discount_rate` | `0.03` | `--discount-rate` | Nominal discount rate for NPV |
@@ -472,6 +473,7 @@ App and Monte Carlo simulate the no-system, reference and study households (ADR 
 | `calendar_model` |  | Native calendar model; default "naumann_lam_field_calibrated_v2" |
 | `charge_efficiency` |  | Battery DC-in to stored efficiency; default 0.974679 |
 | `charge_periods` |  | Disjoint tariff periods for grid charging; needs tariff; refused with uncontrolled |
+| `cycle_model` |  | Native cycle model; default "naumann" |
 | `degradation_engine` |  | "native" (default) or "blast"; BLAST is refused with Monte Carlo |
 | `discharge_efficiency` |  | Battery stored to DC-out efficiency; default 0.974679 |
 | `discharge_periods` |  | Tariff periods for discharge; needs tariff and v2h or v2g; disjoint from charge_periods |

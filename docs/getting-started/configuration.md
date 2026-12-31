@@ -237,6 +237,11 @@ example `calendar_model = "lfp_lab"` or `degradation_engine = "blast"` with
 `blast_model = "lfp_gr_sonymurata_3ah"`, and report both results. See
 [checking a result with a second model](../api/degradation-models.md#checking-a-result-with-a-second-model).
 
+`cycle_model` chooses the law for the wear of use: `"naumann"` (the default),
+`"naumann_throughput"`, where shallow cycles cost as much per kWh as full ones, or
+`"naumann_linear"`, a pessimistic check. See
+[cycle ageing](../api/degradation-models.md#cycle-ageing).
+
 The native BREOS degradation path is calibrated for LFP cells only. Omit
 `degradation_engine` for native behavior, or set `degradation_engine="blast"`
 and a stable `blast_model` key. See the

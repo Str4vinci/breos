@@ -381,7 +381,7 @@ def test_new_vehicle_fields_follow_the_released_ones():
     from dataclasses import fields
 
     names = [field.name for field in fields(VehicleConfig)]
-    assert names[-3:] == ["v2g_min_soc", "export_periods", "v2g_cost"]
+    assert names[-4:] == ["v2g_min_soc", "export_periods", "v2g_cost", "cycle_model"]
     assert names.index("charge_efficiency") == names.index("v2h_min_soc") + 1
 
 

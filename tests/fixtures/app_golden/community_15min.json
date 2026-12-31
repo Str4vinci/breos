@@ -938,7 +938,7 @@
   "yearly.1.Year": 2
  },
  "generated_with": {
-  "breos_commit": "69ef7294d897a74d2a2368ce995f9234fccf4922",
+  "breos_commit": "966147f9ca7970c5694b2a5d620a3776d3b1bcc1",
   "numpy": "2.4.6",
   "pandas": "3.0.5",
   "pvlib": "0.15.2",

@@ -57,6 +57,9 @@ CASES = {
     "too late to replace": {"eol_percentage": 0.98, "replacement_min_remaining_years": 0.6},
     "another calendar model": {"calendar_model": "naumann", "eol_percentage": 0.98},
     "a calendar model with an SOC floor": {"calendar_model": "lfp_lab_high", "eol_percentage": 0.98},
+    "Xu's equation": {"calendar_model": "lfp_lab_xu", "eol_percentage": 0.98},
+    "a cycle model with a linear term": {"cycle_model": "naumann_linear"},
+    "a cycle model without a depth factor": {"cycle_model": "naumann_throughput"},
     "two replacements at most": {"eol_percentage": 0.992, "replacement_limit": 2},
 }
 
@@ -97,9 +100,9 @@ def test_the_days_do_run_compiled(monkeypatch):
 
 def test_resistance_growth_starts_from_the_cycles_before_the_day(monkeypatch):
     # With the model's exponent of 1 the starting point hardly shows, so another exponent is used here.
-    a, b, c_doc, d_doc, _, cube = native._RESISTANCE_CYCLE_COEFFICIENTS
+    a, b, c_doc, d_doc, _, cube, _ = native._RESISTANCE_CYCLE_COEFFICIENTS
     for module in (native, _battery_span):
-        monkeypatch.setattr(module, "_RESISTANCE_CYCLE_COEFFICIENTS", (a, b, c_doc, d_doc, 0.5, cube))
+        monkeypatch.setattr(module, "_RESISTANCE_CYCLE_COEFFICIENTS", (a, b, c_doc, d_doc, 0.5, cube, 0.0))
     config = BatteryConfig(nominal_energy_wh=5000, enable_resistance_fade=True)
     _assert_identical(_run(config, 60, "h", "numba"), _run(config, 60, "h", "python"))
 

@@ -39,6 +39,7 @@ from breos.app_config import (
     TERMINAL_VALUE_TABLE,
     check_calendar_model,
     check_cost_currency,
+    check_cycle_model,
     default_module_key,
     smart_charging_table,
 )
@@ -283,6 +284,7 @@ BATTERY_TABLE = TableSpec(
         "enable_resistance_fade": boolean,
         # Stored normalised, as App stores its top-level calendar_model.
         "calendar_model": check_calendar_model,
+        "cycle_model": check_cycle_model,
         # Read by the battery temperature builder, which checks it.
         "temperature": anything,
         "indoor_model": optional(table(INDOOR_MODEL_TABLE)),

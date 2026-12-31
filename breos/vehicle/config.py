@@ -16,7 +16,7 @@ from breos.constants import (
     DEGRADATION_ENGINES,
     SKIPPED_REPLACEMENT_ACTIONS,
 )
-from breos.degradation.native import CALENDAR_PARAMETERS
+from breos.degradation.native import CALENDAR_PARAMETERS, CYCLE_PARAMETERS
 from breos.degradation.profiles import ENABLED_BLAST_MODEL_KEYS
 
 _SOC = number(minimum=0, maximum=1)
@@ -118,6 +118,7 @@ VEHICLE_TABLE = TableSpec(
         "degradation_engine": choice(DEGRADATION_ENGINES),
         "blast_model": text,
         "calendar_model": choice(CALENDAR_PARAMETERS),
+        "cycle_model": choice(CYCLE_PARAMETERS),
         "battery_temperature": _temperature,
         "away_charging": table(AWAY_CHARGING_TABLE),
         "schedule": table(VEHICLE_SCHEDULE_TABLE),
@@ -173,6 +174,7 @@ VEHICLE_TABLE = TableSpec(
         "degradation_engine": '"native" (default) or "blast"; BLAST is refused with Monte Carlo',
         "blast_model": "Enabled BLAST cell-model key; required with blast, refused with native",
         "calendar_model": 'Native calendar model; default "naumann_lam_field_calibrated_v2"',
+        "cycle_model": 'Native cycle model; default "naumann"',
         "battery_temperature": '"weather" (default), fixed °C or timestamped CSV; no indoor model',
         "away_charging": "Optional away charging equipment and price; all four nested keys required",
         "schedule": "Required weekday/weekend rules or trip-segment CSV; see vehicle.schedule",
@@ -263,6 +265,7 @@ class VehicleConfig:
     v2g_min_soc: float | None = None
     export_periods: tuple[str, ...] = ()
     v2g_cost: float | None = None
+    cycle_model: str = "naumann"
 
     def __post_init__(self) -> None:
         optional_keys = {field.name for field in fields(self) if field.default is None}

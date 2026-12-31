@@ -782,11 +782,21 @@ def test_a_fixed_ac_design_records_its_settings_and_prices_no_inverter_below_one
     [
         (
             {},
-            {"degradation_engine": "native", "calendar_model": "naumann_lam_field_calibrated_v2", "blast_model": None},
+            {
+                "degradation_engine": "native",
+                "calendar_model": "naumann_lam_field_calibrated_v2",
+                "cycle_model": "naumann",
+                "blast_model": None,
+            },
         ),
         (
-            {"calendar_model": "naumann_lam_field_calibrated_v1"},
-            {"degradation_engine": "native", "calendar_model": "naumann_lam_field_calibrated_v1", "blast_model": None},
+            {"calendar_model": "naumann_lam_field_calibrated_v1", "cycle_model": "naumann_throughput"},
+            {
+                "degradation_engine": "native",
+                "calendar_model": "naumann_lam_field_calibrated_v1",
+                "cycle_model": "naumann_throughput",
+                "blast_model": None,
+            },
         ),
     ],
 )

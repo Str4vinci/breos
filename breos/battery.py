@@ -51,6 +51,8 @@ from breos.constants import (
 )
 from breos.degradation.native import (  # noqa: F401  -- the documented primitives stay importable here
     check_carried_calendar_model,
+    check_carried_cycle_model,
+    counts_reference_seconds,
     resistance_to_efficiency,
     update_battery_resistance_calendar,
     update_battery_resistance_cyclewise,
@@ -273,6 +275,8 @@ class BatteryConfig:
     # The degradation state a replacement starts from, as a run returns it for
     # initial_degradation_state; None installs a new pack.
     replacement_state: Optional[Mapping[str, Any]] = field(default=None, kw_only=True)
+    # The native engine's loss with full equivalent cycles; a key of CYCLE_PARAMETERS.
+    cycle_model: str = field(default="naumann", kw_only=True)
 
     @property
     def has_site_limit(self) -> bool:
@@ -812,10 +816,20 @@ def _resolve_degradation_engine(
             raise ValueError(f"initial_degradation_state must hold a {engine_key!r} degradation state")
         if engine_key == "native":
             check_carried_calendar_model(initial_degradation_state, battery_config.calendar_model, "battery")
+            check_carried_cycle_model(initial_degradation_state, battery_config.cycle_model, "battery")
     if engine_key == "blast" and not blast_model:
         raise ValueError("blast_model is required when degradation_engine='blast'")
     if engine_key == "blast" and battery_config.enable_resistance_fade:
         raise ValueError("degradation_engine='blast' cannot be combined with enable_resistance_fade")
+    if (
+        engine_key == "native"
+        and battery_config.enable_resistance_fade
+        and counts_reference_seconds(battery_config.calendar_model)
+    ):
+        # Resistance growth needs the pack's age, which this model does not count.
+        raise ValueError(
+            f"calendar_model={battery_config.calendar_model!r} cannot be combined with enable_resistance_fade"
+        )
     if battery_config.replacement_state is not None:
         _check_replacement_state(battery_config.replacement_state, engine_key, blast_model, battery_config)
     return engine_key
@@ -829,6 +843,7 @@ def _check_replacement_state(
         raise ValueError(f"replacement_state must hold a {engine_key!r} degradation state")
     if engine_key == "native":
         check_carried_calendar_model(state, battery_config.calendar_model, "replacement battery")
+        check_carried_cycle_model(state, battery_config.cycle_model, "replacement battery")
     else:
         from breos.degradation.engine import check_snapshot
 
@@ -971,6 +986,7 @@ def _build_degradation_lifecycle(
     if engine_key != "blast":
         lifecycle = NativeDegradationAdapter(
             model_key=battery_config.calendar_model,
+            cycle_model=battery_config.cycle_model,
             initial_soh_fraction=battery_soh_decimal,
             initial_fec=float(initial_fec),
             initial_calendar_seconds=float(initial_calendar_seconds),

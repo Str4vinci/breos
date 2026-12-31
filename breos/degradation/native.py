@@ -19,6 +19,8 @@ from breos.constants import (
     B_R,
     C_DOC_Q,
     C_DOC_R,
+    CYCLE_LINEAR_PER_FEC,
+    CYCLE_LINEAR_SCALE,
     D_DOC_Q,
     D_DOC_R,
     LAM_EA_J_MOL,
@@ -32,6 +34,12 @@ from breos.constants import (
     LFP_LAB_LOW_K0_FRAC,
     LFP_LAB_SOC_EXPONENT_N,
     LFP_LAB_SOC_FLOOR,
+    LFP_LAB_XU_EA_J_MOL,
+    LFP_LAB_XU_FAST_SHARE,
+    LFP_LAB_XU_FAST_SPEED,
+    LFP_LAB_XU_K0,
+    LFP_LAB_XU_SOC_EXPONENT_N,
+    LFP_LAB_XU_SOC_FLOOR,
     NAUMANN_EA_J_MOL,
     NAUMANN_EA_R_J_MOL,
     NAUMANN_EXPONENT_B,
@@ -55,23 +63,39 @@ from breos.constants import (
     Z_R,
 )
 
+# k0, activation energy (J/mol), time exponent b, SOC exponent n, SOC floor, and
+# the fast share and fast speed of Xu's equation, both 0.0 for the power law.
+CalendarParameters = Tuple[float, float, float, float, float, float, float]
+# Naumann's A, B, C_DOC, D_DOC, the FEC exponent Z, the cube's exponent, and the
+# linear term per FEC, 0.0 in his law.
+CycleCoefficients = Tuple[float, float, float, float, float, float, float]
+
 _FIELD_CALIBRATED_V1 = (
     NAUMANN_LAM_FIELD_CALIBRATED_K0_FRAC,
     NAUMANN_LAM_FIELD_CALIBRATED_EA_J_MOL,
     NAUMANN_LAM_FIELD_CALIBRATED_EXPONENT_B,
     NAUMANN_LAM_FIELD_CALIBRATED_SOC_EXPONENT_N,
     0.0,
+    0.0,
+    0.0,
 )
-_LFP_LAB_SHAPE = (LFP_LAB_EA_J_MOL, LFP_LAB_EXPONENT_B, LFP_LAB_SOC_EXPONENT_N, LFP_LAB_SOC_FLOOR)
-# Each calendar model's (k0 fraction, activation energy J/mol, time exponent
-# b, SOC exponent n, SOC floor). Every model shares Naumann's cycle aging. The keys are
-# the configurable names (breos.app_config.CALENDAR_MODELS).
-CALENDAR_PARAMETERS: Mapping[str, Tuple[float, float, float, float, float]] = {
+_LFP_LAB_SHAPE = (LFP_LAB_EA_J_MOL, LFP_LAB_EXPONENT_B, LFP_LAB_SOC_EXPONENT_N, LFP_LAB_SOC_FLOOR, 0.0, 0.0)
+# Each calendar model's parameters. The keys are the configurable names
+# (breos.app_config.CALENDAR_MODELS).
+CALENDAR_PARAMETERS: Mapping[str, CalendarParameters] = {
     # Naumann's laboratory calendar fit, with an assumed SOC power law for the
-    # published cubic, and Naumann's cycle aging.
-    "naumann": (NAUMANN_K0_PERCENT / 100.0, NAUMANN_EA_J_MOL, NAUMANN_EXPONENT_B, NAUMANN_SOC_EXPONENT_N, 0.0),
-    # Naumann cycle + Lam 2025 lab-derived calendar.
-    "naumann_lam": (LAM_K0_FRAC, LAM_EA_J_MOL, LAM_EXPONENT_B, LAM_SOC_EXPONENT_N, 0.0),
+    # published cubic.
+    "naumann": (
+        NAUMANN_K0_PERCENT / 100.0,
+        NAUMANN_EA_J_MOL,
+        NAUMANN_EXPONENT_B,
+        NAUMANN_SOC_EXPONENT_N,
+        0.0,
+        0.0,
+        0.0,
+    ),
+    # The laboratory calendar fit of Lam 2025.
+    "naumann_lam": (LAM_K0_FRAC, LAM_EA_J_MOL, LAM_EXPONENT_B, LAM_SOC_EXPONENT_N, 0.0, 0.0, 0.0),
     # The v1 field-calibrated fit, under its own name and the unversioned one.
     "naumann_lam_field_calibrated": _FIELD_CALIBRATED_V1,
     "naumann_lam_field_calibrated_v1": _FIELD_CALIBRATED_V1,
@@ -82,17 +106,44 @@ CALENDAR_PARAMETERS: Mapping[str, Tuple[float, float, float, float, float]] = {
         NAUMANN_LAM_FIELD_CALIBRATED_V2_EXPONENT_B,
         NAUMANN_LAM_FIELD_CALIBRATED_V2_SOC_EXPONENT_N,
         0.0,
+        0.0,
+        0.0,
     ),
     # The fit to laboratory storage tests of three LFP cell types: the central
     # rate, and the slowest and the fastest cell type.
     "lfp_lab": (LFP_LAB_K0_FRAC, *_LFP_LAB_SHAPE),
     "lfp_lab_low": (LFP_LAB_LOW_K0_FRAC, *_LFP_LAB_SHAPE),
     "lfp_lab_high": (LFP_LAB_HIGH_K0_FRAC, *_LFP_LAB_SHAPE),
+    # Xu's equation fitted to the same tests.
+    "lfp_lab_xu": (
+        LFP_LAB_XU_K0,
+        LFP_LAB_XU_EA_J_MOL,
+        1.0,
+        LFP_LAB_XU_SOC_EXPONENT_N,
+        LFP_LAB_XU_SOC_FLOOR,
+        LFP_LAB_XU_FAST_SHARE,
+        LFP_LAB_XU_FAST_SPEED,
+    ),
 }
 
-# Naumann's cycle coefficients (A, B, C_DOC, D_DOC, Z, and the cube's exponent) for capacity and for resistance.
-_CAPACITY_CYCLE_COEFFICIENTS = (A_Q, B_Q, C_DOC_Q, D_DOC_Q, Z_Q, 3.0)
-_RESISTANCE_CYCLE_COEFFICIENTS = (A_R, B_R, C_DOC_R, D_DOC_R, Z_R, 3.0)
+_CAPACITY_CYCLE_COEFFICIENTS = (A_Q, B_Q, C_DOC_Q, D_DOC_Q, Z_Q, 3.0, 0.0)
+# Each cycle model's capacity coefficients; the keys are the configurable names.
+CYCLE_PARAMETERS: Mapping[str, CycleCoefficients] = {
+    "naumann": _CAPACITY_CYCLE_COEFFICIENTS,
+    # Every cycle ages per unit of energy like a full one: the depth factor is its value at full depth.
+    "naumann_throughput": (A_Q, B_Q, 0.0, C_DOC_Q * (1.0 - 0.6) ** 3 + D_DOC_Q, Z_Q, 3.0, 0.0),
+    "naumann_linear": (
+        A_Q * CYCLE_LINEAR_SCALE,
+        B_Q * CYCLE_LINEAR_SCALE,
+        C_DOC_Q,
+        D_DOC_Q,
+        Z_Q,
+        3.0,
+        CYCLE_LINEAR_PER_FEC,
+    ),
+}
+# Resistance growth always follows Naumann.
+_RESISTANCE_CYCLE_COEFFICIENTS = (A_R, B_R, C_DOC_R, D_DOC_R, Z_R, 3.0, 0.0)
 # The resistance calendar parameters, in CALENDAR_PARAMETERS' order.
 _RESISTANCE_CALENDAR_PARAMETERS = (
     NAUMANN_K0_R_PERCENT / 100.0,
@@ -100,11 +151,13 @@ _RESISTANCE_CALENDAR_PARAMETERS = (
     NAUMANN_EXPONENT_B_R,
     NAUMANN_SOC_EXPONENT_N_R,
     0.0,
+    0.0,
+    0.0,
 )
 
 
-def _get_degradation_params(model: str) -> Tuple[float, float, float, float, float]:
-    """A calendar model's (k0 fraction, Ea, b, n, SOC floor) from :data:`CALENDAR_PARAMETERS`; case and hyphens are ignored."""
+def _get_degradation_params(model: str) -> CalendarParameters:
+    """A calendar model's row of :data:`CALENDAR_PARAMETERS`; case and hyphens are ignored."""
     params = CALENDAR_PARAMETERS.get(model.lower().replace("-", "_"))
     if params is None:
         raise ValueError(f"Unknown calendar model: {model}. Use one of: {', '.join(CALENDAR_PARAMETERS)}.")
@@ -125,21 +178,44 @@ def check_carried_calendar_model(state: Mapping[str, Any], calendar_model: str, 
         )
 
 
+def counts_reference_seconds(model: str) -> bool:
+    """Whether the calendar model counts seconds at 25 °C and full charge instead of the pack's age."""
+    return _get_degradation_params(model)[-1] > 0.0
+
+
+def cycle_coefficients(model: str) -> CycleCoefficients:
+    """A cycle model's row of :data:`CYCLE_PARAMETERS`; case and hyphens are ignored."""
+    coefficients = CYCLE_PARAMETERS.get(model.lower().replace("-", "_"))
+    if coefficients is None:
+        raise ValueError(f"Unknown cycle model: {model}. Use one of: {', '.join(CYCLE_PARAMETERS)}.")
+    return coefficients
+
+
+def check_carried_cycle_model(state: Mapping[str, Any], cycle_model: str, owner: str) -> None:
+    """Refuse a carried native state aged with another cycle model; a state without the key used Naumann's."""
+    carried = str(state.get("cycle_model", "naumann"))
+    if cycle_coefficients(carried) != cycle_coefficients(cycle_model):
+        raise ValueError(
+            f"{owner} cycle model {cycle_model!r} differs from the carried state's {carried!r}; "
+            f"set cycle_model to the one the state was saved with"
+        )
+
+
 def _one_cycle_fade(
     doc: float,
     count: float,
     mean_c_rate: float,
     fec_cum: float,
     min_doc_fraction: float,
-    coefficients: Tuple[float, float, float, float, float, float],
+    coefficients: CycleCoefficients,
 ) -> Tuple[float, float]:
     """One cycle's fade (fraction) from ``fec_cum`` FEC, and the FEC after it; see :func:`_cycle_fade`.
 
-    The last coefficient is the cube's exponent, 3.0. It is passed, so that
+    The cube's exponent, 3.0, is passed, so that
     compiled code calls the same C function as Python instead of multiplying
     the cube out, which rounds differently.
     """
-    a, b, c_doc, d_doc, z, cube = coefficients
+    a, b, c_doc, d_doc, z, cube, linear = coefficients
     doc = max(0.0, min(1.0, doc))
     if doc < min_doc_fraction:
         return 0.0, fec_cum
@@ -147,19 +223,21 @@ def _one_cycle_fade(
     fec_new = fec_cum + doc * count
     k_c = max(0.0, a * mean_c_rate + b)
     k_doc = max(0.0, c_doc * (doc - 0.6) ** cube + d_doc)
-    return k_c * k_doc * (fec_new**z - fec_cum**z) / 100.0, fec_new
+    growth = fec_new**z - fec_cum**z + linear * (fec_new - fec_cum)
+    return k_c * k_doc * growth / 100.0, fec_new
 
 
 def _cycle_fade(
     cycles: Sequence[Mapping[str, Any]],
     fec_cum: float,
     min_doc_fraction: float,
-    coefficients: Tuple[float, float, float, float, float, float],
+    coefficients: CycleCoefficients,
 ) -> Tuple[float, float]:
-    """Naumann's cycle aging over ``cycles`` from ``fec_cum`` FEC: the fade (fraction) and the FEC after them.
+    """Cycle aging over ``cycles`` from ``fec_cum`` FEC: the fade (fraction) and the FEC after them.
 
-    The differential form of Eq. 5-6: each cycle adds
-    ``kC * kDOC * (FEC_new^Z - FEC_old^Z)`` percent.
+    The differential form of Naumann's Eq. 5-6: each cycle adds
+    ``kC * kDOC * (FEC_new^Z - FEC_old^Z)`` percent, plus the linear term of
+    the cycle models that have one.
     """
     fade = 0.0
     for cyc in cycles:
@@ -174,19 +252,29 @@ def _cycle_fade(
 
 
 def _calendar_fade(
-    parameters: Tuple[float, float, float, float, float],
+    parameters: CalendarParameters,
     t_cell_c: float,
     cumulative_seconds: float,
     dt_seconds: float,
     mean_soc_absolute: float,
 ) -> Tuple[float, float]:
-    """The Arrhenius power-law calendar step: the fade (fraction) over ``dt_seconds``, and the seconds after it.
+    """One calendar step: the fade (fraction) over ``dt_seconds``, and the seconds after it.
 
+    The Arrhenius power law is
     ``k0 * Arr(T) * ((t + dt)^b - t^b) * (floor + (1 - floor) * SOC^n)``, with ``Arr`` relative to 25 °C.
+    Xu's equation, with a fast speed above 0, counts its seconds at 25 °C and
+    full charge: a second at half the stress adds half a second.
     """
-    k0_frac, activation_energy, time_exponent, soc_exponent, soc_floor = parameters
+    k0_frac, activation_energy, time_exponent, soc_exponent, soc_floor, fast_share, fast_speed = parameters
     t_k = t_cell_c + 273.15
     arr_factor = math.exp(-activation_energy / R_GAS * (1.0 / t_k - 1.0 / T_REF_K))
+    if fast_speed > 0.0:
+        stress = soc_floor + (1.0 - soc_floor) * max(0.0, mean_soc_absolute) ** soc_exponent
+        reference_seconds = cumulative_seconds + dt_seconds * arr_factor * stress
+        f_old, f_new = k0_frac * cumulative_seconds, k0_frac * reference_seconds
+        fast = math.exp(-fast_speed * f_old) - math.exp(-fast_speed * f_new)
+        slow = math.exp(-f_old) - math.exp(-f_new)
+        return fast_share * fast + (1.0 - fast_share) * slow, reference_seconds
     t_new = cumulative_seconds + dt_seconds
     term_old = math.pow(cumulative_seconds, time_exponent) if cumulative_seconds > 0 else 0.0
     delta_time = math.pow(t_new, time_exponent) - term_old
@@ -292,8 +380,9 @@ def _update_battery_soh_from_cycles(
     *,
     fec_cum: float = 0.0,
     min_DoD_fraction: float = 0.01,
+    coefficients: CycleCoefficients = _CAPACITY_CYCLE_COEFFICIENTS,
 ) -> Tuple[float, float, float]:
-    qloss_cycle_fraction, fec_cum = _cycle_fade(cycles, fec_cum, min_DoD_fraction, _CAPACITY_CYCLE_COEFFICIENTS)
+    qloss_cycle_fraction, fec_cum = _cycle_fade(cycles, fec_cum, min_DoD_fraction, coefficients)
     return max(0.0, soh_start_fraction - qloss_cycle_fraction), qloss_cycle_fraction, fec_cum
 
 
@@ -334,6 +423,6 @@ def update_battery_soh_calendar(
     if dt_seconds <= 0:
         return soh_start_fraction, 0.0, cumulative_cal_seconds
     d_soh_fraction, t_new = _calendar_fade(
-        (k0_frac, Ea, cal_b, n, soc_floor), T_cell_C, cumulative_cal_seconds, dt_seconds, mean_soc_absolute
+        (k0_frac, Ea, cal_b, n, soc_floor, 0.0, 0.0), T_cell_C, cumulative_cal_seconds, dt_seconds, mean_soc_absolute
     )
     return max(0.0, soh_start_fraction - d_soh_fraction), d_soh_fraction, t_new

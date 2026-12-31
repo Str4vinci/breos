@@ -9,6 +9,12 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 - `calendar_model` accepts `lfp_lab`, `lfp_lab_low` and `lfp_lab_high`: one
   calendar ageing law fitted to laboratory storage tests of three LFP cell types,
   with the middle, the slowest and the fastest rate. The default does not change.
+- `calendar_model = "lfp_lab_xu"` fits the storage equation of Xu et al. (2018) to
+  the same laboratory tests. It cannot be combined with `enable_resistance_fade`.
+- `cycle_model` chooses the cycle ageing law of the native engine, for the home
+  battery and the vehicle: `naumann` (the default, as before),
+  `naumann_throughput`, without a credit for shallow cycles, and `naumann_linear`,
+  a pessimistic check.
 - `breos.pick_designs` names a few designs of a sizing search: the one with the
   best NPV, and the one with the best NPV at each level of grid independence you
   give, with the NPV each gives up. It simulates nothing.

@@ -107,6 +107,7 @@ _LOAD_KEYS = frozenset(
 _BATTERY_KEYS = frozenset(key for key in ALLOWED_CONFIG_KEYS if key.startswith("battery_")) | {
     "battery",
     "calendar_model",
+    "cycle_model",
     "degradation_engine",
     "blast_model",
     "enable_resistance_fade",

@@ -65,6 +65,7 @@ def used_pack(
     history: BatteryHistory,
     *,
     calendar_model: str,
+    cycle_model: str = "naumann",
     enable_resistance_fade: bool = False,
     degradation_engine: str = "native",
     blast_model: str | None = None,
@@ -75,7 +76,10 @@ def used_pack(
     """
     # Capacity does not enter the ageing models, which see the state of charge.
     battery = BatteryConfig(
-        nominal_energy_wh=1000.0, calendar_model=calendar_model, enable_resistance_fade=enable_resistance_fade
+        nominal_energy_wh=1000.0,
+        calendar_model=calendar_model,
+        cycle_model=cycle_model,
+        enable_resistance_fade=enable_resistance_fade,
     )
 
     def live(days: int, stop_at: float = -math.inf) -> tuple[int, _AgingState, DegradationLifecycle]:

@@ -20,7 +20,13 @@ from typing import NamedTuple
 import numpy as np
 
 from breos.degradation._rainflow_kernel import _F_CURRENT_SOC, _I_HAS_CURRENT, _I_N_POINTS, rainflow_day
-from breos.degradation.native import _calendar_fade, _one_cycle_fade, resistance_to_efficiency
+from breos.degradation.native import (
+    CalendarParameters,
+    CycleCoefficients,
+    _calendar_fade,
+    _one_cycle_fade,
+    resistance_to_efficiency,
+)
 
 # The longest array :func:`pairwise_mean` adds as numpy does: numpy splits longer ones.
 MAX_MEAN_STEPS = 128
@@ -63,10 +69,9 @@ HEALTH_SIZE = 4
 class FadeModel(NamedTuple):
     """One quantity's aging coefficients, in the order :mod:`breos.degradation.native` passes them."""
 
-    # Naumann's A, B, C_DOC, D_DOC and Z, and the cube's exponent.
-    cycle: tuple[float, float, float, float, float, float]
-    # k0 (fraction), Ea, the time exponent, the SOC exponent and the SOC floor.
-    calendar: tuple[float, float, float, float, float]
+    # A row of ``CYCLE_PARAMETERS`` and one of ``CALENDAR_PARAMETERS``.
+    cycle: CycleCoefficients
+    calendar: CalendarParameters
 
 
 class RainflowArrays(NamedTuple):

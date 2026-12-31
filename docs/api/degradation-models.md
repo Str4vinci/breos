@@ -111,6 +111,49 @@ its SOC response. It predicts less loss than the same laboratory cells show: by
 0.2 to 3.5 percentage points, depending on the cell type, with the check-up
 cycles counted, and by 2.3 to 6.5 without. Prefer `lfp_lab`.
 
+`lfp_lab_xu` fits another equation to the same tests, that of
+[Xu et al. (2018)](https://doi.org/10.1109/TSG.2016.2578950): a small part of the
+capacity is lost fast and the rest at a constant rate. Their published numbers
+are for an LMO cell and are not used. In 20 years of ordinary use it gives almost the
+same state of health as `lfp_lab`; it needs `enable_resistance_fade` off. With this model,
+`Battery_Cumulative_Calendar_Seconds` counts seconds at 25 °C and full charge, not
+the age of the pack.
+
+### Cycle ageing
+
+`cycle_model` chooses how the native engine ages the battery with use. All three
+laws use the factors of
+[Naumann et al. (2020)](https://doi.org/10.1016/j.jpowsour.2019.227666) for the
+current, and none has a temperature term.
+
+| `cycle_model` | Loss with the number of full cycles | Shallow cycles |
+| --- | --- | --- |
+| `naumann` (default) | square root | age less per kWh: about 80 % of a full cycle at 40 to 80 % depth, 62 % at 20 % |
+| `naumann_throughput` | square root | age as much per kWh as full ones |
+| `naumann_linear` | square root and a part in proportion | as `naumann` |
+
+`lfp_lab` with each law was compared with cycle tests of 62 cells in seven
+data sets, at 10 to 40 °C, at most 1C and up to 3700 full cycles:
+
+- A free exponent fitted to all of them comes out at 0.50, so the square
+  root holds. `naumann_linear` was fitted to two of the data sets only; use it as a
+  pessimistic check. After 5000 full cycles it takes about 4 percentage points more.
+- `naumann` underestimates the shallow cycles of the newer 40 and 280 Ah
+  cells (20 to 60 % depth, about 24 °C): it predicts 0.9 to 2.1 points less than the 4.5
+  to 8.7 points measured. `naumann_throughput` predicts 0.1 to 1.2 points less.
+- Small 1.1 Ah cells lost 7 to 10 % after about 3000 cycles at 25 °C and 15 to
+  16 % at 35 °C. Both laws predict 12 to 14 % and 14 to 15 %: the missing
+  temperature term.
+- 102 Ah cells of one manufacturer lost 18 to 19 % within 600 cycles at 39 °C, about 10
+  points more than any law here predicts.
+
+The tests: [Sandia, A123 cells](https://doi.org/10.5281/zenodo.21149533),
+[Lishen, CATL and EVE](https://doi.org/10.5281/zenodo.14576042),
+[Morrow](https://doi.org/10.5281/zenodo.24261116),
+[a 280 Ah cell](https://doi.org/10.5281/zenodo.20813753),
+[102 Ah cells](https://doi.org/10.5281/zenodo.20132842) and
+[180 Ah cells](https://doi.org/10.5281/zenodo.22010995).
+
 ### Comparing charging targets and SOC windows
 
 Do not choose a charging target, a reserve or an SOC window with a native

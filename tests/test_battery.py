@@ -10,6 +10,7 @@ from breos._dispatch import lfp_capacity_factor
 from breos._rainflow import extract_cycles
 from breos.battery import (
     BatteryConfig,
+    _resolve_degradation_engine,
     align_simulation_inputs,
     resistance_to_efficiency,
     simulate_energy_balance,
@@ -21,7 +22,11 @@ from breos.degradation._rainflow_kernel import SWING_TOLERANCE_PERCENT
 from breos.degradation.native import (
     _RESISTANCE_CALENDAR_PARAMETERS,
     CALENDAR_PARAMETERS,
+    _calendar_fade,
     _get_degradation_params,
+    _one_cycle_fade,
+    check_carried_cycle_model,
+    cycle_coefficients,
     update_battery_soh_calendar,
 )
 from breos.inverter import calculate_dc_ac_power
@@ -103,7 +108,7 @@ class TestBatteryConfig:
         ("model", "after_a_year"), [("lfp_lab_low", 2.487), ("lfp_lab", 2.734), ("lfp_lab_high", 3.298)]
     )
     def test_laboratory_models_give_the_fitted_loss_after_a_year_at_full_charge(self, model, after_a_year):
-        k0, ea, b, n, floor = _get_degradation_params(model)
+        k0, ea, b, n, floor, *_ = _get_degradation_params(model)
 
         def loss(soc, temperature=25.0):
             return 100 * update_battery_soh_calendar(1.0, k0, ea, n, b, temperature, 0.0, 365.25, soc, floor)[1]
@@ -115,7 +120,7 @@ class TestBatteryConfig:
         assert loss(1.0, 35.0) / loss(1.0) == pytest.approx(1.703, abs=0.001)
 
     def test_a_laboratory_model_slows_down_with_age(self):
-        k0, ea, b, n, floor = _get_degradation_params("lfp_lab")
+        k0, ea, b, n, floor, *_ = _get_degradation_params("lfp_lab")
         year = 365.25 * 86400
         first = update_battery_soh_calendar(1.0, k0, ea, n, b, 25.0, 0.0, 365.25, 1.0, floor)[1]
         later = update_battery_soh_calendar(1.0, k0, ea, n, b, 25.0, year, 19 * 365.25, 1.0, floor)[1]
@@ -123,7 +128,58 @@ class TestBatteryConfig:
 
     def test_the_older_models_have_no_soc_floor(self):
         for model, parameters in CALENDAR_PARAMETERS.items():
-            assert parameters[4] == (0.0473 if model.startswith("lfp_lab") else 0.0)
+            if not model.startswith("lfp_lab"):
+                assert parameters[4] == 0.0
+
+    def test_xu_equation_adds_up_over_any_steps_and_starts_fast(self):
+        parameters = _get_degradation_params("lfp_lab_xu")
+        year = 365.25 * 86400
+        whole, seconds = _calendar_fade(parameters, 25.0, 0.0, 10 * year, 1.0)
+        assert seconds == pytest.approx(10 * year)
+        fade, clock = 0.0, 0.0
+        for _ in range(100):
+            step, clock = _calendar_fade(parameters, 25.0, clock, year / 10, 1.0)
+            fade += step
+        assert fade == pytest.approx(whole)
+        first, _ = _calendar_fade(parameters, 25.0, 0.0, year, 1.0)
+        last, _ = _calendar_fade(parameters, 25.0, 9 * year, year, 1.0)
+        assert first > 2 * last
+
+    def test_xu_equation_does_not_depend_on_the_order_of_warm_and_cold_years(self):
+        parameters = _get_degradation_params("lfp_lab_xu")
+        year = 365.25 * 86400
+
+        def loss(temperatures):
+            fade, clock = 0.0, 0.0
+            for temperature in temperatures:
+                step, clock = _calendar_fade(parameters, temperature, clock, year, 0.5)
+                fade += step
+            return fade
+
+        assert loss([10.0, 35.0]) == pytest.approx(loss([35.0, 10.0]))
+
+    def test_the_cycle_models_differ_only_where_they_say(self):
+        def loss(model, depth, start=0.0, count=1.0):
+            return _one_cycle_fade(depth, count, 0.5, start, 0.0, cycle_coefficients(model))[0]
+
+        # The same energy in full cycles: one law with and without the depth factor.
+        assert loss("naumann_throughput", 1.0) == pytest.approx(loss("naumann", 1.0))
+        assert loss("naumann_throughput", 0.2, count=5.0) == pytest.approx(loss("naumann", 1.0))
+        assert loss("naumann", 0.2, count=5.0) < 0.7 * loss("naumann", 1.0)
+        # Below the default law for about 1400 full cycles, and then above it.
+        for cycles, above in ((1000.0, False), (3000.0, True)):
+            assert (loss("naumann_linear", 1.0, count=cycles) > loss("naumann", 1.0, count=cycles)) is above
+
+    def test_a_carried_state_keeps_its_cycle_model(self):
+        with pytest.raises(ValueError, match="cycle model 'naumann' differs"):
+            check_carried_cycle_model({"cycle_model": "naumann_linear"}, "naumann", "battery")
+        # States written before the option existed used Naumann's law.
+        check_carried_cycle_model({}, "naumann", "battery")
+
+    def test_xu_equation_refuses_resistance_fade(self):
+        config = BatteryConfig(nominal_energy_wh=5000.0, calendar_model="lfp_lab_xu", enable_resistance_fade=True)
+        with pytest.raises(ValueError, match="enable_resistance_fade"):
+            _resolve_degradation_engine("native", None, None, config)
         assert _RESISTANCE_CALENDAR_PARAMETERS[4] == 0.0
 
 

@@ -15,7 +15,7 @@ import numpy as np
 import pandas as pd
 
 from breos.battery import EndOfLifeEvent, _mean
-from breos.degradation.native import check_carried_calendar_model
+from breos.degradation.native import check_carried_calendar_model, check_carried_cycle_model
 from breos.degradation.protocol import (
     BlastDegradationAdapter,
     DegradationDay,
@@ -46,6 +46,7 @@ def _build_vehicle_lifecycle(
             compiled=rainflow_kernel is not None,
         )
     check_carried_calendar_model(state, config.calendar_model, "vehicle")
+    check_carried_cycle_model(state, config.cycle_model, "vehicle")
     if (
         carry is not None
         and "soh_fraction" in state
@@ -54,6 +55,7 @@ def _build_vehicle_lifecycle(
         raise ValueError("vehicle carried health disagrees with its lifecycle snapshot")
     return NativeDegradationAdapter(
         model_key=config.calendar_model,
+        cycle_model=config.cycle_model,
         initial_soh_fraction=1.0 if carry is None else carry.soh_fraction,
         initial_fec=float(state.get("fec_cum", 0.0)),
         initial_calendar_seconds=float(state.get("cumulative_calendar_seconds", 0.0)),

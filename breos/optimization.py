@@ -212,6 +212,7 @@ _BATTERY_SPEC_KEYS = (
     "max_discharge_power_w",
     "power_limit_c_rate",
     "calendar_model",
+    "cycle_model",
     "enable_resistance_fade",
     "allow_terminal_replacement",
     "replacement_min_remaining_years",
@@ -284,6 +285,7 @@ def _pack(batt_spec: Mapping[str, Any], health_key: str) -> Optional[UsedPack]:
         soh,
         BatteryHistory(**(batt_spec.get("history") or {})),
         calendar_model=str(batt_spec.get("calendar_model", BatteryConfig.calendar_model)),
+        cycle_model=str(batt_spec.get("cycle_model", BatteryConfig.cycle_model)),
         enable_resistance_fade=bool(batt_spec.get("enable_resistance_fade", False)),
         degradation_engine=batt_spec.get("degradation_engine", "native"),
         blast_model=batt_spec.get("blast_model"),
@@ -325,6 +327,7 @@ def _battery_degradation_model(battery: Mapping[str, Any]) -> Dict[str, Any]:
         "calendar_model": str(battery.get("calendar_model", BatteryConfig.calendar_model))
         if engine == "native"
         else None,
+        "cycle_model": str(battery.get("cycle_model", BatteryConfig.cycle_model)) if engine == "native" else None,
         "blast_model": battery.get("blast_model") if engine == "blast" else None,
     }
 

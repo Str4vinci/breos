@@ -65,7 +65,6 @@ from breos.degradation._native_day_kernel import (
     undo_battery_day,
 )
 from breos.degradation.native import (
-    _CAPACITY_CYCLE_COEFFICIENTS,
     _RESISTANCE_CALENDAR_PARAMETERS,
     _RESISTANCE_CYCLE_COEFFICIENTS,
 )
@@ -191,7 +190,7 @@ def _battery_day_records(times: "pd.DatetimeIndex", rows: np.ndarray, resistance
 
 
 def _adapter_model(adapter: NativeDegradationAdapter) -> FadeModel:
-    return FadeModel(_CAPACITY_CYCLE_COEFFICIENTS, adapter.calendar_parameters)
+    return FadeModel(adapter.cycle_coefficients, adapter.calendar_parameters)
 
 
 def _resistance_model(battery_config: "BatteryConfig") -> ResistanceModel:

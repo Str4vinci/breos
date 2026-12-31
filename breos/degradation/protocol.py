@@ -17,9 +17,10 @@ import numpy as np
 from breos._rainflow import Point, RainflowCounter, RawCycle
 from breos.degradation import _rainflow_kernel as _rk
 from breos.degradation.native import (
+    _calendar_fade,
     _get_degradation_params,
     _update_battery_soh_from_cycles,
-    update_battery_soh_calendar,
+    cycle_coefficients,
 )
 
 if TYPE_CHECKING:
@@ -386,6 +387,7 @@ class NativeDegradationAdapter:
         self,
         *,
         model_key: str,
+        cycle_model: str = "naumann",
         initial_soh_fraction: float,
         initial_fec: float,
         initial_calendar_seconds: float,
@@ -394,10 +396,12 @@ class NativeDegradationAdapter:
     ) -> None:
         """``rainflow_kernel`` is the compiled day scan for the numba backend; None counts in numpy and Python."""
         self.model_key = model_key
+        self.cycle_model = cycle_model
         self._soh = float(initial_soh_fraction)
         self._fec = float(initial_fec)
         self._calendar_seconds = float(initial_calendar_seconds)
         self.calendar_parameters = _get_degradation_params(model_key)
+        self.cycle_coefficients = cycle_coefficients(cycle_model)
         self._rainflow: _NativeRainflowCounter = (
             _NativeRainflowCounter(initial_rainflow_state)
             if rainflow_kernel is None
@@ -405,25 +409,21 @@ class NativeDegradationAdapter:
         )
 
     def step(self, day: DegradationDay) -> DegradationStep:
-        k0_fraction, activation_energy, time_exponent, soc_exponent, soc_floor = self.calendar_parameters
         cycles = self._rainflow.step(day)
         soh_after_cycle, cycle_degradation, self._fec = _update_battery_soh_from_cycles(
             self._soh,
             cycles,
             fec_cum=self._fec,
+            coefficients=self.cycle_coefficients,
         )
-        self._soh, calendar_degradation, self._calendar_seconds = update_battery_soh_calendar(
-            soh_after_cycle,
-            k0_frac=k0_fraction,
-            Ea=activation_energy,
-            n=soc_exponent,
-            cal_b=time_exponent,
-            T_cell_C=day.mean_temperature_c,
-            cumulative_cal_seconds=self._calendar_seconds,
-            dt_days=(len(day.soc) * day.step_seconds) / 86400.0,
-            mean_soc_absolute=day.mean_soc,
-            soc_floor=soc_floor,
-        )
+        # Through days and back, as update_battery_soh_calendar takes the period's length.
+        dt_seconds = (len(day.soc) * day.step_seconds) / 86400.0 * 86400.0
+        calendar_degradation = 0.0
+        if dt_seconds > 0:
+            calendar_degradation, self._calendar_seconds = _calendar_fade(
+                self.calendar_parameters, day.mean_temperature_c, self._calendar_seconds, dt_seconds, day.mean_soc
+            )
+        self._soh = max(0.0, soh_after_cycle - calendar_degradation)
         return DegradationStep(
             soh_fraction=self._soh,
             fec=self._fec,
@@ -440,6 +440,7 @@ class NativeDegradationAdapter:
             self._soh,
             cycles,
             fec_cum=self._fec,
+            coefficients=self.cycle_coefficients,
         )
         return DegradationStep(
             soh_fraction=self._soh,
@@ -464,6 +465,7 @@ class NativeDegradationAdapter:
         return {
             "degradation_engine": "native",
             "calendar_model": self.model_key,
+            "cycle_model": self.cycle_model,
             "soh_fraction": self._soh,
             "fec_cum": self._fec,
             "cumulative_calendar_seconds": self._calendar_seconds,

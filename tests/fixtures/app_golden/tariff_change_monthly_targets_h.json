@@ -412,6 +412,7 @@
   "provenance.resolved_config.cost_preset": "residential_pt",
   "provenance.resolved_config.cross_axis_tilt": 0.0,
   "provenance.resolved_config.currency": null,
+  "provenance.resolved_config.cycle_model": "naumann",
   "provenance.resolved_config.degradation_engine": "native",
   "provenance.resolved_config.diffuse_iam": "marion",
   "provenance.resolved_config.discount_rate": 0.03,
@@ -759,7 +760,7 @@
   "yearly[2].year": 3
  },
  "generated_with": {
-  "breos_commit": "6b9b271b759306b391e478235bddd37563446e86",
+  "breos_commit": "966147f9ca7970c5694b2a5d620a3776d3b1bcc1",
   "numpy": "2.4.6",
   "pandas": "3.0.5",
   "pvlib": "0.15.2",
