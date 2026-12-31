@@ -2527,6 +2527,7 @@ the run, several hundred times a day, so the mode is much slower than
 `fixed_target`. Use `execution_backend = "numba"` (the `breos[fast]` extra); the Python
 backend at 15 minutes gives a warning.
 
+(a-plan-for-each-hour)=
 #### A plan for each hour
 
 `target_interval = "hour"` plans each hour of the day instead of one target for the
