@@ -18,7 +18,12 @@ from breos.constants import (
     DEFAULT_STANDBY_LOSS_WH,
 )
 from breos.degradation._rainflow_kernel import SWING_TOLERANCE_PERCENT
-from breos.degradation.native import CALENDAR_PARAMETERS, _get_degradation_params, update_battery_soh_calendar
+from breos.degradation.native import (
+    _RESISTANCE_CALENDAR_PARAMETERS,
+    CALENDAR_PARAMETERS,
+    _get_degradation_params,
+    update_battery_soh_calendar,
+)
 from breos.inverter import calculate_dc_ac_power
 from breos.solar import dc_to_ac
 from breos.weather import apply_indoor_temperature_model
@@ -109,9 +114,17 @@ class TestBatteryConfig:
         # 40.66 kJ/mol: a cell at 35 °C ages 1.70 times as fast as one at 25 °C.
         assert loss(1.0, 35.0) / loss(1.0) == pytest.approx(1.703, abs=0.001)
 
+    def test_a_laboratory_model_slows_down_with_age(self):
+        k0, ea, b, n, floor = _get_degradation_params("lfp_lab")
+        year = 365.25 * 86400
+        first = update_battery_soh_calendar(1.0, k0, ea, n, b, 25.0, 0.0, 365.25, 1.0, floor)[1]
+        later = update_battery_soh_calendar(1.0, k0, ea, n, b, 25.0, year, 19 * 365.25, 1.0, floor)[1]
+        assert (first + later) / first == pytest.approx(20**0.7434)
+
     def test_the_older_models_have_no_soc_floor(self):
         for model, parameters in CALENDAR_PARAMETERS.items():
-            assert (parameters[4] > 0) == model.startswith("lfp_lab")
+            assert parameters[4] == (0.0473 if model.startswith("lfp_lab") else 0.0)
+        assert _RESISTANCE_CALENDAR_PARAMETERS[4] == 0.0
 
 
 class TestResistanceToEfficiency:

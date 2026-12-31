@@ -124,7 +124,8 @@ Traps for a later fit:
 
 The laboratory cells lose less than the default predicts, and the five field
 systems lose more than `lfp_lab` predicts, by 2.2 points on average (RMSE 4.6
-points; the default 5.3, `naumann` 3.8). These systems are the default's own
+points; the default 5.3, `naumann` 3.8; with corrected battery ages, so not
+comparable with the first table). These systems are the default's own
 fitting data, so they cannot decide between the two.
 
 Further default changes still need the full evidence. Do not change the

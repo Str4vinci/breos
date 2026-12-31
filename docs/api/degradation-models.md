@@ -81,14 +81,17 @@ tests' own check-up cycles, which was not measured: `lfp_lab` estimates it with
 Naumann's cycle law. Without that estimate, the state of health after 20 years is
 3.4 to 4.9 percentage points lower in eight example homes in Porto and Berlin.
 
-| Test | Measured loss | `lfp_lab` | Low to high |
+| Test, with the wear of its check-ups | Measured loss | `lfp_lab` | Low to high |
 | --- | ---: | ---: | ---: |
 | 180 Ah cells stored at 35 °C for 2.2 years, time average | 4.6 % | 5.0 % | 4.6 to 5.9 % |
-| Cells of the same type stored at 50 °C, outside the fitted range | 9.1 % | 10.3 % | 9.4 to 12.3 % |
+| The same cells at the end | 7.4 % | 8.6 % | 7.9 to 10.2 % |
+| Cells of the same type stored at 50 °C for 2.3 years, time average | 9.1 % | 10.3 % | 9.4 to 12.3 % |
+| Those cells at the end | 13.3 % | 18.0 % | 16.4 to 21.5 % |
 
 These cells ([Yagci et al. 2025](https://doi.org/10.1016/j.est.2025.116774),
 [data](https://doi.org/10.5281/zenodo.22010995)) were not used in the fit, and
-their capacities were read only after the model was fixed. On the five home
+their capacities were read only after the model was fixed. 50 °C is outside the
+fitted range, and the model overstates the loss there. On the five home
 storage systems of the field data, `lfp_lab` predicts about 2 percentage points
 less loss than the capacity tests show, the default about 3 points more, and
 `naumann` about as much. After 20 years the quickstart home, without
@@ -112,7 +115,8 @@ cycles counted, and by 2.3 to 6.5 without. Prefer `lfp_lab`.
 
 Do not choose a charging target, a reserve or an SOC window with a native
 model alone. The default calendar model, `naumann` and `naumann_lam` assume
-that ageing grows with SOC^0.75, and the `lfp_lab` models with about SOC^0.5.
+that ageing grows with SOC^0.75, and the `lfp_lab` models with about SOC^0.5
+above a small share, 4.7 %, that remains in an empty battery.
 Laboratory tests of one LFP cell type at 40 °C (Naumann et al. 2018) found it
 almost flat at medium SOC, so these models may overstate the ageing from
 holding more charge there. The v1 fit hardly responds to SOC.

@@ -47,6 +47,7 @@ CASES = {
         {},
     ),
     "resistance fade": (dict(enable_resistance_fade=True), dict(calendar_model="naumann")),
+    "a calendar model with an SOC floor": (dict(), dict(calendar_model="lfp_lab_high")),
 }
 
 
