@@ -186,7 +186,7 @@ the third 10 kWh, the last two a two-period tariff:
 | State of health, year 20, no replacement | 65.3, 65.3, 63.7 % | 74.9, 74.9, 74.4 % | as v3 | 78.8, 78.8, 78.6 % |
 | First end of life | 15.9, 15.9, 14.8 years | not reached | 14.0, 14.0, 13.6 years | not reached |
 | Replacements | 1, 1, 1 | 0, 0, 0 | 1, 1, 1 | 0, 0, 0 |
-| NPV of savings | 1383, 2419, 1322 EUR | 3553, 4575, 5655 EUR | 1530, 2488, 1380 EUR | 3636, 4624, 5712 EUR |
+| NPV of savings | 951, 1096, -372 EUR | 3123, 3258, 3967 EUR | 1106, 1188, -288 EUR | 3209, 3317, 4036 EUR |
 
 A battery pays back better under the new default because the replacement leaves the
 horizon. That is a statement about capacity only, and the documentation says so.
@@ -197,7 +197,7 @@ left-out data sets worse, and a free exponent gives 0.50. On newer 40 and
 280 Ah cells shallow cycles cost about as much per kWh as full ones.
 `naumann_throughput`, without the depth factor, has an error of 1.06 points against 1.20
 for `naumann`. In the Porto homes it costs 1.8 points of
-health in year 20 and 25 to 42 EUR with `lfp_lab`. It stays an option: the charge window of the shallow
+health in year 20 and 30 to 43 EUR with `lfp_lab`. It stays an option: the charge window of the shallow
 tests is not published, and it was not checked on the home systems. `naumann_linear` is
 the fit to two of the data sets without three cells tested in the cold; with them the
 linear part is smaller.

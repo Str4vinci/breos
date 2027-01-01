@@ -91,9 +91,9 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   `naumann_lam_field_calibrated_v2`, lost capacity too fast. In the Porto quickstart
   home the battery keeps 75 % of its capacity after 20 years without a replacement,
   instead of 65 %. At the end-of-life threshold of 70 % it is no longer replaced, and
-  the savings are 3553 EUR instead of 1383 EUR. This covers the loss of capacity
+  the savings are 3123 EUR instead of 951 EUR. This covers the loss of capacity
   only; with `battery_eol_percentage = 0.80` it is replaced after 14 years and
-  the savings are 1530 EUR. To keep the 0.10 results, set
+  the savings are 1106 EUR. To keep the 0.10 results, set
   `calendar_model = "naumann_lam_field_calibrated_v2"`, also under `[vehicle]` and the
   optimizer's `[battery]`. A saved battery state names its model, so continuing one
   needs that setting too.

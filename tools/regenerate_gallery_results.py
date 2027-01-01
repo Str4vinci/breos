@@ -878,8 +878,9 @@ def site_connection(ctx: Context) -> Output:
 # The ageing page's degradation models: the native engine's two field fits and
 # three BLAST cell models, by key, label and the config keys that select them.
 AGEING_MODELS = (
-    ("native_v1", "Native LFP, v1 field fit", {"calendar_model": "naumann_lam_field_calibrated_v1"}),
-    ("native_v2", "Native LFP, v2 field fit", {"calendar_model": "naumann_lam_field_calibrated_v2"}),
+    ("native_v3", "Native LFP, v3 fit", {"calendar_model": "naumann_lam_field_calibrated_v3"}),
+    ("native_lab", "Native LFP, laboratory fit", {"calendar_model": "lfp_lab"}),
+    ("native_v2", "Native LFP, v2 fit", {"calendar_model": "naumann_lam_field_calibrated_v2"}),
     (
         "lfp_gr_250ah_prismatic",
         "BLAST LFP-Gr 250 Ah",

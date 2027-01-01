@@ -4,11 +4,16 @@ Battery ageing with different degradation models
 
 How fast a home battery loses capacity depends on the degradation model as
 much as on how it is used. This page follows one battery pack for 20 years
-under five models: the native engine's two fits, which pair a calendar model
-fitted to field data with a laboratory cycle model, and three BLAST cell
-models. Replacement is switched off (``battery_enable_replacement = false``),
+under six models: three calendar fits of the native engine, each paired with
+the same laboratory cycle model, and three BLAST cell models. The native fits
+are v3, the default since 0.11, fitted to laboratory cells and home systems
+together; ``lfp_lab``, fitted to laboratory cells alone; and v2, the default
+in 0.9 and 0.10, fitted to home systems alone. Replacement is switched off (``battery_enable_replacement = false``),
 so one pack serves the whole projection and its state of health can be
-followed past the 70 % end-of-life threshold. See
+followed past the 70 % end-of-life threshold. The models describe loss of
+capacity only. A battery can also need replacement because of its age, a
+fault or higher losses, so a pack that stays above the threshold here is not
+a battery that certainly lasts 20 years. See
 `Running without replacement <../../getting-started/configuration.html#running-without-replacement>`__.
 
 The runs are the quickstart home (:doc:`/gallery/getting_started/plot_01_first_home`):
@@ -24,8 +29,9 @@ with replacement off, PV module ageing off and one model selected per run:
     battery_enable_replacement = false
     pv_degradation_rate = 0.0
 
-    calendar_model = "naumann_lam_field_calibrated_v1"  # native, v1 field fit
-    calendar_model = "naumann_lam_field_calibrated_v2"  # native, v2 field fit
+    calendar_model = "naumann_lam_field_calibrated_v3"  # native, v3 fit, the default
+    calendar_model = "lfp_lab"                           # native, laboratory fit
+    calendar_model = "naumann_lam_field_calibrated_v2"  # native, v2 fit
     degradation_engine = "blast"                         # or a BLAST cell model
     blast_model = "lfp_gr_250ah_prismatic"               # also lfp_gr_sonymurata_3ah, nmc_gr_50ah_b1
 
@@ -35,7 +41,7 @@ different questions:
 
 - **Identical imposed stress history.** Every model is given the same state
   of charge and cell temperature, step by step: the first simulated year of
-  the native v1 run, repeated every year. The use does not respond to the
+  the native v3 run, repeated every year. The use does not respond to the
   fade, so any difference between the curves comes from the models alone.
 - **Full simulation with feedback into dispatch.** Each model runs in the
   App. As the pack loses capacity its usable energy shrinks: the state of
@@ -50,7 +56,8 @@ different questions:
    records no ageing horizon for these models: read the late years as model
    projections, not measured behaviour. The native engine combines
    Naumann's laboratory LFP cycle-ageing model with calendar parameters
-   fitted to field data from LFP home storage systems. The BLAST models are
+   fitted to laboratory tests, to LFP home storage systems, or to both. The
+   BLAST models are
    fitted to laboratory tests of single cells; BREOS applies a cell's
    relative fade to the whole pack, without cell-to-cell spread, temperature
    differences within the pack (BREOS models one lumped cell temperature,
@@ -59,8 +66,8 @@ different questions:
    empirical fit. The native cycle model and the BLAST LFP-Gr 3 Ah model both
    relate to Naumann's laboratory data on Sony/Murata 3 Ah LFP cells, which
    makes that pair the closest native-to-BLAST comparison; the native
-   calendar parameters come from field data, and the other two BLAST models
-   from other cells (see the
+   calendar parameters and the other two BLAST models come from other cells
+   and systems (see the
    `battery degradation policy <https://github.com/Str4vinci/breos/blob/develop/design/architecture/battery-degradation-policy.md>`__).
    A difference between the models is not a difference between chemistries
    in general.
@@ -113,7 +120,7 @@ case.stamp()
 # Identical imposed stress history
 # --------------------------------
 # One year of state of charge and cell temperature, repeated every project
-# year, drives each model. The imposed year is the native v1 run's first year.
+# year, drives each model. The imposed year is the native v3 run's first year.
 # Its cycle count is the native engine's for that run; each BLAST model counts
 # full equivalent cycles itself from the same state of charge, against the
 # capacity it has left, so its count differs as it fades.
@@ -176,10 +183,10 @@ table(
 
 # sphinx_gallery_start_ignore
 cycling = imposed[imposed["model"].isin(native)].pivot(index="year", columns="model", values="cycle_loss_pct")
-# The v1 and v2 fits share the cycle model and, here, the use, so they lose the same health to cycling.
+# The native fits share the cycle model and, here, the use, so they lose the same health to cycling.
 assert cycling.nunique(axis=1).eq(1).all()
 say(
-    "The v1 and v2 fits share the cycle model and, here, the same imposed use, so their cycle losses are "
+    "The native fits share the cycle model and, here, the same imposed use, so their cycle losses are "
     f"identical: {at_year(imposed, native[0], years, 'cycle_loss_pct'):.1f} percentage points after {years} years. "
     "They differ only in the calendar parameters: "
     + " against ".join(
@@ -198,7 +205,7 @@ for model in native:
     group = imposed[imposed["model"] == model]
     ax.plot(*from_installation(group, "calendar_loss_pct", 0.0), label=f"{labels[model]}: calendar", **styles[model])
 ax.plot(*from_installation(imposed[imposed["model"] == native[0]], "cycle_loss_pct", 0.0), color="0.3", ls="-.",
-        label="Both native fits: cycling")  # fmt: skip
+        label="All native fits: cycling")  # fmt: skip
 ax.set_xlabel("Project year")
 ax.set_ylabel("Health lost (percentage points)")
 ax.set_title("Calendar and cycle loss, native fits, imposed use")
@@ -209,7 +216,7 @@ fig.tight_layout()
 # %%
 # Full simulation with feedback into dispatch
 # -------------------------------------------
-# The same five models, each in its own App run. The left panel is the state
+# The same six models, each in its own App run. The left panel is the state
 # of health; the right panel is the energy the cells deliver each year,
 # which falls as the usable energy shrinks.
 
@@ -259,18 +266,21 @@ split = {
 soc_first = simulated.groupby("model", sort=False)["mean_soc_pct"].first()
 soc_last = simulated.groupby("model", sort=False)["mean_soc_pct"].last()
 # Every pack holds a lower mean state of charge as it fades. In the full simulations the native
-# packs lose less to calendar ageing and more to cycling, over more cycles, and end healthier and later.
+# packs lose less to calendar ageing and more to cycling, over more cycles, and end healthier; a pack
+# that reaches the threshold reaches it later.
 assert (soc_last < soc_first).all()
 for m in native:
     assert split[m]["simulated"]["calendar_loss_pct"] < split[m]["imposed"]["calendar_loss_pct"]
     assert split[m]["simulated"]["cycle_loss_pct"] > split[m]["imposed"]["cycle_loss_pct"]
     assert split[m]["simulated"]["cumulative_fec"] > split[m]["imposed"]["cumulative_fec"]
     assert gaps[m] > 0
-    assert models.loc[m, "first_end_of_life_years"] > models.loc[m, "imposed_first_end_of_life_years"]
+    if not pd.isna(models.loc[m, "imposed_first_end_of_life_years"]):
+        crossed = models.loc[m, "first_end_of_life_years"]
+        assert pd.isna(crossed) or crossed > models.loc[m, "imposed_first_end_of_life_years"]
 say(
     f"After {years} years each model's full simulation is within {abs(gaps[widest]):.1f} percentage points of "
     f"the imposed reference (the widest gap: {labels[widest]}). The gap is not the feedback alone: the reference "
-    "repeats the native v1 run's first year for every model, while each full simulation starts from its own "
+    "repeats the native v3 run's first year for every model, while each full simulation starts from its own "
     "first year. In the full simulations, as the pack fades, the dispatch holds it at a lower mean state of charge: "
     f"{soc_first.min():.1f}–{soc_first.max():.1f} % in year 1, {soc_last.min():.1f}–{soc_last.max():.1f} % in "
     f"year {years}. A lower state of charge slows calendar ageing, and a smaller pack makes more full equivalent "
@@ -284,8 +294,8 @@ say(
         f"equivalent cycles instead of {number(split[m]['imposed']['cumulative_fec'])}."
         for m in native
     )
-    + " The slower calendar ageing outweighs the extra cycling, so both native packs end their full simulation "
-    "with more health and a later end of life than under the imposed reference.",
+    + " The slower calendar ageing outweighs the extra cycling, so every native pack ends its full simulation "
+    "with more health than under the imposed reference.",
 )
 # sphinx_gallery_end_ignore
 
@@ -429,10 +439,10 @@ TEST_NOTES = {
 table(pd.DataFrame({"Model": [labels[m] for m in blast], "Model file note on the tests": [TEST_NOTES[m] for m in blast]}))
 
 # %%
-# The native engine has no such check. Its calendar parameters are fitted to
-# field data from LFP home storage systems, and its cycle model to
-# laboratory LFP cells; the v1 and v2 fits are two calibrations of the same
-# calendar law to that field data.
+# The native engine has no such check. Its cycle model is fitted to laboratory
+# LFP cells. The three calendar fits use laws of the same form with parameters
+# from different data: v2 from home systems, ``lfp_lab`` from laboratory cells,
+# v3 from both.
 #
 # Which comparison to use
 # -----------------------

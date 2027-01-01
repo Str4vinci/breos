@@ -69,16 +69,16 @@ For the Porto quickstart home, with a 5 kWh battery over 20 years:
 
 | Model | State of health, year 20, no replacement | Replacements | NPV of savings |
 | --- | ---: | ---: | ---: |
-| `naumann_lam_field_calibrated_v3` (default) | 74.9 % | 0 | 3553 EUR |
-| The default, replaced at 80 % of the capacity | 74.9 % | 1, after 14.0 years | 1530 EUR |
-| `lfp_lab` | 78.8 % | 0 | 3636 EUR |
-| `lfp_lab_low` | 79.9 % | 0 | 3659 EUR |
-| `lfp_lab_high` | 76.1 % | 0 | 3582 EUR |
-| `naumann` | 77.2 % | 0 | 3555 EUR |
-| `naumann_lam_field_calibrated_v2`, the default in 0.9 and 0.10 | 65.3 % | 1 | 1383 EUR |
-| `naumann_lam_field_calibrated_v1`, the default before 0.9 | 51.2 % | 1 | 1214 EUR |
-| BLAST `lfp_gr_sonymurata_3ah` | 83.3 % | 0 | 3725 EUR |
-| BLAST `lfp_gr_250ah_prismatic` | 83.6 % | 0 | 3754 EUR |
+| `naumann_lam_field_calibrated_v3` (default) | 74.9 % | 0 | 3123 EUR |
+| The default, replaced at 80 % of the capacity | 74.9 % | 1, after 14.0 years | 1106 EUR |
+| `lfp_lab` | 78.8 % | 0 | 3209 EUR |
+| `lfp_lab_low` | 79.9 % | 0 | 3234 EUR |
+| `lfp_lab_high` | 76.1 % | 0 | 3154 EUR |
+| `naumann` | 77.2 % | 0 | 3126 EUR |
+| `naumann_lam_field_calibrated_v2`, the default in 0.9 and 0.10 | 65.3 % | 1 | 951 EUR |
+| `naumann_lam_field_calibrated_v1`, the default before 0.9 | 51.2 % | 1 | 781 EUR |
+| BLAST `lfp_gr_sonymurata_3ah` | 83.3 % | 0 | 3302 EUR |
+| BLAST `lfp_gr_250ah_prismatic` | 83.6 % | 0 | 3332 EUR |
 
 The
 [degradation policy](https://github.com/Str4vinci/breos/blob/main/design/architecture/battery-degradation-policy.md)

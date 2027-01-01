@@ -23,27 +23,28 @@ line with the BREOS version, the location and the weather source, it reads:
 System: 4.6 kWp PV (10 modules), 3.7 kW inverter, 5 kWh battery (DC)
 
 Year 1 energy
-  PV delivered (AC)             6718 kWh
+  PV delivered (AC)             6717 kWh
   House load                    4000 kWh
-  Self-consumed PV              3029 kWh       45.1 % of delivered PV
-  Grid import                    967 kWh       75.8 % grid independence
-  Grid export                   3689 kWh
+  Self-consumed PV              3035 kWh       45.2 % of delivered PV
+  Grid import                    961 kWh       76.0 % grid independence
+  Grid export                   3682 kWh
 
 Battery over 20 years
-  Health at the end             90.2 %         replaced in year 17
+  Health at the end             75.7 %
 
 Economics, 20 years, EUR, 3 % discount rate
   Prices from               cost preset residential_pt
   Investment                    7602 EUR
-  Net present value              967 EUR
-  Discounted payback              19 years
-  Yearly return                  4.6 %
-  LCOE                         0.123 EUR/kWh
+  Net present value             2744 EUR
+  Discounted payback              14 years
+  Yearly return                  6.5 %
+  LCOE                         0.101 EUR/kWh
 ```
 
 Your numbers can differ: PVGIS updates its typical year from time to time. For
 Porto, the year downloaded in December 2026 gives 5 % less PV energy than the one of
-July, and a net present value of 1012 instead of 1384 EUR. [Interpreting results](interpreting-results.md) explains each line.
+July, and a net present value of 2744 instead of 3123 EUR.
+[Interpreting results](interpreting-results.md) explains each line.
 Results of BREOS 0.6.2 and earlier are not directly comparable; see
 [Migrating from BREOS 0.6.2](interpreting-results.md#migrating-from-breos-062).
 
