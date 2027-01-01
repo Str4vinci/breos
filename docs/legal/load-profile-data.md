@@ -23,6 +23,8 @@ Those files are not bundled in the public package because the source terms revie
 
 That does not mean users cannot use those profiles. It means BREOS does not redistribute the CSV files. Users can still download or obtain the profiles themselves, keep them outside the package, and point BREOS at that local directory if their source terms permit their use case.
 
+[Use an external load profile](../how-to/external-load-profile.md#open-datasets-to-start-from) lists open datasets with their licences. None of them is bundled.
+
 ## Using external profiles
 
 Create a local directory that is not committed to this repository, for example:
