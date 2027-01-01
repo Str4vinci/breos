@@ -38,7 +38,7 @@ Catalogue keys for the `pv_module` config key, from `breos.pv_modules.MODULES`.
 
 ## Cost presets
 
-Preset keys for the `cost_preset` config key, from `breos/data/configs/costs.json`. The prices named under Provisional have no survey, regulator or public body behind them, or their source leaves open what they include: check them before you rely on a result. Subsidies and tax credits are not included.
+Preset keys for the `cost_preset` config key, from `breos/data/configs/costs.json`. The prices named under Provisional have no survey, regulator or public body behind them, or their source leaves open what they include: check them before you rely on a result. Subsidies and tax credits are not included. The [sources of the prices](price-sources.md) have links.
 
 | Key | Currency | Buy (per kWh) | Export (per kWh) | Battery (per kWh) | Provisional | Sources |
 |---|---|---|---|---|---|---|
