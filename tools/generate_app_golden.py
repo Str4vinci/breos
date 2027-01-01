@@ -148,6 +148,21 @@ _TOU_TRI = {
     "import_prices": {"peak": 0.28, "mid_peak": 0.18, "off_peak": 0.11},
 }
 
+_BERLIN_DAY_NIGHT = {
+    "identifier": "golden_berlin_day_night",
+    "version": "1",
+    "timezone": "Europe/Berlin",
+    "cycle": "daily",
+    "periods": ["peak", "off_peak"],
+    "rules": [
+        {
+            "days": "all",
+            "season": "all",
+            "intervals": {"off_peak": [["00:00", "07:00"], ["22:00", "24:00"]], "peak": [["07:00", "22:00"]]},
+        }
+    ],
+}
+
 # One scenario per feature that the six cases above never reach. Each keeps
 # the Porto house and changes only what its feature needs.
 SCENARIOS |= {
@@ -300,6 +315,65 @@ SCENARIOS |= {
         "start_date": "2028-01-01",
         "battery_eol_percentage": 0.93,
         "enable_resistance_fade": True,
+    },
+    # The daily planner in Berlin, where the simulated UTC year ends inside a
+    # local day. It plans each day from the energy and health left, across the
+    # year end and after a replacement. A coarse grid keeps it quick.
+    "daily_planner_berlin_h": {
+        **_COMMON,
+        "location": "berlin",
+        "projection_years": 2,
+        "battery_kwh": 5,
+        "resolution": "h",
+        "battery_eol_percentage": 0.94,
+        "tariff": {
+            **{key: value for key, value in _TOU.items() if key != "schedule"},
+            "custom_schedule": _BERLIN_DAY_NIGHT,
+        },
+        "smart_charging": {
+            "mode": "daily_persistence",
+            "charge_periods": ["off_peak"],
+            "discharge_periods": ["peak"],
+            "grid_charge_efficiency": 0.95,
+            "target_levels": 5,
+            "soc_states": 7,
+        },
+    },
+    # A pack replaced once, whose successor reaches end of life with less than
+    # the minimum service time left and is retired: the project ends PV-only.
+    "retired_pack_h": {
+        **_COMMON,
+        "battery_kwh": 5,
+        "resolution": "h",
+        "battery_eol_percentage": 0.95,
+        "battery_replacement_min_remaining_years": 1,
+        "battery_skipped_replacement_action": "retire",
+    },
+    # An older inverter whose PV does not charge the AC-coupled battery, beside
+    # one that does. The battery discharges in every period, but off-peak only
+    # down to its grid-charging target, and the site's export is limited.
+    "old_inverter_held_target_h": {
+        **_COMMON,
+        "battery_kwh": 5,
+        "resolution": "h",
+        "battery_coupling": "ac",
+        "battery_inverter_ac_rating_kw": 2.5,
+        "battery_inverter_efficiency": 0.95,
+        "pv_arrays": [{"modules": 8, "module": "Suntech_STP550S_STC", "tilt": 30, "azimuth": 180}],
+        "inverters": [_STRING_INVERTER, {**_STRING_INVERTER, "charges_battery": False}],
+        "pv_strings": [{"inverter": i, "mppt": 0, "array": 0, "modules": 4} for i in (0, 1)],
+        "electrical_environment": {"min_design_temp_c": -5, "max_ambient_temp_c": 40},
+        "electrical_fidelity": "string",
+        "tariff": _TOU,
+        "smart_charging": {
+            "mode": "fixed_target",
+            "target_usable_fraction": 0.5,
+            "charge_periods": ["off_peak"],
+            "discharge_periods": ["peak", "off_peak"],
+            "overlap_policy": "hold_target",
+        },
+        "export": {"site_export_limit_kva": 1.0},
+        "costs": {"battery_inverter_cost_per_kw": 120.0},
     },
 }
 

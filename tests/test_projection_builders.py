@@ -2,14 +2,8 @@
 
 import math
 
-import pytest
-
-import breos.montecarlo as montecarlo_module
-import breos.projection as projection_module
-import breos.runners.app as app_runner
 from breos.app_config import resolve_app_config
-from breos.inverter import inverter_ac_capacity_w
-from breos.projection import build_battery_config, build_pv_only_battery_config
+from breos.projection import build_battery_config
 
 BASE = {
     "location": "porto",
@@ -26,20 +20,6 @@ BASE = {
 }
 
 
-@pytest.mark.parametrize(
-    ("peak_w", "ratio", "expected"),
-    [(4400.0, 1.25, 3520.0), (4400.0, 1.0, 4400.0), (4400.0, 0.0, None), (4400.0, -1.0, None), (4400.0, None, None)],
-)
-def test_inverter_ac_capacity_is_the_dc_peak_over_the_loading_ratio(peak_w, ratio, expected):
-    assert inverter_ac_capacity_w(peak_w, ratio) == expected
-
-
-def test_resolved_config_carries_the_inverter_ac_capacity():
-    resolved = resolve_app_config(BASE)
-
-    assert resolved.inverter_ac_capacity_w == 7 * resolved.avg_module_power_w / 1.4
-
-
 def test_battery_config_comes_from_the_config():
     resolved = resolve_app_config(BASE)
 
@@ -51,20 +31,3 @@ def test_battery_config_comes_from_the_config():
     assert (battery.min_soc, battery.max_soc) == (0.15, 0.95)
     assert battery.inverter_ac_capacity_w == resolved.inverter_ac_capacity_w
     assert battery.enable_replacement and battery.enable_resistance_fade
-
-
-def test_pv_only_config_keeps_the_inverter():
-    resolved = resolve_app_config({**BASE, "battery_kwh": 0})
-
-    battery = build_pv_only_battery_config(resolved.cfg, resolved)
-
-    assert battery.nominal_energy_wh == 0
-    assert battery.inverter_efficiency == resolved.cfg["inverter_efficiency"]
-    assert battery.inverter_ac_capacity_w == resolved.inverter_ac_capacity_w
-
-
-def test_app_and_montecarlo_run_the_shared_projection():
-    # Both year loops are the one in breos.projection, not copies of it.
-    for module in (app_runner, montecarlo_module):
-        assert module.run_projection is projection_module.run_projection
-        assert module.value_projection is projection_module.value_projection

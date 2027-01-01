@@ -70,13 +70,13 @@ modeling the moment it lands.
 
 The [external validation](../docs/modeling/validation.md) page covers separate
 parts of the model against measured data from NIST Gaithersburg, the DKA Solar
-Centre, IEA PVPS Task 13, the UCY PHAETHON test-bed, and a Reunion Island
-microgrid. It reports the measurement boundary and limitations for each dataset
-instead of combining them into one accuracy score.
+Centre, IEA PVPS Task 13, the UCY PHAETHON test-bed, the NREL Mesa single-axis
+tracker, and a Reunion Island microgrid. It reports the measurement boundary and
+limitations for each dataset instead of combining them into one accuracy score.
 
 ## What the numbers mean
 
-BREOS is run with the shipped default transposition (`isotropic`), `perez`, and
+BREOS is run with `isotropic` transposition, `perez` (the default), and
 focused model-choice variants for timestamp convention, IAM, PVsyst and SAPM
 roof-temperature presets, and bifacial rear gain. Comparing isotropic and Perez
 against PVGIS quantifies the transposition effect. The bifacial rows compare the

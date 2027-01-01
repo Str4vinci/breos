@@ -275,17 +275,23 @@ def _costs(site: SiteRun) -> dict[str, float]:
     }
 
 
+def _is_metered(site: SiteRun) -> bool:
+    return not isinstance(site.config, ResolvedAppConfig) and site.config.metered is not None
+
+
 def _physical_rows(site: SiteRun) -> pd.DataFrame:
     if site.projection is not None:
         return site.projection.yearly_df.copy()
     load = float(site.load_w.sum()) / 1000.0 * 0.25
+    metered = _is_metered(site)
     rows = pd.DataFrame(
         {
             "Year": np.arange(1, len(site.meters) + 1),
-            "Load_kWh": load,
+            # A meter shows neither the consumption nor the PV behind it.
+            "Load_kWh": np.nan if metered else load,
             "Import_kWh": load,
-            "Export_kWh": 0.0,
-            "PV_Production_kWh": 0.0,
+            "Export_kWh": float(np.sum(np.asarray(site.meters[0].export_wh))) / 1000.0,
+            "PV_Production_kWh": np.nan if metered else 0.0,
             "PV_Degradation_Factor": 1.0,
             "Simulated_Hours": len(site.index) * 0.25,
             "Replacements": 0,
@@ -359,6 +365,8 @@ def _bill_row(
         row = price_tariff_year_rows_by_step(row, [flows], site.tariff, "15min", export=site.config.export)
     else:
         row = row.drop(columns=[key for key in ("Import_Cost", "Export_Revenue", "Fixed_Charge") if key in row])
+        if _is_metered(site):
+            row["Baseline_Import_Cost"] = float(rows["Import_kWh"].iloc[year - 1]) * costs["electricity_cost"]
     if site.reference_tariff is not None and not asset:
         row = price_reference_year_rows(row, baseline_w, site.reference_tariff, "15min")
     row = price_year_rows(row, costs)
@@ -434,7 +442,11 @@ def _alone(site: SiteRun, costs: dict[str, float]) -> tuple[pd.DataFrame, pd.Dat
         ],
         ignore_index=True,
     )
-    return billed, _discount(_value(billed, costs, site.config.cfg, site, load_only=True), 0.0, site.config.cfg), None
+    flows = _value(billed, costs, site.config.cfg, site, load_only=not _is_metered(site))
+    if _is_metered(site):
+        # The house buys no equipment, so its reference is the house itself, export included.
+        flows["Cost_No_Sys_Annual"] = flows["Cost_System_Annual"]
+    return billed, _discount(flows, 0.0, site.config.cfg), None
 
 
 def _column(frame: pd.DataFrame, name: str) -> np.ndarray:
@@ -576,7 +588,11 @@ def price_community(run: CommunityRun, *, retain_year_frames: bool = False) -> C
     sell_factors = (1 + shared.sell_price_inflation) ** np.arange(years)
     ownership = {asset.id: asset.ownership for asset in config.assets}
     for key in sorted(references):
-        flows = _value(rows[key], costs[key], cfg, run.sites[key], load_only=run.sites[key].projection is None)
+        metered = _is_metered(run.sites[key])
+        load_only = run.sites[key].projection is None and not metered
+        flows = _value(rows[key], costs[key], cfg, run.sites[key], load_only=load_only)
+        if metered:
+            flows["Cost_No_Sys_Annual"] = references[key][1]["Cost_System_Annual"].to_numpy()
         _add_transfers(flows, rows[key], cfg)
         owned_investment, owned_npc = 0.0, 0.0
         owned_annual = np.zeros(years)
@@ -701,7 +717,9 @@ def price_community(run: CommunityRun, *, retain_year_frames: bool = False) -> C
     load_wh = sum((participants[key].energy["Load_Wh"].to_numpy() for key in pids), np.zeros(years))
     import_wh = sum((participants[key].energy["Metered_Import"].to_numpy() for key in pids), np.zeros(years))
     used = annual["Shared_Used_Total_Wh"].to_numpy()
-    annual["Shared_Coverage_Of_Load"] = np.divide(used, load_wh, out=np.zeros(years), where=load_wh > 0)
+    # Unknown, not zero, when a metered household's consumption is unknown.
+    no_load = np.where(np.isnan(load_wh), np.nan, 0.0)
+    annual["Shared_Coverage_Of_Load"] = np.divide(used, load_wh, out=no_load, where=load_wh > 0)
     annual["Shared_Coverage_Of_Metered_Import"] = np.divide(used, import_wh, out=np.zeros(years), where=import_wh > 0)
     npv = sum(participants[key].npv_savings for key in pids)
     alone_npv = sum(participants[key].npv_alone for key in pids)

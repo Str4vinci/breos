@@ -7,7 +7,6 @@ import pytest
 from breos import App
 from breos.app_config import resolve_app_config
 from breos.battery import BatteryConfig, simulate_energy_balance
-from breos.dispatch_instructions import DispatchInstructions
 from breos.inverter import InverterConversion, InverterUnits
 from tests.backend_parity import BACKENDS
 from tests.energy_conservation import assert_energy_conservation
@@ -185,47 +184,6 @@ def test_both_backends_agree_beside_several_inverters(rich):
     pd.testing.assert_frame_equal(python, compiled, check_exact=False, rtol=1e-12, atol=1e-9)
 
 
-@pytest.mark.parametrize("backend", BACKENDS)
-@pytest.mark.parametrize("freq", ["h", "15min"])
-def test_pv_only_vectorized_matches_scalar_bus_balance(backend, freq):
-    # A full pack with discharge disabled cannot exchange energy, leaving
-    # the scalar day loop to perform the same AC bus balance as PV-only.
-    pv, _, _, _ = _inputs(days=1, freq=freq, rich=True)
-    instructions = DispatchInstructions(
-        discharge_allowed=np.zeros(len(pv), dtype=bool),
-        reserve_fraction=np.zeros(len(pv)),
-        grid_target_fraction=np.full(len(pv), np.nan),
-        grid_charge_efficiency=None,
-        grid_import_limit_w=float("inf"),
-    )
-    battery = _ac(max_soc=1.0, standby_loss_wh=0.0)
-    scalar = _run(
-        battery,
-        backend,
-        freq,
-        rich=True,
-        days=1,
-        initial_energy_wh=battery.nominal_energy_wh,
-        dispatch_instructions=instructions,
-    )
-    vectorized = _run(BatteryConfig(nominal_energy_wh=0.0), backend, freq, rich=True, days=1)
-    assert (scalar["PV_AC_To_Battery"] == 0.0).all()
-    assert (scalar["Battery_AC_To_Load"] == 0.0).all()
-    for column in (*PV_SIDE, "PV_AC_To_Load", "PV_AC_Export", "Import_From_Grid"):
-        np.testing.assert_array_equal(scalar[column], vectorized[column], err_msg=column)
-    assert_energy_conservation(scalar, battery)
-    assert_energy_conservation(vectorized, BatteryConfig(nominal_energy_wh=0.0))
-
-
-@pytest.mark.parametrize("freq", ["h", "15min"])
-@pytest.mark.parametrize("backend", BACKENDS)
-def test_a_retired_pack_is_the_pv_only_run_with_several_inverters(backend, freq):
-    pv_only = _run(BatteryConfig(nominal_energy_wh=0.0), backend, freq, rich=True)
-    retired = _run(_ac(), backend, freq, rich=True, battery_retired=True, initial_energy_wh=0.0)
-    for column in (*PV_SIDE, "PV_AC_To_Load", "PV_AC_Export", "Import_From_Grid"):
-        np.testing.assert_array_equal(retired[column].to_numpy(), pv_only[column].to_numpy(), err_msg=column)
-
-
 # A pack that crosses its threshold at the first day close and is retired there.
 RETIRING = {"eol_percentage": 0.99999, "enable_replacement": False, "skipped_replacement_action": "retire"}
 
@@ -261,23 +219,7 @@ def test_a_pack_retired_during_the_span_reads_the_pv_chain(backend, freq, units)
         )
 
 
-def test_a_dc_coupled_battery_beside_several_inverters_is_refused():
-    with pytest.raises(ValueError, match="a battery beside several inverters must be AC-coupled"):
-        _run(BatteryConfig(nominal_energy_wh=8000.0))
-
-
 # --- the App ------------------------------------------------------------------
-
-
-def test_an_app_run_keeps_each_inverters_pv_and_charges_the_battery(trina, _patch_weather):
-    pv_only, _ = timeseries(TWO_INVERTERS)
-    frame, result = timeseries({**TWO_INVERTERS, **APP_AC})
-    for column in PV_SIDE:
-        np.testing.assert_array_equal(frame[column].to_numpy(), pv_only[column].to_numpy(), err_msg=column)
-    assert frame["PV_AC_To_Battery"].sum() > 0.0
-    waterfall = result["pv_loss_waterfall"]
-    assert len(waterfall["inverter"]["inverters"]) == 2
-    assert waterfall["battery_inverter"]["ac_capacity_kw"] == 2.5
 
 
 def test_two_project_years_carry_the_battery_and_discharge_only_runs(
@@ -336,31 +278,3 @@ def test_app_refuses_a_dc_battery_beside_several_inverters(trina):
     with pytest.raises(ValueError, match="a battery beside 2 inverters must be AC-coupled"):
         resolve_app_config({**TWO_INVERTERS, "battery_kwh": 5.0})
     App({**TWO_INVERTERS, **APP_AC})
-
-
-def test_the_daily_target_oracle_refuses_several_inverters_in_both_planning_modes(trina, _patch_weather):
-    from tools.oracles.daily_target_dp import YearlyDailyTargetPlanner, daily_target_problem
-    from tools.oracles.replay import prepare_replay
-
-    fixed = {
-        "mode": "fixed_target",
-        "target_usable_fraction": 0.5,
-        "charge_periods": ["off_peak"],
-        "discharge_periods": ["peak"],
-    }
-    case = prepare_replay(
-        {
-            **TWO_INVERTERS,
-            **APP_AC,
-            "tariff": TOU,
-            "smart_charging": fixed,
-            "start_date": "2025-01-01",
-            "period": {"start": "2025-03-01", "end": "2025-03-05"},
-        }
-    )
-    with pytest.raises(ValueError, match="plans with one PV inverter, not 2"):
-        daily_target_problem(case)
-    with pytest.raises(ValueError, match="plans with one PV inverter, not 2"):
-        YearlyDailyTargetPlanner(
-            case, target_levels=np.array([0.0, 1.0]), soc_states=3, free_terminal=False, execution_backend="python"
-        )

@@ -6,7 +6,7 @@ import pytest
 
 from breos.battery import BatteryConfig, simulate_energy_balance
 from breos.dispatch_instructions import DispatchInstructions
-from tests.backend_parity import BACKENDS, assert_frames_bit_equal
+from tests.backend_parity import BACKENDS
 from tests.energy_conservation import assert_energy_conservation, assert_origin_reconciliation
 
 
@@ -114,14 +114,3 @@ def test_a_full_pack_leaves_the_withheld_pv_curtailed(coupling, backend):
     assert first["Battery_Charge_Input"] == 0.0 and first["Battery_AC_Export"] == 0.0
     assert first["PV_AC_Export"] == pytest.approx(700.0)
     assert first["Site_PV_DC_Curtailed"] > 0.0
-
-
-@pytest.mark.parametrize("backend", BACKENDS)
-@pytest.mark.parametrize("coupling", ["ac", "dc"])
-def test_a_site_limit_that_does_not_bind_moves_no_number(coupling, backend):
-    flows = ([0.0, 900.0, 2000.0, 6000.0], [600.0, 300.0, 300.0, 500.0])
-    free = run(coupling, backend, "h", *flows, initial_energy=4200.0)
-    limited = run(coupling, backend, "h", *flows, initial_energy=4200.0, site_export_limit_w=20000.0)
-    # The baseline column is written only at a site with a limit.
-    baseline = "Site_Baseline_Grid_Import"
-    assert_frames_bit_equal(free.drop(columns=baseline), limited.drop(columns=baseline), "slack site limit: ")

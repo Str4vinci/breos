@@ -458,6 +458,7 @@ def study_configs(
     witness run through App is the same design the optimizer scores.
     """
     from breos import App
+    from breos.app_config import BATTERY_INVERTER_COST_KEYS
     from breos.economics import COST_CONFIG_KEY_TO_PARAM
 
     n_modules, battery_kwh, tilt = WITNESS_DESIGN
@@ -484,8 +485,8 @@ def study_configs(
         for key, field in COST_CONFIG_KEY_TO_PARAM.items()
         if key not in ("electricity_cost", "electricity_sold_cost", "daily_power_cost")
     }
-    # A price the App leaves unset, such as a battery inverter's with DC coupling, is left out.
-    costs = {key: value for key, value in costs.items() if value is not None}
+    # The prices of a battery inverter describe an AC-coupled battery; this one is DC-coupled.
+    costs = {key: value for key, value in costs.items() if key not in BATTERY_INVERTER_COST_KEYS}
     costs["dc_ac_ratio"] = cfg["inverter_loading_ratio"]
     optimizer_config: dict[str, Any] = {
         "location": deepcopy(cfg["location"]),

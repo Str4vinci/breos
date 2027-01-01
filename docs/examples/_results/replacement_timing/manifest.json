@@ -1,10 +1,10 @@
 {
  "case": "replacement_timing",
  "title": "Battery replacement timing",
- "breos_version": "0.9.1",
- "git_describe": "v0.9.0-26-g8dd39ffe",
- "generated_utc": "2026-12-22T01:40:42+00:00",
- "runtime_s": 112.9,
+ "breos_version": "0.10.0",
+ "git_describe": "v0.9.1-386-ga23113eb",
+ "generated_utc": "2026-12-30T17:51:04+00:00",
+ "runtime_s": 44.5,
  "cheap": false,
  "configs": {
   "configs/examples/quickstart.toml": "f6c4bca0d4c3b28c126e5eb3bd8e41f12fb0f144297447dfe7b530202c759156"
@@ -65,7 +65,7 @@
  ],
  "module_sweep_projection_years": 16,
  "files": {
-  "horizons.csv": "94273545bdf851b74d9d0cfb97f46cfd66f32dbc9e34c8c73446189269c05ae7",
-  "modules.csv": "af7832b9cfe615577436a77e80ab0e5576aa006bc8112f9da6cb2e428dec7d8b"
+  "horizons.csv": "2bb0bb12497ec62432429764a9582ba41d8e69223fb55c0c66fe3ee3ddd4c1bf",
+  "modules.csv": "f2e32ea532d1c8453a89cd2219ee5a8ef51f7a8827ba9fbc206668b98ad5a796"
  }
 }

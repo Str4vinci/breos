@@ -7,8 +7,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-import breos.utils
-from breos import cli
+from breos import _version, cli
 from breos.utils import (
     _datetime_index_seconds,
     _has_fixed_utc_offset,
@@ -100,9 +99,9 @@ def test_has_fixed_utc_offset_recognises_every_fixed_offset_zone(tz, fixed):
 
 def test_version_has_one_fallback_outside_an_install(monkeypatch, capsys):
     def _not_installed(name):
-        raise breos.utils.PackageNotFoundError(name)
+        raise _version.PackageNotFoundError(name)
 
-    monkeypatch.setattr(breos.utils, "version", _not_installed)
+    monkeypatch.setattr(_version, "version", _not_installed)
 
     assert package_version() == "0.0.0+unknown"
     with pytest.raises(SystemExit):

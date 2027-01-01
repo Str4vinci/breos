@@ -1048,6 +1048,14 @@ Decided 2026-10-22:
     *Amended 2026-12-02 (0.9.0, ADR 0011):* with a site import limit, the
     meter import is the load up to that limit, the rest is reported as
     unserved, and the alone reference bills the delivered load.
+    *Amended 2026-12-23 (0.10):* a household with PV of unknown size can give
+    a year of net 15-minute import and export instead (`[participants.metered]`).
+    Its reference is itself without sharing, export income included, because
+    it buys nothing. Rows with both import and export are refused: they are
+    not net balances. There is no yearly loss rate for the export, since older
+    PV also raises the import, which the meter cannot show. BREOS reads one
+    plain CSV format; files of grid operators are converted outside the
+    simulation.
 15. **Annual network-credit caps use supplier network charges only.** Cap
     the credit against the household's remaining supplier network charges,
     including the fixed part, as App does. Report any change caused by

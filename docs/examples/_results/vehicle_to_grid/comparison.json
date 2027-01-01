@@ -7,11 +7,11 @@
  "reason": null,
  "vehicle_export_revenue_npv": 328.2826578082884,
  "wear_npv_per_kwh_exported": 0.0019017734361124884,
- "operating_savings_npv": -59.780410198698064,
+ "operating_savings_npv": -110.60821001309273,
  "charger_premium": 400.0,
  "home_bill_savings_npv": -498.5582849948007,
- "export_revenue_gain_npv": 438.77787479610265,
+ "export_revenue_gain_npv": 387.9500749817081,
  "away_savings_npv": 0.0,
  "unserved_savings_npv": 0.0,
- "npv": -462.7807653640043
+ "npv": -513.608565178399
 }

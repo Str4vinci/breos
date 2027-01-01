@@ -21,7 +21,7 @@ import re
 import threading
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-from functools import lru_cache
+from functools import cached_property, lru_cache
 from numbers import Real
 from types import MappingProxyType
 from typing import Any, Iterable, Mapping, Sequence, cast
@@ -388,6 +388,12 @@ class AnnualNetworkCredit:
         return type(self), (self.amount_per_year, self.network_fixed_per_year, thaw_prices(self.network_import_prices))
 
 
+def _read_only_prices(values: tuple[float, ...]) -> np.ndarray:
+    prices = np.asarray(values, dtype=float)
+    prices.setflags(write=False)
+    return prices
+
+
 @dataclass(frozen=True)
 class ResolvedTariff:
     """Immutable tariff values aligned to a timezone-aware simulation index.
@@ -421,6 +427,21 @@ class ResolvedTariff:
     # With an annual network credit, each step's network price per kWh, the
     # network part of its import price (ADR 0002 A15); None without one.
     network_price_per_kwh: tuple[float, ...] | None = None
+
+    @cached_property
+    def import_prices(self) -> np.ndarray:
+        """``import_price_per_kwh`` as a read-only array, built once: a study prices every year with it."""
+        return _read_only_prices(self.import_price_per_kwh)
+
+    @cached_property
+    def export_prices(self) -> np.ndarray:
+        """``export_price_per_kwh`` as a read-only array."""
+        return _read_only_prices(self.export_price_per_kwh)
+
+    @cached_property
+    def network_prices(self) -> np.ndarray | None:
+        """``network_price_per_kwh`` as a read-only array."""
+        return None if self.network_price_per_kwh is None else _read_only_prices(self.network_price_per_kwh)
 
     @property
     def n_days(self) -> int:

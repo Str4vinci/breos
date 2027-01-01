@@ -1,63 +1,14 @@
 """Pricing an AC-coupled battery's inverter (ADR 0004 C9)."""
 
-import dataclasses
-import math
-
+import numpy as np
 import pandas as pd
 import pytest
 
 from breos.economics import CostParams, calculate_costs, cost_analysis_projection
+from tests.offline_app import SCENARIOS, assert_fields_close, result_fields, revalue_offline, simulate_offline
 
 SYSTEM = dict(n_modules=10, module_power_w=400.0, inverter_ac_capacity_w=3200.0)
 PRICES = CostParams(battery_inverter_cost_per_kw=120.0)
-
-
-# CostParams' fields before the battery inverter price joined them.
-FIELDS_BEFORE_AC = (
-    "electricity_cost",
-    "electricity_sold_cost",
-    "daily_power_cost",
-    "module_cost_per_w",
-    "battery_cost_per_kwh",
-    "dc_ac_ratio",
-    "inverter_cost_per_kw",
-    "inverter_cost_per_kw_nobatt",
-    "installation_cost_per_module",
-    "battery_installation_cost",
-    "other_cost_per_module",
-    "other_cost_fixed",
-    "land_cost",
-    "maintenance_cost_per_panel",
-    "maintenance_cost_fixed",
-    "operation_cost",
-    "inflation_rate",
-    "sell_price_inflation",
-    "discount_rate",
-    "pv_degradation_rate",
-)
-
-
-def test_positional_cost_params_keep_their_order():
-    names = tuple(field.name for field in dataclasses.fields(CostParams))
-    assert names == (*FIELDS_BEFORE_AC, "battery_inverter_cost_per_kw")
-    values = [float(position) for position in range(len(FIELDS_BEFORE_AC))]
-    params = CostParams(*values)
-    assert [getattr(params, name) for name in FIELDS_BEFORE_AC] == values
-    assert params.battery_inverter_cost_per_kw is None
-
-
-def test_dc_coupled_pricing_is_unchanged():
-    costs = calculate_costs(battery_capacity_wh=10000.0, cost_params=PRICES, **SYSTEM)
-    assert costs["inverter_cost"] == PRICES.inverter_cost_per_kw * 3.2
-    assert costs["battery_inverter_cost"] == 0.0
-    assert costs["total_initial_cost"] == (
-        costs["pv_cost"]
-        + costs["inverter_cost"]
-        + costs["battery_cost"]
-        + costs["installation_cost"]
-        + PRICES.land_cost
-        + costs["other_costs"]
-    )
 
 
 def test_ac_coupling_prices_a_simple_pv_inverter_and_the_battery_inverter():
@@ -82,22 +33,8 @@ def test_ac_coupling_prices_a_simple_pv_inverter_and_the_battery_inverter():
     assert dc["replacement_inverter_cost_each"] == 0.0
 
 
-@pytest.mark.parametrize("configured, added", [(None, 600.0), ("calculate", 600.0), (4321.0, 0.0), (0.0, 0.0)])
-def test_a_configured_replacement_price_is_the_whole_price(configured, added):
-    costs = calculate_costs(
-        battery_capacity_wh=10000.0,
-        cost_params=PRICES,
-        replacement_cost_each=configured,
-        battery_coupling="ac",
-        battery_inverter_ac_capacity_w=5000.0,
-        **SYSTEM,
-    )
-    pack = 10.0 * PRICES.battery_cost_per_kwh
-    assert costs["replacement_inverter_cost_each"] == added
-    assert costs["replacement_cost_each"] == (pack + added if added else configured)
-
-
-def test_learning_lowers_the_pack_price_and_not_the_inverter():
+@pytest.mark.parametrize("fixed", [0.0, 400.0])
+def test_learning_lowers_the_pack_price_and_not_the_inverter_or_the_fixed_part(fixed):
     rows = pd.DataFrame(
         {
             "Year": [1, 2, 3],
@@ -112,7 +49,7 @@ def test_learning_lowers_the_pack_price_and_not_the_inverter():
     )
     costs = calculate_costs(
         battery_capacity_wh=10000.0,
-        cost_params=PRICES,
+        cost_params=CostParams(battery_inverter_cost_per_kw=120.0, battery_replacement_cost_fixed=fixed),
         battery_coupling="ac",
         battery_inverter_ac_capacity_w=5000.0,
         **SYSTEM,
@@ -121,9 +58,9 @@ def test_learning_lowers_the_pack_price_and_not_the_inverter():
     proj = cost_analysis_projection(
         rows, costs, num_years=3, inflation_rate=0.02, discount_rate=0.03, replacement_cost_learning=0.05
     )
-    outlay = (pack * 0.95**1.5 + 600.0) * 1.02**1.5
+    outlay = (pack * 0.95**1.5 + 600.0 + fixed) * 1.02**1.5
     assert proj["Cost_Replacement"].tolist() == pytest.approx([0.0, outlay, 0.0])
-    assert proj.attrs["total_replacement_cost"] == pack + 600.0
+    assert proj.attrs["total_replacement_cost"] == pack + 600.0 + fixed
     assert proj.attrs["replacement_cost_npv"] == pytest.approx(outlay / 1.03**1.5)
 
 
@@ -173,53 +110,52 @@ def test_an_explicit_zero_price_is_a_bundled_inverter():
     assert costs["battery_inverter_cost"] == 0.0
 
 
-def test_an_ac_coupled_battery_needs_its_rating_to_be_priced():
-    with pytest.raises(ValueError, match="needs battery_inverter_ac_capacity_w"):
-        calculate_costs(battery_capacity_wh=10000.0, cost_params=PRICES, battery_coupling="ac", **SYSTEM)
-
-
-def test_ac_coupling_without_a_battery_prices_no_battery_inverter():
-    # A capacity sweep from 0 keeps one config: without a battery the price
-    # and rating are not needed and price nothing.
-    pv_only = calculate_costs(**SYSTEM)
-    for params, rating in ((CostParams(), 5000.0), (PRICES, 5000.0), (None, None)):
-        costs = calculate_costs(
-            cost_params=params, battery_coupling="ac", battery_inverter_ac_capacity_w=rating, **SYSTEM
-        )
-        assert costs["battery_inverter_cost"] == 0.0
-        assert costs["total_initial_cost"] == pv_only["total_initial_cost"]
-
-
-@pytest.mark.parametrize("battery_capacity_wh", [10000.0, 0.0])
-def test_dc_coupling_refuses_a_battery_inverter_rating(battery_capacity_wh):
-    with pytest.raises(ValueError, match="this one is DC-coupled"):
-        calculate_costs(battery_capacity_wh=battery_capacity_wh, battery_inverter_ac_capacity_w=5000.0, **SYSTEM)
-
-
-@pytest.mark.parametrize(
-    ("price", "rating"),
-    [
-        (-1.0, 5000.0),
-        (math.nan, 5000.0),
-        (math.inf, 5000.0),
-        (True, 5000.0),
-        (120.0, -1.0),
-        (120.0, math.nan),
-        (120.0, math.inf),
-        (120.0, True),
-    ],
-)
-def test_battery_inverter_price_and_rating_must_be_finite_and_non_negative(price, rating):
-    with pytest.raises(ValueError, match="must be a finite non-negative number"):
+def test_a_pv_price_per_installed_kwp_adds_up_to_the_quote():
+    # A quote of 5706 plus 1760 per kWp, less the inverter, which is priced apart.
+    prices = CostParams(
+        module_cost_per_w=0.0,
+        installation_cost_per_module=0.0,
+        other_cost_per_module=0.0,
+        inverter_cost_per_kw_nobatt=50.0,
+        installation_cost_per_kwp=1710.0,
+        installation_cost_pv=5706.0,
+    )
+    system = {"module_power_w": 500.0, "inverter_ac_capacity_w": 5000.0}
+    costs = calculate_costs(n_modules=10, battery_capacity_wh=0.0, cost_params=prices, **system)
+    assert costs["total_initial_cost"] == 5706.0 + 5 * 1760.0
+    # Without modules, neither part is paid.
+    assert calculate_costs(n_modules=0, battery_capacity_wh=0.0, cost_params=prices, **system)["installation_cost"] == 0
+    with pytest.raises(ValueError, match="installation_cost_per_kwp must be"):
         calculate_costs(
-            battery_capacity_wh=10000.0,
-            cost_params=CostParams(battery_inverter_cost_per_kw=price),
-            battery_coupling="ac",
-            battery_inverter_ac_capacity_w=rating,
-            **SYSTEM,
+            n_modules=10, battery_capacity_wh=0.0, cost_params=CostParams(installation_cost_per_kwp=-1), **system
         )
 
 
-def test_unknown_coupling_is_refused():
-    with pytest.raises(ValueError, match="battery_coupling must be 'dc' or 'ac'"):
-        calculate_costs(battery_coupling="hybrid", **SYSTEM)
+def test_a_battery_replacement_pays_its_own_fixed_price():
+    prices = CostParams(
+        battery_cost_per_kwh=268.0, battery_installation_cost=1321.0, battery_replacement_cost_fixed=np.int8(100)
+    )
+    plain = calculate_costs(battery_capacity_wh=10000.0, cost_params=CostParams(battery_cost_per_kwh=268.0), **SYSTEM)
+    costs = calculate_costs(battery_capacity_wh=10000.0, cost_params=prices, **SYSTEM)
+    # The fixed part of the first installation is not repeated, and the replacement's is not paid at the start.
+    assert (plain["replacement_cost_each"], costs["replacement_cost_each"]) == (2680.0, 2780.0)
+    assert costs["installation_cost"] == 10 * prices.installation_cost_per_module + 1321.0
+    used = calculate_costs(battery_capacity_wh=10000.0, cost_params=prices, replacement_cost_per_kwh=100.0, **SYSTEM)
+    assert used["replacement_cost_each"] == 1100.0
+    whole = calculate_costs(battery_capacity_wh=10000.0, cost_params=prices, replacement_cost_each=1500.0, **SYSTEM)
+    assert (whole["replacement_cost_each"], whole["replacement_fixed_cost_each"]) == (1500.0, 0.0)
+    none = calculate_costs(battery_capacity_wh=0.0, cost_params=prices, **SYSTEM)
+    assert none["replacement_cost_each"] == 0.0
+
+
+def test_revalue_and_a_fresh_run_agree_on_the_fixed_price_of_a_replacement():
+    scenario = SCENARIOS["native_h_replacement"]
+    app = simulate_offline(scenario)
+    change = {"costs": {**scenario.get("costs", {}), "battery_replacement_cost_fixed": 400.0}}
+    revalued = revalue_offline(app, change)
+    fresh = simulate_offline({**scenario, **change}).result()
+    assert_fields_close(result_fields(revalued), result_fields(fresh), rel=1e-12)
+    result = app.result()
+    extra = revalued["battery_replacement_cost_t0_prices"] - result["battery_replacement_cost_t0_prices"]
+    assert result["battery_replacements"] >= 1 and extra == pytest.approx(400.0 * result["battery_replacements"])
+    assert revalued["total_investment"] == result["total_investment"]

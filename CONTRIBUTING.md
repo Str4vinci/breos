@@ -129,6 +129,8 @@ uv run pytest tests/ -m python_backend -n auto
   `release/**`, runs lint, format and type checks, tests on Python 3.11
   through 3.14, release artifact verification and the Sphinx docs build, plus
   the suite on the lowest supported dependency versions and without Numba.
+  A merge into `develop` whose files already passed every job in its PR is not
+  tested again.
   Draft PRs run nothing until you mark them ready for review, so open one as
   a draft while it is still in progress. A PR that changes only
   documentation runs the suite on Python 3.12 and the separate `quality-docs`
@@ -136,7 +138,8 @@ uv run pytest tests/ -m python_backend -n auto
   The lightweight macOS/Windows public-entrypoint checks run on pushes to and
   PRs into `main` or `release/**`; the slow tests and the core-package
   coverage report run on pushes to and PRs into `release/**`. PRs from a
-  release branch also run all three, as does the workflow dispatch button.
+  release branch also run all three, as does the workflow dispatch button, which
+  runs coverage only when its box is ticked.
 - Keep PRs focused — one feature or fix per PR
 
 ## Reporting Issues

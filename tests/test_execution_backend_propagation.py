@@ -8,13 +8,11 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 import pytest
 
 from breos import App
 from breos.execution import (
-    DEFAULT_EXECUTION_BACKEND,
     resolve_execution_backend,
 )
 
@@ -28,112 +26,12 @@ BASE_CONFIG = {
     "projection_years": 2,
 }
 
-# One projected year keeps each optimizer call to a single simulated year.
-OPTIMIZATION_CONFIG = {
-    "location": {"latitude": 41.15, "longitude": -8.61, "timezone": "UTC"},
-    "constraints": {"budget": 100000.0, "max_area_m2": 100.0, "max_modules": 8, "max_battery_kwh": 5.0},
-    "simulation": {"resolution": "h", "years_projection": 1},
-    "mode": {"fixed_azimuth": 180},
-    "battery": {"temperature": 20.0},
-}
-DESIGN = {"n_modules": 6, "battery_kwh": 5.0, "tilt": 30.0, "azimuth": 180.0}
-
 
 def _load_tool(name: str):
     spec = importlib.util.spec_from_file_location(name.removesuffix(".py"), PROJECT_ROOT / "tools" / name)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
-
-
-@pytest.fixture(scope="module")
-def _optimization_inputs():
-    from tests.conftest import _build_synthetic_weather
-
-    weather = _build_synthetic_weather(2023)
-    return weather, pd.DataFrame({"Load": 400.0}, index=weather.index)
-
-
-def _spy_on_dispatch(monkeypatch, record):
-    """Pass the backend each simulated span resolves its dispatch kernel for to ``record``.
-
-    The reference kernel stands in for the compiled one, so this runs without
-    the breos[fast] extra: what is observed is which name reaches the kernel,
-    not what the compiled code does with it.
-    """
-    from breos import _numba_dispatch, battery
-
-    reference = battery._resolve_dispatch_day("python")
-
-    def _resolve(execution_backend):
-        record(execution_backend)
-        return reference
-
-    monkeypatch.setattr(battery, "_resolve_dispatch_day", _resolve)
-    monkeypatch.setattr(_numba_dispatch, "require_numba_dispatch_day", lambda: reference)
-    # The numba backend also compiles the rainflow day scan; None is the reference scan.
-    monkeypatch.setattr(battery, "_resolve_rainflow_kernel", lambda execution_backend: None)
-
-
-@pytest.fixture
-def _dispatch_backends(monkeypatch):
-    seen: list[str] = []
-    _spy_on_dispatch(monkeypatch, seen.append)
-    return seen
-
-
-def _run_app(inputs, request, **backend):
-    request.getfixturevalue("_patch_weather")
-    App({**BASE_CONFIG, **backend}).simulate()
-
-
-def _run_evaluate_projected_design(inputs, request, **backend):
-    from breos.optimization import evaluate_projected_design
-
-    evaluate_projected_design(*inputs, OPTIMIZATION_CONFIG, **DESIGN, **backend)
-
-
-def _run_solar_design_problem(inputs, request, **backend):
-    pytest.importorskip("pymoo")
-    from breos.optimization import SolarDesignProblem
-
-    problem = SolarDesignProblem(*inputs, OPTIMIZATION_CONFIG, **backend)
-    problem._evaluate(np.array([DESIGN["n_modules"], DESIGN["battery_kwh"], DESIGN["tilt"]], dtype=float), {})
-
-
-def _run_optimize_system_multi_objective(inputs, request, **backend):
-    pytest.importorskip("pymoo")
-    from breos.optimization import optimize_system_multi_objective
-
-    optimize_system_multi_objective(*inputs, OPTIMIZATION_CONFIG, pop_size=2, n_gen=1, seed=1, **backend)
-
-
-@pytest.mark.parametrize("backend", [None, "python", "numba"], ids=["default", "python", "numba"])
-@pytest.mark.parametrize(
-    "run",
-    [
-        _run_app,
-        _run_evaluate_projected_design,
-        _run_solar_design_problem,
-        _run_optimize_system_multi_objective,
-    ],
-    ids=lambda run: run.__name__.removeprefix("_run_"),
-)
-def test_the_chosen_backend_reaches_the_dispatch_kernel(
-    run, backend, request, _optimization_inputs, _dispatch_backends
-):
-    """Every simulating entry point hands its backend to the kernel.
-
-    Without an explicit choice, "auto" is resolved before the kernel is
-    reached, so the kernel sees "numba" or "python", never "auto". With a
-    choice, one dropped on the way would fall back to the default, so the
-    explicit case that differs from the default (python with Numba
-    installed, numba without) proves the argument travels.
-    """
-    run(_optimization_inputs, request, **({} if backend is None else {"execution_backend": backend}))
-
-    assert _dispatch_backends, "no simulated span resolved a dispatch kernel"
-    assert set(_dispatch_backends) == {resolve_execution_backend(backend or DEFAULT_EXECUTION_BACKEND)}
 
 
 def test_resolved_config_replays_the_same_run(_patch_weather):

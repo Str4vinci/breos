@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import functools
 import warnings
+from collections.abc import Callable
 from dataclasses import dataclass, replace
-from typing import Any, cast
+from typing import Any, TypeAlias, cast
 
 import numpy as np
 import pandas as pd
@@ -13,6 +15,7 @@ from breos._daily_persistence import DailyPersistenceController, daily_persisten
 from breos.app_config import ResolvedAppConfig, SimulationPeriod
 from breos.app_inputs import (
     AppRuntimeDependencies,
+    PreparedSimulationInputs,
     arrays_with_module_shading,
     prepare_planner_forecast,
     prepare_simulation_inputs_cached,
@@ -31,14 +34,18 @@ from breos.projection import (
     ProjectionRun,
     ProjectionValue,
     ProjectionYear,
+    RestartRecord,
     YearInstructions,
     _pv_inverters_charge,
     build_pv_only_battery_config,
     price_reference_year_rows,
     price_tariff_year_rows_by_step,
+    replacement_pack,
     reprice_network_credit_year_rows,
     reprice_tariff_year_rows,
+    restart_year,
     run_projection,
+    starting_pack,
     tariff_records,
     value_projection,
 )
@@ -510,20 +517,28 @@ def _site_cut_by_group(
     return cut_charge, cut_other
 
 
-def _near_shading_summary(resolved: ResolvedAppConfig, poa_dc: float, poa_shaded_dc: float) -> dict[str, Any] | None:
-    """The arrays' near-shading inputs and their loss, or None when no array has a table."""
-    tables = [as_shading_table(arr.get("shading")) for arr in arrays_with_module_shading(resolved)]
-    if not any(table is not None for table in tables):
+def _near_shading_summary(
+    resolved: ResolvedAppConfig, pv_breakdown: PVProductionBreakdown, poa_dc: float, poa_shaded_dc: float
+) -> dict[str, Any] | None:
+    """The near-shading inputs of each array that has any, and their loss, or None when no array has."""
+    if pv_breakdown.poa_shaded_dc is None:
         return None
     cfg = resolved.cfg
     arrays = []
-    for index, (arr, table) in enumerate(zip(resolved.pv_arrays or [], tables, strict=True)):
-        assert table is not None
+    # A system without pv_arrays is one array with the top-level settings.
+    for index, arr in enumerate(arrays_with_module_shading(resolved) or [cfg]):
+        table = as_shading_table(arr.get("shading"))
+        row_shade = arr["tracking"] == "single_axis" and not arr["backtrack"]
+        layout = arr.get("dual_axis_layout") if arr["tracking"] == "dual_axis" else None
+        if table is None and layout is None and not row_shade:
+            continue
         transposition = normalise_model_name(arr.get("transposition_model", cfg["transposition_model"]))
         arrays.append(
             {
                 "array": index,
-                **table.as_dict(),
+                **({"form": "tracker_rows" if row_shade else "dual_axis_layout"} if table is None else table.as_dict()),
+                **({"tracker_row_gcr": float(arr.get("gcr", cfg["gcr"]))} if row_shade else {}),
+                **({"dual_axis_layout": layout} if layout is not None else {}),
                 "circumsolar_shaded_with_beam": transposition in CIRCUMSOLAR_MODELS,
             }
         )
@@ -531,7 +546,7 @@ def _near_shading_summary(resolved: ResolvedAppConfig, poa_dc: float, poa_shaded
     return {
         "loss_kwh": _rounded(loss),
         "loss_pct_of_poa": _rounded(loss / poa_dc * 100.0 if poa_dc else 0.0),
-        "flat_shading_pct": float((cfg["pv_loss_overrides"] or {}).get("shading", 0.0)),
+        "flat_shading_pct": float(pv_breakdown.pvwatts_components_pct["shading"]),
         "arrays": arrays,
     }
 
@@ -671,7 +686,7 @@ def _build_pv_loss_waterfall(
     ]
     poa_shaded_dc = poa_dc
     if pv_breakdown.poa_shaded_dc is not None:
-        # The arrays' near-shading tables.
+        # The arrays' near-shading tables and the shade between tracker rows.
         poa_shaded_dc = _series_energy_kwh(pv_breakdown.poa_shaded_dc, freq)
         stages.append(_waterfall_stage("near_shading", "Near shading", poa_shaded_dc, poa_dc))
     stages += [
@@ -740,7 +755,7 @@ def _build_pv_loss_waterfall(
         "ledger_schema_version": LEDGER_SCHEMA_VERSION,
         "stages": stages,
         "bifacial": _bifacial_summary(resolved, front_effective_dc, rear_gain_dc),
-        "near_shading": _near_shading_summary(resolved, poa_dc, poa_shaded_dc),
+        "near_shading": _near_shading_summary(resolved, pv_breakdown, poa_dc, poa_shaded_dc),
         "shading_mismatch": _shading_mismatch_summary(resolved, pv_breakdown, freq),
         "parallel_mismatch": _parallel_mismatch_summary(resolved, pv_breakdown, freq),
         "pvwatts": {
@@ -802,6 +817,11 @@ def _build_pv_loss_waterfall(
     }
 
 
+# The restart record that an earlier run on these inputs saved, and whether this run has another
+# end-of-life rule; None if there is no record.
+SavedRecord: TypeAlias = Callable[[PreparedSimulationInputs], tuple[RestartRecord, bool] | None]
+
+
 # One solar_position = "auto" fallback warning per run, however many times
 # the run computes the sun position (arrays, terrain shading, forecast files).
 @solar_position_warning_scope()
@@ -810,6 +830,7 @@ def run_app_simulation(
     deps: AppRuntimeDependencies,
     *,
     instructions: YearInstructions | None = None,
+    restart: SavedRecord | None = None,
 ) -> SimulationArtifacts:
     """Run the weather/PV/load/battery/economics simulation pipeline.
 
@@ -821,6 +842,11 @@ def run_app_simulation(
     projection's ``year_instructions`` records what each year dispatched on.
     The run then reports no smart-charging provenance, since the table did
     not produce them. App never passes them.
+
+    With ``restart``, asked once the inputs are ready, the projection keeps a
+    restart record and no step flows. If it returns an earlier record, only
+    year 1 and the years that :func:`~breos.projection.restart_year` names are
+    simulated.
     """
     cfg = resolved.cfg
     # Resolve the backend before anything is fetched or computed. Input
@@ -941,7 +967,8 @@ def run_app_simulation(
         # day through the controller seam (ADR 0002 A11) dispatches the same
         # steps, only slower.
         instructions = resolve_instructions(spec, tariff) if spec is not None and has_battery else None
-    projection = run_projection(
+    project = functools.partial(
+        run_projection,
         cfg,
         resolved,
         projection_years,
@@ -958,15 +985,38 @@ def run_app_simulation(
         # calendar, so a civil day cut by a year's end continues next year.
         replay_seam=period is None,
         reference_tariff=reference_tariff,
-        record_priced_flows=(
-            battery_export
-            or vehicle is not None
-            or (resolved.export is not None and resolved.export.has_site_limit)
-            or _price_blind(instructions, day_controller)
-        ),
         vehicle_config=vehicle,
         grid_import_limit_w=grid_limit,
     )
+    earlier = None if restart is None else restart(inputs)
+    if restart is None:
+        projection = project(
+            record_priced_flows=(
+                battery_export
+                or vehicle is not None
+                or (resolved.export is not None and resolved.export.has_site_limit)
+                or _price_blind(instructions, day_controller)
+            )
+        )
+    elif earlier is None:
+        projection = project(record_restart=True)
+    else:
+        saved, new_rule = earlier
+        year = restart_year(
+            saved,
+            min_remaining_years=cfg["battery_replacement_min_remaining_years"],
+            eol_percentage=cfg["battery_eol_percentage"],
+            new_end_of_life_rule=new_rule,
+        )
+        # The result reads year 1 step by step, and the record does not hold that table.
+        year_one = project(only_first_year=True) if year > 1 else None
+        projection = project(record_restart=True, restart_from=(saved, year))
+        if year_one is not None:
+            projection = replace(
+                projection,
+                first_year_results_df=year_one.first_year_results_df,
+                jit_cache_states=[*year_one.jit_cache_states, *projection.jit_cache_states],
+            )
     first_year_results_df = cast(pd.DataFrame, projection.first_year_results_df)
     current_soh = projection.carry.soh_pct
     degradation_state = projection.carry.degradation_state
@@ -1024,6 +1074,8 @@ def run_app_simulation(
         final_soh_pct=current_soh,
         replacement_events=replacement_events,
         state=degradation_state,
+        used_pack=starting_pack(cfg) if has_battery else None,
+        replacement_pack=replacement_pack(cfg) if has_battery else None,
     )
 
     if execution_backend == "numba":
@@ -1223,11 +1275,16 @@ def revalue_app_simulation(
         return updated, "repriced_by_step" if changed_schedule else "repriced"
 
     if resolved.smart_charging is not None and resolved.smart_charging.export_periods:
-        assert tariff is not None and old_tariff is not None and run.priced_flows is not None
+        assert tariff is not None and old_tariff is not None
         if tariff.schedule_hash != old_tariff.schedule_hash:
             return run_app_simulation(resolved, deps), "resimulated"
-        yearly = price_tariff_year_rows_by_step(
-            run.yearly_df, run.priced_flows, tariff, cfg["resolution"], export=resolved.export
+        # Only a sweep with a restart file keeps no step flows, and it changes no tariff or export price.
+        yearly = (
+            run.yearly_df
+            if run.priced_flows is None
+            else price_tariff_year_rows_by_step(
+                run.yearly_df, run.priced_flows, tariff, cfg["resolution"], export=resolved.export
+            )
         )
         reference = (
             resolved.reference_tariff.resolve(tariff.index, resolved.timezone)

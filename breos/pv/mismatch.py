@@ -33,7 +33,9 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 import numpy as np
 
+from breos.execution import solve_in_threads
 from breos.pv import _solver
+from breos.pv._shared_input import KernelString, solve_shared
 from breos.pv.shading import ModuleShading
 
 if TYPE_CHECKING:
@@ -89,6 +91,29 @@ def _concentrated(
     return counts, fractions
 
 
+class _CompiledSteps(NamedTuple):
+    """The mismatched steps for :func:`breos.pv._shaded_string_kernel.solve_steps`, in its argument order.
+
+    ``weight`` is how many substrings each unit stands for; ``share``, ``photo``
+    and ``shunt`` have the axes step, unit, parallel cell string and part.
+    """
+
+    weight: np.ndarray
+    share: np.ndarray
+    photo: np.ndarray
+    shunt: np.ndarray
+    saturation: np.ndarray
+    series: np.ndarray
+    diode: np.ndarray
+
+
+def compiled_solver_applies(parts: IrradianceParts | None) -> bool:
+    """Whether the compiled solvers can take an array's module: one or two cell strings and no breakdown voltage."""
+    if parts is None:
+        return False
+    return parts.pv_params.cell_strings_in_parallel <= 2 and parts.pv_params.breakdown_voltage_v is None
+
+
 class ShadedStringCurve:
     """One string's power and current from its modules' own shading, at each step.
 
@@ -105,7 +130,13 @@ class ShadedStringCurve:
         modules: int,
         cable_ohm: float = 0.0,
         bypass_diode_voltage_v: float = DEFAULT_BYPASS_DIODE_VOLTAGE_V,
+        compiled: bool = False,
+        shared: bool = False,
     ) -> None:
+        """``compiled`` solves the mismatched steps with Numba where :func:`compiled_solver_applies`.
+        Such a curve gives its power, but not its current at a voltage: a string alone on its
+        input also gives its best points within limits, and a ``shared`` one, with other strings
+        in parallel, goes to :func:`breos.pv._shared_input.solve_shared` as :meth:`kernel_string`."""
         if len(shading.modules) != modules:
             raise ValueError(f"module_shading has {len(shading.modules)} modules for a string of {modules}")
         diodes = parts.pv_params.bypass_diodes
@@ -148,7 +179,7 @@ class ShadedStringCurve:
             return parts.irradiance(fraction, view)
 
         # Substrings whose parallel strings are shaded differently.
-        fractions = shading.half_fractions(weights)
+        fractions = shading.half_fractions(weights, (mean, limiting))
         halved = np.zeros(mean.shape, dtype=bool)
         self._halves: tuple[np.ndarray, ...] | None = None
         if fractions is not None:
@@ -184,7 +215,12 @@ class ShadedStringCurve:
         self._table_i = np.zeros((0, _CURVE_POINTS))
         self.dark = np.flatnonzero(~lit & (self.scale > 0))
         self._uniform_curve()
-        if self.mismatched.size:
+        self._compiled: _CompiledSteps | None = None
+        self._shared = shared
+        if self.mismatched.size and compiled and compiled_solver_applies(parts):
+            self._compiled = self._compiled_steps(e_mean, e_parts, counts, limited, per_substring)
+            self._compiled_curve(self._compiled)
+        elif self.mismatched.size:
             self._substrings = self._substring_elements(shading, e_mean, e_parts, counts, limited, per_substring, cells)
             self._mismatched_curve()
 
@@ -206,6 +242,136 @@ class ShadedStringCurve:
         self.i_mp[rows] = scale * np.asarray(cabled["i_mp"], dtype=float)
         self.v_oc[rows] = self.modules * np.asarray(_solver.voltage(0.0, *params, stage="string_voc", steps=rows))
         self._uniform_params = tuple(params)
+
+    # -- mismatched steps with Numba: the maximum power point without a tabled curve ------------
+
+    def _compiled_steps(
+        self,
+        e_mean: np.ndarray,
+        e_parts: list[np.ndarray],
+        counts: list[np.ndarray],
+        limited: np.ndarray,
+        per_substring: float,
+    ) -> _CompiledSteps:
+        """The mismatched steps as the kernel's arrays: each substring's parts, alike substrings once."""
+        from breos.pv._shaded_string_kernel import merge_units
+
+        rows = self.mismatched
+        modules, diodes = e_mean.shape[:2]
+        light = np.zeros((rows.size, modules * diodes, 2, 3))
+        share = np.zeros_like(light)
+        for unit in range(modules * diodes):
+            m, k = divmod(unit, diodes)
+            halved = self._halved[m, k, rows]
+            whole = ~halved & ~limited[m, k, rows]
+            light[whole, unit, 0, 0] = e_mean[m, k, rows[whole]]
+            share[whole, unit, 0, 0] = per_substring / self.cells
+            cut = ~halved & limited[m, k, rows]
+            for p in range(3):
+                light[cut, unit, 0, p] = e_parts[p][m, k, rows[cut]]
+                share[cut, unit, 0, p] = counts[p][m, k, rows[cut]] / self.cells
+            if self._halves is None or not halved.any():
+                continue
+            at = np.flatnonzero(halved)
+            e_half_mean, half_mean, half_limiting = self._halves
+            for h in range(2):
+                mean, limiting = half_mean[m, k, h, rows[at]], half_limiting[m, k, h, rows[at]]
+                lim = (limiting > mean) & (per_substring > 1.0)
+                light[at[~lim], unit, h, 0] = e_half_mean[m, k, h, rows[at[~lim]]]
+                share[at[~lim], unit, h, 0] = per_substring / self.cells
+                if lim.any():
+                    cells, fractions = _concentrated(per_substring, mean[lim], limiting[lim], np.ones(lim.sum(), bool))
+                    for p in range(3):
+                        light[at[lim], unit, h, p] = self._part_irradiance(m, rows[at[lim]], fractions[p])
+                        share[at[lim], unit, h, p] = cells[p] / self.cells
+        (weight,) = solve_in_threads(lambda part: (merge_units(share[part], light[part]),), rows.size, 2000)
+        kept = int((weight > 0).sum(axis=1).max())
+        params = self.parts.diode_parameters(np.moveaxis(light[:, :kept], 0, -1), rows)
+        # Steps first: the check names the step from the first axis.
+        photo, saturation, series, shunt, diode = by_step = [np.moveaxis(p, -1, 0) for p in params]
+        _solver.check_inputs(by_step, "module_shading", steps=rows, location=self._solver_location)
+        return _CompiledSteps(
+            weight[:, :kept].copy(),
+            share[:, :kept].copy(),
+            photo.copy(),
+            shunt.copy(),
+            saturation[:, 0, 0, 0].copy(),
+            series[:, 0, 0, 0].copy(),
+            diode[:, 0, 0, 0].copy(),
+        )
+
+    def _solve_compiled(
+        self, steps: _CompiledSteps, scale: np.ndarray, cable_ohm: float, v_min: float, v_max: float, limit: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Each step's best power, its module-level current and the open-circuit voltage."""
+        from breos.pv._shaded_string_kernel import solve_steps
+
+        cable = scale * cable_ohm
+
+        def solve(part: slice) -> tuple[np.ndarray, ...]:
+            own = _CompiledSteps(*(values[part] for values in steps))
+            return solve_steps(*own, self.bypass_v, cable[part], float(v_min), float(v_max), limit[part])
+
+        power, current, open_circuit = solve_in_threads(solve, len(scale), 50)
+        failed = np.flatnonzero(~(np.isfinite(power) & np.isfinite(open_circuit)))
+        if failed.size:
+            raise ValueError(
+                f"The compiled module shading solver found no finite power on {failed.size} of {power.size} steps "
+                f"({self._solver_location}); use execution_backend='python'"
+            )
+        return scale * power, current, open_circuit
+
+    def kernel_string(self) -> KernelString:
+        """This string for the compiled solver of strings in parallel."""
+        even: list[tuple[np.ndarray, Sequence[np.ndarray]]] = []
+        if self.uniform.size:
+            even.append((self.uniform, self._uniform_params))
+        if self.dark.size:
+            even.append((self.dark, self._dark_params))
+        with np.errstate(divide="ignore", invalid="ignore"):
+            best_i = np.where(self.scale > 0, self.i_mp / self.scale, 0.0)
+        return KernelString(
+            1,
+            self.modules,
+            self.scale,
+            even,
+            self.mismatched,
+            self._compiled,
+            self.cable_ohm,
+            self.v_mp,
+            best_i,
+        )
+
+    def _shared_curve(self) -> None:
+        """The mismatched steps' maximum power points, from the solver that also takes the string's input."""
+        rows = self.mismatched
+        for cable_ohm in dict.fromkeys((0.0, self.cable_ohm)):
+            string = self.kernel_string()._replace(even=[], cable_ohm=cable_ohm)
+            solved = solve_shared([string], rows, self.bypass_v, location=self._solver_location)
+            if cable_ohm == 0.0:
+                self.mpp_bare[rows] = solved.free
+            # The second solve starts from the first one's point.
+            self.mpp[rows], self.v_mp[rows], self.v_oc[rows] = solved.free, solved.free_v, solved.open_circuit
+            with np.errstate(divide="ignore", invalid="ignore"):
+                self.i_mp[rows] = np.where(solved.free_v > 0, solved.free / solved.free_v, 0.0)
+
+    def _compiled_curve(self, steps: _CompiledSteps) -> None:
+        if self._shared:
+            self._shared_curve()
+            return
+        rows = self.mismatched
+        scale = self.scale[rows]
+        unlimited = np.full(rows.size, np.inf)
+        self.mpp_bare[rows], current, self.v_oc[rows] = self._solve_compiled(
+            steps, scale, 0.0, -np.inf, np.inf, unlimited
+        )
+        power = self.mpp_bare[rows]
+        if self.cable_ohm != 0:
+            power, current, _ = self._solve_compiled(steps, scale, self.cable_ohm, -np.inf, np.inf, unlimited)
+        self.mpp[rows] = power
+        self.i_mp[rows] = scale * current
+        with np.errstate(divide="ignore", invalid="ignore"):
+            self.v_mp[rows] = np.where(self.i_mp[rows] > 0, power / self.i_mp[rows], 0.0)
 
     # -- mismatched steps: the string's curve from its substrings ------------------------------
 
@@ -589,8 +755,7 @@ class ShadedStringCurve:
             brackets.append((k - 1, k, np.isfinite(current_limit) & (grid[:, -1] > current_limit)))
 
         def at(current: np.ndarray) -> np.ndarray:
-            # The power at ``current``; -inf where the limits do not allow it,
-            # as where the voltage jumps across the range at a part's cap.
+            # The power at ``current``; -inf where the limits do not allow it.
             voltage = self._terminal_voltage(current, select, cabled)
             allowed = (voltage >= v_min) & (voltage <= v_max) & (current <= current_limit)
             return np.where(allowed, scale * current * voltage, -np.inf)
@@ -613,7 +778,14 @@ class ShadedStringCurve:
             if np.isfinite(v_max):
                 cut = ok & (v_low > v_max)
                 if cut.any():
-                    low = np.where(cut, bisect(low.copy(), high.copy(), v_max)[1], low)
+                    above, below = bisect(low.copy(), high.copy(), v_max)
+                    low = np.where(cut, below, low)
+                    # The current at v_max is at least the one just above it, also where the voltage
+                    # falls past v_max at a bypass diode's switch.
+                    value = np.where(cut & (above <= current_limit), scale * above * v_max, -np.inf)
+                    better = value > best_power
+                    best_power = np.where(better, value, best_power)
+                    best_current = np.where(better, above, best_current)
             if np.isfinite(v_min):
                 cut = ok & (v_high < v_min)
                 if cut.any():
@@ -655,16 +827,20 @@ class ShadedStringCurve:
         selected = np.flatnonzero(rows)
         out = np.zeros(selected.size)
         voltage = np.zeros(selected.size)
-        feasible = (self.v_oc[selected] >= v_min) & (current_limit >= 0.0)
+        feasible = (self.v_oc[selected] >= v_min) & (current_limit >= 0.0) & (v_min <= v_max)
         mismatched = np.isin(selected, self.mismatched) & feasible
         if mismatched.any():
             select = np.searchsorted(self.mismatched, selected[mismatched])
             scale = self.scale[selected[mismatched]]
             with np.errstate(divide="ignore", invalid="ignore"):
                 limit = np.where(scale > 0, current_limit / scale, np.inf)
-            power, current = self._refine(
-                select, self._table_i[select], self._table_v[select], True, limit, v_min, v_max
-            )
+            if self._compiled is not None:
+                chosen = _CompiledSteps(*(values[select] for values in self._compiled))
+                power, current, _ = self._solve_compiled(chosen, scale, self.cable_ohm, v_min, v_max, limit)
+            else:
+                power, current = self._refine(
+                    select, self._table_i[select], self._table_v[select], True, limit, v_min, v_max
+                )
             out[mismatched] = power
             with np.errstate(divide="ignore", invalid="ignore"):
                 voltage[mismatched] = np.where(power > 0, power / (scale * current), 0.0)
@@ -729,6 +905,10 @@ class ShadedStringCurve:
         operating_v[bound] = np.where(result[bound] > 0, voltage, 0.0)
         return result, operating_v
 
+    def _require_table(self) -> None:
+        if self._compiled is not None:
+            raise ValueError("A curve built with compiled=True has no table, so it only gives its best points")
+
     def current(self, voltage: np.ndarray, rows: np.ndarray, signed: bool = False) -> np.ndarray:
         """The string's current at terminal ``voltage`` on the steps ``rows``, a boolean mask.
 
@@ -736,6 +916,7 @@ class ShadedStringCurve:
         current is never negative unless ``signed``, as when solving where
         strings in parallel cancel at open circuit.
         """
+        self._require_table()
         selected = np.flatnonzero(rows)
         out = np.zeros(voltage.shape)
         if not selected.size:
@@ -808,6 +989,7 @@ class ShadedStringCurve:
         ``current`` has one row per position among the mismatched steps and
         any number of columns.
         """
+        self._require_table()
         drop = self.scale[self.mismatched[positions]] * self.cable_ohm
         return self._voltage(current, positions) - drop.reshape((-1,) + (1,) * (current.ndim - 1)) * current
 
@@ -816,6 +998,7 @@ class ShadedStringCurve:
     ) -> tuple[np.ndarray, np.ndarray]:
         """Module-level currents of the table's points that bound the curve's at ``high_v`` from below and
         at ``low_v`` from above, one per position among the mismatched steps."""
+        self._require_table()
         points = self._table_v.shape[1]
         below = _table_position(self._table_v, positions, high_v) - 1
         above = _table_position(self._table_v, positions, low_v)
@@ -829,6 +1012,7 @@ class ShadedStringCurve:
         their edges. Repeated voltages count once; ``voltage`` itself on the
         steps without a table.
         """
+        self._require_table()
         below, above = voltage.astype(float), voltage.astype(float)
         selected = np.flatnonzero(rows)
         mismatched = np.isin(selected, self.mismatched)

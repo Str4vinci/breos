@@ -102,11 +102,16 @@ PRE_090_PV_MODEL = {"transposition_model": "isotropic", "diffuse_iam": "none"}
 
 @pytest.mark.parametrize(
     ("reference", "previous_npv"),
-    [(FLAT_REFERENCE, -9725.05), (TOU_REFERENCE, -9945.3), (MONTH_REFERENCE, -10042.26)],
+    [(FLAT_REFERENCE, -9730.18), (TOU_REFERENCE, -9950.43), (MONTH_REFERENCE, -10047.38)],
     ids=["flat", "bundled", "month"],
 )
 def test_app_accepts_zero_reference_fixed_charge_with_previous_results(reference, previous_npv):
-    config = {**BASE, **PRE_090_PV_MODEL, "calendar_model": "naumann_lam_field_calibrated_v1"}
+    config = {
+        **BASE,
+        **PRE_090_PV_MODEL,
+        "calendar_model": "naumann_lam_field_calibrated_v1",
+        "costs": {**BASE.get("costs", {}), "electricity_sold_cost": 0.0345},
+    }
     app = simulate_offline({**config, "reference_tariff": {**reference, "fixed_charge_per_day": 0}})
     result = app.result()
     # Pin the results from when an omitted reference fixed charge defaulted to

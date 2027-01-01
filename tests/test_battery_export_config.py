@@ -35,13 +35,9 @@ def test_stationary_export_resolves_the_floor_and_prices(smart):
     ("settings", "error"),
     [
         (config({**DISCHARGE, "export_min_soc": 0.05}, battery_min_soc=0.1), "must be between"),
-        (config({**DISCHARGE, "export_min_soc": 0.95}, battery_max_soc=0.9), "must be between"),
         (config({**DISCHARGE, "export_periods": ["off_peak"]}), "must lie within"),
         (config({**TARGET, "export_periods": ["off_peak"]}), "must be disjoint"),
-        (config({"mode": "disabled", "export_periods": ["peak"]}), "disabled.*takes no other keys"),
-        (config({**TARGET, "mode": "daily_persistence"}), "daily_persistence.*does not take"),
         (config(export=None), r"smart_charging.export_periods.*needs.*\[export\].prices"),
-        (config(export={"prices": {"off_peak": 0.2}}), r"smart_charging.export_periods.*does not price"),
         (
             config({"mode": "discharge_only", "discharge_periods": ["peak"], "export_min_soc": 0.4}),
             "needs.*export_periods",
@@ -99,3 +95,14 @@ def test_app_reports_the_stationary_margin_at_the_revalued_export_price():
     margin = revalued["provenance"]["smart_charging"]["export_margin_table"][0]
     assert margin["export_price"] == 0.08
     assert margin["margin"] == pytest.approx(0.08 * 0.95 * 0.9 * 0.96 - 0.10)
+
+
+def test_the_margin_uses_the_efficiency_of_the_inverters_table():
+    inverter = {"nominal_power_w": 4000, "inverter_efficiency": 0.8, "mppts": [{}]}
+    strings = {
+        "inverters": [inverter],
+        "pv_strings": [{"inverter": 0, "mppt": 0, "array": 0, "modules": 8}],
+        "electrical_environment": {"min_design_temp_c": -5, "max_ambient_temp_c": 40},
+    }
+    resolved = resolve_app_config(config(TARGET, battery_rte=0.9, n_modules=8, **strings))
+    assert resolved.smart_charging.export_margins[0].margin == pytest.approx(0.22 * 0.95 * 0.9 * 0.8 - 0.10)

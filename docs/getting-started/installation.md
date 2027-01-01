@@ -30,7 +30,7 @@ pip install "breos @ git+https://github.com/Str4vinci/breos.git@vX.Y.Z"
 breos --version
 ```
 
-It prints the installed version, for example `breos 0.9.1`. Then run your
+It prints the installed version, for example `breos 0.10.0`. Then run your
 first simulation in the [Quickstart](quickstart.md). See
 [Troubleshooting](troubleshooting.md) if a command fails or a simulation
 cannot reach its weather source.
@@ -54,6 +54,7 @@ optional packages for some workflows:
 | `optimization` | pymoo multi-objective sizing |
 | `weather` | Open-Meteo historical weather |
 | `fast` | Numba dispatch accelerator |
+| `excel` | Excel meter files for `breos convert-meter` |
 
 Name one extra, or several separated by commas:
 

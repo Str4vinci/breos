@@ -30,7 +30,7 @@ battery_kwh = [0.0, 5.0]
 schedule = "pt_mainland_2026_daily_bi"
 currency = "EUR"
 import_prices = { all = 0.1950 }
-export_prices = { all = 0.0500 }
+export_prices = { all = 0.0270 }
 fixed_charge_per_day = 0.30
 
 # Bi-hourly, daily cycle.
@@ -38,7 +38,7 @@ fixed_charge_per_day = 0.30
 schedule = "pt_mainland_2026_daily_bi"
 currency = "EUR"
 import_prices = { peak = 0.2310, off_peak = 0.1210 }
-export_prices = { all = 0.0500 }
+export_prices = { all = 0.0270 }
 fixed_charge_per_day = 0.30
 
 # Tri-hourly, daily cycle.
@@ -46,5 +46,5 @@ fixed_charge_per_day = 0.30
 schedule = "pt_mainland_2026_daily_tri"
 currency = "EUR"
 import_prices = { peak = 0.2890, mid_peak = 0.1920, off_peak = 0.1210 }
-export_prices = { all = 0.0500 }
+export_prices = { all = 0.0270 }
 fixed_charge_per_day = 0.30

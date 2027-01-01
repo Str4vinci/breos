@@ -91,8 +91,8 @@ def test_provenance_records_the_rates_used():
 @pytest.mark.parametrize(
     ("config", "message"),
     [
-        ({"import_price_escalation": -1.0}, "'import_price_escalation' must be > -1"),
-        ({"om_escalation": -2}, "'om_escalation' must be > -1"),
+        ({"import_price_escalation": -1.0}, "'import_price_escalation' must be between -1 and 1"),
+        ({"om_escalation": -2}, "'om_escalation' must be between -1 and 1"),
         ({"replacement_cost_learning": 1.0}, "'replacement_cost_learning' must be between 0 and 1"),
         ({"replacement_cost_learning": -0.1}, "'replacement_cost_learning' must be between 0 and 1"),
     ],
@@ -193,8 +193,12 @@ def test_optimizer_replaces_the_inverter_of_each_design(monkeypatch):
 @pytest.mark.parametrize(
     ("financials", "message"),
     [
-        ({"inflation_rate": -1.0}, "'financials.inflation_rate' must be > -1"),
-        ({"om_escalation": -1.5}, "'financials.om_escalation' must be > -1"),
+        ({"inflation_rate": -1.0}, "'financials.inflation_rate' must be between -1 and 1"),
+        ({"om_escalation": -1.5}, "'financials.om_escalation' must be between -1 and 1"),
+        (
+            {"discount_rate": 5},
+            r"'financials\.discount_rate' must be .*; got 5 \(rates are fractions: 0\.05 means 5 %\)$",
+        ),
         ({"replacement_cost_learning": 1.0}, "'financials.replacement_cost_learning' must be between 0 and 1"),
         ({"inverter_lifetime_years": 0}, "'financials.inverter_lifetime_years' must be a whole number of years"),
     ],

@@ -1,10 +1,10 @@
 {
  "case": "montecarlo",
  "title": "Monte Carlo analysis of weather and demand",
- "breos_version": "0.9.1",
- "git_describe": "v0.9.0-29-g7d9c052b",
- "generated_utc": "2026-12-22T09:30:46+00:00",
- "runtime_s": 16245.8,
+ "breos_version": "0.10.0",
+ "git_describe": "v0.9.1-386-ga23113eb-dirty",
+ "generated_utc": "2026-12-30T17:52:55+00:00",
+ "runtime_s": 65.8,
  "cheap": false,
  "configs": {
   "configs/examples/montecarlo.toml": "f8aed7e52e2a98849b02c9337dbe73b90ffe1f35e9dcba0ac618cde84cd32442"
@@ -37,7 +37,7 @@
   "end": "2024-12-31"
  },
  "n_runs": 10000,
- "n_procs": 1,
+ "n_procs": 6,
  "example_config_n_runs": 100,
  "runs_columns": [
   "run",
@@ -47,8 +47,8 @@
   "currency"
  ],
  "files": {
-  "runs.csv.gz": "dc2862bfe47b9c590e0bcaf3d42e31f67d5bf5e6a1c30c2697622a18036e0b8d",
-  "summary.json": "b9e8f2b8ce34a1656e4e189c7b7896dc9612c6fb890ee710b19d54d4de76c938",
+  "runs.csv.gz": "35cfaa4fc03fa2e6d16604a5d628bc82b83cc7ee7c83a3fbbe40de5d1f98fb75",
+  "summary.json": "3440a76fe1e54237dc31ced5e4a1a6cf5efd33e5274ea2dad9f60d51f7c08a2e",
   "weather_years.csv": "e56deac7c5898d407d3d1f090e57c085a94f13adccf225ee8d9501e4f7a79709"
  }
 }

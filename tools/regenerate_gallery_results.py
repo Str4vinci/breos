@@ -124,6 +124,8 @@ WEEK_COLUMNS = (
 # one that ran. The stored results pin the reference backend, so a result is the
 # same file whether or not Numba is installed. A case that names a backend keeps it.
 GALLERY_BACKEND = "python"
+# The Monte Carlo study needs Numba: its 10 000 runs take about an hour in Python, with the same results.
+MC_BACKEND = "numba"
 
 VOLATILE_KEYS = frozenset({"breos_version", "python", "numpy", "pandas", "pvlib", "scipy", "numba", "pymoo"})
 
@@ -919,7 +921,7 @@ def blast_inputs(record: dict[str, dict[str, list[float]]]) -> Iterator[None]:
     from breos.degradation.engine import BlastEngine
     from breos.degradation.validation import BlastWarningCollector
 
-    # Every BLAST step, checked or already normalised, goes through step_normalized.
+    # Every vendored BLAST step, checked or already normalised, goes through step_normalized.
     step, check = BlastEngine.step_normalized, BlastWarningCollector.check_experimental_range
     start_soh: dict[str, float] = {}
 
@@ -941,6 +943,8 @@ def blast_inputs(record: dict[str, dict[str, list[float]]]) -> Iterator[None]:
         check(self, t_secs, soc, temperature_c)
 
     with (
+        # The compiled day would pass both functions by; the numbers are the same.
+        mock.patch.object(BlastEngine, "compile_days", lambda self: None),
         mock.patch.object(BlastEngine, "step_normalized", stepping),
         mock.patch.object(BlastWarningCollector, "check_experimental_range", recording),
     ):
@@ -1388,7 +1392,7 @@ def montecarlo(ctx: Context) -> Output:
         "note": "fetched at regeneration time; not committed",
     }
     mc.update(n_runs=MC_RUNS, n_procs=ctx.options.procs)
-    settings = MonteCarloSettings(weather_file=str(history), **{"execution_backend": GALLERY_BACKEND, **mc})
+    settings = MonteCarloSettings(weather_file=str(history), **{"execution_backend": MC_BACKEND, **mc})
     with ctx.inside():
         study = run_montecarlo(config, settings)
     deterministic = ctx.simulate(with_overrides(config, {"start_date": f"{settings.target_year}-01-01"})).result()

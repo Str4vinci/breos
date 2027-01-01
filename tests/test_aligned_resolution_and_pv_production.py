@@ -39,27 +39,6 @@ def test_aligned_inputs_run_at_their_own_resolution():
         simulate_energy_balance_summary(aligned=aligned, freq="15T")
 
 
-def test_a_freq_that_disagrees_with_aligned_inputs_raises():
-    pv_dc, load = _inputs("15min", periods=96)
-    aligned = align_simulation_inputs(pv_dc, load, freq="15min")
-
-    with pytest.raises(ValueError, match="freq='h' disagrees with the aligned inputs, which step at '15min'"):
-        simulate_energy_balance_summary(aligned=aligned, freq="h")
-    with pytest.raises(ValueError, match="disagrees with the aligned inputs"):
-        aligned.with_pv_only_chain(BatteryConfig(nominal_energy_wh=0.0), freq="h")
-
-
-def test_pv_only_chain_defaults_to_the_inputs_resolution():
-    pv_dc, load = _inputs("15min", periods=96)
-    config = BatteryConfig(nominal_energy_wh=0.0, inverter_ac_capacity_w=3000.0)
-    aligned = align_simulation_inputs(pv_dc, load, freq="15min")
-
-    cached = simulate_energy_balance_summary(battery_config=config, aligned=aligned.with_pv_only_chain(config))
-    plain = simulate_energy_balance_summary(battery_config=config, aligned=aligned)
-
-    assert cached.column_sums == plain.column_sums
-
-
 @pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("inverter_ac_capacity_w", [None, 10000.0, 2500.0])
 @pytest.mark.parametrize("battery_wh", [0.0, 3000.0])

@@ -137,6 +137,23 @@ def test_list_json_is_strict(category, capsys):
     assert _strict_loads(capsys.readouterr().out)
 
 
+def test_every_cost_preset_names_its_sources(capsys):
+    assert cli.main(["list", "cost-presets", "--json"]) == 0
+
+    for row in _strict_loads(capsys.readouterr().out):
+        # One line without a bar, so that it fits a cell of the options page.
+        assert row["sources"].strip() and not set(row["sources"]) & set("|\n")
+        assert set(row["provisional"]) <= {"electricity", "pv", "battery"}
+
+
+def test_the_preset_list_marks_provisional_prices(capsys):
+    assert cli.main(["list", "cost-presets"]) == 0
+
+    line = next(line for line in capsys.readouterr().out.splitlines() if line.startswith("commercial_pt"))
+    assert line.startswith("commercial_pt*: buy 0.16 EUR/kWh")
+    assert line.endswith("(* provisional: electricity, battery)")
+
+
 def test_validate_config_json_is_strict(tmp_path, capsys):
     config = _write_config(tmp_path, _BASE_TOML)
 
@@ -161,7 +178,7 @@ def test_montecarlo_provenance_and_json_write_nonfinite_statistics_as_null(monke
         }
     )
 
-    def fake_run(_config, settings):
+    def fake_run(_config, settings, **_files):
         summary = _summarize(runs)
         # A statistic with no defined value, the case the CLI must still write.
         summary["npv_savings"]["std"] = float("nan")

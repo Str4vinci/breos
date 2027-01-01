@@ -183,7 +183,7 @@ def test_optimizer_reuses_apps_export_validation(tariff_case, monkeypatch, tarif
     with pytest.raises(ValueError, match=message) as app_error:
         resolve_app_config(
             {
-                "location": config["location"],
+                "location": {key: config["location"][key] for key in ("latitude", "longitude", "timezone")},
                 "start_date": "2026-01-01",
                 "annual_consumption_kwh": 4000,
                 "n_modules": 4,
@@ -511,6 +511,8 @@ def _evaluate_with_app(
         for key, field in COST_CONFIG_KEY_TO_PARAM.items()
         if (tariff is None or key not in ("electricity_cost", "electricity_sold_cost", "daily_power_cost"))
         and getattr(params, field) is not None
+        # Refused with a DC-coupled battery, also at its default.
+        and (key != "battery_inverter_cost_fixed" or cfg["battery_coupling"] == "ac")
     }
     costs["dc_ac_ratio"] = cfg["inverter_loading_ratio"]
     config = {

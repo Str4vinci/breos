@@ -141,8 +141,8 @@ def test_another_request_downloads(pvgis, changes):
 def test_another_pvgis_version_downloads(pvgis, monkeypatch):
     request = {"url": "https://re.jrc.ec.europa.eu/api/v5_3/"}
     answer = (pd.DataFrame({"ghi": [1.0]}, index=HOURS[:1]), {})
-    _weather_cache.cached_tmy(request, lambda: answer)
-    _frame, _metadata, record = _weather_cache.cached_tmy({"url": "https://other/"}, lambda: answer)
+    _weather_cache.cached_weather(request, lambda: answer)
+    _frame, _metadata, record = _weather_cache.cached_weather({"url": "https://other/"}, lambda: answer)
     assert record["from"] == "download"
 
 
@@ -266,7 +266,7 @@ def test_the_command_finds_and_clears_the_cache(pvgis, capsys):
     assert main(["cache", "path"]) == 0
     assert capsys.readouterr().out == f"{pvgis.folder}\n"
     assert main(["cache", "clear"]) == 0
-    assert capsys.readouterr().out == f"Deleted 2 stored PVGIS download(s) from {pvgis.folder}\n"
+    assert capsys.readouterr().out == f"Deleted 2 stored weather download(s) from {pvgis.folder}\n"
     assert kept.exists()
     assert _stored(pvgis) == []
     assert main(["cache", "clear"]) == 0

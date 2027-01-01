@@ -1,5 +1,6 @@
 """App.timeseries(): the first simulated year step by step."""
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -173,3 +174,22 @@ def test_several_arrays_are_weighted_by_their_power(_patch_weather):
     for column in ("POA_Beam", "POA_Global", "POA_Effective", "Cell_Temperature"):
         pd.testing.assert_series_equal(both[column], 0.75 * east[column] + 0.25 * west[column], atol=1e-9, rtol=0)
     pd.testing.assert_series_equal(both["DNI"], east["DNI"])
+
+
+@pytest.mark.parametrize(("export", "limit_w"), [({}, np.inf), ({"export": {"site_import_limit_kva": 0.3}}, 300.0)])
+def test_baseline_import_is_the_load_the_grid_serves_without_a_system(_patch_weather, export, limit_w):
+    app = App({"location": "porto", "n_modules": 4, "annual_consumption_kwh": 4000, "projection_years": 1, **export})
+    app.simulate()
+    frame = app.timeseries()
+    np.testing.assert_allclose(frame["Site_Baseline_Grid_Import"], np.minimum(frame["Houseload"], limit_w))
+
+
+def test_a_dual_axis_layout_without_a_dual_axis_tracker_warns():
+    layout = {"width_m": 4, "height_m": 2, "trackers_east_west": 3, "spacing_east_west_m": 4.1}
+    base = {"location": "porto", "annual_consumption_kwh": 4000}
+    with pytest.warns(UserWarning, match="^'dual_axis_layout' has no effect"):
+        App({**base, "n_modules": 4, "dual_axis_layout": layout})
+    arrays = [{"modules": 4, "tracking": "dual_axis"}, {"modules": 4, "dual_axis_layout": layout}]
+    with pytest.warns(UserWarning, match=r"^'pv_arrays\[1\].dual_axis_layout' has no effect") as caught:
+        App({**base, "pv_arrays": arrays, "dual_axis_layout": layout})
+    assert sum("has no effect" in str(w.message) for w in caught) == 1

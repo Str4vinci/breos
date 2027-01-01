@@ -73,7 +73,6 @@ from breos._dispatch import (
     L_PV_AC_EXPORT,
     L_SITE_LOAD_UNSERVED,
     R_GRID_IMPORT,
-    _candidate_arguments,
     _day_arguments,
     _dispatch_day_candidates,
     lfp_capacity_factor,
@@ -82,6 +81,7 @@ from breos.battery import (
     BatteryConfig,
     _dispatch_no_battery_vectorized,
     _pv_inverter_conversion,
+    _read_only_view,
     _ResultBuffers,
     _step_energy_cap,
 )
@@ -235,8 +235,8 @@ class DailyTargetProblem:
                 raise ValueError(f"'{name}' must hold one value per instruction step ({n}), got shape {array.shape}")
             if not np.isfinite(array).all():
                 raise ValueError(f"'{name}' must be finite")
-            # Read-only here; the planner dispatches on writable copies, so
-            # the compiled kernel keeps the one signature production uses.
+            # Read-only, as the run's own series are, so Numba compiles the
+            # day once for both.
             array.setflags(write=False)
             object.__setattr__(self, name, array)
         object.__setattr__(self, "day_starts", tuple(int(s) for s in _checked_day_starts(self.day_starts, n)))
@@ -388,7 +388,11 @@ class _DayEvaluator:
         self.problem = problem
         self.wear_cost_per_kwh = wear_cost_per_kwh
         self.buffers = _ResultBuffers(len(problem.instructions))
-        self.series = (np.array(problem.pv_dc_w), np.array(problem.load_w), np.array(problem.temperature_c))
+        # Contiguous and read-only, as the run's own arrays are: Numba compiles the day anew for other types.
+        pv_dc_w, load_w, temperature_c = (
+            _read_only_view(np.array(values)) for values in (problem.pv_dc_w, problem.load_w, problem.temperature_c)
+        )
+        self.series = (pv_dc_w, load_w, temperature_c)
         self.dispatch_candidates = _resolve_dispatch_candidates(execution_backend)
         # Row k is daily_target_instructions at levels[k] on every day: the
         # per-level arrays are all that differ between levels. Adding 0.0
@@ -396,8 +400,8 @@ class _DayEvaluator:
         base = problem.instructions.grid_target_fraction
         held = problem.instructions.discharge_allowed & ~np.isnan(base)
         column = np.asarray(levels, dtype=np.float64)[:, None] + 0.0
-        self.target_levels = np.where(np.isnan(base), np.nan, column)
-        self.reserve_levels = np.where(held, column, problem.instructions.reserve_fraction)
+        self.target_levels = _read_only_view(np.where(np.isnan(base), np.nan, column))
+        self.reserve_levels = _read_only_view(np.where(held, column, problem.instructions.reserve_fraction))
         self.scratch = (*(np.empty((0, 0)) for _ in range(4)), np.empty(0))
         self.grid_days: dict[bytes, tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
         soh, eff_charge, eff_discharge = problem.health()
@@ -437,15 +441,19 @@ class _DayEvaluator:
             "cap_stored_wh": _step_energy_cap(config.stored_power_limit_w, hours),
             "pv_chain": pv_chain,
         }
-        # Packed once: the day bounds, start energies and per-level
-        # instructions are swapped in per call by _candidate_arguments.
+        # Packed once: run_many gives each call its day's bounds, start
+        # energies and per-level instructions.
         self.day_arguments = _day_arguments(
             self.buffers, *self.series, 0, 0, Battery_Energy_Wh=0.0, instructions=problem.instructions, **self.state
         )
         n_steps = len(problem.instructions)
         self.step_arrays = [
             value
-            for value in (*self.day_arguments, problem.import_price_per_kwh, problem.export_price_per_kwh)
+            for value in (
+                *(value for group in self.day_arguments[3:] if group is not None for value in group),
+                problem.import_price_per_kwh,
+                problem.export_price_per_kwh,
+            )
             if isinstance(value, np.ndarray) and value.ndim == 1 and len(value) == n_steps
         ]
 
@@ -483,17 +491,9 @@ class _DayEvaluator:
             rows, cols = max(n, self.scratch[0].shape[0]), max(width, self.scratch[0].shape[1])
             self.scratch = (*(np.empty((rows, cols)) for _ in range(4)), np.empty(rows))
         imports, exports, discharge, unserved_w, ends = self.scratch
+        matrix, _, _, *groups = self.day_arguments
         self.dispatch_candidates(
-            *_candidate_arguments(
-                self.day_arguments,
-                lo,
-                hi,
-                energies_wh,
-                self.reserve_levels,
-                self.target_levels,
-                levels,
-                self.scratch,
-            )
+            matrix, lo, hi, *groups, energies_wh, self.reserve_levels, self.target_levels, levels, *self.scratch
         )
         hours = problem.hours_per_step
         # np.vecdot runs each row through the dot product ``a @ b`` runs; a

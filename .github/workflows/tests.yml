@@ -3,7 +3,8 @@ name: Tests
 on:
   # Develop too: its branch protection does not require a pull request to be
   # up to date before it merges, so two PRs that pass alone can still break
-  # together. The push run tests the tree each merge lands, without blocking it.
+  # together. The push run tests the tree each merge lands, without blocking it,
+  # unless every job already passed on the same files in the pull request.
   push:
     branches: [main, develop, "release/**"]
   # Deliberately unfiltered: a `branches` filter here matches the *base* of the
@@ -16,6 +17,11 @@ on:
   # Slow tests, platform checks and coverage remain available on demand and
   # run automatically at the release gates.
   workflow_dispatch:
+    inputs:
+      coverage:
+        description: Also run the coverage report
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -31,25 +37,48 @@ jobs:
   changes:
     # Every other job needs this one, so a draft PR, which skips it, runs
     # nothing. `code` is false only for a PR that touches documentation alone;
-    # every other event tests everything.
+    # every other event tests everything. `repeat` is true for a merge into
+    # develop whose files already passed every job in the pull request's run.
     if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     outputs:
       code: ${{ steps.classify.outputs.code }}
+      repeat: ${{ steps.classify.outputs.repeat }}
+    permissions:
+      contents: read
+      actions: read
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: github.event_name == 'pull_request'
         with:
-          # The PR's merge commit and its parents: the first parent is the
+          # A merge commit and its parents. For a PR the first parent is the
           # base branch tip, so the diff is exactly what the PR changes.
           fetch-depth: 2
 
       - name: Classify the changed files
         id: classify
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          # Whether the merged branch has the files of this merge, and a pull
+          # request's run in which every job passed on it. When in doubt, no.
+          passed_in_pull_request() {
+            git diff --quiet HEAD^2 HEAD 2>/dev/null || return 1
+            run=$(gh run list --workflow tests.yml --event pull_request --status success \
+              --commit "$(git rev-parse HEAD^2)" --limit 1 --json databaseId --jq '.[0].databaseId // empty') || return 1
+            [ -n "$run" ] || return 1
+            missing=$(gh run view "$run" --json jobs --jq '
+              ["test (3.11)", "test (3.12)", "test (3.13)", "test (3.14)",
+               "quality-docs", "floors", "no-numba", "core-only"]
+              - [.jobs[] | select(.conclusion == "success") | .name] | length') || return 1
+            [ "$missing" = 0 ]
+          }
           if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
             echo "code=true" >> "$GITHUB_OUTPUT"
+            if [ "$GITHUB_REF" = refs/heads/develop ] && passed_in_pull_request; then
+              echo "Every job passed on these files in pull request run $run."
+              echo "repeat=true" >> "$GITHUB_OUTPUT"
+            fi
             exit 0
           fi
           changed=$(git diff --name-only HEAD^1 HEAD)
@@ -67,7 +96,9 @@ jobs:
     # The default fast suite runs on pushes and PRs (including release/**),
     # not on the manually dispatched slow runs.
     needs: changes
-    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    if: >-
+      (github.event_name == 'push' || github.event_name == 'pull_request') &&
+      needs.changes.outputs.repeat != 'true'
     runs-on: ubuntu-latest
 
     strategy:
@@ -118,7 +149,9 @@ jobs:
     # A stable check name for branch protection, independent of the version
     # matrix. Run on documentation-only PRs too, alongside the 3.12 suite.
     needs: changes
-    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    if: >-
+      (github.event_name == 'push' || github.event_name == 'pull_request') &&
+      needs.changes.outputs.repeat != 'true'
     runs-on: ubuntu-latest
 
     env:
@@ -222,7 +255,8 @@ jobs:
     needs: changes
     if: >-
       (github.event_name == 'push' || github.event_name == 'pull_request') &&
-      needs.changes.outputs.code == 'true'
+      needs.changes.outputs.code == 'true' &&
+      needs.changes.outputs.repeat != 'true'
     runs-on: ubuntu-latest
 
     env:
@@ -249,15 +283,16 @@ jobs:
 
   no-numba:
     # Numba is an optional extra, and importing BREOS must not need it. The
-    # dev extra installs it, so remove it and run the whole suite on the
-    # Python path: Numba cases skip. On an ordinary PR this is the only job
+    # dev extra installs it, so remove it and run the suite on the Python
+    # path: Numba cases skip, and so do some long cases about saved studies. On an ordinary PR this is the only job
     # that runs the python_backend cases; the others compare the two backends
     # instead. The coverage job of a release PR also runs them.
     # Documentation-only PRs skip it.
     needs: changes
     if: >-
       (github.event_name == 'push' || github.event_name == 'pull_request') &&
-      needs.changes.outputs.code == 'true'
+      needs.changes.outputs.code == 'true' &&
+      needs.changes.outputs.repeat != 'true'
     runs-on: ubuntu-latest
 
     env:
@@ -290,7 +325,8 @@ jobs:
     needs: changes
     if: >-
       (github.event_name == 'push' || github.event_name == 'pull_request') &&
-      needs.changes.outputs.code == 'true'
+      needs.changes.outputs.code == 'true' &&
+      needs.changes.outputs.repeat != 'true'
     runs-on: ubuntu-latest
 
     env:
@@ -343,20 +379,22 @@ jobs:
   coverage-report:
     # Publishes a branch-aware core-coverage snapshot; it is a report, not a
     # gate. No threshold is configured, so a failure here means the instrumented
-    # run itself broke, never that coverage is too low. Instrumenting the whole
-    # suite makes it several times slower, which is why it stays off the
+    # run itself broke, never that coverage is too low. It repeats the whole
+    # suite with the Python-backend cases, which is why it stays off the
     # per-PR path. If diff coverage matters later, add a check scoped to the
     # changed lines rather than restoring this to the matrix.
     needs: changes
     if: >-
-      github.event_name == 'workflow_dispatch' ||
-      startsWith(github.ref, 'refs/heads/release/') ||
+      (github.event_name == 'workflow_dispatch' && inputs.coverage) ||
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')) ||
       startsWith(github.base_ref, 'release/') ||
       startsWith(github.head_ref, 'release/')
     runs-on: ubuntu-latest
 
     env:
-      UV_PYTHON: "3.12"
+      # From 3.14 on, coverage measures branches through sys.monitoring, which
+      # costs far less than the tracer it needs on older versions.
+      UV_PYTHON: "3.14"
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -365,7 +403,7 @@ jobs:
         uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
 
       - name: Set up Python
-        run: uv python install 3.12
+        run: uv python install 3.14
 
       - name: Install dependencies
         run: uv sync --locked --extra dev
@@ -379,6 +417,6 @@ jobs:
       - name: Upload core coverage report
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: core-coverage-python-3.12
+          name: core-coverage-python-3.14
           path: coverage.xml
           if-no-files-found: error

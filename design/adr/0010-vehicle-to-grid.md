@@ -772,6 +772,10 @@ columns, `Vehicle_AC_Export` and `Battery_AC_Export`, are added beside it.
 Without a vehicle, the self-consumed term is PV self-consumption as
 defined above, and the export term is the same meter export.
 
+*(Amended for 0.10, #635: `Netted_At_Meter` comes off both the import and the
+export, as in decision 20 for the bill. The offset energy never crosses the
+meter, so the grid factor and the export factor do not apply to it.)*
+
 `calculate_co2_projection` (`breos/emissions.py:100-122`, called from
 `breos/economics.py:931-936`) takes one export array today and uses it
 twice: to subtract export from PV production for the self-consumed term,

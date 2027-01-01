@@ -1,13 +1,13 @@
 {
  "case": "vehicle_to_grid",
  "title": "Vehicle export on a bi-hourly tariff in Porto",
- "breos_version": "0.9.1",
- "git_describe": "v0.9.0-26-g8dd39ffe",
- "generated_utc": "2026-12-22T01:32:28+00:00",
- "runtime_s": 4.1,
+ "breos_version": "0.10.0",
+ "git_describe": "v0.9.1-395-g19fb674e",
+ "generated_utc": "2026-12-30T19:40:46+00:00",
+ "runtime_s": 2.4,
  "cheap": true,
  "configs": {
-  "configs/examples/vehicle-to-grid-portugal.toml": "22e069aa55d7e3a51952c95bbde0994117ae39f3ebd6176b9b30a67f37cefdd8"
+  "configs/examples/vehicle-to-grid-portugal.toml": "cd9ea1ff859b09e730566cf43b909df8bdef3547d4de3988bfa6bd501bcfa46c"
  },
  "weather": {
   "validation/data/weather/porto_tmy_2005_2023_pvgis-sarah3.csv.gz": {
@@ -32,6 +32,6 @@
  },
  "files": {
   "households.csv": "a1ad166d2d85d265a77502ec359450c6950e8121679d76d777cf0b94c97fdc6a",
-  "comparison.json": "6f1f8f859a5cf3f07ba502c59003c97565a532109c4017e6b946e802ea642ce1"
+  "comparison.json": "c24098fab125e98e08db75b8ab9dacb740c714fcca82bbc2ff1d61ed1a6545b2"
  }
 }

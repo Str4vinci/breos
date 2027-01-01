@@ -113,6 +113,86 @@ def test_a_compressed_weather_file_keeps_its_sidecar_metadata(tmp_path, monkeypa
     assert result["provenance"]["resolved_config"]["weather_file"] == "porto.csv.gz"
 
 
+def test_weather_file_far_from_the_location_warns(tmp_path, monkeypatch, no_fetch):
+    # Latitude and longitude swapped: the committed PVGIS sidecar states Porto's
+    # coordinates in its request URL, and the run used to proceed silently.
+    target = tmp_path / "porto.csv.gz"
+    target.write_bytes(COMMITTED_TMY.read_bytes())
+    Path(f"{target}.metadata.json").write_bytes(Path(f"{COMMITTED_TMY}.metadata.json").read_bytes())
+    monkeypatch.chdir(tmp_path)
+    location = {"latitude": -8.63, "longitude": 41.16, "timezone": "Europe/Lisbon"}
+
+    message = (
+        r"^The weather file's coordinates \(41\.1579, -8\.6291\) are 7512 km from the configured location "
+        r"\(-8\.63, 41\.16\)\. Check location\.latitude and location\.longitude, or use weather for this site\.$"
+    )
+    with pytest.warns(UserWarning, match=message) as caught:
+        _run({**BASE, "location": location, "weather_file": "porto.csv.gz"})
+    # The warning names the user's file, not one of BREOS or the standard library.
+    assert [w.filename for w in caught if "coordinates" in str(w.message)] == [__file__]
+
+
+def test_weather_coordinates_only_warn_and_leave_the_result_unchanged(
+    tmp_path, monkeypatch, synthetic_weather, no_fetch
+):
+    import warnings
+
+    from breos.weather import WEATHER_METADATA_KEY, save_weather_csv
+
+    monkeypatch.chdir(tmp_path)
+    for name, latitude in (("near", 41.3), ("far", 45.0)):
+        weather = synthetic_weather.copy()
+        weather.attrs[WEATHER_METADATA_KEY] = {"source": "OpenMeteo_satellite", "latitude": latitude, "longitude": -8.6}
+        save_weather_csv(weather, tmp_path / f"{name}.csv")
+    location = {"latitude": 41.15, "longitude": -8.63, "timezone": "Europe/Lisbon"}
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UserWarning)
+        near = _run({**BASE, "location": location, "weather_file": "near.csv"})
+    with pytest.warns(UserWarning, match=r"^The weather file's coordinates \(45, -8\.6\) are 428 km from"):
+        far = _run({**BASE, "location": location, "weather_file": "far.csv"})
+
+    for key in ("usable_ac_system_production_kwh", "self_consumption_kwh", "grid_import_kwh", "npv_savings"):
+        assert far[key] == near[key]
+
+
+@pytest.mark.parametrize(
+    ("metadata", "expected"),
+    [
+        ({"api_metadata": {"inputs": None}, "latitude": 41.15, "longitude": -8.63}, (41.15, -8.63)),
+        ({"api_metadata": {"inputs": {"location": {"latitude": 41, "longitude": -8}}}}, (41.0, -8.0)),
+        ({"latitude": float("inf"), "longitude": 0.0}, None),
+        ({"latitude": None, "longitude": "west"}, None),
+        ({"provider_api_request": "https://example.org/tmy?lat=41.5&lon=-8.5"}, (41.5, -8.5)),
+        ({"provider_api_request": "https://example.org/tmy?lat=inf&lon=0"}, None),
+        ({"provider_api_request": "https://example.org/tmy"}, None),
+        ({"provider_api_request": "http://[bad"}, None),
+        ({"latitude": False, "longitude": False}, None),
+        ({}, None),
+    ],
+)
+def test_weather_coordinates_are_read_or_left_out(metadata, expected):
+    from breos.app_inputs import _weather_coordinates
+
+    assert _weather_coordinates(metadata) == expected
+
+
+def test_montecarlo_warns_once_about_weather_from_another_place(tmp_path, synthetic_weather):
+    from breos.app_config import resolve_app_config
+    from breos.montecarlo import MonteCarloSettings, _load_weather_years
+    from breos.weather import WEATHER_METADATA_KEY, save_weather_csv
+
+    target = tmp_path / "porto.csv"
+    weather = synthetic_weather.rename_axis("date")
+    weather.attrs[WEATHER_METADATA_KEY] = {"source": "OpenMeteo_satellite", "latitude": 41.15, "longitude": -8.6}
+    save_weather_csv(weather, target)
+    resolved = resolve_app_config({**BASE, "location": "berlin"})
+    settings = MonteCarloSettings(weather_file=str(target), n_runs=1, target_year=2025)
+    with pytest.warns(UserWarning, match=r"^The weather file's coordinates") as caught:
+        _load_weather_years(resolved.cfg, resolved, settings)
+    assert len([w for w in caught if "coordinates" in str(w.message)]) == 1
+
+
 def test_a_missing_weather_file_is_rejected_at_construction(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     with pytest.raises(FileNotFoundError, match="weather_file not found: missing.csv"):

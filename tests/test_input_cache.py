@@ -29,6 +29,7 @@ BASE = {
     "annual_consumption_kwh": 4000,
     "start_date": "2025-01-01",
     "projection_years": 3,
+    "battery_replacement_cost": 1800.0,
     "cost_preset": "residential_pt",
     "emissions_country": "PT",
     "battery_kwh": 5,
@@ -75,6 +76,9 @@ CHANGES = {
     "battery_replacement_min_remaining_years": {"battery_replacement_min_remaining_years": 1.0},
     "battery_skipped_replacement_action": {"battery_skipped_replacement_action": "retire"},
     "battery_replacement_decision": {"battery_replacement_decision": "economic"},
+    "battery_initial_soh": {"battery_initial_soh": 0.8},
+    "battery_replacement_soh": {"battery_replacement_soh": 0.8},
+    "battery_history": {"battery_initial_soh": 0.8, "battery_history": {"temperature": 30.0}},
     "battery_rte": {"battery_rte": 0.9},
     "enable_resistance_fade": {"enable_resistance_fade": True},
     "inverter_efficiency": {"inverter_efficiency": 0.97},
@@ -114,7 +118,6 @@ CHANGES = {
     "smart_charging": {"tariff": TOU, "smart_charging": FIXED_TARGET},
     "emissions_country": {"emissions_country": "ES"},
     "export_emissions_factor_gco2_kwh": {"export_emissions_factor_gco2_kwh": 100.0},
-    "execution_backend": {"execution_backend": "numba"},
 }
 
 

@@ -13,7 +13,7 @@ import math
 import re
 import warnings
 from collections.abc import Mapping
-from dataclasses import dataclass, fields, replace
+from dataclasses import asdict, dataclass, fields, replace
 from datetime import date
 from types import MappingProxyType
 from typing import Any, Literal, cast
@@ -30,6 +30,7 @@ from breos.app_config import (
     _validate_load_profile,
     _validate_time_and_weather,
     check_cost_currency,
+    check_location_keys,
     merge_defaults,
     normalize_config_keys,
     resolve_app_config,
@@ -37,9 +38,11 @@ from breos.app_config import (
     resolve_location,
     resolve_reference_tariff_spec,
     resolve_tariff_spec,
+    warn_timezone_far_from_longitude,
 )
 from breos.config_schema import boolean, choice, number
 from breos.economics import CostParams
+from breos.load_profiles import PROFILE_UNITS
 from breos.tariffs import ExportSpec, PriceList, ReferenceTariffSpec, ScheduleDefinition, TariffSpec, run_currency
 
 # The keys every site must share are set once in [community] and refused in a
@@ -50,6 +53,8 @@ SHARED_APP_KEYS = frozenset(
         "location",
         "weather_file",
         "weather_source",
+        "weather_provider",
+        "weather_year",
         "start_date",
         "resolution",
         "projection_years",
@@ -95,6 +100,8 @@ _BATTERY_KEYS = frozenset(key for key in ALLOWED_CONFIG_KEYS if key.startswith("
 }
 _HOUSEHOLD_KEYS = _LOAD_KEYS | {"costs", "cost_preset", "tariff", "reference_tariff", "export"}
 _HOUSEHOLD_EXPORT_KEYS = frozenset({"site_import_limit_kva", "site_power_factor"})
+# The readings already hold the effect of the house's load, equipment and connection.
+_METERED_KEYS = frozenset({"metered", "costs", "cost_preset", "tariff"})
 
 
 def _freeze(value: Any) -> Any:
@@ -141,6 +148,8 @@ class SharedSettings:
     location: str | Mapping[str, Any]
     weather_file: str | None
     weather_source: str | None
+    weather_provider: str
+    weather_year: str | int
     start_date: str
     resolution: Literal["15min"]
     projection_years: int
@@ -174,11 +183,22 @@ class CommunitySettings:
 
 
 @dataclass(frozen=True)
+class MeteredConfig:
+    """Where a house's measured net import and export are."""
+
+    file: str
+    import_column: str
+    export_column: str
+    unit: str
+
+
+@dataclass(frozen=True)
 class HouseholdConfig:
-    """A load-only site, with no synthetic PV system or battery dispatch.
+    """A site with no synthetic PV system or battery dispatch.
 
     The runner builds the 15-minute load from ``cfg`` and applies the optional
-    import limit. The site has zero export.
+    import limit. The site has zero export. With ``metered`` it has no load:
+    its import and export are the readings.
     """
 
     cfg: Mapping[str, Any]
@@ -187,6 +207,7 @@ class HouseholdConfig:
     cost_params: CostParams
     timezone: str
     export: ExportSpec | None
+    metered: MeteredConfig | None = None
 
 
 @dataclass(frozen=True)
@@ -220,6 +241,7 @@ def _shared_settings(raw: Mapping[str, Any]) -> SharedSettings:
     _check_fields(cfg)
     location = cfg["location"]
     if isinstance(location, dict):
+        check_location_keys(location, "community.location")
         for name, low, high in (("latitude", -90, 90), ("longitude", -180, 180)):
             if name not in location:
                 raise ValueError(f"'community.location' needs {name}")
@@ -233,7 +255,8 @@ def _shared_settings(raw: Mapping[str, Any]) -> SharedSettings:
             raise ValueError("'community.location.timezone' must name an IANA timezone") from exc
     elif not isinstance(location, str):
         raise TypeError("'community.location' must be a preset or a location table")
-    resolve_location(cfg)
+    _, longitude, zone, _ = resolve_location(cfg)
+    warn_timezone_far_from_longitude(longitude, zone)
     _validate_time_and_weather(cfg)
     _validate_economics(cfg)
     _validate_battery_and_degradation(cfg)  # App owns date/backend validation too.
@@ -322,14 +345,34 @@ def _site_payload(row: dict[str, Any], *, asset: bool) -> dict[str, Any]:
             costs = payload.get("costs")
             if not isinstance(costs, Mapping) or not {"electricity_cost", "daily_power_cost"} <= set(costs):
                 raise ValueError("asset needs explicit costs.electricity_cost and costs.daily_power_cost; 0 is valid")
-    _unknown(payload, ALLOWED_CONFIG_KEYS, "App payload")
+    _unknown(payload, ALLOWED_CONFIG_KEYS if asset else ALLOWED_CONFIG_KEYS | {"metered"}, "App payload")
     return payload
 
 
+def _metered(value: Any) -> MeteredConfig:
+    table = _table(value, "[metered]")
+    names = tuple(field.name for field in fields(MeteredConfig))
+    _unknown(table, frozenset(names), "[metered]")
+    for name in names:
+        if not isinstance(table.get(name), str) or not table[name].strip():
+            raise ValueError(f"[metered] needs {name}, a non-empty text")
+    if table["unit"] not in PROFILE_UNITS:
+        raise ValueError(f"[metered] unit must be one of {', '.join(PROFILE_UNITS)}, got {table['unit']!r}")
+    if table["import_column"] == table["export_column"]:
+        raise ValueError("[metered] import_column and export_column must be two columns")
+    return MeteredConfig(**table)
+
+
 def _household(payload: dict[str, Any], shared: SharedSettings) -> HouseholdConfig:
-    _unknown(payload, _HOUSEHOLD_KEYS, "load-only household (no PV)")
-    if "annual_consumption_kwh" not in payload:
-        raise ValueError("load-only household needs annual_consumption_kwh")
+    metered = None
+    if "metered" in payload:
+        _unknown(payload, _METERED_KEYS, "metered household")
+        payload = dict(payload)
+        metered = _metered(payload.pop("metered"))
+    else:
+        _unknown(payload, _HOUSEHOLD_KEYS, "load-only household (no PV)")
+        if "annual_consumption_kwh" not in payload:
+            raise ValueError("load-only household needs annual_consumption_kwh")
     if "export" in payload:
         table = _table(payload["export"], "load-only household [export]")
         forbidden = sorted(set(table) - _HOUSEHOLD_EXPORT_KEYS)
@@ -357,12 +400,16 @@ def _household(payload: dict[str, Any], shared: SharedSettings) -> HouseholdConf
             battery=False,
         )
     elif shared.currency != "EUR" and tariff is None:
-        missing = {"electricity_cost", "daily_power_cost"} - set(cfg.get("costs") or {})
+        needed = {"electricity_cost", "daily_power_cost"} | ({"electricity_sold_cost"} if metered else set())
+        missing = needed - set(cfg.get("costs") or {})
         if missing:
+            kind = "metered" if metered else "load-only"
             raise ValueError(
-                f"load-only household in {shared.currency} needs explicit costs: {', '.join(sorted(missing))}"
+                f"{kind} household in {shared.currency} needs explicit costs: {', '.join(sorted(missing))}"
             )
-    kept = SHARED_APP_KEYS | _HOUSEHOLD_KEYS
+    kept = SHARED_APP_KEYS | (_METERED_KEYS if metered else _HOUSEHOLD_KEYS)
+    if metered:
+        cfg["metered"] = asdict(metered)
     return HouseholdConfig(
         _freeze({key: value for key, value in cfg.items() if key in kept}),
         tariff,
@@ -370,6 +417,7 @@ def _household(payload: dict[str, Any], shared: SharedSettings) -> HouseholdConf
         resolve_costs(cfg),
         timezone,
         _validate_export(cfg, tariff, None, None),
+        metered,
     )
 
 
@@ -430,7 +478,7 @@ def parse_community_config(config: Mapping[str, Any]) -> CommunityConfig:
                 coefficient = None
             payload = _site_payload(row, asset=False)
             site: ResolvedAppConfig | HouseholdConfig
-            if "n_modules" in payload or "pv_arrays" in payload:
+            if "metered" not in payload and ("n_modules" in payload or "pv_arrays" in payload):
                 site = _participant_app_config({**shared.app_payload(), **payload}, pool_battery)
                 _refuse_economic_replacement(site)
             else:

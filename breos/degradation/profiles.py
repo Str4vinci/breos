@@ -389,6 +389,8 @@ BATTERY_MODEL_REGISTRY: Mapping[str, BatteryModelProfile] = MappingProxyType(
 
 CORE_BLAST_MODEL_KEYS = tuple(key for key, profile in BATTERY_MODEL_REGISTRY.items() if profile.release_phase == "core")
 ENABLED_BLAST_MODEL_KEYS = tuple(BATTERY_MODEL_REGISTRY)
+# Fitted to cells that were already used, so its full health is that of a used pack.
+SECOND_LIFE_BLAST_MODEL = "lmo_gr_nissanleaf_66ah_2nd"
 
 
 def get_battery_model_profile(key: str) -> BatteryModelProfile:

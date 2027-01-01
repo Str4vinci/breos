@@ -14,7 +14,7 @@ def calendar_config(year, zone, freq, **extra):
     return {
         **BASE,
         "start_date": f"{year}-01-01",
-        "location": {"latitude": 41.15, "longitude": -8.61, "altitude": 100, "timezone": zone},
+        "location": {"latitude": 41.15, "longitude": -8.61, "timezone": zone},
         "resolution": freq,
         "battery_kwh": 0,
         "projection_years": 2,

@@ -10,7 +10,8 @@ runs over an explicit config grid, including one-dimensional tilt or battery
 sweeps, use the `breos sweep` CLI command documented in
 [Run a parameter sweep](../how-to/parameter-sweep.md).
 
-Install `breos[optimization]` to use pymoo-backed multi-objective sizing.
+Install `breos[optimization]` to use pymoo-backed multi-objective sizing, lists
+of designs included.
 `evaluate_projected_design` uses the core scientific stack.
 
 ZEB and financial production use usable AC system energy from the dispatch
@@ -79,8 +80,8 @@ call takes them as DataFrames.
 | Table | Keys (default) |
 | --- | --- |
 | `location` | `latitude`, `longitude` (required); `timezone` (`"UTC"`); `altitude` (looked up from the coordinates); `name` (`""`) |
-| `pv` | `module` (the App's default module); `params` (an inline module: `Mpp`, `Vmp`, `Imp`, `Voc`, `Isc` required; temperature coefficients `T_Pmax_pct`, `T_Voc_pct` and `T_Isc_pct`, `N_Cells` and `celltype` optional); `dimensions` or `module_width_m` and `module_length_m` (1.134 × 2.278 m); `degradation_rate` (0.005, or `financials.pv_degradation_rate`) |
-| `battery` | the `BatteryConfig` keys `min_soc`, `max_soc`, `charge_efficiency`, `discharge_efficiency`, `standby_loss_wh`, `eol_percentage`, `max_charge_power_w`, `max_discharge_power_w`, `power_limit_c_rate`, `calendar_model`, `enable_resistance_fade` (the App's defaults); `temperature` (`"weather"`); `indoor_model` (the App's `battery_indoor_model` table); `degradation_engine` (`"native"`); `blast_model`; `replacement_cost` (storage cost per kWh times capacity, plus the battery inverter of an AC-coupled battery); `enable_replacement` (`true`); `allow_terminal_replacement` (`true`); `replacement_min_remaining_years` (0); `skipped_replacement_action` (`"keep"`); `replacement_decision` (`"threshold"`; `"economic"` decides each replacement on the candidate's projected NPV); `initial_soh` (100); `coupling` (`"dc"`), and for `"ac"` the battery inverter's `inverter_ac_rating_kw` or `inverter_kw_per_kwh` and `inverter_efficiency` (no defaults), with `[costs] battery_inverter_cost_per_kw`; see [AC-coupled batteries](../getting-started/configuration.md#ac-coupled-batteries) |
+| `pv` | `module` (the App's default module); `params` (an inline module: `Mpp`, `Vmp`, `Imp`, `Voc`, `Isc` required; temperature coefficients `T_Pmax_pct`, `T_Voc_pct` and `T_Isc_pct`, `N_Cells` and `celltype` optional); `dimensions` or `module_width_m` and `module_length_m` (1.134 × 2.278 m); `degradation_rate` (0.005, or `financials.pv_degradation_rate`); `tracking` (`"fixed"`) and the App's tracker keys, see [Panels on trackers](#panels-on-trackers) |
+| `battery` | the `BatteryConfig` keys `min_soc`, `max_soc`, `charge_efficiency`, `discharge_efficiency`, `standby_loss_wh`, `eol_percentage`, `max_charge_power_w`, `max_discharge_power_w`, `power_limit_c_rate`, `calendar_model`, `enable_resistance_fade` (the App's defaults); `temperature` (`"weather"`); `indoor_model` (the App's `battery_indoor_model` table); `degradation_engine` (`"native"`); `blast_model`; `replacement_cost` (storage cost per kWh times capacity, plus the battery inverter of an AC-coupled battery); `replacement_cost_per_kwh` (the storage cost per kWh; see below); `enable_replacement` (`true`); `allow_terminal_replacement` (`true`); `replacement_min_remaining_years` (0); `skipped_replacement_action` (`"keep"`); `replacement_decision` (`"threshold"`; `"economic"` decides each replacement on the candidate's projected NPV); `initial_soh` (1.0, a fraction; 0.8 starts every candidate with a [used battery](../getting-started/configuration.md#a-used-battery)); `replacement_soh` (1.0; 0.8 replaces a worn battery with a used one); `history` (the App's `battery_history` table); `coupling` (`"dc"`), and for `"ac"` the battery inverter's `inverter_ac_rating_kw` or `inverter_kw_per_kwh` and `inverter_efficiency` (no defaults), with `[costs] battery_inverter_cost_per_kw`; see [AC-coupled batteries](../getting-started/configuration.md#ac-coupled-batteries) |
 | `costs` | the App's `costs` keys, plus `dc_ac_ratio` (1.25), the DC peak over the inverter AC rating |
 | `financials` | `inflation_rate` (0.02), `sell_price_inflation` (0), `import_price_escalation`, `om_escalation`, `replacement_cost_learning`, `discount_rate` (0.03), `inverter_lifetime_years` (15, or `"never"`), `project_lifespan`, `pv_degradation_rate`, and the flat-price fallbacks `electricity_cost` and `electricity_sold_cost` |
 | `constraints` | see below |
@@ -109,7 +110,29 @@ the Monte Carlo runner do not take them.
 currency is not EUR, `[costs]` (or `[financials]` for the two flat prices)
 sets every cost with a default that is not zero, and `constraints.budget` is
 set; a search with `constraints.max_battery_kwh = 0` needs no battery costs.
-An explicit `battery.replacement_cost` is in the run's currency.
+An explicit `battery.replacement_cost` or `battery.replacement_cost_per_kwh` is
+in the run's currency.
+
+`battery.replacement_cost_per_kwh` prices each battery replacement by the
+capacity of the design. It takes the place of the storage cost per kWh, so an
+AC-coupled battery's inverter is added in the same way, unless
+`battery.inverter_lifetime_years` gives that inverter its own replacements.
+`financials.replacement_cost_learning` lowers the battery's part of the price
+only. App takes one whole price, `battery_replacement_cost`, and lowers all of it,
+so the two then give a different NPV for an AC-coupled battery. They agree when
+the inverter has its own lifetime in both (`battery.inverter_lifetime_years`, in
+App `battery_inverter_lifetime_years`), which also replaces it on its own schedule,
+and `battery_replacement_cost_fixed` is 0. That fixed part is added to a price per
+kWh, never to a whole price, and learning does not lower it.
+`battery.replacement_cost` is one whole price for every design, so give only one
+of the two. A used replacement (`battery.replacement_soh` below 1) needs one of
+them, because the storage cost per kWh is that of the first battery:
+
+```toml
+[battery]
+replacement_soh = 0.8
+replacement_cost_per_kwh = 150.0
+```
 
 The search bounds:
 
@@ -160,6 +183,37 @@ the scores of its first simulation instead. A projection depends on the
 design alone, so the search, its front and every value are the same as
 without the cache. The record of scored designs stays in the parent process,
 and worker processes simulate only designs not yet scored.
+
+### Panels on trackers
+
+With `pv.tracking = "single_axis"` or `"dual_axis"`, every design of the study is
+on that tracker. The search then chooses only the module count and the battery,
+because the tracker sets the tilt and the azimuth:
+
+```toml
+gcr = 0.4                    # row width over row spacing, a top-level key
+
+[pv]
+tracking = "single_axis"
+backtrack = true
+```
+
+`[pv]` takes the App's tracker keys: `axis_tilt`, `axis_azimuth`, `max_angle`,
+`backtrack`, `cross_axis_tilt`, `dual_axis_max_tilt` and `dual_axis_layout`. The
+trackers [shade each other](../getting-started/configuration.md#shading-between-trackers)
+as in the App.
+
+- The trackers and their spacing stay the same for every module count. Choose a
+  `dual_axis_layout` that fits the counts you search.
+- BREOS has no separate price for trackers. Include it in `[costs]`, for example
+  in `installation_cost_per_kwp`. To compare trackers with fixed panels, run one
+  study for each, with its own prices.
+- `constraints.max_area_m2` limits the area of the modules, not of the land.
+- The `[mode]` settings do not apply. `mode.fixed_azimuth`, and `mode.layouts`
+  other than the default, raise an error. In the tables, `Layout`
+  is `tracker`, and `Tilt` and `Azimuth` are NaN.
+- `evaluate_projected_design` takes no `tilt`, `azimuth` or `layout`, and the
+  table of `evaluate_design_list` needs only `Modules` and `Battery_kWh`.
 
 ### Which designs the front holds
 
@@ -252,7 +306,10 @@ with a `minimum_service` description;
 `details["battery_replacement_treatment"]` holds the same record.
 `battery_degradation_model` records the ageing model the study scores
 batteries with: `degradation_engine`, and `calendar_model` (native) or
-`blast_model` (BLAST), the other one `null`.
+`blast_model` (BLAST), the other one `null`. With used batteries,
+`battery_initial_soh_pct` is the health the first one starts with, and
+`battery_history` and `battery_replacement` hold the past of the first battery
+and of every replacement, as in App's `degradation` block.
 
 Both also carry an `execution` record, built as App and Monte Carlo build
 theirs: the backend that ran (`execution_backend`), the one asked for
@@ -273,7 +330,171 @@ included in the metrics, while the financial table retains their annual source
 columns. These tables are intended as stable source data for custom
 analysis and plots; BREOS does not require a particular visualization layer.
 
->>>
+### Saving a search
+
+`optimize_system_multi_objective(..., restart_file="search.breos")` saves every
+design the search scores, so that an interrupted search can continue. If the
+file does not exist, the search creates it. If it exists, the search continues
+from it.
+
+A continued search runs again from its seed and asks for the same designs. For
+a saved design it simulates the last project year only, and takes the years
+before it from the file. With `battery.replacement_min_remaining_years` above 1,
+that many years run again, rounded up: 1.5 runs the last two. The front
+and every value in `details["evaluated"]` are bit for bit those of an
+uninterrupted search. `details["evaluation_counts"]["from_restart_file"]` is
+the number of designs that started from the file; it exists only with
+`restart_file`.
+
+| What changed since the file was made | What happens |
+|---|---|
+| `n_procs`, `verbose` | The search continues. |
+| The machine, or the version of Python, NumPy, pandas, SciPy, pvlib, Numba, llvmlite or pymoo | The search continues with a warning, because the last digits can differ. |
+| `n_gen` | The search continues, up to the new `n_gen`. |
+| A configuration value, another run setting such as `seed`, the module's values, or the execution backend that ran | `ValueError`, with the first difference. |
+| The values of the weather, the load or a battery temperature file | `ValueError`, with the name of the input. |
+| The BREOS version | `ValueError`, with both versions. |
+
+The search stores the new designs of each generation, and of each polish round,
+together. An interruption loses only the generation or round that was running.
+The file is an SQLite database, of about 10 kB per design for 20 years.
+It holds the search's settings, file paths included. Use a file in one search at
+a time.
+
+`n_gen` counts from the start: 200 after 40 adds 160 generations. With another
+`n_gen`, larger or smaller, the result is bit for bit that of a new search with
+that `n_gen`. The file can then hold designs that this search does not ask for,
+from later generations or from the polish of another search. They stay in the
+file, but they are not in the result, and
+[an extension](#extending-the-horizon) leaves them out. The file records the new
+value as soon as the search starts. Early stopping can end a
+longer search before it reaches the new `n_gen`, as it can in a new search.
+
+A search with `battery.replacement_decision = "economic"` cannot be saved and
+raises `ValueError`.
+
+### Extending the horizon
+
+`extend_search_horizon(tmy_data, houseload, config, saved_search=..., restart_file=...)`
+scores every design of a saved search over a longer horizon.
+
+| | `optimize_system_multi_objective` over 30 years | `extend_search_horizon` from 20 to 30 years |
+|---|---|---|
+| Designs | NSGA-II chooses them by their 30-year values. | The ones that the 20-year search chose by its 20-year values. |
+| Values of one design | A 30-year projection | The same, bit for bit |
+| Years simulated for each design | 30 | 11, or more as below |
+| Front | As `optimization.pareto_front` says | The feasible non-dominated ones of these designs |
+| Generations, early stopping and polish | As configured | None |
+
+A design restarts at the last year of the old horizon, because that year can
+change: it closes the battery's open cycles, and a replacement in it can depend
+on the end of the project. With `battery.replacement_min_remaining_years` above
+1, that many of the last years run again, rounded up. All years are priced
+again over the new horizon, inverter replacements included, and every
+constraint is checked again. If no design meets the constraints, the call
+raises `NoFeasibleDesignError`.
+
+`simulation.years_projection` (or `financials.project_lifespan`) must be longer
+than in the saved search, or the same if
+[the battery's end-of-life rule](#changing-the-end-of-life-rule) changes. A
+shorter one is refused. Every other setting and input must be the same, `n_gen`
+included. `pop_size`, `n_gen`, `n_offsprings` and `seed` can be left out, and the
+provenance takes them from the file.
+
+`saved_search` is only read. `restart_file` is the extension's own file. The
+same call made again continues an interrupted extension, and the file can be
+the `saved_search` of a further extension. It cannot be the `restart_file` of a
+search.
+
+The file of an interrupted search holds the designs scored until then, and only
+those are extended. BREOS cannot tell that such a search did not finish. To
+extend all of its designs, first continue it to its end.
+
+`details["extension"]`, also in the provenance, records `search_years` and
+`search_end_of_life_rule` (the horizon and the rule of the search that chose the
+designs), `from_years` (the horizon of `saved_search`), `to_years` and the number
+of `designs`, with a `description`. The result has 0 `iterations`. It has no
+`pymoo_result`, and no `Evaluations` column or `evaluations` count, because no
+search ran. `details["evaluation_counts"]["from_restart_file"]` counts the
+designs that were already in the extension's own file.
+
+### Changing the end-of-life rule
+
+`extend_search_horizon` also scores the designs of a saved search with another
+end-of-life rule for the battery, over the same horizon or a longer one. These
+settings make up the rule, and any of them can change:
+
+| Optimizer config | Sweep and Monte Carlo config |
+|---|---|
+| `battery.eol_percentage` | `battery_eol_percentage` |
+| `battery.enable_replacement` | `battery_enable_replacement` |
+| `battery.allow_terminal_replacement` | `battery_allow_terminal_replacement` |
+| `battery.replacement_min_remaining_years` | `battery_replacement_min_remaining_years` |
+| `battery.skipped_replacement_action` | `battery_skipped_replacement_action` |
+
+The rule has no effect until the battery's health reaches the threshold,
+`eol_percentage`. A design therefore restarts at the first year in which its
+battery reaches the old or the new threshold, or as for a
+[longer horizon](#extending-the-horizon) if that is earlier or if it has no
+battery: at the last saved year, or earlier with `replacement_min_remaining_years` above 1. An
+early end of life leaves little to save: a battery that is replaced in year 3
+runs again from year 3.
+
+The values are bit for bit those of a new projection with the new rule. As with a
+longer horizon, this is not a new search: the designs are the ones that the search
+chose under its own rule, and a new search can find others.
+`details["extension"]["description"]` names the settings that differ.
+
+A saved [list of designs](#scoring-a-list-of-designs), `breos sweep` and a Monte
+Carlo study take another rule in the same way, through `extend_from`
+(`--extend-from`). Their result is that of a new study with the new rule.
+
+### Scoring a list of designs
+
+`evaluate_design_list(tmy_data, houseload, config, designs)` scores each row of
+the DataFrame `designs`, without a search. One design gets the same values here,
+in a search and in `evaluate_projected_design`, which also returns the yearly
+tables of its one design. As in a search, a design without a
+battery ignores `smart_charging`; `evaluate_projected_design` refuses it.
+
+| Column of `designs` | Value |
+|---|---|
+| `Modules` | A whole number, 0 or more |
+| `Battery_kWh` | 0 or more, 0 for no battery |
+| `Tilt` | Degrees, of every array; NaN, `None` or no column on a tracker |
+| `Azimuth` | Degrees; NaN or `None` for an East–West design; NaN, `None` or no column on a tracker |
+| `Layout` | `"single"` or `"east_west"` in every row; without the column, every design is `"single"`. On a tracker, `"tracker"` or no column |
+
+Other columns are ignored, so `details["evaluated"]` or `details["pareto"]` of
+another result can be the list, for example to score the front of one tariff
+under another. A design listed twice is scored once and has one row in
+`details["evaluated"]`, where it was first listed.
+
+The config is that of a search, and it is checked as one. `[optimization]`,
+`[mode]` and the search bounds in `[constraints]` (`max_modules`,
+`max_battery_kwh` and the tilt keys) do not limit the list. `budget`,
+`max_area_m2` and `enforce_zeb` give the constraint columns and `Feasible`, with
+the search's defaults. A design that breaks one keeps its values. If no design is feasible, `details["pareto"]` is empty and no error is
+raised.
+
+Like that of [an extension](#extending-the-horizon), the result has 0
+`iterations`, no `pymoo_result` and no `Evaluations` column. It has no
+`details["extension"]`.
+
+`restart_file` saves the designs in batches of 8 for each process, under the
+rules of [Saving a search](#saving-a-search). The settings that do not limit a
+list can change, and so can the list itself: designs can be added, left out or put
+in another order. New designs are simulated in full, and the saved ones restart
+from the file. The result is that of a new call with the new list, so to keep the
+earlier designs in it, pass them too. The file keeps every design it has saved.
+
+`extend_from` names the file of a list over a shorter horizon, with
+[another end-of-life rule](#changing-the-end-of-life-rule), or both. It is only
+read, and `restart_file` must name a different file. A design in it simulates the
+years that the change can affect; a design that is not in it, because it is new
+or that list was interrupted, is simulated in full. The result is always that of a new list with the new
+settings. `extend_search_horizon` does not accept the file of a list, and
+`evaluate_design_list` does not accept the file of a search.
 
 ## Multi-objective sizing
 
@@ -282,6 +503,8 @@ analysis and plots; BREOS does not require a particular visualization layer.
    :toctree: generated/
 
    breos.optimization.optimize_system_multi_objective
+   breos.optimization.extend_search_horizon
+   breos.optimization.evaluate_design_list
    breos.optimization.evaluate_projected_design
    breos.optimization_config.resolve_optimization_config
 ```

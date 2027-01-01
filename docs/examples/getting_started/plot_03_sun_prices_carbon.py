@@ -75,8 +75,13 @@ say(
     f"The same array delivers {drop * 100:.0f} % less usable energy in Berlin "
     f"({number(berlin_sun['usable_ac_system_production_kwh'])} against "
     f"{number(porto['usable_ac_system_production_kwh'])} kWh). At Porto's prices, NPV savings fall from "
-    f"{money(porto['npv_savings'], currency)} to {money(berlin_sun['npv_savings'], currency)} and payback moves "
-    f"from year {porto['payback_year']} to year {berlin_sun['payback_year']}. Self-consumption rises, from "
+    f"{money(porto['npv_savings'], currency)} to {money(berlin_sun['npv_savings'], currency)} and payback "
+    + (
+        f"stays in year {porto['payback_year']}"
+        if porto["payback_year"] == berlin_sun["payback_year"]
+        else f"moves from year {porto['payback_year']} to year {berlin_sun['payback_year']}"
+    )
+    + ". Self-consumption rises, from "
     f"{porto['self_consumption_pct']:.0f} % to {berlin_sun['self_consumption_pct']:.0f} %, only because there is "
     "less surplus to export."
 )
@@ -98,27 +103,25 @@ ax.grid(axis="y", alpha=0.3)
 fig.tight_layout()
 
 # %%
-# Higher prices
+# German prices
 # -------------
 # With the German preset the same Berlin energy is worth more: the import
 # price is higher, so every self-consumed kWh saves more, and exported energy
-# earns more.
+# earns more. The system itself costs more too.
 
 # sphinx_gallery_start_ignore
 say(
     f"The German preset prices imports at {berlin['electricity_cost']:.4f} {currency}/kWh against "
     f"{porto['electricity_cost']:.4f}, and pays {berlin['electricity_sold_cost']:.3f} against "
-    f"{porto['electricity_sold_cost']:.3f} for exports. The investment also rises, to "
-    f"{money(berlin['total_investment'], currency)}. Even so, NPV savings in Berlin reach "
-    f"{money(berlin['npv_savings'], currency)}, "
+    f"{porto['electricity_sold_cost']:.3f} for exports. The investment is "
+    f"{money(berlin['total_investment'], currency)} against {money(porto['total_investment'], currency)}. "
+    f"Together, NPV savings in Berlin are {money(berlin['npv_savings'], currency)} with German prices and "
+    f"{money(berlin_sun['npv_savings'], currency)} with Portuguese ones, and payback comes in year "
     + (
-        f"more than Porto's {money(porto['npv_savings'], currency)}"
-        if berlin["npv_savings"] > porto["npv_savings"]
-        else f"against Porto's {money(porto['npv_savings'], currency)}"
+        f"{berlin['payback_year']} with both."
+        if berlin["payback_year"] == berlin_sun["payback_year"]
+        else f"{berlin['payback_year']} and year {berlin_sun['payback_year']}."
     )
-    + f", and payback comes in year {berlin['payback_year']}. Prices, not sunshine, decide this comparison."
-    if berlin["npv_savings"] > porto["npv_savings"]
-    else "Prices do not make up for the lower yield here."
 )
 # sphinx_gallery_end_ignore
 

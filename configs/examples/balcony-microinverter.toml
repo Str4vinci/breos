@@ -23,10 +23,14 @@ resolution = "h"
 electrical_fidelity = "string"
 pv_loss_overrides = { mismatch = 0.0 }
 
-# A plug-in kit is self-installed and needs no maintenance contract. The
-# module and inverter prices still come from residential_de, which prices
-# rooftop systems with a string inverter; replace them with your kit's.
+# A plug-in kit is self-installed and needs no maintenance contract, so the
+# installed rooftop price of residential_de does not apply. The module price
+# here is an assumption and the inverter price is the preset's, for string
+# inverters; replace both with your kit's.
 [costs]
+module_cost_per_w = 0.25
+installation_cost_pv = 0.0
+installation_cost_per_kwp = 0.0
 installation_cost_per_module = 0.0
 other_cost_per_module = 0.0
 maintenance_cost_per_panel = 0.0

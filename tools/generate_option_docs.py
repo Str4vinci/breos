@@ -74,13 +74,19 @@ SECTIONS: list[dict[str, Any]] = [
     {
         "category": "cost-presets",
         "title": "Cost presets",
-        "intro": "Preset keys for the `cost_preset` config key, from `breos/data/configs/costs.json`.",
+        "intro": (
+            "Preset keys for the `cost_preset` config key, from `breos/data/configs/costs.json`. The prices named under"
+            " Provisional have no survey, regulator or public body behind them, or their source leaves open what they"
+            " include: check them before you rely on a result. Subsidies and tax credits are not included."
+        ),
         "columns": [
             ("key", "Key", "code"),
             ("currency", "Currency", "text"),
             ("electricity_cost_per_kwh", "Buy (per kWh)", "text"),
             ("export_price_per_kwh", "Export (per kWh)", "text"),
             ("storage_cost_per_kwh", "Battery (per kWh)", "text"),
+            ("provisional", "Provisional", "text"),
+            ("sources", "Sources", "text"),
         ],
     },
     {
@@ -119,6 +125,8 @@ def _cell(value: Any, style: str) -> str:
         return "—"
     if isinstance(value, bool):
         return "yes" if value else "no"
+    if isinstance(value, list):
+        return ", ".join(value) or "—"
     text = str(value)
     return f"`{text}`" if style == "code" else text
 

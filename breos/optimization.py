@@ -7,30 +7,41 @@ This module provides the NSGA-II multi-objective design search
 """
 
 import math
+import multiprocessing
+import signal
 import threading
 from collections import OrderedDict
-from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, Mapping, Optional, Sequence, Tuple, Union, cast
+from contextlib import contextmanager, nullcontext
+from copy import deepcopy
+from dataclasses import asdict, dataclass, field, replace
+from pathlib import Path
+from typing import Any, Callable, Dict, Iterator, Mapping, Optional, Sequence, Tuple, Union, cast
 
 import numpy as np
 import pandas as pd
 
+from breos._projection_money import ProjectedMoney, YearColumns, money_from_frames, projected_money
+from breos._restart_file import RestartFile, pack_record, unpack_record
+from breos._used_battery import UsedPack, used_pack
+from breos.app_config import _TRACKER_GEOMETRY_KEYS
 from breos.app_inputs import require_hourly_weather_on_local_hours, resample_hourly_weather
 from breos.battery import AlignedSimulationInputs, BatteryConfig, align_simulation_inputs
 from breos.constants import (
     DEFAULT_CHARGE_EFFICIENCY,
     DEFAULT_DISCHARGE_EFFICIENCY,
+    DEFAULT_EOL_PERCENTAGE,
     DEFAULT_MAX_SOC,
     DEFAULT_MIN_SOC,
     default_power_limit_c_rate,
 )
+from breos.degradation.history import BatteryHistory
+from breos.degradation.results import used_battery_provenance
 from breos.dispatch_instructions import DispatchInstructions
 from breos.economics import (
     DEFAULT_INVERTER_LIFETIME_YEARS,
     calculate_costs,
     cost_analysis_projection,
     cost_params_from_config,
-    find_payback_year_interpolated,
     price_year_rows,
     projection_rates_record,
 )
@@ -51,28 +62,36 @@ from breos.optimization_config import (
     EARLY_STOP_FTOL,
     LAYOUTS,
     ORIENTATION_STEP_DEG,
+    PV_TABLE,
+    TRACKER_LAYOUT,
     adjusted_max_tilt_deg,
+    positive_integer,
     resolve_optimization_config,
     resolve_run_settings,
 )
 from breos.projection import (
-    CarryState,
+    END_OF_LIFE_RULE,
     ProjectionRun,
     ProjectionYear,
+    RestartRecord,
     YearBoundary,
     decide_replacements,
     first_end_of_life_metrics,
     project_years,
+    restart_year,
     site_demand_kwh,
+    used_pack_carry,
 )
 from breos.pv.decomposition import decompose_ghi, needs_decomposition, weather_step
 from breos.pv.model_options import (
     DEFAULT_SOLAR_POSITION,
+    PV_MODEL_DEFAULTS,
     configured_pv_model_kwargs,
     solar_position_record,
     solar_position_warning_scope,
     warn_solar_position_fallback,
 )
+from breos.pv.tracker_shading import DualAxisLayout
 from breos.result_schema import RESULT_SCHEMA_VERSION
 from breos.smart_charging import resolve_instructions, smart_charging_provenance
 from breos.solar import (
@@ -80,6 +99,8 @@ from breos.solar import (
     PVModuleParams,
     _apply_pvwatts_loss_series,
     calculate_pv_production_dc,
+    calculate_pv_production_dc_tracking,
+    resolve_pvwatts_losses,
 )
 from breos.tariffs import DEFAULT_CURRENCY, ExportSpec, ResolvedTariff, reference_tariff_provenance, tariff_provenance
 from breos.utils import package_version
@@ -235,6 +256,7 @@ def _build_battery_config_from_spec(
     ac_output_scale: float = 1.0,
     site_import_limit_w: float = math.inf,
     site_export_limit_w: float = math.inf,
+    replacement_state: Optional[Mapping[str, Any]] = None,
 ) -> BatteryConfig:
     """Build a BatteryConfig for optimization paths without dropping supported settings.
 
@@ -261,7 +283,23 @@ def _build_battery_config_from_spec(
         ac_output_scale=ac_output_scale,
         site_import_limit_w=site_import_limit_w,
         site_export_limit_w=site_export_limit_w,
+        replacement_state=replacement_state,
         **configured,
+    )
+
+
+def _pack(batt_spec: Mapping[str, Any], health_key: str) -> Optional[UsedPack]:
+    """The used pack every candidate starts with (``initial_soh``) or buys (``replacement_soh``); None for a new one."""
+    soh = batt_spec.get(health_key, 1.0)
+    if soh == 1:
+        return None
+    return used_pack(
+        soh,
+        BatteryHistory(**(batt_spec.get("history") or {})),
+        calendar_model=str(batt_spec.get("calendar_model", BatteryConfig.calendar_model)),
+        enable_resistance_fade=bool(batt_spec.get("enable_resistance_fade", False)),
+        degradation_engine=batt_spec.get("degradation_engine", "native"),
+        blast_model=batt_spec.get("blast_model"),
     )
 
 
@@ -349,6 +387,7 @@ def _battery_replacement_treatment(
         )
     if treatment["coupling"] == "ac":
         per_kwh = battery.get("inverter_kw_per_kwh")
+        fixed = (costs or {}).get("battery_inverter_cost_fixed", 0.0)
         treatment["battery_inverter"] = {
             "inverter_ac_rating_kw": battery.get("inverter_ac_rating_kw"),
             "inverter_kw_per_kwh": per_kwh,
@@ -356,6 +395,7 @@ def _battery_replacement_treatment(
             "inverter_efficiency": battery.get("inverter_efficiency"),
             "inverter_lifetime_years": battery.get("inverter_lifetime_years"),
             "cost_per_kw": (costs or {}).get("battery_inverter_cost_per_kw"),
+            **({"cost_fixed": fixed} if fixed else {}),
             "rating_column": "Battery_Inverter_AC_Rating_kW",
         }
     return treatment
@@ -369,34 +409,29 @@ def _safe_ratio(numerator: float, denominator: float) -> float:
     return float(numerator) / denominator
 
 
-def _summarize_projected_lifetime_metrics(yearly_summary_df: pd.DataFrame) -> Dict[str, float]:
-    """Summarize lifetime metrics from actual simulated yearly values."""
-    if yearly_summary_df.empty:
-        raise ValueError("yearly_summary_df must contain at least one year")
+def _summarize_projected_lifetime_metrics(yearly: Union[pd.DataFrame, YearColumns]) -> Dict[str, float]:
+    """Summarize lifetime metrics from actual simulated yearly values, as a frame or by column."""
+    if len(yearly) == 0:
+        raise ValueError("the yearly summary must contain at least one year")
 
-    load = yearly_summary_df["Load_kWh"].astype(float)
-    production = yearly_summary_df["PV_Production_kWh"].astype(float)
+    load = np.asarray(yearly["Load_kWh"], dtype=float)
+    production = np.asarray(yearly["PV_Production_kWh"], dtype=float)
     # Load a site limit leaves unserved is not independence, as in the yearly figure.
-    imports = yearly_summary_df["Import_kWh"].astype(float).sum()
-    if "Site_Load_Unserved_kWh" in yearly_summary_df:
-        imports += yearly_summary_df["Site_Load_Unserved_kWh"].sum()
-    demand = site_demand_kwh(yearly_summary_df).sum()
+    imports = np.sum(np.asarray(yearly["Import_kWh"], dtype=float))
+    if "Site_Load_Unserved_kWh" in yearly:
+        imports += np.sum(np.asarray(yearly["Site_Load_Unserved_kWh"], dtype=float))
+    demand = np.sum(np.asarray(site_demand_kwh(yearly), dtype=float))
     lifetime_gi = 100.0 * (1.0 - imports / demand) if demand > 0 else 0.0
-    annual_gi = yearly_summary_df["Grid_Independence_%"].astype(float)
-    annual_zeb = np.divide(
-        production.to_numpy(dtype=float),
-        load.to_numpy(dtype=float),
-        out=np.zeros(len(yearly_summary_df), dtype=float),
-        where=load.to_numpy(dtype=float) > 0.0,
-    )
+    annual_gi = np.asarray(yearly["Grid_Independence_%"], dtype=float)
+    annual_zeb = np.divide(production, load, out=np.zeros(len(load), dtype=float), where=load > 0.0)
 
     return {
         "Projected_Grid_Independence_%": lifetime_gi,
-        "Projected_Grid_Independence_Year1_%": float(annual_gi.iloc[0]),
-        "Projected_Grid_Independence_FinalYear_%": float(annual_gi.iloc[-1]),
-        "Projected_Grid_Independence_Mean_%": float(annual_gi.mean()),
-        "Projected_Grid_Independence_Min_%": float(annual_gi.min()),
-        "Projected_ZEB_Ratio": _safe_ratio(production.sum(), load.sum()),
+        "Projected_Grid_Independence_Year1_%": float(annual_gi[0]),
+        "Projected_Grid_Independence_FinalYear_%": float(annual_gi[-1]),
+        "Projected_Grid_Independence_Mean_%": float(np.mean(annual_gi)),
+        "Projected_Grid_Independence_Min_%": float(np.min(annual_gi)),
+        "Projected_ZEB_Ratio": _safe_ratio(np.sum(production), np.sum(load)),
         "Projected_ZEB_Ratio_Year1": float(annual_zeb[0]),
         "Projected_ZEB_Ratio_FinalYear": float(annual_zeb[-1]),
         "Projected_ZEB_Ratio_Mean": float(np.mean(annual_zeb)),
@@ -431,7 +466,7 @@ def _projection_rates(fin_cfg: Dict[str, Any]) -> Dict[str, Any]:
 
 def _evaluate_projected_design_metrics(
     *,
-    base_dc_power: Union[pd.Series, Sequence[pd.Series]],
+    base_dc_power: Union[pd.Series, Sequence[pd.Series], AlignedSimulationInputs],
     houseload: pd.DataFrame,
     temperature_series: pd.Series,
     pv_params: PVModuleParams,
@@ -456,6 +491,10 @@ def _evaluate_projected_design_metrics(
     currency: str = DEFAULT_CURRENCY,
     align_year: Optional[Callable[[pd.Series, bool], AlignedSimulationInputs]] = None,
     storage_export: ExportSpec | None = None,
+    record_restart: bool = False,
+    restart_from: tuple[RestartRecord, bool] | None = None,
+    starting_pack: Optional[UsedPack] = None,
+    replacement_pack: Optional[UsedPack] = None,
 ) -> Dict[str, Any]:
     """Evaluate one design over the projected horizon using production engines.
 
@@ -470,18 +509,27 @@ def _evaluate_projected_design_metrics(
     instead runs a real weather sequence, one entry per projected year, so a
     study can keep observed inter-annual variability rather than repeating a
     single year. The sequence must have exactly ``years_projection`` entries.
-    A one-year sequence is equivalent to passing that series directly.
+    A one-year sequence is equivalent to passing that series directly. One
+    weather year already aligned with the load and temperature is repeated in
+    the same way.
 
     A ``reference_tariff``, resolved on the tariff's calendar, prices the
     no-system household, so ``Projected_NPV`` is the saving against it. Its
     cost escalates at ``reference_import_price_escalation``; None uses the
     ``financials`` import escalation.
+
+    ``record_restart`` adds the projection's restart record to the metrics, as
+    ``_restart_record``. ``restart_from``, the record of an earlier run of the
+    same design and whether this run has another end-of-life rule, simulates
+    only the years that :func:`~breos.projection.restart_year` names.
     """
     if years_projection < 1:
         raise ValueError("projected optimization requires at least one project year")
+    aligned_year = base_dc_power if isinstance(base_dc_power, AlignedSimulationInputs) else None
+    dc_by_year: Sequence[pd.Series] = ()
     if isinstance(base_dc_power, pd.Series):
-        dc_by_year: Sequence[pd.Series] = [base_dc_power] * years_projection
-    else:
+        dc_by_year = [base_dc_power] * years_projection
+    elif not isinstance(base_dc_power, AlignedSimulationInputs):
         dc_by_year = list(base_dc_power)
         if len(dc_by_year) != years_projection:
             raise ValueError(f"projected weather sequence has {len(dc_by_year)} years, expected {years_projection}")
@@ -499,6 +547,7 @@ def _evaluate_projected_design_metrics(
         cost_params=cost_params,
         # The App's price, unless battery.replacement_cost sets one (ADR 0003 E4).
         replacement_cost_each=batt_spec.get("replacement_cost"),
+        replacement_cost_per_kwh=batt_spec.get("replacement_cost_per_kwh"),
         battery_coupling=batt_spec.get("coupling", "dc"),
         battery_inverter_ac_capacity_w=battery_inverter_w,
         battery_inverter_own_life=batt_spec.get("inverter_lifetime_years") is not None,
@@ -526,6 +575,10 @@ def _evaluate_projected_design_metrics(
             ac_output_scale=ac_output_scale,
             site_import_limit_w=site_import_limit_w,
             site_export_limit_w=site_export_limit_w,
+            # A copy: the used pack is shared between candidates.
+            replacement_state=None
+            if replacement_pack is None or not has_battery
+            else deepcopy(replacement_pack.degradation_state),
         )
 
     if align_year is None:
@@ -538,17 +591,32 @@ def _evaluate_projected_design_metrics(
 
     def year_inputs(year_idx: int) -> ProjectionYear:
         degradation_factor = (1.0 - float(degradation_rate)) ** year_idx
-        series = dc_by_year[year_idx]
-        aligned = aligned_by_series.get(id(series))
+        aligned = aligned_year
         if aligned is None:
-            aligned = aligned_by_series[id(series)] = align_year(series, has_battery)
+            series = dc_by_year[year_idx]
+            aligned = aligned_by_series.get(id(series))
+            if aligned is None:
+                aligned = aligned_by_series[id(series)] = align_year(series, has_battery)
         # Scaling after alignment is exact: reindexing only selects elements.
         return ProjectionYear(
             pv_degradation_factor=degradation_factor, aligned=aligned.scaled(pv_factor=degradation_factor)
         )
 
+    initial_carry = used_pack_carry(starting_pack) if has_battery else None
     economic = has_battery and batt_spec.get("replacement_decision", "threshold") == "economic"
     boundaries: Optional[list[YearBoundary]] = [] if economic else None
+    restart = None
+    if restart_from is not None:
+        saved, new_rule = restart_from
+        # Built, because the spec can leave the threshold out.
+        battery = battery_config(100.0)
+        year = restart_year(
+            saved,
+            min_remaining_years=battery.replacement_min_remaining_years,
+            eol_percentage=battery.eol_percentage,
+            new_end_of_life_rule=new_rule,
+        )
+        restart = (saved, year)
 
     def run(replacement_limit: tuple[int, str] | None) -> ProjectionRun:
         return project_years(
@@ -560,7 +628,7 @@ def _evaluate_projected_design_metrics(
             execution_backend=execution_backend,
             degradation_engine=degradation_engine,
             blast_model=blast_model,
-            initial_carry=CarryState(soh_pct=float(batt_spec.get("initial_soh", 100.0)) if has_battery else 100.0),
+            initial_carry=initial_carry,
             tariff=tariff,
             instructions=instructions if has_battery else None,
             reference_tariff=reference_tariff,
@@ -571,6 +639,9 @@ def _evaluate_projected_design_metrics(
             storage_export=storage_export,
             battery_export=battery_export,
             site_limited=site_limited,
+            record_restart=record_restart,
+            restart_from=restart,
+            rows_only=not return_tables,
         )
 
     def value(projection: ProjectionRun) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -587,19 +658,39 @@ def _evaluate_projected_design_metrics(
             baseline_import_price_escalation=reference_import_price_escalation,
         )
 
+    def money_of(projection: ProjectionRun) -> ProjectedMoney:
+        # From the rows when they allow it; the frames give the same figures.
+        money = projected_money(
+            projection.year_rows,
+            costs,
+            **_projection_rates(fin_cfg),
+            battery_inverter_lifetime_years=batt_spec.get("inverter_lifetime_years"),
+            emissions_params=emissions_params,
+            baseline_import_price_escalation=reference_import_price_escalation,
+        )
+        return money_from_frames(*value(projection.with_frame())) if money is None else money
+
     if economic:
         # Each swap is decided on the Projected_NPV the search optimises (ADR 0003 E14).
-        projection = decide_replacements(run, lambda branch: float(value(branch)[1]["Savings_Cumulative_NPV"].iloc[-1]))
+        projection = decide_replacements(run, lambda branch: float(money_of(branch).savings_npv[-1]))
     else:
         projection = run(None)
-    yearly_summary_df, cost_projection = value(projection)
+    if return_tables:
+        yearly_summary_df, cost_projection = value(projection)
+        money = money_from_frames(yearly_summary_df, cost_projection)
+    else:
+        money = money_of(projection)
+    yearly = money.columns
+
+    def at_year(name: str, position: int) -> float:
+        return float(np.asarray(yearly[name])[position])
+
     total_replacements = projection.total_replacements
     current_soh = float(projection.carry.soh_pct)
-    payback_year = cost_projection.attrs.get("payback_year")
-    payback_interpolated = find_payback_year_interpolated(cost_projection)
+    payback_year, payback_interpolated = money.payback_year, money.payback_year_interpolated
     metrics: Dict[str, Any] = {
-        **_summarize_projected_lifetime_metrics(yearly_summary_df),
-        "Projected_NPV": float(cost_projection["Savings_Cumulative_NPV"].iloc[-1]),
+        **_summarize_projected_lifetime_metrics(yearly),
+        "Projected_NPV": float(money.savings_npv[-1]),
         "Projected_Payback_Year": float(payback_year) if payback_year is not None else np.nan,
         "Projected_Payback_Year_Interpolated": payback_interpolated if payback_interpolated is not None else np.nan,
         "Projected_Initial_Cost": float(costs["total_initial_cost"]),
@@ -612,10 +703,8 @@ def _evaluate_projected_design_metrics(
             if batt_spec.get("coupling", "dc") == "ac"
             else {}
         ),
-        "Projected_Replacement_Cost_T0_Prices": float(cost_projection.attrs["total_replacement_cost"]),
-        "Projected_Inverter_Replacement_Cost_T0_Prices": float(
-            cost_projection.attrs["total_inverter_replacement_cost"]
-        ),
+        "Projected_Replacement_Cost_T0_Prices": float(money.total_replacement_cost),
+        "Projected_Inverter_Replacement_Cost_T0_Prices": float(money.total_inverter_replacement_cost),
         "Projected_Total_Replacements": int(total_replacements),
         "Projected_Final_SOH_%": float(current_soh),
         # The first end-of-life crossing (ADR 0003 E11); NaN and None without one.
@@ -623,25 +712,28 @@ def _evaluate_projected_design_metrics(
             _PROJECTED_END_OF_LIFE_METRICS[name]: value
             for name, value in first_end_of_life_metrics(projection.end_of_life_events).items()
         },
-        "Projected_PV_Production_Year1_kWh": float(yearly_summary_df["PV_Production_kWh"].iloc[0]),
-        "Projected_PV_Production_FinalYear_kWh": float(yearly_summary_df["PV_Production_kWh"].iloc[-1]),
-        "Projected_PV_DC_Year1_kWh": float(yearly_summary_df["PV_DC_Generation_kWh"].iloc[0]),
-        "Projected_PV_DC_FinalYear_kWh": float(yearly_summary_df["PV_DC_Generation_kWh"].iloc[-1]),
-        "Projected_PV_DC_Curtailed_Year1_kWh": float(yearly_summary_df["Curtailment_DC_kWh"].iloc[0]),
-        "Projected_Inverter_Loss_Year1_kWh": float(yearly_summary_df["Inverter_Loss_kWh"].iloc[0]),
-        "Projected_LCOE_per_kWh": float(cost_projection.attrs["lcoe_per_kwh"]),
+        "Projected_PV_Production_Year1_kWh": at_year("PV_Production_kWh", 0),
+        "Projected_PV_Production_FinalYear_kWh": at_year("PV_Production_kWh", -1),
+        "Projected_PV_DC_Year1_kWh": at_year("PV_DC_Generation_kWh", 0),
+        "Projected_PV_DC_FinalYear_kWh": at_year("PV_DC_Generation_kWh", -1),
+        "Projected_PV_DC_Curtailed_Year1_kWh": at_year("Curtailment_DC_kWh", 0),
+        "Projected_Inverter_Loss_Year1_kWh": at_year("Inverter_Loss_kWh", 0),
+        "Projected_LCOE_per_kWh": float(money.lcoe_per_kwh),
     }
     if storage_export is not None:
-        year_one = yearly_summary_df.iloc[0]
         metrics.update(
-            Projected_PV_Export_Year1_kWh=float(year_one.get("PV_Export_kWh", year_one["Export_kWh"])),
-            Projected_Battery_Export_Year1_kWh=float(year_one.get("Battery_Export_kWh", 0.0)),
-            Projected_Battery_Export_Revenue_Year1=float(year_one.get("Battery_Export_Revenue", 0.0)),
+            Projected_PV_Export_Year1_kWh=at_year("PV_Export_kWh" if "PV_Export_kWh" in yearly else "Export_kWh", 0),
+            Projected_Battery_Export_Year1_kWh=at_year("Battery_Export_kWh", 0)
+            if "Battery_Export_kWh" in yearly
+            else 0.0,
+            Projected_Battery_Export_Revenue_Year1=(
+                at_year("Battery_Export_Revenue", 0) if "Battery_Export_Revenue" in yearly else 0.0
+            ),
         )
         if site_limited:
             metrics.update(
-                Projected_Site_Load_Unserved_Year1_kWh=float(year_one["Site_Load_Unserved_kWh"]),
-                Projected_Site_PV_DC_Curtailed_Year1_kWh=float(year_one["Site_PV_DC_Curtailed_kWh"]),
+                Projected_Site_Load_Unserved_Year1_kWh=at_year("Site_Load_Unserved_kWh", 0),
+                Projected_Site_PV_DC_Curtailed_Year1_kWh=at_year("Site_PV_DC_Curtailed_kWh", 0),
             )
     if batt_spec.get("replacement_decision", "threshold") == "economic":
         # What the threshold rule would have scored, and the projections the decision ran besides it.
@@ -653,19 +745,17 @@ def _evaluate_projected_design_metrics(
         }
         metrics["Projected_Threshold_Rule_NPV"] = float(decision["threshold_npv"])
         metrics["Projected_Replacement_Decision_Projections"] = int(decision["extra_projections"]) + 1
-    if "CO2_Avoided_Total_Cumulative_kg" in cost_projection:
+    if money.co2_total_kg is not None and money.co2_self_consumed_kg is not None:
         metrics.update(
-            {
-                "Projected_CO2_Avoided_Total_kg": float(cost_projection["CO2_Avoided_Total_Cumulative_kg"].iloc[-1]),
-                "Projected_CO2_Avoided_SelfConsumed_kg": float(
-                    cost_projection["CO2_Avoided_SelfConsumed_Cumulative_kg"].iloc[-1]
-                ),
-            }
+            Projected_CO2_Avoided_Total_kg=money.co2_total_kg,
+            Projected_CO2_Avoided_SelfConsumed_kg=money.co2_self_consumed_kg,
         )
     if return_tables:
         metrics["_yearly_summary_df"] = yearly_summary_df
         metrics["_cost_projection_df"] = cost_projection
         metrics["_jit_cache_states"] = list(projection.jit_cache_states)
+    if record_restart:
+        metrics["_restart_record"] = projection.restart_record
     return metrics
 
 
@@ -907,15 +997,16 @@ EAST_WEST_AZIMUTHS = (90.0, 270.0)
 
 
 def _layout_arrays(layout: str, n_modules: int, tilt: Any, azimuth: Any) -> list[Tuple[int, Any, Any]]:
-    """The fixed arrays of one design, as ``(modules, tilt, azimuth)``.
+    """The arrays of one design, as ``(modules, tilt, azimuth)``.
 
     A ``"single"`` layout is one array. An ``"east_west"`` layout puts
     floor(n / 2) modules at azimuth 90 and the rest at 270, both at ``tilt``,
     so the extra module of an odd count faces west. This is the split of the
     exhaustive lattice the upcoming publication compares the search with. An
     empty array is dropped, as the App drops one, unless every array is empty.
+    A ``"tracker"`` layout is one array whose ``tilt`` and ``azimuth`` are None.
     """
-    if layout == "single":
+    if layout in ("single", TRACKER_LAYOUT):
         return [(int(n_modules), tilt, azimuth)]
     if layout != "east_west":
         raise ValueError(f"layout must be one of: {', '.join(LAYOUTS)}; got {layout!r}")
@@ -929,7 +1020,7 @@ def _layout_dc_production(
 ) -> pd.Series:
     """The DC output of every array, summed as the App sums ``[[pv_arrays]]``.
 
-    ``array_dc(modules, tilt, azimuth)`` is one array's fixed-tilt PV model
+    ``array_dc(modules, tilt, azimuth)`` is one array's PV model
     run. The series are added in order with ``fill_value=0``, as
     ``calculate_multi_array_production`` does, so an East-West design gives
     the App's floats.
@@ -950,6 +1041,8 @@ def _exact_key(value: Any) -> Any:
     return type(value).__name__, np.float64(value).tobytes()
 
 
+# The losses _apply_pvwatts_loss_series takes off in turn when a study overrides none.
+_DEFAULT_LOSS_PERCENTS = tuple(float(value) for value in resolve_pvwatts_losses(None)["components_pct"].values())
 # With these the PV model returns the module power it starts the losses from.
 _NO_PV_LOSSES = dict.fromkeys(DEFAULT_PVWATTS_LOSSES, 0.0)
 
@@ -1003,15 +1096,22 @@ _WORKER_PROBLEM: Any = None
 def _initialize_search_worker(problem: Any) -> None:
     """Initialise a search pool worker: one native thread, then its copy of the problem."""
     global _WORKER_PROBLEM
+    if multiprocessing.parent_process() is not None:
+        # Ctrl-C reaches every process of the terminal. The parent alone handles it and stops the pool.
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
     limit_worker_threads()
     _WORKER_PROBLEM = problem
 
 
 def _score_in_worker(task: Tuple[np.ndarray, Tuple[Any, ...], Dict[str, Any]]) -> Dict[str, Any]:
     """One design's ``out`` record, scored by the worker's own problem."""
+    return _score_design(_WORKER_PROBLEM, task)
+
+
+def _score_design(problem: Any, task: Tuple[np.ndarray, Tuple[Any, ...], Dict[str, Any]]) -> Dict[str, Any]:
     x, args, kwargs = task
     out: Dict[str, Any] = {}
-    _WORKER_PROBLEM._evaluate(x, out, *args, **kwargs)
+    problem._evaluate(x, out, *args, **kwargs)
     return out
 
 
@@ -1033,6 +1133,75 @@ class _WorkerPoolRunner:
 
     def __getstate__(self) -> Dict[str, Any]:
         return {}
+
+
+class _RestartFileRunner:
+    """An elementwise runner that saves each new design to a restart file and restarts each saved one.
+
+    Only the parent process calls it, so only the parent uses the file.
+    Workers get and return packed records, and each call stores its new
+    designs as one batch. ``pool`` is None for a search without workers.
+    With ``earlier``, the file of a study with a shorter horizon or another
+    end-of-life rule, a design new to ``file`` starts from its record there.
+    """
+
+    def __init__(self, file: RestartFile, pool: Any, earlier: RestartFile | None = None) -> None:
+        self.file = file
+        self.pool = pool
+        self.earlier = earlier
+        self.saved = set(file.names())
+        self.saved_earlier = set() if earlier is None else set(earlier.names())
+        self.n_restarted = 0
+
+    def __call__(self, f: Any, X: np.ndarray) -> list[Dict[str, Any]]:
+        # The design vector, exactly: repr gives back every bit of a float.
+        names = [",".join(repr(float(value)) for value in x) for x in X]
+        tasks = []
+        for name, x in zip(names, X, strict=True):
+            source = self.file if name in self.saved else self.earlier if name in self.saved_earlier else None
+            restart = {
+                "saved_record": None if source is None else source.read_packed(name),
+                "record_restart": name not in self.saved,
+                "new_end_of_life_rule": source is not None and source.new_end_of_life_rule,
+            }
+            tasks.append((x, f.args, {**f.kwargs, **restart}))
+        if self.pool is None:
+            records = [_score_design(f.problem, task) for task in tasks]
+        else:
+            records = self.pool.map(_score_in_worker, tasks)
+        # Out of the records here: they stay in memory for the whole search.
+        new = [
+            (name, record.pop("_restart_record"))
+            for name, record in zip(names, records, strict=True)
+            if name not in self.saved
+        ]
+        self.file.write(new, used=names)
+        self.n_restarted += len(names) - len(new)
+        return records
+
+
+@contextmanager
+def _search_workers(problem: Any, n_procs: int) -> Iterator[Any]:
+    """The pool that scores ``problem``'s designs, or None for one process. An error stops it at once."""
+    pool = None
+    if n_procs > 1:
+        from multiprocessing import Pool
+
+        pool = Pool(n_procs, initializer=_initialize_search_worker, initargs=(problem,))
+        problem.elementwise_runner = _WorkerPoolRunner(pool)
+    runner = problem.elementwise_runner
+    try:
+        yield pool
+    except BaseException:
+        if pool is not None:
+            # close() and join() would first wait for the designs still in work.
+            pool.terminate()
+        raise
+    finally:
+        problem.elementwise_runner = runner
+        if pool is not None:
+            pool.close()
+            pool.join()
 
 
 # eq=False: a study is compared by identity; its frames have no truth value.
@@ -1063,6 +1232,10 @@ class _DesignStudy:
     battery_replacement_treatment: Dict[str, Any]
     execution_backend: str
     solar_position: Dict[str, Any]
+    # The used battery every design starts with and the one it buys, computed
+    # once for the study and its workers; None for a new one.
+    starting_pack: Optional[UsedPack] = None
+    replacement_pack: Optional[UsedPack] = None
     dc_cache: _ArrayDcCache = field(default_factory=_ArrayDcCache, repr=False)
     # The study calendar with its aligned load and temperature, keyed by
     # whether the design has a battery (a PV-only run reads 25 C).
@@ -1081,13 +1254,16 @@ class _DesignStudy:
         execution_backend: str,
         weather_by_year: Optional[Sequence[pd.DataFrame]] = None,
         resolve_solar_position: bool = False,
+        installs_battery: bool = True,
     ) -> "_DesignStudy":
         """Prepare a study from a resolved config.
 
         ``battery_kwh`` is the largest battery the study installs, which
         decides whether smart charging may run; ``battery_key`` names it in
-        the error when it is zero.
+        the error when it is zero. ``installs_battery=False`` says that no
+        design has one, whatever the limit allows.
         """
+        installs_battery = installs_battery and battery_kwh > 0.0
         location = _site_location(config["location"])
         weather = _prepare_study_weather(tmy_data, config, location)
         frames = None
@@ -1164,6 +1340,8 @@ class _DesignStudy:
             ),
             battery_replacement_treatment=_battery_replacement_treatment(battery, config["costs"]),
             execution_backend=execution_backend,
+            starting_pack=_pack(battery, "initial_soh") if installs_battery else None,
+            replacement_pack=_pack(battery, "replacement_soh") if installs_battery else None,
         )
 
     def dc_power(self, arrays: Sequence[Tuple[int, Any, Any]]) -> Union[pd.Series, list[pd.Series]]:
@@ -1177,24 +1355,9 @@ class _DesignStudy:
 
         def dc_for(frame: pd.DataFrame, frame_index: int) -> pd.Series:
             def array_dc(modules: int, tilt: Any, azimuth: Any) -> pd.Series:
-                # One module before losses, which every count at this orientation
-                # shares. Scaling and then losses is the PV model's own order, so
-                # the floats are those of a run with this count.
-                module_dc = self.dc_cache.get(
-                    (frame_index, _exact_key(tilt), _exact_key(azimuth)),
-                    lambda: calculate_pv_production_dc(
-                        weather_data=frame,
-                        location=self.location,
-                        tilt=tilt,
-                        surface_azimuth=azimuth,
-                        n_modules=1,
-                        pv_params=self.pv_params,
-                        freq=self.config["simulation"]["resolution"],
-                        loss_overrides=_NO_PV_LOSSES,
-                        **self.model_options,
-                    ),
-                )
-                return _apply_pvwatts_loss_series(module_dc * modules)[1]
+                # Scaling and then losses is the PV model's own order, so the
+                # floats are those of a run with this count.
+                return _apply_pvwatts_loss_series(self._module_dc(frame, frame_index, tilt, azimuth) * modules)[1]
 
             series = _layout_dc_production(arrays, array_dc)
             # A copy: a stored series must not take the index set below, nor any later edit.
@@ -1211,6 +1374,55 @@ class _DesignStudy:
             year_dc.index = reference.index
             series.append(year_dc)
         return series
+
+    def _module_dc(self, frame: pd.DataFrame, frame_index: int, tilt: Any, azimuth: Any) -> pd.Series:
+        """One module's DC output before losses, which every module count at this orientation shares."""
+        pv = self.config["pv"]
+
+        def module_dc() -> pd.Series:
+            common: Dict[str, Any] = {
+                "weather_data": frame,
+                "location": self.location,
+                "n_modules": 1,
+                "pv_params": self.pv_params,
+                "freq": self.config["simulation"]["resolution"],
+                "loss_overrides": _NO_PV_LOSSES,
+                **self.model_options,
+            }
+            if pv["tracking"] == "fixed":
+                return calculate_pv_production_dc(tilt=tilt, surface_azimuth=azimuth, **common)
+            tracker = {key: pv[key] for key in _TRACKER_GEOMETRY_KEYS}
+            tracker["dual_axis_layout"] = DualAxisLayout.from_mapping(tracker["dual_axis_layout"])
+            return calculate_pv_production_dc_tracking(tracking=pv["tracking"], **tracker, **common)
+
+        return self.dc_cache.get((frame_index, _exact_key(tilt), _exact_key(azimuth)), module_dc)
+
+    def _aligned_design(
+        self, arrays: Sequence[Tuple[int, Any, Any]], has_battery: bool
+    ) -> Optional[AlignedSimulationInputs]:
+        """A design's aligned inputs from arrays alone, or None when :meth:`dc_power` has to build them.
+
+        :meth:`dc_power` and :meth:`align_year` do the same operations through
+        pandas, on an index that every design of a study shares. The first
+        design goes through them and leaves the calendar here. So does any
+        output that is not on that calendar or not finite, for the error.
+        """
+        calendar = self.calendars.get(has_battery)
+        if self.weather_by_year is not None or calendar is None:
+            return None
+        total: Optional[np.ndarray] = None
+        for modules, tilt, azimuth in arrays:
+            module_dc = self._module_dc(self.weather, 0, tilt, azimuth)
+            if module_dc.dtype != np.float64 or not module_dc.index.equals(calendar.index):
+                return None
+            remaining = module_dc.to_numpy() * modules
+            for percent in _DEFAULT_LOSS_PERCENTS:
+                remaining = remaining - remaining * (percent / 100.0)
+            total = remaining if total is None else total + remaining
+        scale = self.config["dc_output_scale"]
+        if total is None or not np.isfinite(total).all():
+            return None
+        return replace(calendar, pv_dc_w=total if scale == 1.0 else total * scale)
 
     def align_year(self, dc: pd.Series, has_battery: bool) -> AlignedSimulationInputs:
         """One year's DC output on the study calendar; the load and temperature are aligned once per study."""
@@ -1236,12 +1448,15 @@ class _DesignStudy:
         n_modules: int,
         battery_kwh: float,
         return_tables: bool = False,
+        record_restart: bool = False,
+        restart_from: tuple[RestartRecord, bool] | None = None,
     ) -> Dict[str, Any]:
         """The projected metrics of one design: its arrays, module count and battery."""
         config = self.config
+        aligned = self._aligned_design(arrays, battery_kwh > 0.0)
         return _evaluate_projected_design_metrics(
             execution_backend=self.execution_backend,
-            base_dc_power=self.dc_power(arrays),
+            base_dc_power=self.dc_power(arrays) if aligned is None else aligned,
             houseload=self.houseload,
             temperature_series=self.temperature_series,
             pv_params=self.pv_params,
@@ -1264,13 +1479,18 @@ class _DesignStudy:
             reference_import_price_escalation=self.pricing.reference_import_price_escalation,
             currency=self.pricing.currency,
             align_year=self.align_year,
+            starting_pack=self.starting_pack,
+            replacement_pack=self.replacement_pack,
             storage_export=self.pricing.export,
+            record_restart=record_restart,
+            restart_from=restart_from,
         )
 
     def provenance(self, **extra: Any) -> Dict[str, Any]:
         """The study's provenance record; ``extra`` entries go before the battery replacement treatment."""
         config = self.config
         frames = self.weather_by_year
+        engine = str((config.get("battery") or {}).get("degradation_engine", "native"))
         return {
             **self.pricing.provenance(),
             "economics": projection_rates_record(_projection_rates(config["financials"])),
@@ -1280,6 +1500,7 @@ class _DesignStudy:
             **({"weather_by_year": [weather_metadata(frame) for frame in frames]} if frames is not None else {}),
             "battery_degradation_model": _battery_degradation_model(config.get("battery") or {}),
             "battery_power_limit": _battery_power_limit(config.get("battery") or {}),
+            **used_battery_provenance(engine, self.starting_pack, self.replacement_pack),
             **extra,
             "battery_replacement_treatment": dict(self.battery_replacement_treatment),
         }
@@ -1295,7 +1516,7 @@ def evaluate_projected_design(
     *,
     n_modules: int,
     battery_kwh: float,
-    tilt: float,
+    tilt: Optional[float] = None,
     azimuth: Optional[float] = None,
     layout: str = "single",
     execution_backend: str = DEFAULT_EXECUTION_BACKEND,
@@ -1314,7 +1535,9 @@ def evaluate_projected_design(
         config: Nested projected-optimization configuration.
         n_modules: Installed PV module count.
         battery_kwh: Installed nominal battery capacity in kWh.
-        tilt: PV surface tilt in degrees, of every array.
+        tilt: PV surface tilt in degrees, of every array. With
+            ``pv.tracking`` in the config the tracker turns the panels, so
+            ``tilt``, ``azimuth`` and ``layout`` are left out.
         azimuth: PV surface azimuth in degrees, for the ``"single"`` layout.
             An East-West layout fixes its azimuths, so it takes none.
         layout: ``"single"``, one array at ``tilt`` and ``azimuth``, or
@@ -1356,11 +1579,22 @@ def evaluate_projected_design(
         raise ValueError("n_modules must be non-negative")
     if float(battery_kwh) < 0.0:
         raise ValueError("battery_kwh must be non-negative")
-    if layout == "single" and azimuth is None:
+    resolved = resolve_optimization_config(config, battery_kwh=float(battery_kwh))
+    if resolved["pv"]["tracking"] != "fixed":
+        if tilt is not None or azimuth is not None or layout not in ("single", TRACKER_LAYOUT):
+            raise ValueError("with pv.tracking the tracker turns the panels; do not pass a tilt, azimuth or layout")
+        layout = TRACKER_LAYOUT
+    elif tilt is None:
+        raise ValueError("fixed panels need a tilt")
+    elif layout == "single" and azimuth is None:
         raise ValueError("the single layout needs an azimuth")
-    if layout == "east_west" and azimuth is not None:
+    elif layout == "east_west" and azimuth is not None:
         raise ValueError("the east_west layout faces azimuths 90 and 270; do not pass an azimuth")
-    arrays = _layout_arrays(layout, int(n_modules), float(tilt), None if azimuth is None else float(azimuth))
+    elif layout not in LAYOUTS:
+        raise ValueError(f"layout must be one of: {', '.join(LAYOUTS)}; got {layout!r}")
+    arrays = _layout_arrays(
+        layout, int(n_modules), None if tilt is None else float(tilt), None if azimuth is None else float(azimuth)
+    )
 
     # Before the PV production model runs, not after it. Computing a year of
     # irradiance and then failing on a missing import wastes the expensive part
@@ -1372,7 +1606,7 @@ def evaluate_projected_design(
     study = _DesignStudy.resolve(
         tmy_data,
         houseload,
-        resolve_optimization_config(config, battery_kwh=float(battery_kwh)),
+        resolved,
         battery_kwh=float(battery_kwh),
         execution_backend=execution_backend,
         weather_by_year=weather_by_year,
@@ -1394,7 +1628,7 @@ def evaluate_projected_design(
     metrics = {
         "Modules": int(n_modules),
         "Battery_kWh": float(battery_kwh),
-        "Tilt": float(tilt),
+        "Tilt": np.nan if tilt is None else float(tilt),
         # An East-West design has two azimuths, which its layout names.
         "Azimuth": float(azimuth) if azimuth is not None else np.nan,
         "Layout": layout,
@@ -1509,6 +1743,7 @@ try:
             *,
             elementwise_runner=None,
             execution_backend: str = DEFAULT_EXECUTION_BACKEND,
+            installs_battery: bool = True,
         ):
             # Passed explicitly by the caller, never read out of ``config``.
             # Candidate scoring is the hottest loop in the package, which makes
@@ -1530,6 +1765,7 @@ try:
                 battery_key="constraints.max_battery_kwh",
                 resolve_solar_position=True,
                 execution_backend=backend,
+                installs_battery=installs_battery,
             )
             # Candidates are scored over the project lifetime only; the
             # resolver refuses the removed annual basis.
@@ -1539,7 +1775,10 @@ try:
             # The layouts searched, in LAYOUTS order, and the fixed tilt of
             # an East-West design.
             self.layouts = tuple(config["mode"]["layouts"])
-            self.east_west_tilt_deg = float(config["mode"]["east_west_tilt_deg"])
+            if config["pv"]["tracking"] != "fixed":
+                self.layouts = (TRACKER_LAYOUT,)
+            # None in a list of designs, where each East-West design has a tilt gene of its own.
+            self.east_west_tilt_deg: Optional[float] = float(config["mode"]["east_west_tilt_deg"])
 
             # x[0]: n_modules (1-max_modules)
             # x[1]: battery_kwh (0-max_battery_kwh)
@@ -1655,7 +1894,7 @@ try:
             only on the module count and the battery size.
             """
             limits, battery = self.config["constraints"], self.config["battery"]
-            n_modules, battery_kwh = int(round(x[0])), float(int(round(x[1])))
+            n_modules, battery_kwh = int(round(x[0])), float(x[1])
             if n_modules * self.module_area_m2 > limits["max_area_m2"]:
                 return True
             costs = calculate_costs(
@@ -1674,21 +1913,31 @@ try:
                 return self.layouts[0]
             return self.layouts[int(round(x[self.layout_gene]))]
 
-        def _evaluate(self, x, out, *args, **kwargs):
+        def _evaluate(
+            self, x, out, *args, record_restart=False, saved_record=None, new_end_of_life_rule=False, **kwargs
+        ):
             n_modules = int(round(x[0]))
-            battery_kwh = int(round(x[1]))
+            battery_kwh = float(x[1])
             layout = self.design_layout(x)
-            if layout == "east_west":
-                tilt, azimuth = self.east_west_tilt_deg, None
+            if layout == TRACKER_LAYOUT:
+                tilt = azimuth = None
+            elif layout == "east_west":
+                tilt, azimuth = x[2] if self.east_west_tilt_deg is None else self.east_west_tilt_deg, None
             else:
                 tilt = x[2]
                 azimuth = self.fixed_azimuth if self.fixed_azimuth is not None else x[3]
 
             # Every array's modules: the layouts split one module count.
             projected_metrics = self.study.score(
-                _layout_arrays(layout, n_modules, tilt, azimuth), n_modules=n_modules, battery_kwh=float(battery_kwh)
+                _layout_arrays(layout, n_modules, tilt, azimuth),
+                n_modules=n_modules,
+                battery_kwh=battery_kwh,
+                record_restart=record_restart,
+                restart_from=None if saved_record is None else (unpack_record(saved_record), new_end_of_life_rule),
             )
             out.update(projected_metrics)
+            if record_restart:
+                out["_restart_record"] = pack_record(out["_restart_record"])
             objective_grid_dependence = 1.0 - float(projected_metrics["Projected_Grid_Independence_%"]) / 100.0
             objective_npv = float(projected_metrics["Projected_NPV"])
             objective_zeb = float(projected_metrics["Projected_ZEB_Ratio"])
@@ -1813,7 +2062,7 @@ def _design_columns(problem: Any, x: np.ndarray) -> pd.DataFrame:
 
     ``Modules``, ``Battery_kWh``, ``Tilt``, ``Azimuth`` and ``Layout``. An
     East-West row has the configured tilt and a NaN azimuth, since its two
-    arrays face 90 and 270.
+    arrays face 90 and 270. A tracker's row has neither.
     """
     fixed_azimuth = problem.fixed_azimuth
     designs = pd.DataFrame(x[:, :2], columns=["Modules", "Battery_kWh"])
@@ -1823,15 +2072,27 @@ def _design_columns(problem: Any, x: np.ndarray) -> pd.DataFrame:
     layouts = [problem.design_layout(row) for row in x]
     designs["Layout"] = layouts
     east_west = np.array([layout == "east_west" for layout in layouts], dtype=bool)
-    if east_west.any():
+    if east_west.any() or TRACKER_LAYOUT in layouts:
         if "Tilt" not in designs:
             designs["Tilt"] = np.nan
             designs["Azimuth"] = np.nan
         designs["Azimuth"] = designs["Azimuth"].astype(float)
-        designs.loc[east_west, "Tilt"] = problem.east_west_tilt_deg
+        if problem.east_west_tilt_deg is not None:
+            designs.loc[east_west, "Tilt"] = problem.east_west_tilt_deg
         designs.loc[east_west, "Azimuth"] = np.nan
         designs = designs[["Modules", "Battery_kWh", "Tilt", "Azimuth", "Layout"]]
     return designs
+
+
+def _mode_record(problem: Any) -> Dict[str, Any]:
+    """The search's [mode] for its provenance, with the layouts it searched and any tracker's settings."""
+    config = problem.config
+    pv = config["pv"]
+    if pv["tracking"] == "fixed":
+        return {**config["mode"], "layouts": list(problem.layouts)}
+    tracker = {key: pv[key] for key in ("tracking", *_TRACKER_GEOMETRY_KEYS)}
+    gcr = problem.model_options.get("gcr", PV_MODEL_DEFAULTS["gcr"])
+    return {"layouts": list(problem.layouts), **tracker, "gcr": gcr}
 
 
 def _design_table(problem: Any, x: np.ndarray, records: Sequence[Mapping[str, Any]]) -> pd.DataFrame:
@@ -1843,7 +2104,7 @@ def _design_table(problem: Any, x: np.ndarray, records: Sequence[Mapping[str, An
     """
     table = _design_columns(problem, x)
     table["Modules"] = table["Modules"].round().astype(int)
-    table["Battery_kWh"] = table["Battery_kWh"].round().astype(float)
+    table["Battery_kWh"] = table["Battery_kWh"].astype(float)
     diagnostic_keys = sorted(
         {
             key
@@ -1892,7 +2153,7 @@ _CONSTRAINT_SETTINGS = {
 }
 
 
-def _no_feasible_message(evaluated: pd.DataFrame) -> str:
+def _no_feasible_message(evaluated: pd.DataFrame, opening: str | None = None) -> str:
     """Name the constraints the evaluated designs break, most often broken first, with counts."""
     total = len(evaluated)
     counts = {
@@ -1905,10 +2166,9 @@ def _no_feasible_message(evaluated: pd.DataFrame) -> str:
         f"{setting} by every design ({count} of {total})" if count == total else f"{setting} by {count} of {total}"
         for setting, count in broken
     )
-    return (
-        f"Multi-objective optimization found no feasible solutions among the {total} designs it scored. "
-        f"Constraints broken: {named or 'none'}."
-    )
+    if opening is None:
+        opening = f"Multi-objective optimization found no feasible solutions among the {total} designs it scored."
+    return f"{opening} Constraints broken: {named or 'none'}."
 
 
 def _grid_neighbours(problem: Any, x: Sequence[float], genes: Sequence[int]) -> list[np.ndarray]:
@@ -1971,6 +2231,83 @@ def _polish_front(problem: Any, genes: Sequence[int]) -> dict[str, int]:
     return record
 
 
+def _restart_header(
+    problem: Any, settings: Mapping[str, Any], tmy_data: pd.DataFrame, houseload: Union[pd.DataFrame, pd.Series]
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """The settings and the inputs that a search's restart file is compared by."""
+    config = {
+        **problem.config,
+        "study": "NSGA-II search",
+        # An argument and its [optimization] key are the same setting.
+        "optimization": {**problem.config["optimization"], **settings},
+        # A module can be registered under any name, so its values are compared too.
+        "pv_module_values": asdict(problem.study.pv_params),
+        "execution_backend": problem.study.execution_backend,
+    }
+    battery = config["battery"]
+    if battery.get("eol_percentage") is None:
+        # The only setting of the end-of-life rule that a resolved config can leave out.
+        config["battery"] = {**battery, "eol_percentage": DEFAULT_EOL_PERCENTAGE}
+    inputs: Dict[str, Any] = {"tmy_data": tmy_data, "houseload": houseload}
+    temperature = battery["temperature"]
+    if isinstance(temperature, Path) or (isinstance(temperature, str) and temperature.lower() != "weather"):
+        # What the search read, not the file, which can change after that.
+        inputs["battery.temperature"] = problem.study.temperature_series
+    return config, inputs
+
+
+def _open_restart_file(
+    path: str | Path, config: Mapping[str, Any], inputs: Mapping[str, Any], may_differ: Sequence[str] = ()
+) -> RestartFile:
+    """A new restart file, or the one an earlier run of the same study left."""
+    if not RestartFile.has_study(path):
+        return RestartFile.create(path, config, inputs)
+    origin = ("search_years", "search_end_of_life_rule")
+    file = RestartFile.open(path, config, inputs, may_differ=[*origin, *may_differ], writable=True)
+    # Only the file of an extension has them: the horizon and the rule of the search that chose its designs.
+    origins = [[side.get(name) for name in origin] for side in (file.config, config)]
+    if origins[0] != origins[1]:
+        file.close()
+        kinds = ["a search" if years is None else f"an extension of a {years}-year search" for years, _rule in origins]
+        if kinds[0] == kinds[1]:
+            kinds[1] += " with another end-of-life rule"
+        raise ValueError(f"{path} is the file of {kinds[0]}, not of {kinds[1]}; use a new file")
+    return file
+
+
+def _open_search_file(path: str | Path, config: Mapping[str, Any], inputs: Mapping[str, Any]) -> RestartFile:
+    """As :func:`_open_restart_file`, for a search that may run another number of generations than the file's."""
+    # An argument is not checked as the config's key is, and the file must not record a value that no search can have.
+    n_gen = positive_integer(config["optimization"]["n_gen"], "n_gen")
+    config = {**config, "optimization": {**config["optimization"], "n_gen": n_gen}}
+    file = _open_restart_file(path, config, inputs, may_differ=["optimization.n_gen"])
+    if n_gen != file.config["optimization.n_gen"]:
+        # The file can hold designs that this search never asks for: a longer search's, or a shorter one's polish.
+        file.change_setting("optimization.n_gen", n_gen)
+    return file
+
+
+def _require_pymoo(function: str) -> None:
+    if _PYMOO_IMPORT_ERROR is not None:
+        raise ImportError(
+            f"pymoo is required for {function}(). Install with: pip install 'breos[optimization]'"
+        ) from _PYMOO_IMPORT_ERROR
+
+
+def _refuse_economic_restart(config: Mapping[str, Any]) -> None:
+    if config["battery"].get("replacement_decision") == "economic":
+        raise ValueError(
+            "restart_file cannot save a study with battery.replacement_decision = 'economic'; "
+            "use 'threshold', or run it without restart_file"
+        )
+
+
+def _worker_count(n_procs: Any) -> int:
+    if isinstance(n_procs, bool) or int(n_procs) < 1:
+        raise ValueError("n_procs must be a positive integer")
+    return int(n_procs)
+
+
 def optimize_system_multi_objective(
     tmy_data: pd.DataFrame,
     houseload: pd.DataFrame,
@@ -1983,6 +2320,7 @@ def optimize_system_multi_objective(
     verbose: bool = False,
     n_procs: int = 1,
     execution_backend: str = DEFAULT_EXECUTION_BACKEND,
+    restart_file: str | Path | None = None,
 ) -> OptimizationResult:
     """Run NSGA-II multi-objective PV/battery sizing.
 
@@ -2024,6 +2362,18 @@ def optimize_system_multi_objective(
             dispatch (:func:`breos.execution.is_pv_only_dispatch`). Its
             ``jit_cache`` stays ``"unknown"``, since worker processes score
             designs out of the search's sight.
+        restart_file: Path of a file that saves every design the search
+            scores, so that an interrupted search can continue. A path that
+            does not exist starts a new file. To continue, make the same call
+            again: the search repeats itself from its seed, and each saved
+            design simulates only its last project year, or more with
+            ``battery.replacement_min_remaining_years`` above 1. The result is
+            bit for bit that of an uninterrupted search; on another machine
+            or with other library versions, a warning says that the last
+            digits can differ. ``n_procs`` and ``verbose`` can change between
+            the calls. So can ``n_gen``: the result is then that of a new
+            search with that ``n_gen``. The file holds the search's settings,
+            file paths included. Default ``None``: nothing is saved.
 
     Returns:
         :class:`OptimizationResult` whose ``details["pareto"]`` is a DataFrame
@@ -2040,18 +2390,21 @@ def optimize_system_multi_objective(
         ``Evaluations``. ``details["evaluation_counts"]`` gives the
         evaluations the search asked for, the simulations it ran and the
         distinct designs: a design is simulated once per search, however
-        often NSGA-II returns to it.
+        often NSGA-II returns to it. With ``restart_file``, its
+        ``from_restart_file`` is how many of the simulations started from a
+        saved design.
 
     Raises:
         ImportError: If pymoo is not installed.
+        ValueError: If ``restart_file`` was saved by another BREOS version or
+            by a search with other settings or input data; the message names
+            the first difference. Also if the file is not a restart file, or
+            if ``battery.replacement_decision`` is ``"economic"``.
         NoFeasibleDesignError: If the optimizer returns no feasible solution. It
             is a ``RuntimeError``; its message names the constraints the scored
             designs break, and its ``evaluated`` attribute holds them.
     """
-    if _PYMOO_IMPORT_ERROR is not None:
-        raise ImportError(
-            "pymoo is required for optimize_system_multi_objective(). Install with: pip install 'breos[optimization]'"
-        ) from _PYMOO_IMPORT_ERROR
+    _require_pymoo("optimize_system_multi_objective")
 
     from pymoo.algorithms.moo.nsga2 import NSGA2
     from pymoo.operators.crossover.sbx import SBX
@@ -2073,9 +2426,9 @@ def optimize_system_multi_objective(
     if n_offsprings is not None:
         algorithm_kwargs["n_offsprings"] = n_offsprings
 
-    if isinstance(n_procs, bool) or int(n_procs) < 1:
-        raise ValueError("n_procs must be a positive integer")
-    n_procs = int(n_procs)
+    n_procs = _worker_count(n_procs)
+    if restart_file is not None:
+        _refuse_economic_restart(config)
 
     # Before the worker pool exists. An NSGA-II run is long and a missing
     # optional dependency should not surface as a traceback from inside a pool
@@ -2095,13 +2448,16 @@ def optimize_system_multi_objective(
     termination, early_stop_metadata = _build_multi_objective_termination(n_gen, config["optimization"]["early_stop"])
     pareto_front, polish = config["optimization"]["pareto_front"], config["optimization"]["polish"]
     polish_record = None
-    pool = None
-    if n_procs > 1:
-        from multiprocessing import Pool
-
-        pool = Pool(n_procs, initializer=_initialize_search_worker, initargs=(problem,))
-        problem.elementwise_runner = _WorkerPoolRunner(pool)
-    try:
+    saved_designs = None
+    # The file opens after the pool: a worker process must not inherit an open SQLite file.
+    with (
+        _search_workers(problem, n_procs) as pool,
+        nullcontext()
+        if restart_file is None
+        else _open_search_file(restart_file, *_restart_header(problem, settings, tmy_data, houseload)) as file,
+    ):
+        if file is not None:
+            problem.elementwise_runner = saved_designs = _RestartFileRunner(file, pool)
         result = minimize(
             problem,
             NSGA2(**algorithm_kwargs),
@@ -2113,10 +2469,6 @@ def optimize_system_multi_objective(
         if polish != "off" and result.X is not None:
             genes = (1,) if polish == "battery" else tuple(range(problem.n_var))
             polish_record = {"genes": polish, **_polish_front(problem, genes)}
-    finally:
-        if pool is not None:
-            pool.close()
-            pool.join()
 
     evaluated = _evaluated_designs(problem)
     if result.X is None or result.F is None:
@@ -2135,6 +2487,7 @@ def optimize_system_multi_objective(
         "evaluations": int(sum(problem.score_requests.values())),
         "simulations": len(problem.scored),
         "distinct_designs": len(problem.scored),
+        **({} if saved_designs is None else {"from_restart_file": saved_designs.n_restarted}),
     }
 
     # pymoo advances the counter after its termination update, so this is the
@@ -2143,7 +2496,7 @@ def optimize_system_multi_objective(
     # The search bounds and run settings the search used, defaults included.
     provenance = problem.study.provenance(
         constraints=dict(config["constraints"]),
-        mode={**config["mode"], "layouts": list(config["mode"]["layouts"])},
+        mode=_mode_record(problem),
         run_settings=settings,
         pareto_front=pareto_front,
         polish=None if polish_record is None else dict(polish_record),
@@ -2169,3 +2522,385 @@ def optimize_system_multi_objective(
             "provenance": provenance,
         },
     )
+
+
+def _open_earlier_file(
+    path: str | Path, header: Mapping[str, Any], inputs: Mapping[str, Any], may_differ: Sequence[str]
+) -> RestartFile:
+    """The file of the same study over fewer years than ``header`` has, or with another end-of-life rule."""
+    horizon = "simulation.years_projection"
+    return RestartFile.open_earlier(
+        path,
+        header,
+        inputs,
+        horizon=horizon,
+        horizon_label=horizon,
+        battery_prefix="battery.",
+        may_differ=may_differ,
+    )
+
+
+def _score_in_batches(problem: Any, designs: np.ndarray, n_procs: int) -> None:
+    """Score each design. The batches are small, since an interruption loses the one that was running."""
+    size = 8 * n_procs
+    for start in range(0, len(designs), size):
+        problem.evaluate(designs[start : start + size])
+
+
+def _given_designs_result(
+    problem: Any, n_procs: int, from_restart_file: int | None, provenance: Dict[str, Any], **details: Any
+) -> OptimizationResult:
+    """The result of scoring designs that no search chose in this call. Without a feasible one, its front is empty."""
+    # The number of times a search asked for a design means nothing here.
+    evaluated = _evaluated_designs(problem).drop(columns="Evaluations")
+    front = _scored_front(problem)
+    if front:
+        pareto = _design_table(problem, np.array(front, dtype=float), [problem.scored[x] for x in front])
+    else:
+        pareto = evaluated.iloc[:0].drop(columns=["Feasible", *_CONSTRAINT_COLUMNS[: problem.n_ieq_constr]])
+    evaluated.attrs["currency"] = pareto.attrs["currency"] = provenance["currency"]
+    counts = {"simulations": len(evaluated), "distinct_designs": len(evaluated)}
+    if from_restart_file is not None:
+        counts["from_restart_file"] = from_restart_file
+    return OptimizationResult(
+        iterations=0,
+        details={
+            "pareto": pareto,
+            "evaluated": evaluated,
+            "evaluation_counts": counts,
+            **details,
+            "problem": problem,
+            "objective_basis": problem.objective_basis,
+            "objective_names": ["Projected_Grid_Independence_%", "Projected_NPV"],
+            "early_stop": None,
+            "pareto_front": "all_evaluated",
+            "polish": None,
+            "n_procs": n_procs,
+            "battery_replacement_treatment": problem.battery_replacement_treatment,
+            "provenance": provenance,
+        },
+    )
+
+
+def extend_search_horizon(
+    tmy_data: pd.DataFrame,
+    houseload: pd.DataFrame,
+    config: Dict[str, Any],
+    *,
+    saved_search: str | Path,
+    restart_file: str | Path,
+    n_procs: int = 1,
+    execution_backend: str = DEFAULT_EXECUTION_BACKEND,
+) -> OptimizationResult:
+    """Score the designs of a saved NSGA-II search again, over a longer horizon or with another end-of-life rule.
+
+    This is not a search: no design is new. It takes every design that the
+    search of ``saved_search`` scored, simulates the years that the change
+    can affect, prices every year again and checks the constraints again.
+    Each design's values are bit for bit those of a new projection with the
+    new settings. The front is the best of these designs. A new search with
+    the new settings can find others, because NSGA-II would choose its
+    designs by the new values.
+
+    A design restarts at the last year of the old horizon, so from 20 to 30
+    years it simulates 11 years and not 30. It restarts earlier with
+    ``battery.replacement_min_remaining_years`` above 1. With another
+    end-of-life rule, it restarts at the first year in which the battery
+    reaches its end of life under the old or the new rule, if that is earlier.
+
+    Args:
+        tmy_data: The weather of the saved search.
+        houseload: The load of the saved search.
+        config: The config of the saved search with a longer
+            ``simulation.years_projection`` (or ``financials.project_lifespan``),
+            another end-of-life rule, or both. The rule is
+            ``battery.eol_percentage``, ``battery.enable_replacement``,
+            ``battery.allow_terminal_replacement``,
+            ``battery.replacement_min_remaining_years`` and
+            ``battery.skipped_replacement_action``. Every other setting must
+            be the same. ``pop_size``, ``n_gen``, ``n_offsprings`` and
+            ``seed`` can be left out.
+        saved_search: The ``restart_file`` of an
+            :func:`optimize_system_multi_objective` call, or of an earlier
+            extension. It is only read. If that run was interrupted, the file
+            holds the designs scored until then, and only those are extended.
+        restart_file: Path of the extension's own file, which saves the
+            designs with the new settings. Make the same call again to
+            continue an interrupted extension, or give the file as
+            ``saved_search`` to extend it once more.
+        n_procs: Worker processes. Default 1.
+        execution_backend: As in :func:`optimize_system_multi_objective`. The
+            backend must be the one that ran the saved search.
+
+    Returns:
+        :class:`OptimizationResult` with ``iterations`` 0, since no generation
+        runs. ``details["evaluated"]`` holds every design in the order first
+        scored, without the ``Evaluations`` column, and ``details["pareto"]``
+        the feasible non-dominated ones, whatever ``optimization.pareto_front``
+        says. ``details["extension"]``, also in the provenance, records
+        ``search_years`` and ``search_end_of_life_rule`` (the horizon and the
+        rule of the search that chose the designs), ``from_years`` (the
+        horizon of ``saved_search``), ``to_years`` and ``designs``, with a
+        ``description`` that says that no design is new.
+        ``details["evaluation_counts"]["from_restart_file"]`` counts the
+        designs that were already in ``restart_file``.
+        ``details["provenance"]["run_settings"]`` holds the saved search's own
+        settings.
+
+    Raises:
+        ImportError: If pymoo is not installed.
+        ValueError: If the horizon is shorter than the saved one, or the same
+            with the same end-of-life rule, a file does not belong to this
+            study, ``saved_search`` holds no designs, ``restart_file`` holds
+            other designs, or both name the same file.
+        NoFeasibleDesignError: If no design meets the constraints with the new
+            settings.
+    """
+    _require_pymoo("extend_search_horizon")
+    config = resolve_optimization_config(config)
+    n_procs = _worker_count(n_procs)
+    if Path(saved_search).resolve() == Path(restart_file).resolve():
+        raise ValueError("restart_file must be a different file from saved_search, which an extension only reads")
+    requested_backend = execution_backend
+    execution_backend = require_backend(requested_backend)
+    problem = SolarDesignProblem(tmy_data, houseload, config, execution_backend=execution_backend)
+
+    settings = resolve_run_settings(config)
+    header, inputs = _restart_header(problem, settings, tmy_data, houseload)
+    # simulation.years_projection holds the horizon, whichever key set it.
+    header["financials"] = {key: value for key, value in header["financials"].items() if key != "project_lifespan"}
+    # A run setting that the config leaves out is the saved search's.
+    unset = [f"optimization.{key}" for key in settings if config["optimization"].get(key) is None]
+    may_differ = ["financials.project_lifespan", "search_years", "search_end_of_life_rule", *unset]
+    years = config["simulation"]["years_projection"]
+    with (
+        _search_workers(problem, n_procs) as pool,
+        _open_earlier_file(saved_search, header, inputs, may_differ) as saved,
+    ):
+        saved_years = saved.config["simulation.years_projection"]
+        names = saved.used()
+        designs = np.array([[float(value) for value in name.split(",")] for name in names])
+        if not names:
+            raise ValueError(f"{saved_search} holds no designs: that run was interrupted before it saved any")
+        settings = {key: saved.config[f"optimization.{key}"] for key in settings}
+        header["optimization"].update(settings)
+        header["search_years"] = search_years = saved.config.get("search_years", saved_years)
+        # The rule that chose the designs, which an extension of an extension keeps. A list, so that it is one setting.
+        saved_rule = [(name, saved.config.get(f"battery.{name}")) for name in END_OF_LIFE_RULE]
+        search_rule = dict(saved.config.get("search_end_of_life_rule", saved_rule))
+        header["search_end_of_life_rule"] = [list(item) for item in search_rule.items()]
+        with _open_restart_file(restart_file, header, inputs) as file:
+            stored = file.used()
+            if stored != names[: len(stored)]:
+                raise ValueError(f"{restart_file} does not match the designs in {saved_search}; use a new file")
+            problem.elementwise_runner = runner = _RestartFileRunner(file, pool, earlier=saved)
+            _score_in_batches(problem, designs, n_procs)
+
+    changed = [
+        f"{name} {header['battery'][name]!r} instead of {value!r}"
+        for name, value in search_rule.items()
+        if value != header["battery"][name]
+    ]
+    new_rule = f" with another end-of-life rule ({', '.join(changed)})" if changed else ""
+    extension = {
+        "search_years": search_years,
+        "search_end_of_life_rule": search_rule,
+        "from_years": saved_years,
+        "to_years": years,
+        "designs": len(designs),
+        "description": (
+            f"The designs of a {search_years}-year search, scored again over {years} years{new_rule}. "
+            "No design is new, so a new search with these settings can find others."
+        ),
+    }
+    provenance = problem.study.provenance(
+        constraints=dict(config["constraints"]),
+        mode=_mode_record(problem),
+        run_settings=settings,
+        pareto_front="all_evaluated",
+        extension=dict(extension),
+        execution=backend_provenance(execution_backend, requested=requested_backend),
+    )
+    result = _given_designs_result(problem, n_procs, runner.n_restarted, provenance, extension=extension)
+    if result.details["pareto"].empty:
+        evaluated = result.details["evaluated"]
+        opening = f"None of the {len(designs)} saved designs is feasible over {years} years."
+        raise NoFeasibleDesignError(_no_feasible_message(evaluated, opening), evaluated)
+    return result
+
+
+def _design_vector(
+    layouts: Sequence[str], modules: Any, battery_kwh: Any, tilt: Any, azimuth: Any, layout: Any
+) -> list[float]:
+    """One row of a design table as ``[modules, battery_kwh, tilt, azimuth, layout]``, checked.
+
+    ``layouts`` are the layouts the table may name. A tracker's row is ``[modules, battery_kwh]``.
+    """
+    values = (modules, battery_kwh, tilt, azimuth)
+    if any(isinstance(value, (bool, np.bool_)) for value in values):
+        raise ValueError("the values of a design must be numbers, not True or False")
+    # Adding 0.0 makes -0.0 a 0.0.
+    modules, battery_kwh, tilt, azimuth = (math.nan if pd.isna(value) else float(value) + 0.0 for value in values)
+    if not isinstance(layout, str) or layout not in layouts:
+        raise ValueError(f"Layout must be one of {', '.join(layouts)}")
+    if not (modules >= 0 and modules.is_integer()):
+        raise ValueError("Modules must be a whole number, 0 or more")
+    if not 0 <= battery_kwh < math.inf:
+        raise ValueError("Battery_kWh must be a finite number, 0 or more")
+    if layout == TRACKER_LAYOUT:
+        if not (math.isnan(tilt) and math.isnan(azimuth)):
+            raise ValueError("with pv.tracking the tracker turns the panels, so Tilt and Azimuth must be NaN or None")
+        return [modules, battery_kwh]
+    if not math.isfinite(tilt):
+        raise ValueError("Tilt must be a finite number")
+    if layout == "single" and not math.isfinite(azimuth):
+        raise ValueError("a single layout needs an Azimuth")
+    if layout == "east_west" and not math.isnan(azimuth):
+        raise ValueError("an east_west layout faces azimuths 90 and 270, so its Azimuth must be NaN or None")
+    # An East-West design reads no azimuth, and NaN would not equal itself as a key.
+    return [modules, battery_kwh, tilt, 0.0 if layout == "east_west" else azimuth, float(LAYOUTS.index(layout))]
+
+
+def _design_list_vectors(designs: pd.DataFrame, layouts: Sequence[str] = LAYOUTS) -> np.ndarray:
+    """The design vector of each row of ``designs``, whose layout is the first of ``layouts`` unless it says so."""
+    columns = ["Modules", "Battery_kWh", "Tilt", "Azimuth", "Layout"]
+    missing = [name for name in columns[: 2 if TRACKER_LAYOUT in layouts else 3] if name not in designs]
+    if missing or designs.empty:
+        raise ValueError(f"designs needs {f'the column(s) {missing}' if missing else 'at least one row'}")
+    table = designs[[name for name in columns if name in designs]]
+    if table.columns.has_duplicates:
+        raise ValueError(f"designs has duplicate columns: {list(table.columns)}")
+    table = table.reindex(columns=columns, fill_value=None)
+    if "Layout" not in designs:
+        table["Layout"] = layouts[0]
+    vectors = []
+    for row, values in enumerate(table.itertuples(index=False, name=None)):
+        try:
+            vectors.append(_design_vector(layouts, *values))
+        except (TypeError, ValueError) as error:
+            raise ValueError(f"designs row {row}, {dict(zip(columns, values, strict=True))}: {error}") from error
+    return np.array(vectors)
+
+
+def evaluate_design_list(
+    tmy_data: pd.DataFrame,
+    houseload: pd.DataFrame,
+    config: Dict[str, Any],
+    designs: pd.DataFrame,
+    *,
+    restart_file: str | Path | None = None,
+    extend_from: str | Path | None = None,
+    n_procs: int = 1,
+    execution_backend: str = DEFAULT_EXECUTION_BACKEND,
+) -> OptimizationResult:
+    """Score every design of a list over the projected horizon, without a search.
+
+    Use it to score a whole design grid, or the designs you want to compare.
+    Each design gets the values that an NSGA-II search with this config would
+    give it. The front holds the best designs of the list, so for a whole grid
+    it is the exact front. For the yearly energy and money of one design, use
+    :func:`evaluate_projected_design`.
+
+    Args:
+        tmy_data: One-year weather DataFrame.
+        houseload: One-year load profile.
+        config: The config of :func:`optimize_system_multi_objective`. A list
+            has no search, so ``[optimization]``, ``[mode]`` and the search
+            bounds in ``[constraints]`` (modules, battery size and tilt) are
+            checked but do not limit it. ``budget``, ``max_area_m2`` and ``enforce_zeb`` decide
+            which designs are feasible.
+        designs: DataFrame with one row per design and the columns ``Modules``,
+            ``Battery_kWh``, ``Tilt`` and ``Azimuth``, and optionally
+            ``Layout``: ``"single"`` (the default) or ``"east_west"``, whose
+            ``Azimuth`` must be NaN or None. With ``pv.tracking`` in the
+            config, ``Modules`` and ``Battery_kWh`` are enough. Other columns are ignored, so
+            ``details["evaluated"]`` of another result can be passed. The
+            values do not have to be on the search's grid. A design listed
+            twice is scored once.
+        restart_file: Path of a file that saves every design scored. Make the
+            same call again to continue an interrupted one, as in
+            :func:`optimize_system_multi_objective`. ``designs`` can change
+            between the calls: new ones are simulated in full, and the result
+            holds only the designs of the call.
+        extend_from: The ``restart_file`` of a list over a shorter
+            horizon, with another end-of-life rule for the battery (see
+            :func:`extend_search_horizon`), or both. Each design in it
+            simulates only the years that the change can affect, and the
+            others are simulated in full. The result is bit for bit that of a
+            call without it. The file is only read, and ``restart_file`` must
+            name another one.
+        n_procs: Worker processes. Default 1.
+        execution_backend: As in :func:`optimize_system_multi_objective`.
+
+    Returns:
+        :class:`OptimizationResult` with ``iterations`` 0.
+        ``details["evaluated"]`` holds one row per distinct design, in the
+        order first listed, with its values, constraint values and
+        ``Feasible``.
+        ``details["pareto"]`` holds the feasible non-dominated designs, and is
+        empty if no design is feasible.
+
+    Raises:
+        ImportError: If pymoo is not installed.
+        ValueError: If a row of ``designs`` is not a design, or a file belongs
+            to a study with other settings or inputs; the message names the
+            row or the first difference. Also if ``extend_from`` is given without another file
+            as ``restart_file``, or covers more years, or as many with the
+            same end-of-life rule, or if a file is given with
+            ``battery.replacement_decision = "economic"``.
+    """
+    _require_pymoo("evaluate_design_list")
+    n_procs = _worker_count(n_procs)
+    if extend_from is not None and (
+        restart_file is None or Path(restart_file).resolve() == Path(extend_from).resolve()
+    ):
+        raise ValueError("extend_from also needs restart_file, a different file for the new settings")
+    on_tracker = PV_TABLE.validate(config.get("pv") or {}).get("tracking", "fixed") != "fixed"
+    x = _design_list_vectors(designs, (TRACKER_LAYOUT,) if on_tracker else LAYOUTS)
+    largest_kwh = float(x[:, 1].max())
+    # Refuses a wrong key also in the tables that a list does not read.
+    search_kwh = resolve_optimization_config(config, battery_kwh=largest_kwh)["constraints"]["max_battery_kwh"]
+    search_bounds = ("max_modules", "max_battery_kwh", "min_tilt_deg", "max_tilt_deg", "tilt_margin_deg")
+    limits = {key: value for key, value in (config.get("constraints") or {}).items() if key not in search_bounds}
+    config = resolve_optimization_config(
+        {
+            **config,
+            "optimization": {},
+            "mode": {} if on_tracker else {"layouts": list(LAYOUTS)},
+            # Decides only whether smart charging may run and which prices are needed, as for the search.
+            "constraints": {**limits, "max_battery_kwh": max(search_kwh, math.ceil(largest_kwh))},
+        }
+    )
+    if restart_file is not None:
+        _refuse_economic_restart(config)
+    requested_backend = execution_backend
+    execution_backend = require_backend(requested_backend)
+    problem = SolarDesignProblem(
+        tmy_data, houseload, config, execution_backend=execution_backend, installs_battery=largest_kwh > 0.0
+    )
+    problem.east_west_tilt_deg = None
+
+    header, inputs = _restart_header(problem, {}, tmy_data, houseload)
+    header["financials"] = {key: value for key, value in header["financials"].items() if key != "project_lifespan"}
+    header["study"] = "list of designs"
+    # Only what a list reads.
+    header["constraints"] = constraints = {
+        key: config["constraints"][key] for key in ("budget", "max_area_m2", "enforce_zeb")
+    }
+    del header["mode"], header["optimization"]
+    # Not the designs: each has a record of its own, so a saved list can grow or shrink.
+    runner = None
+    with (
+        _search_workers(problem, n_procs) as pool,
+        nullcontext() if extend_from is None else _open_earlier_file(extend_from, header, inputs, ()) as earlier,
+        nullcontext() if restart_file is None else _open_restart_file(restart_file, header, inputs) as file,
+    ):
+        if file is not None:
+            problem.elementwise_runner = runner = _RestartFileRunner(file, pool, earlier=earlier)
+        _score_in_batches(problem, x, n_procs)
+    provenance = problem.study.provenance(
+        constraints=dict(constraints),
+        pareto_front="all_evaluated",
+        execution=backend_provenance(execution_backend, requested=requested_backend),
+    )
+    return _given_designs_result(problem, n_procs, None if runner is None else runner.n_restarted, provenance)

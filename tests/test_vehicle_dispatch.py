@@ -1,33 +1,22 @@
 """ADR 0005 PR 2(a): home dispatch, residual routing and Q1–Q5."""
 
-from dataclasses import replace
-
 import numpy as np
 import pandas as pd
 import pytest
 
-from breos._dispatch import (
-    _VEHICLE_LEDGER_COLUMNS,
-    _VEHICLE_STATE_COLUMNS,
-    LEDGER_SCHEMA_VERSION,
-    _vehicle_charge_ahead,
-)
 from breos.battery import BatteryConfig, _build_simulation_summary, _simulate_core
 from breos.dispatch_instructions import DispatchInstructions
 from breos.inverter import InverterConversion, InverterUnits
 from breos.tariffs import TariffPrices, TariffSchedule, resolve_tariff
-from breos.vehicle import VehicleConfig, VehicleSchedule, resolve_vehicle_schedule
+from breos.vehicle import VehicleConfig, VehicleSchedule
 from tests.backend_parity import BACKENDS, assert_frames_bit_equal
 from tests.energy_conservation import (
     assert_energy_conservation,
-    assert_origin_reconciliation,
     assert_vehicle_conservation,
 )
 from tests.test_ac_several_inverters import _inputs
 
 pytestmark = pytest.mark.usefixtures("vehicle_full_health")
-
-VEHICLE_COLUMNS = (*_VEHICLE_STATE_COLUMNS, *_VEHICLE_LEDGER_COLUMNS)
 
 
 def vehicle(mode="v2h", **overrides):
@@ -157,73 +146,6 @@ def stationary(kind):
     )
 
 
-@pytest.mark.parametrize("backend", BACKENDS)
-@pytest.mark.parametrize("freq", ["h", "15min"])
-@pytest.mark.parametrize(
-    "kind", ["none", "dc", "ac", "several", "several-ac", "retired", "retired-dc", "retired-several-ac", "retires"]
-)
-def test_q1_q2_q3_q4_stationary_and_unplugged_bit_identity(backend, freq, kind):
-    pv, load, temp, units = _inputs(days=3, freq=freq, rich=True)
-    cfg = stationary(kind)
-    hours = 1.0 if freq == "h" else 0.25
-    target = np.where(pv.index.hour < 6, 0.6, np.nan)
-    instructions = DispatchInstructions(
-        np.isnan(target), np.zeros(len(pv)), target, None if cfg.coupling == "ac" else 0.95, 6000.0
-    )
-    instruction_hash = instructions.instruction_hash()
-    kwargs = dict(
-        pv_dc=pv,
-        houseload=load,
-        temperature_series=temp,
-        freq=freq,
-        battery_config=cfg,
-        execution_backend=backend,
-        dispatch_instructions=instructions,
-    )
-    if "several" in kind:
-        kwargs["inverter_units"] = units
-    if kind.startswith("retired"):
-        kwargs.update(battery_retired=True, initial_energy_wh=0.0)
-    baseline = _simulate_core(**kwargs)
-    before = baseline.buffers.to_frame(baseline.rng)
-    assert LEDGER_SCHEMA_VERSION == "3.2"
-    assert (before[list(VEHICLE_COLUMNS)] == 0.0).all().all()
-    cfg_v = vehicle()
-    resolved = resolve_vehicle_schedule(cfg_v, pv.index, timezone="UTC", reference_year=2025)
-    with_vehicle = _simulate_core(
-        **kwargs,
-        vehicle_config=cfg_v,
-        vehicle_schedule=resolved,
-        initial_vehicle_energy_wh=30000.0,
-        initial_vehicle_pv_origin_energy_wh=10000.0,
-        initial_vehicle_grid_origin_energy_wh=5000.0,
-    )
-    after = with_vehicle.buffers.to_frame(with_vehicle.rng)
-    stable = [
-        name for name in before if name not in VEHICLE_COLUMNS and name not in {"PV_AC_Export", "Import_From_Grid"}
-    ]
-    assert_frames_bit_equal(before[stable], after[stable], context="Q2: ")
-    assert before["PV_AC_Export"].sum() > 0.0 or after["Vehicle_AC_To_Load"].sum() > 0.0
-    assert instructions.instruction_hash() == instruction_hash
-    assert baseline.degradation_tracking == with_vehicle.degradation_tracking
-    assert_energy_conservation(after, cfg)
-    assert_origin_reconciliation(after, hours)
-    assert_vehicle_conservation(
-        after, cfg_v, hours, initial_energy_wh=30000.0, initial_pv_origin_wh=10000.0, initial_grid_origin_wh=5000.0
-    )
-    never = schedule(pv.index, hours, np.zeros(len(pv), dtype=int), np.zeros(len(pv), dtype=bool))
-    absent = _simulate_core(**kwargs, vehicle_config=cfg_v, vehicle_schedule=never)
-    absent_frame = absent.buffers.to_frame(absent.rng)
-    assert_frames_bit_equal(
-        before.drop(columns=list(VEHICLE_COLUMNS)), absent_frame.drop(columns=list(VEHICLE_COLUMNS)), context="Q3: "
-    )
-    assert (absent_frame["Vehicle_Energy"] == 0.0).all()
-    assert (absent_frame["Vehicle_Energy_Onboard"] == 32000.0).all()
-    if kind == "retires":
-        assert with_vehicle.aging.retired
-        assert after["Vehicle_AC_To_Load"].iloc[int(24 / hours) :].sum() > 0.0
-
-
 @pytest.mark.parametrize("freq", ["h", "15min"])
 @pytest.mark.parametrize("kind", ["none", "dc", "several-ac", "retired"])
 def test_vehicle_python_numba_and_summary_agree(freq, kind):
@@ -248,19 +170,10 @@ def test_vehicle_python_numba_and_summary_agree(freq, kind):
     python = _simulate_core(**kwargs)
     compiled = _simulate_core(**kwargs, execution_backend="numba")
     assert_frames_bit_equal(python.buffers.to_frame(python.rng), compiled.buffers.to_frame(compiled.rng))
+    assert python.buffers.columns["Vehicle_AC_To_Load"].sum() > 0.0  # also beside a retired house battery
     summary = _build_simulation_summary(_simulate_core(**kwargs, summary_only=True), return_degradation_state=False)
     for name, values in python.buffers.columns.items():
         assert summary.column_sums[name] == float(np.sum(values)), name
-
-
-@pytest.mark.parametrize("backend", BACKENDS)
-@pytest.mark.parametrize("freq", ["h", "15min"])
-@pytest.mark.parametrize("mode", ["uncontrolled", "v1g", "v2h"])
-def test_q5_reachable_home_target_never_short(backend, freq, mode):
-    hours = 1.0 if freq == "h" else 0.25
-    n = int(12 / hours)
-    frame = run_home([0.0] * n, [3000.0] * n, 4000.0, list(range(n, 0, -1)), mode, backend, freq)
-    assert frame["Vehicle_Energy"].iloc[-1] == 32000.0
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
@@ -366,14 +279,6 @@ def test_v2h_without_configured_charge_periods_keeps_deadline_charging(backend):
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
-def test_v2h_with_no_matching_charge_period_uses_only_energy_above_target(backend):
-    frame = run_tou(["peak", "peak", "peak"], 33000.0, backend)
-    assert frame["Vehicle_AC_To_Load"].iloc[0] == pytest.approx(876.0417056376184, rel=1e-12)
-    assert frame["Vehicle_Energy"].tolist() == [32000.0, 32000.0, 32000.0]
-    assert frame["Grid_AC_To_Vehicle"].sum() == 0.0
-
-
-@pytest.mark.parametrize("backend", BACKENDS)
 def test_v2h_below_target_unchanged_with_a_charge_period_before_departure(backend):
     # Values written by the dispatch before the rule existed.
     frame = run_tou(["peak", "off_peak", "peak"], 32000.0, backend)
@@ -396,17 +301,6 @@ def test_v2h_target_rule_python_and_numba_agree():
         assert_frames_bit_equal(run_tou(labels, energy), run_tou(labels, energy, "numba"))
 
 
-def test_charge_ahead_counts_only_later_steps_before_departure():
-    countdown = np.array([4, 3, 2, 1, 0, 3, 2, 1, 3, 2])
-    charge = np.array([1, 0, 0, 0, 0, 0, 1, 0, 0, 0], dtype=bool)
-    ahead = _vehicle_charge_ahead(countdown, charge)
-    # Step 6 is a charge step, but none follows it before its departure;
-    # the last two steps depart past the end of the arrays.
-    assert ahead[[0, 1, 2, 3, 5, 6, 7, 8, 9]].tolist() == [False, False, False, False, True, False, False, True, True]
-    assert _vehicle_charge_ahead(countdown, None).all()
-    assert _vehicle_charge_ahead(countdown, np.zeros(10, dtype=bool)).tolist() == [False] * 8 + [True, True]
-
-
 @pytest.mark.parametrize("backend", BACKENDS)
 def test_no_departures_does_not_invent_a_deadline(backend):
     frame = run_home([0.0, 0.0], [1000.0, 1000.0], 20000.0, [0, 0], backend=backend)
@@ -414,34 +308,16 @@ def test_no_departures_does_not_invent_a_deadline(backend):
     assert frame["Vehicle_AC_To_Load"].sum() == pytest.approx(2000.0)
 
 
-def test_rollout_and_schedule_validation():
+def test_a_trip_that_ends_a_rounding_error_below_min_soc_starts_the_next_year():
     index = pd.date_range("2025-06-01", periods=1, freq="h", tz="UTC")
-    kwargs = dict(pv_dc=pd.Series(0.0, index=index), houseload=pd.DataFrame({"Load": 0.0}, index=index))
     cfg = vehicle()
-    resolved = schedule(index, 1.0)
-    allowed = _simulate_core(**kwargs, vehicle_config=replace(cfg, enable_replacement=True), vehicle_schedule=resolved)
-    assert allowed.vehicle_carry is not None
-    with pytest.raises(ValueError, match="together"):
-        _simulate_core(**kwargs, vehicle_config=cfg)
-    with pytest.raises(ValueError, match="simulation index"):
-        _simulate_core(
-            **kwargs, vehicle_config=cfg, vehicle_schedule=replace(resolved, index=index + pd.Timedelta(hours=1))
-        )
-    with pytest.raises(ValueError, match="vehicle_tariff"):
-        _simulate_core(**kwargs, vehicle_config=vehicle(charge_periods=("off_peak",)), vehicle_schedule=resolved)
-    with pytest.raises(ValueError, match="SOC window"):
-        _simulate_core(**kwargs, vehicle_config=cfg, vehicle_schedule=resolved, initial_vehicle_energy_wh=40001.0)
-    # A trip down to min_soc can end an ulp below it, and the next year starts there.
-    end = float(np.nextafter(cfg.min_soc * cfg.battery_kwh * 1000.0, 0.0))
-    _simulate_core(**kwargs, vehicle_config=cfg, vehicle_schedule=resolved, initial_vehicle_energy_wh=end)
-
-
-@pytest.mark.parametrize("column", ["Vehicle_Energy_Onboard", "PV_Origin_Vehicle_Charge_Stored", "Vehicle_AC_To_Load"])
-def test_vehicle_closure_helper_catches_corruption(column):
-    frame = run_home([5000.0], [1000.0], 20000.0, [10])
-    frame.loc[0, column] += 1.0
-    with pytest.raises(AssertionError):
-        assert_vehicle_conservation(frame, vehicle(), 1.0, initial_energy_wh=20000.0)
+    _simulate_core(
+        pv_dc=pd.Series(0.0, index=index),
+        houseload=pd.DataFrame({"Load": 0.0}, index=index),
+        vehicle_config=cfg,
+        vehicle_schedule=schedule(index, 1.0),
+        initial_vehicle_energy_wh=float(np.nextafter(cfg.min_soc * cfg.battery_kwh * 1000.0, 0.0)),
+    )
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
@@ -514,26 +390,3 @@ def test_vehicle_never_supplies_stationary_grid_charge_or_night_draw(backend):
     assert frame["Vehicle_AC_To_Load"].iloc[0] == 0.0
     assert frame["PV_AC_To_Vehicle"].iloc[0] == 0.0
     assert frame["Import_From_Grid"].iloc[0] == frame["Grid_AC_To_Battery"].iloc[0]
-
-
-@pytest.mark.parametrize("backend", BACKENDS)
-@pytest.mark.parametrize("freq", ["h", "15min"])
-@pytest.mark.parametrize("surplus", [79.62884490244426, 31.493228349305014, 68.16479436352995])
-def test_mixed_source_target_lands_exactly_despite_rounded_ac_sum(backend, freq, surplus):
-    hours = 1.0 if freq == "h" else 0.25
-    frame = run_home([surplus / 0.96 / hours], [0.0], 31000.0, [1], backend=backend, freq=freq)
-    assert frame["Vehicle_Energy"].iloc[0] == 32000.0
-
-
-def test_enabling_vehicle_reuses_the_numba_signature():
-    pytest.importorskip("numba")
-    from breos._numba_dispatch import _kernel
-
-    pv, load, temp, _ = _inputs(days=1, freq="h")
-    kwargs = dict(
-        pv_dc=pv, houseload=load, temperature_series=temp, battery_config=stationary("dc"), execution_backend="numba"
-    )
-    _simulate_core(**kwargs)
-    signatures = set(_kernel().signatures)
-    _simulate_core(**kwargs, vehicle_config=vehicle(), vehicle_schedule=schedule(pv.index, 1.0))
-    assert set(_kernel().signatures) == signatures

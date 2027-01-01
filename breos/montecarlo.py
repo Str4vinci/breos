@@ -24,15 +24,20 @@ import json
 import math
 import multiprocessing
 import os
+import signal
+from contextlib import nullcontext
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field, replace
 from multiprocessing import Pool
+from pathlib import Path
 from typing import Any, cast
 
 import numpy as np
 import pandas as pd
 from pvlib.location import Location
 
+from breos._projection_money import money_from_frames
+from breos._restart_file import RestartFile, pack_record, unpack_record
 from breos.app import App
 from breos.app_config import ResolvedAppConfig, resolve_app_config
 from breos.app_inputs import (
@@ -45,6 +50,7 @@ from breos.app_inputs import (
     load_consumption_profile,
     require_hourly_weather_on_local_hours,
     resample_hourly_weather,
+    warn_if_weather_far_away,
     weather_input_frequency,
 )
 from breos.app_results import _infinity_as_text
@@ -54,8 +60,9 @@ from breos.battery import (
     align_simulation_inputs,
     simulate_energy_balance_summary,
 )
+from breos.degradation.results import used_battery_provenance
 from breos.dispatch_instructions import DispatchInstructions
-from breos.economics import find_payback_year, find_payback_year_interpolated, projection_rates_record
+from breos.economics import projection_rates_record
 from breos.exceedance import yield_exceedance
 from breos.execution import (
     aggregate_jit_cache_states,
@@ -63,6 +70,7 @@ from breos.execution import (
     config_has_battery,
     limit_worker_threads,
     observed_jit_cache_state,
+    require_backend,
     reset_jit_cache_observation,
     resolve_execution_backend,
     validate_requested_backend,
@@ -70,12 +78,18 @@ from breos.execution import (
 from breos.load_profiles import LOAD_PROFILE_METADATA_KEY
 from breos.projection import (
     ProjectionYear,
+    PvOnlyYears,
+    RestartRecord,
     build_pv_only_battery_config,
     first_end_of_life_metrics,
+    replacement_pack,
+    restart_year,
     run_projection,
     site_demand_kwh,
+    starting_pack,
     tariff_records,
     value_projection,
+    value_year_rows_only,
 )
 from breos.pv._solver import SolverDiagnostics
 from breos.pv.decomposition import decompose_ghi
@@ -308,6 +322,8 @@ def _load_weather_years(
             "Provide a multi-year historical CSV with a 'date' column."
         )
 
+    warn_if_weather_far_away(next(iter(weather_by_year.values())), resolved.lat, resolved.lon)
+
     indexed_by_year: dict[int, pd.DataFrame] = {}
     for year, df in weather_by_year.items():
         weather = _index_weather(df)
@@ -483,6 +499,13 @@ def _pv_cache_key(cfg: dict[str, Any]) -> str | None:
     return json.dumps([key, _weather_file_sha256(temperature)])
 
 
+def _with_study_backend(cfg: dict[str, Any], settings: MonteCarloSettings) -> dict[str, Any]:
+    """``cfg`` with the study's own backend, which also picks the solver of strings with module shading."""
+    if settings.execution_backend is None:
+        return cfg
+    return {**cfg, "execution_backend": resolve_execution_backend(settings.execution_backend)}
+
+
 class MonteCarloYearCache:
     """The per-year weather and PV inputs of a Monte Carlo study, for reuse.
 
@@ -573,9 +596,9 @@ class MonteCarloYearCache:
         pv_key = _pv_cache_key(cfg)
         if pv_key is None or pv_key != self._pv_key:
             rebuilt_solver: dict[int, dict[str, Any]] = {}
-            self._dc_by_year, self._temp_by_year, self._inverter_by_year = _build_pv_years(
-                cfg, resolved, self._weather_by_year, solver_by_year=rebuilt_solver
-            )
+            rebuilt = _build_pv_years(cfg, resolved, self._weather_by_year, solver_by_year=rebuilt_solver)
+            _refuse_a_changed_file(cfg, pv_key)
+            self._dc_by_year, self._temp_by_year, self._inverter_by_year = rebuilt
             self._solver_by_year = rebuilt_solver
             self._pv_key = pv_key
         if solver_by_year is not None:
@@ -590,6 +613,12 @@ class MonteCarloYearCache:
         )
 
 
+def _refuse_a_changed_file(cfg: dict[str, Any], pv_key: Any) -> None:
+    """Refuse a PV layer whose battery temperature file changed while its years were built one by one."""
+    if _pv_cache_key(cfg) != pv_key:
+        raise ValueError("the battery temperature file changed while BREOS read it; build the year cache again")
+
+
 def _reject_period(cfg: dict[str, Any]) -> None:
     """Refuse a [period] window, before any weather is loaded or cached."""
     if cfg.get("period") is not None:
@@ -599,13 +628,19 @@ def _reject_period(cfg: dict[str, Any]) -> None:
         )
 
 
-def _reject_weather_file(cfg: dict[str, Any]) -> None:
-    """Refuse the App's one-year ``weather_file``: a study samples ``MonteCarloSettings.weather_file``."""
+def _reject_app_weather(cfg: dict[str, Any]) -> None:
+    """Refuse the App's choice of one-year weather: a study samples ``MonteCarloSettings.weather_file``."""
     if cfg.get("weather_file") is not None:
         raise ValueError(
             "'weather_file' names the App's one-year weather and is not used by Monte Carlo, which samples the "
             "years of MonteCarloSettings.weather_file ([montecarlo].weather_file in a config file). "
             "Remove 'weather_file' from the config."
+        )
+    if cfg["weather_provider"] != "pvgis":
+        raise ValueError(
+            f"weather_provider = {cfg['weather_provider']!r} is not used by Monte Carlo, which samples the years of "
+            "MonteCarloSettings.weather_file ([montecarlo].weather_file in a config file). "
+            "Remove 'weather_provider' and 'weather_year' from the config."
         )
 
 
@@ -651,8 +686,9 @@ def build_year_cache(config: dict[str, Any], settings: MonteCarloSettings) -> Mo
         config: An App configuration dict, as for :func:`run_montecarlo`.
         settings: Monte Carlo controls. Only the weather settings are read:
             ``weather_file``, ``target_year``, ``weather_start_year`` and
-            ``weather_end_year``. The irradiance policy comes from the App
-            config's ``irradiance_resampling``.
+            ``weather_end_year``, and ``execution_backend``, which picks the
+            solver of strings with module shading. The irradiance policy
+            comes from the App config's ``irradiance_resampling``.
 
     Returns:
         A :class:`MonteCarloYearCache` to pass to :func:`run_montecarlo` as
@@ -661,23 +697,26 @@ def build_year_cache(config: dict[str, Any], settings: MonteCarloSettings) -> Mo
     """
     resolved = resolve_app_config(config)
     _reject_unsupported_vehicle(resolved)
-    cfg = resolved.cfg
+    cfg = _with_study_backend(resolved.cfg, settings)
+    require_backend(cfg["execution_backend"])
     _reject_period(cfg)
-    _reject_weather_file(cfg)
+    _reject_app_weather(cfg)
     _reject_planned_smart_charging(resolved)
     _reject_several_string_inverters(resolved)
     weather_key = _weather_cache_key(cfg, resolved, settings)
     runtime_weather: dict[str, Any] = {}
     weather_by_year = _load_weather_years(cfg, resolved, settings, runtime_weather=runtime_weather)
     solver_by_year: dict[int, dict[str, Any]] = {}
+    pv_key = _pv_cache_key(cfg)
     dc_by_year, temp_by_year, inverter_by_year = _build_pv_years(
         cfg, resolved, weather_by_year, solver_by_year=solver_by_year
     )
+    _refuse_a_changed_file(cfg, pv_key)
     return MonteCarloYearCache(
         weather_key,
         weather_by_year,
         runtime_weather,
-        _pv_cache_key(cfg),
+        pv_key,
         dc_by_year,
         temp_by_year,
         inverter_by_year,
@@ -827,6 +866,8 @@ class _Study:
     reference_tariff: ResolvedTariff | None = None
     vehicle_temperature_by_year: dict[int, pd.Series] | None = None
     vehicle_schedule: VehicleSchedule | None = None
+    # What the study's PV-only years share, filled as trajectories draw them.
+    pv_only_years: PvOnlyYears = field(default_factory=dict)
 
 
 def _vehicle_frame_year(year: ProjectionYear, schedule: VehicleSchedule, temperature: pd.Series) -> ProjectionYear:
@@ -909,12 +950,22 @@ def _vehicle_run_metrics(block: dict[str, Any]) -> dict[str, Any]:
 
 
 def _simulate_trajectory(
-    study: _Study, rng: np.random.Generator, pv_model_factor: float = 1.0
-) -> tuple[dict[str, Any], pd.DataFrame]:
-    """Run one Monte Carlo trajectory and return its summary metrics.
+    study: _Study,
+    rng: np.random.Generator,
+    pv_model_factor: float = 1.0,
+    *,
+    record_restart: bool = False,
+    saved: RestartRecord | None = None,
+    new_end_of_life_rule: bool = False,
+) -> tuple[dict[str, Any], pd.DataFrame | None]:
+    """Run one Monte Carlo trajectory; return its summary metrics and, if the study keeps them, its years.
 
     ``pv_model_factor`` scales the trajectory's PV in every year: a model
-    bias persists, unlike the weather.
+    bias persists, unlike the weather. ``record_restart`` adds the packed
+    restart record to the metrics. With ``saved``, the record of the run over
+    as many years or fewer, only the years that the horizon, or the
+    ``new_end_of_life_rule``, can change are simulated, and ``rng`` must be
+    in the state the record holds.
     """
     cfg, resolved, settings = study.cfg, study.resolved, study.settings
     available_years, aligned_by_year, pv_chains = study.available_years, study.aligned_by_year, study.pv_chains
@@ -923,14 +974,18 @@ def _simulate_trajectory(
 
     def year_inputs(year_idx: int) -> ProjectionYear:
         pv_degradation_factor = (1 - degradation_rate) ** year_idx
-        year = int(available_years[rng.integers(len(available_years))])
-        load_scale = _sample_load_scale(
-            rng,
-            settings.load_uncertainty,
-            settings.min_load_scale,
-            settings.max_load_scale,
-            settings.load_distribution,
-        )
+        if saved is not None and year_idx < len(saved.rows):
+            # A year that runs again was drawn before the saved state of the generator.
+            year, load_scale = saved.rows[year_idx]["Weather_Year"], saved.rows[year_idx]["Load_Scale"]
+        else:
+            year = int(available_years[rng.integers(len(available_years))])
+            load_scale = _sample_load_scale(
+                rng,
+                settings.load_uncertainty,
+                settings.min_load_scale,
+                settings.max_load_scale,
+                settings.load_distribution,
+            )
         # Scaling after alignment rather than before it: elementwise the same
         # product, because reindexing only selects elements and zero-fills.
         # With a PV chain memoized for this pair the PV side is already
@@ -949,6 +1004,15 @@ def _simulate_trajectory(
 
     vehicle_result = None
     if resolved.vehicle is None:
+        restart_from = None
+        if saved is not None:
+            year = restart_year(
+                saved,
+                min_remaining_years=cfg["battery_replacement_min_remaining_years"],
+                eol_percentage=cfg["battery_eol_percentage"],
+                new_end_of_life_rule=new_end_of_life_rule,
+            )
+            restart_from = (saved, year)
         projection = run_projection(
             cfg,
             resolved,
@@ -959,8 +1023,11 @@ def _simulate_trajectory(
             tariff=study.tariff,
             instructions=study.instructions,
             reference_tariff=study.reference_tariff,
+            record_restart=record_restart,
+            restart_from=restart_from,
+            rows_only=not settings.collect_yearly,
+            pv_only_years=study.pv_only_years,
         )
-        value = value_projection(cfg, resolved, projection)
     else:
         # Consume precisely the original year/scale draws, once. Household
         # callbacks only read these materialised years; none resamples them.
@@ -1011,19 +1078,37 @@ def _simulate_trajectory(
             cfg, resolved, VehicleHouseholds(runs, study.vehicle_schedule), study.tariff, study.reference_tariff
         )
 
+    # From the rows alone unless the study keeps the years or the frames have
+    # to value them; both give the same figures.
+    rows_value = value_year_rows_only(cfg, resolved, projection) if projection.year_rows else None
+    trajectory = None
+    if rows_value is not None:
+        money, terminal = rows_value.money, rows_value.terminal_health
+    else:
+        if vehicle_result is None:
+            projection = projection.with_frame()
+            value = value_projection(cfg, resolved, projection)
+        money, terminal = money_from_frames(value.yearly_df, value.cost_projection), value.terminal_health
+        if settings.collect_yearly:
+            trajectory = value.yearly_df.merge(
+                value.cost_projection, on="Year", how="left", suffixes=("", "_Financial")
+            )
+    yearly = money.columns
+
+    def total(name: str) -> float:
+        return float(np.sum(np.asarray(yearly[name], dtype=float)))
+
+    def mean(name: str) -> float:
+        return float(np.mean(np.asarray(yearly[name], dtype=float)))
+
     current_soh = projection.carry.soh_pct
     total_replacements = projection.total_replacements
-    cost_projection, lcoe, yearly_df = value.cost_projection, value.lcoe, value.yearly_df
-    total_replacement_cost = value.total_replacement_cost
-    payback_year = find_payback_year(cost_projection)
-    payback_year_interpolated = find_payback_year_interpolated(cost_projection)
-    npv_savings = float(cost_projection["Savings_Cumulative_NPV"].iloc[-1])
-
-    trajectory = yearly_df.merge(cost_projection, on="Year", how="left", suffixes=("", "_Financial"))
-    lifetime_load = float(site_demand_kwh(yearly_df).sum())
-    lifetime_import = float(yearly_df["Import_kWh"].sum())
-    if "Site_Load_Unserved_kWh" in yearly_df:
-        lifetime_import += float(yearly_df["Site_Load_Unserved_kWh"].sum())
+    payback_year, payback_year_interpolated = money.payback_year, money.payback_year_interpolated
+    npv_savings = float(money.savings_npv[-1])
+    lifetime_load = float(np.sum(np.asarray(site_demand_kwh(yearly), dtype=float)))
+    lifetime_import = total("Import_kWh")
+    if "Site_Load_Unserved_kWh" in yearly:
+        lifetime_import += total("Site_Load_Unserved_kWh")
     lifetime_gi = 100.0 * (1.0 - lifetime_import / lifetime_load) if lifetime_load > 0.0 else 0.0
 
     metrics = {
@@ -1032,32 +1117,31 @@ def _simulate_trajectory(
         "payback_year_interpolated": payback_year_interpolated
         if payback_year_interpolated is not None
         else float("nan"),
-        "lcoe_per_kwh": float(lcoe),
+        "lcoe_per_kwh": money.lcoe_per_kwh,
         "final_soh_pct": float(current_soh) if has_battery else float("nan"),
-        "mean_grid_independence_pct": float(yearly_df["Grid_Independence_%"].mean()),
+        "mean_grid_independence_pct": mean("Grid_Independence_%"),
         "lifetime_grid_independence_pct": lifetime_gi,
         "total_replacements": int(total_replacements),
-        "total_replacement_cost_t0_prices": float(total_replacement_cost),
+        "total_replacement_cost_t0_prices": money.total_replacement_cost,
         "pv_model_factor": float(pv_model_factor),
         # The trajectory's first end-of-life crossing (ADR 0003 E11); NaN
         # and None without one.
         **first_end_of_life_metrics(projection.end_of_life_events),
-        "mean_pv_dc_generation_kwh": float(yearly_df["PV_DC_Generation_kWh"].mean()),
-        "mean_direct_pv_ac_load_kwh": float(yearly_df["Direct_PV_AC_Load_kWh"].mean()),
-        "mean_pv_origin_battery_ac_load_kwh": float(yearly_df["PV_Origin_Battery_AC_Load_kWh"].mean()),
-        "mean_self_consumption_kwh": float(yearly_df["Self_Consumption_kWh"].mean()),
-        "mean_usable_ac_system_production_kwh": float(yearly_df["PV_Production_kWh"].mean()),
-        "mean_import_kwh": float(yearly_df["Import_kWh"].mean()),
-        "mean_export_kwh": float(yearly_df["Export_kWh"].mean()),
+        "mean_pv_dc_generation_kwh": mean("PV_DC_Generation_kWh"),
+        "mean_direct_pv_ac_load_kwh": mean("Direct_PV_AC_Load_kWh"),
+        "mean_pv_origin_battery_ac_load_kwh": mean("PV_Origin_Battery_AC_Load_kWh"),
+        "mean_self_consumption_kwh": mean("Self_Consumption_kWh"),
+        "mean_usable_ac_system_production_kwh": mean("PV_Production_kWh"),
+        "mean_import_kwh": mean("Import_kWh"),
+        "mean_export_kwh": mean("Export_kWh"),
     }
     for name in ("Site_Load_Unserved", "Site_PV_DC_Curtailed"):
-        if (column := f"{name}_kWh") in yearly_df:
-            metrics[f"mean_{name.lower()}_kwh"] = float(yearly_df[column].mean())
+        if (column := f"{name}_kWh") in yearly:
+            metrics[f"mean_{name.lower()}_kwh"] = mean(column)
     for source in ("PV", "Battery", "Vehicle"):
         column = f"{source}_Export_kWh"
-        if column in yearly_df:
-            metrics[f"mean_{source.lower()}_export_kwh"] = float(yearly_df[column].mean())
-    terminal = value.terminal_health
+        if column in yearly:
+            metrics[f"mean_{source.lower()}_export_kwh"] = mean(column)
     metrics.update(
         terminal_health_credit=terminal.nominal if terminal else float("nan"),
         terminal_health_credit_npv=terminal.npv if terminal else float("nan"),
@@ -1067,6 +1151,9 @@ def _simulate_trajectory(
         metrics["_terminal_value_provenance"] = terminal.provenance
     if vehicle_result is not None:
         metrics.update(_vehicle_run_metrics(vehicle_result))
+    if projection.restart_record is not None:
+        sampling = {"pv_model_factor": float(pv_model_factor), "generator": rng.bit_generator.state}
+        metrics["_restart_record"] = pack_record(replace(projection.restart_record, sampling=sampling))
     return metrics, trajectory
 
 
@@ -1206,14 +1293,20 @@ def _initialize_worker(study: _Study) -> None:
 
 def _initialize_pool_worker(study: _Study) -> None:
     """Initialise a pool worker: one native thread, then the trajectory inputs."""
+    # Ctrl-C reaches every process of the terminal. The parent stops the workers.
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
     limit_worker_threads()
     _initialize_worker(study)
 
 
 def _run_trajectory_index(
-    run_idx: int, study: _Study | None = None
+    run_idx: int,
+    study: _Study | None = None,
+    saved_record: bytes | None = None,
+    record_restart: bool = False,
+    new_end_of_life_rule: bool = False,
 ) -> tuple[int, dict[str, Any], pd.DataFrame | None, str | None]:
-    """Evaluate one deterministic per-run random stream.
+    """Evaluate one deterministic per-run random stream, from the run's packed restart record if there is one.
 
     A serial study passes its own ``study``; a pool worker reads the one its
     initializer installed. The process-wide context is only for pool workers,
@@ -1232,7 +1325,21 @@ def _run_trajectory_index(
     # different base seeds share no trajectory. Without a seed, every run
     # draws fresh entropy.
     rng = np.random.default_rng(np.random.SeedSequence(settings.seed, spawn_key=(run_idx,)))
-    metrics, trajectory = _simulate_trajectory(study, rng, pv_model_factor=_sample_pv_model_factor(settings, run_idx))
+    if saved_record is None:
+        saved, pv_model_factor = None, _sample_pv_model_factor(settings, run_idx)
+    else:
+        # From the record and not drawn again, so a study without a seed keeps its draws too.
+        saved = unpack_record(saved_record)
+        assert saved.sampling is not None
+        pv_model_factor, rng.bit_generator.state = saved.sampling["pv_model_factor"], saved.sampling["generator"]
+    metrics, trajectory = _simulate_trajectory(
+        study,
+        rng,
+        pv_model_factor=pv_model_factor,
+        record_restart=record_restart,
+        saved=saved,
+        new_end_of_life_rule=new_end_of_life_rule,
+    )
     # None from a numba run means no compiled dispatch call was observed -- a
     # trajectory can legitimately never enter the kernel. Record that as
     # "unknown" rather than aborting: the trajectory's results are valid either
@@ -1241,7 +1348,96 @@ def _run_trajectory_index(
     jit_cache_state = None
     if settings.execution_backend == "numba":
         jit_cache_state = observed_jit_cache_state(settings.execution_backend) or "unknown"
-    return run_idx, metrics, trajectory if settings.collect_yearly else None, jit_cache_state
+    return run_idx, metrics, trajectory, jit_cache_state
+
+
+def _input_file_digests(cfg: dict[str, Any], settings: MonteCarloSettings) -> dict[str, dict[str, Any]]:
+    """The digests of the weather file, its metadata sidecar and a battery temperature file."""
+    sidecar = _weather_metadata_sidecar_path(settings.weather_file)
+    files: dict[str, dict[str, Any]] = {
+        "weather_file": {
+            "sha256": _weather_file_sha256(settings.weather_file),
+            "sidecar sha256": _weather_file_sha256(sidecar) if sidecar.is_file() else None,
+        }
+    }
+    temperature = cfg["battery_temperature"]
+    if isinstance(temperature, (str, os.PathLike)) and str(temperature).lower() != "weather":
+        files["battery_temperature"] = {"sha256": _weather_file_sha256(temperature)}
+    return files
+
+
+def _restart_header(
+    cfg: dict[str, Any],
+    resolved: ResolvedAppConfig,
+    settings: MonteCarloSettings,
+    years_per_run: int,
+    files: dict[str, dict[str, Any]],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The settings and the inputs that a study's restart file is compared by.
+
+    ``files`` holds the digests of the input files: the last digits of what
+    is prepared from them can depend on the library versions.
+    """
+    # The horizon is years_per_run, and these change no number of a run.
+    left_out = ("execution_backend", "n_procs", "collect_yearly")
+    config = {
+        **{key: value for key, value in cfg.items() if key != "projection_years"},
+        "study": "Monte Carlo",
+        # What ran, not what the config or the settings asked for.
+        "execution_backend": settings.execution_backend,
+        "montecarlo": {
+            **{key: value for key, value in asdict(settings).items() if key not in left_out},
+            "years_per_run": years_per_run,
+        },
+        # A module can be registered under any name, so its values are compared too.
+        "pv_module_values": {
+            str(array): asdict(module)
+            for array, module in enumerate(resolved.pv_array_modules or (resolved.pv_params,))
+        },
+    }
+    inputs = {name: pd.DataFrame() for name in files}
+    for name, metadata in files.items():
+        inputs[name].attrs.update(metadata)
+    return config, inputs
+
+
+# Small, since an interruption loses the batch that was running.
+_BATCH_RUNS_PER_WORKER = 8
+
+
+def _run_with_restart_file(
+    study: _Study, pool: Any, file: RestartFile, earlier: RestartFile | None
+) -> tuple[list[tuple[int, dict[str, Any], pd.DataFrame | None, str | None]], dict[str, int]]:
+    """Every run's output, and how many runs started from a record of ``file`` and of ``earlier``.
+
+    Only the parent process calls it, so only the parent uses the files.
+    Workers get and return packed records, and each batch is stored whole.
+    """
+    n_runs, size = study.settings.n_runs, _BATCH_RUNS_PER_WORKER * study.settings.n_procs
+    saved, saved_earlier = set(file.names()), set() if earlier is None else set(earlier.names())
+    outputs = []
+    started = {"from_restart_file": 0, "from_earlier_study": 0}
+    for start in range(0, n_runs, size):
+        names = [str(run_idx + 1) for run_idx in range(start, min(start + size, n_runs))]
+        tasks = []
+        for run_idx, name in enumerate(names, start):
+            source = file if name in saved else earlier if name in saved_earlier else None
+            saved_record = None if source is None else source.read_packed(name)
+            new_rule = source is not None and source.new_end_of_life_rule
+            tasks.append((run_idx, study if pool is None else None, saved_record, name not in saved, new_rule))
+            started["from_restart_file"] += source is file
+            started["from_earlier_study"] += source is not None and source is earlier
+        if pool is None:
+            batch = [_run_trajectory_index(*task) for task in tasks]
+        else:
+            batch = pool.starmap(_run_trajectory_index, tasks)
+        file.write(
+            (name, metrics.pop("_restart_record"))
+            for name, (_run_idx, metrics, *_rest) in zip(names, batch, strict=True)
+            if name not in saved
+        )
+        outputs.extend(batch)
+    return outputs, started
 
 
 def run_montecarlo(
@@ -1249,6 +1445,8 @@ def run_montecarlo(
     settings: MonteCarloSettings,
     *,
     year_cache: MonteCarloYearCache | None = None,
+    restart_file: str | Path | None = None,
+    extend_from: str | Path | None = None,
 ) -> MonteCarloResult:
     """Run a Monte Carlo study over weather years and demand uncertainty.
 
@@ -1260,6 +1458,26 @@ def run_montecarlo(
             once and passes it to every study. Raises ``ValueError`` when it
             was built for other weather inputs; see
             :class:`MonteCarloYearCache` for what it reuses.
+        restart_file: Path of a file that saves every run. Make the same
+            call again to continue an interrupted study: it simulates the
+            missing runs, and of each saved run only the last project year
+            (more with ``battery_replacement_min_remaining_years`` above 1).
+            The result is bit for bit that of an uninterrupted study.
+            ``n_procs`` and ``collect_yearly`` may change. Without a
+            ``seed``, the saved runs keep what they drew and the missing
+            ones draw afresh.
+        extend_from: The ``restart_file`` of the same study over fewer
+            ``years_per_run``, or with another end-of-life rule for the
+            battery: ``battery_eol_percentage``,
+            ``battery_enable_replacement``,
+            ``battery_allow_terminal_replacement``,
+            ``battery_replacement_min_remaining_years`` and
+            ``battery_skipped_replacement_action``. Both can change in one
+            call. Each run in it simulates only the years that the change
+            can affect, and only new years draw; the other runs are simulated
+            in full. The result is bit for bit that of a new study with the
+            same ``seed``. The file is only read, and ``restart_file`` must
+            name another one.
 
     The weather, the load and any tariff share the ``settings.target_year``
     calendar. The load is the one an App run of that year would build. The
@@ -1278,11 +1496,32 @@ def run_montecarlo(
     ``provenance["execution"]["requested_execution_backend"]`` the name asked for.
 
     Returns:
-        A :class:`MonteCarloResult` with one row per run and summary statistics.
+        A :class:`MonteCarloResult` with one row per run and summary
+        statistics. With ``restart_file``, ``provenance["restart"]`` counts
+        the runs that started from it, ``from_restart_file``, and from
+        ``extend_from``, ``from_earlier_study``.
+
+    Raises:
+        ValueError: If a file belongs to another study, input or BREOS
+            version; the message names the first difference. Also if
+            ``extend_from`` is given without another file as ``restart_file``
+            or covers more years, or as many with the same end-of-life rule,
+            or if ``restart_file`` is given with
+            ``battery_replacement_decision = "economic"`` or a ``[vehicle]``
+            table.
     """
+    if extend_from is not None and (
+        restart_file is None or Path(restart_file).resolve() == Path(extend_from).resolve()
+    ):
+        raise ValueError("extend_from also needs restart_file, a different file for the new settings")
     resolved = resolve_app_config(config)
     _reject_unsupported_vehicle(resolved)
     cfg = resolved.cfg
+    if restart_file is not None and (cfg["battery_replacement_decision"] == "economic" or resolved.vehicle is not None):
+        raise ValueError(
+            "a restart file cannot save a study with battery_replacement_decision = 'economic' or a [vehicle] table; "
+            "run it without one"
+        )
     _reject_planned_smart_charging(resolved)
     _reject_several_string_inverters(resolved)
     if settings.execution_backend is None:
@@ -1291,10 +1530,11 @@ def run_montecarlo(
     else:
         requested_backend = settings.execution_backend
         settings = replace(settings, execution_backend=resolve_execution_backend(settings.execution_backend))
+    cfg = _with_study_backend(cfg, settings)
     if cfg["degradation_engine"] == "blast":
         raise ValueError("degradation_engine='blast' is not supported with Monte Carlo yet")
     _reject_period(cfg)
-    _reject_weather_file(cfg)
+    _reject_app_weather(cfg)
     if cfg["horizon_profile"] is not None:
         raise ValueError(
             "'horizon_profile' is not supported with Monte Carlo weather files yet because their "
@@ -1306,11 +1546,19 @@ def run_montecarlo(
     # optional dependency stops a 10,000-trajectory study immediately rather
     # than hours into it.
     has_battery = config_has_battery(cfg)
+    # Computed before the workers start, which then share the packs where a process is forked.
+    used_batteries = (
+        used_battery_provenance(cfg["degradation_engine"], starting_pack(cfg), replacement_pack(cfg))
+        if has_battery
+        else {}
+    )
     execution = backend_provenance(
         cast(str, settings.execution_backend),
         pv_only=not has_battery and resolved.vehicle is None,
         requested=requested_backend,
     )
+
+    input_files = {} if restart_file is None else _input_file_digests(cfg, settings)
 
     # One "auto" fallback warning per study. A year cache that reuses its PV
     # layer builds nothing that warns, so the study warns from its weather
@@ -1397,7 +1645,38 @@ def run_montecarlo(
         vehicle_temperature_by_year,
         vehicle_schedule,
     )
-    if settings.n_procs == 1:
+    restart_counts = None
+    if restart_file is not None:
+        if _input_file_digests(cfg, settings) != input_files:
+            raise ValueError("the weather or battery temperature file changed while BREOS read it; run the study again")
+        header, inputs = _restart_header(
+            cfg,
+            resolved,
+            settings,
+            years_per_run,
+            {**input_files, "load_profile": base_load.attrs[LOAD_PROFILE_METADATA_KEY]},
+        )
+        with (
+            # First, because an SQLite connection must not cross a fork.
+            nullcontext()
+            if settings.n_procs == 1
+            else Pool(settings.n_procs, initializer=_initialize_pool_worker, initargs=(study,)) as pool,
+            nullcontext()
+            if extend_from is None
+            else RestartFile.open_earlier(
+                extend_from,
+                header,
+                inputs,
+                horizon="montecarlo.years_per_run",
+                horizon_label="years_per_run (--years)",
+                battery_prefix="battery_",
+            ) as earlier,
+            RestartFile.open(restart_file, header, inputs, writable=True)
+            if RestartFile.has_study(restart_file)
+            else RestartFile.create(restart_file, header, inputs) as file,
+        ):
+            outputs, restart_counts = _run_with_restart_file(study, pool, file, earlier)
+    elif settings.n_procs == 1:
         outputs = [_run_trajectory_index(run_idx, study) for run_idx in range(settings.n_runs)]
     else:
         with Pool(settings.n_procs, initializer=_initialize_pool_worker, initargs=(study,)) as pool:
@@ -1459,6 +1738,8 @@ def run_montecarlo(
                 "numpy.random.default_rng(numpy.random.SeedSequence(base_seed).spawn(n_runs)[zero_based_run_index])"
             ),
             "execution": execution,
+            **({} if restart_counts is None else {"restart": restart_counts}),
+            **used_batteries,
             "economics": projection_rates_record(cfg),
             **(
                 {"terminal_value": {"basis": "battery_health_fraction", "trajectories": terminal_records}}

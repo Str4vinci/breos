@@ -9,10 +9,15 @@ This module handles battery energy storage simulation including:
 """
 
 import dataclasses
+import functools
 import math
+import sys
+import threading
+from collections.abc import Set as AbstractSet
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple, Union, cast
+from typing import TYPE_CHECKING, Any, Callable, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple, Union, cast
 
 import numpy as np
 import pandas as pd
@@ -25,8 +30,8 @@ from breos._dispatch import (  # noqa: F401  -- the dispatch step moved; its nam
     LEDGER_SCHEMA_VERSION,
     _apply_site_limits,
     _day_arguments,
+    _day_state,
     _dispatch_day_python,
-    _restate_day,
     _run_packed_python,
     _vehicle_charge_ahead,
     _vehicle_charge_steps_ahead,
@@ -58,6 +63,7 @@ from breos.degradation.protocol import (
     BlastDegradationAdapter,
     DegradationDay,
     DegradationLifecycle,
+    DegradationStep,
     NativeDegradationAdapter,
 )
 from breos.degradation.replacement import replacement_skip_reason
@@ -70,10 +76,13 @@ from breos.inverter import (
     as_inverter_conversion,
     convert_units,
 )
-from breos.utils import _datetime_index_ticks, get_hours_per_step, remap_datetime_index_years
+from breos.utils import _datetime_index_ticks, dominant_year, get_hours_per_step, remap_datetime_index_years
 from breos.vehicle import VehicleCarry, VehicleConfig, VehicleSchedule
 
 if TYPE_CHECKING:
+    from breos._battery_span import BatterySpan
+    from breos._planner_span import PlannerSpan
+    from breos._vehicle_span import VehicleSpan
     from breos.vehicle.lifecycle import VehicleLifecycle
 
 if TYPE_CHECKING:
@@ -284,6 +293,9 @@ class BatteryConfig:
     # order of the inverter units (one entry for a single inverter); empty
     # when every inverter may (ADR 0004 C15).
     pv_inverters_charge: Tuple[bool, ...] = field(default=(), kw_only=True)
+    # The degradation state a replacement starts from, as a run returns it for
+    # initial_degradation_state; None installs a new pack.
+    replacement_state: Optional[Mapping[str, Any]] = field(default=None, kw_only=True)
 
     @property
     def has_site_limit(self) -> bool:
@@ -493,6 +505,30 @@ def _repeat_annual_load_across_year_edges(load_utc: pd.Series, rng_utc: pd.Datet
     return combined[~combined.index.duplicated(keep="first")].sort_index()
 
 
+def _same_instants(index: pd.Index, rng: pd.DatetimeIndex) -> bool:
+    """Whether ``index`` holds the instants of ``rng``, in whichever time zone."""
+    return (
+        isinstance(index, pd.DatetimeIndex)
+        and index.tz is not None
+        and rng.tz is not None
+        and index.unit == rng.unit
+        and np.array_equal(cast(Any, index).asi8, cast(Any, rng).asi8)
+    )
+
+
+def _values_on_index(series: Optional[pd.Series], rng: pd.DatetimeIndex) -> Optional[np.ndarray]:
+    """``series`` as an array when it already holds one finite float64 value per step of ``rng``, else None.
+
+    Aligning such a series returns its own values. A projection passes
+    series on the run's index every year, and the general alignment took
+    longer than the compiled year.
+    """
+    if series is None or not len(rng) or series.dtype != np.float64 or not series.index.equals(rng):
+        return None
+    values = cast(np.ndarray, series.to_numpy())
+    return values if np.isfinite(values).all() else None
+
+
 def _align_ac_derate(inverter_ac_derate: Optional[pd.Series], rng: pd.DatetimeIndex) -> Optional[np.ndarray]:
     """Reindex the inverter's per-step AC rating fraction onto ``rng``; None when there is none."""
     if inverter_ac_derate is None:
@@ -519,6 +555,9 @@ def _align_curve_rows(inverter_curve_row: Optional[pd.Series], rng: pd.DatetimeI
 
 def _align_pv_dc(pv_dc: pd.Series, rng: pd.DatetimeIndex) -> np.ndarray:
     """Reindex PV DC power onto ``rng`` as float64, refusing a step without a finite value."""
+    known = _values_on_index(pv_dc, rng)
+    if known is not None:
+        return known.copy()
     pv_values = pv_dc.reindex(rng)
     _require_complete_series(pv_values, "pv_dc")
     return cast(np.ndarray, pv_values.values.astype(np.float64))
@@ -541,7 +580,12 @@ def _align_input_arrays(
     """
     pv_values = _align_pv_dc(pv_dc, rng)
 
-    if isinstance(houseload.index, pd.DatetimeIndex):
+    # A load is matched by instant, so its own time zone does not matter.
+    on_index = houseload.iloc[:, 0].set_axis(rng) if _same_instants(houseload.index, rng) else None
+    aligned = _values_on_index(on_index, rng) is not None
+    if on_index is not None and aligned:
+        houseload_series = on_index
+    elif isinstance(houseload.index, pd.DatetimeIndex):
         houseload_series = houseload.iloc[:, 0].copy()
         load_idx = houseload.index
 
@@ -563,8 +607,7 @@ def _align_input_arrays(
             rng_utc[0].tz_convert(load_idx.tz) < first or rng_utc[-1].tz_convert(load_idx.tz) > last
         )
         if extends_past_record and last.tz_localize(None) < first.tz_localize(None) + pd.DateOffset(years=1):
-            load_dominant_year = cast(int, load_utc.year.value_counts().idxmax())
-            sim_dominant_year = cast(int, rng_utc.year.value_counts().idxmax())
+            load_dominant_year, sim_dominant_year = dominant_year(load_utc), dominant_year(rng_utc)
             if load_dominant_year != sim_dominant_year:
                 year_offset = sim_dominant_year - load_dominant_year
                 houseload_series = remap_datetime_index_years(houseload_series, year_offset)
@@ -580,8 +623,9 @@ def _align_input_arrays(
     else:
         houseload_series = houseload.iloc[:, 0].copy()
         houseload_series.index = rng
-    houseload_series = houseload_series.reindex(rng)
-    _require_complete_series(houseload_series, "houseload")
+    if not aligned:
+        houseload_series = houseload_series.reindex(rng)
+        _require_complete_series(houseload_series, "houseload")
     negative = houseload_series.to_numpy(dtype=float) < 0.0
     if negative.any():
         raise ValueError(
@@ -592,7 +636,7 @@ def _align_input_arrays(
 
     if temperature_series is None:
         temperature_series = pd.Series(25.0, index=rng)
-    else:
+    elif _values_on_index(temperature_series, rng) is None:
         temperature_series = temperature_series.reindex(rng)
         _require_complete_series(temperature_series, "temperature_series")
 
@@ -632,6 +676,8 @@ class AlignedSimulationInputs:
             of its nameplate, from temperature derating; None for none.
         inverter_curve_row: The efficiency curve's row position per step,
             from the operating DC voltage; None reads the conversion's own row.
+        inverter_units: Several inverters on this calendar, as a projection
+            aligns them once for its years; None for none.
     """
 
     index: pd.DatetimeIndex
@@ -643,6 +689,7 @@ class AlignedSimulationInputs:
     pv_chain_key: Optional[Tuple[Any, ...]] = None
     inverter_ac_derate: Optional[np.ndarray] = None
     inverter_curve_row: Optional[np.ndarray] = None
+    inverter_units: Optional[InverterUnits] = None
 
     def resolve_freq(self, freq: Optional[str]) -> str:
         """Return the inputs' own step, refusing a ``freq`` that disagrees with it."""
@@ -668,6 +715,7 @@ class AlignedSimulationInputs:
             pv_chain_key=self.pv_chain_key if pv_factor == 1.0 else None,
             inverter_ac_derate=self.inverter_ac_derate,
             inverter_curve_row=self.inverter_curve_row,
+            inverter_units=self.inverter_units,
         )
 
     def with_pv_dc(self, pv_dc: pd.Series) -> "AlignedSimulationInputs":
@@ -689,6 +737,7 @@ class AlignedSimulationInputs:
             freq=self.freq,
             inverter_ac_derate=self.inverter_ac_derate,
             inverter_curve_row=self.inverter_curve_row,
+            inverter_units=self.inverter_units,
         )
 
     def _pv_chain_cache_key(
@@ -831,7 +880,23 @@ def _resolve_degradation_engine(
         raise ValueError("blast_model is required when degradation_engine='blast'")
     if engine_key == "blast" and battery_config.enable_resistance_fade:
         raise ValueError("degradation_engine='blast' cannot be combined with enable_resistance_fade")
+    if battery_config.replacement_state is not None:
+        _check_replacement_state(battery_config.replacement_state, engine_key, blast_model, battery_config)
     return engine_key
+
+
+def _check_replacement_state(
+    state: Mapping[str, Any], engine_key: str, blast_model: Optional[str], battery_config: BatteryConfig
+) -> None:
+    """Refuse a replacement whose ageing state another model wrote."""
+    if state.get("degradation_engine") != engine_key:
+        raise ValueError(f"replacement_state must hold a {engine_key!r} degradation state")
+    if engine_key == "native":
+        check_carried_calendar_model(state, battery_config.calendar_model, "replacement battery")
+    else:
+        from breos.degradation.engine import check_snapshot
+
+        check_snapshot(str(blast_model), state["blast_engine"])
 
 
 def _carried_origin(value: Optional[float], name: str, limit_wh: float, limit_name: str) -> float:
@@ -996,6 +1061,7 @@ def _build_degradation_lifecycle(
         initial_state=state_payload,
         initial_fec=initial_fec,
         initial_calendar_seconds=initial_calendar_seconds,
+        compiled=rainflow_kernel is not None,
     )
     return (
         lifecycle,
@@ -1052,6 +1118,44 @@ def _frame_mapping(rows: Mapping[str, np.ndarray], replaced: np.ndarray, replace
     return MappingProxyType({name: specials[name] if name in specials else rows[name] for name in _FRAME_COLUMNS})
 
 
+class _YearMemory(threading.local):
+    """The results matrix of a summary year, for the next year to write over.
+
+    A 15-minute year's matrix is 30 MB. Clearing a new one for every year of a
+    projection took a quarter of the projection's time. Between
+    :func:`share_year_memory`'s start and end, a battery year without a vehicle
+    gets the last such year's matrix, if nothing else still refers to it or to a
+    view of it. Such a year writes every row but the vehicle's, which stay zero.
+    """
+
+    def __init__(self) -> None:
+        self.depth = 0
+        self.matrix: Optional[np.ndarray] = None
+
+    def take(self, n_steps: int) -> Optional[np.ndarray]:
+        if self.depth == 0:
+            return None
+        # Two references: this object's and getrefcount's own argument.
+        if self.matrix is None or self.matrix.shape[1] != n_steps or sys.getrefcount(self.matrix) > 2:
+            self.matrix = np.zeros((_N_ROWS, n_steps))
+        return self.matrix
+
+
+_year_memory = _YearMemory()
+
+
+@contextmanager
+def share_year_memory() -> Iterator[None]:
+    """Let the summary years simulated inside reuse one results matrix (:class:`_YearMemory`)."""
+    _year_memory.depth += 1
+    try:
+        yield
+    finally:
+        _year_memory.depth -= 1
+        if _year_memory.depth == 0:
+            _year_memory.matrix = None
+
+
 class _ResultBuffers:
     """Pre-allocated per-timestep output arrays and their frame layout.
 
@@ -1063,19 +1167,19 @@ class _ResultBuffers:
     ``columns`` holds every frame column by its frame name, which is also the
     name the day loop's row constants are built from. ``replaced`` and
     ``replaced_capacity`` are zero-filled because only replacement days write
-    them; every matrix row is fully overwritten each step and is left
-    uninitialised.
+    them. ``matrix`` is a given one of the right shape, or a zeroed one: see
+    :class:`_YearMemory`.
     """
 
     __slots__ = ("matrix", "replaced", "replaced_capacity", "columns", "vehicle_events")
 
-    def __init__(self, n_steps: int) -> None:
+    def __init__(self, n_steps: int, matrix: Optional[np.ndarray] = None) -> None:
         # One row per per-step column, so a whole day of every output can be
         # handed to a compiled kernel as a single contiguous array. Each
         # column below is a view on its row, not a copy.
         self.vehicle_events: List[Dict[str, Any]] = []
         # Zeroed, because a run without a vehicle never clears the vehicle rows.
-        self.matrix: np.ndarray = np.zeros((_N_ROWS, n_steps))
+        self.matrix: np.ndarray = np.zeros((_N_ROWS, n_steps)) if matrix is None else matrix
         self.replaced: np.ndarray = np.zeros(n_steps, dtype=bool)
         self.replaced_capacity: np.ndarray = np.zeros(n_steps)
         rows = {name: self.matrix[row] for row, name in enumerate(_ROW_COLUMNS)}
@@ -1090,14 +1194,28 @@ class _ResultBuffers:
         return dict(self.columns)
 
     def to_frame(self, rng: pd.DatetimeIndex) -> pd.DataFrame:
-        """Assemble the public per-timestep results frame."""
-        frame = pd.DataFrame({"Datetime": rng, **self.columns})
+        """Assemble the public per-timestep results frame, which takes over ``matrix``.
+
+        The matrix already is the frame's float block, row for column, so it
+        is handed over as it is: collecting the columns one by one would copy
+        and sort them into the same block again. The columns that are not
+        matrix rows are inserted at their places in :data:`_FRAME_COLUMNS`.
+        """
+        frame = pd.DataFrame(self.matrix.T, columns=list(_ROW_COLUMNS), copy=False)
+        for position, name in enumerate(_FRAME_COLUMNS):
+            if name not in _ROW:
+                frame.insert(position, name, self.columns[name].copy())
+        frame.insert(0, "Datetime", rng)
         if self.vehicle_events:
             frame.attrs["vehicle_end_of_life_events"] = list(self.vehicle_events)
         return frame
 
 
-def _column_sums(columns: Dict[str, np.ndarray]) -> Dict[str, float]:
+# The rows only a vehicle writes. The day loop leaves them as allocated, zero, in a run without one.
+_VEHICLE_COLUMNS = frozenset(name for name in _ROW_COLUMNS if "Vehicle" in name)
+
+
+def _column_sums(columns: Dict[str, np.ndarray], zero_columns: AbstractSet[str] = frozenset()) -> Dict[str, float]:
     """Total every column, summing each distinct array only once.
 
     Several names are served by one array: ``Battery_Energy_End`` is the same
@@ -1105,18 +1223,22 @@ def _column_sums(columns: Dict[str, np.ndarray]) -> Dict[str, float]:
     shares one zero array between every column it never writes. Keying the
     work by array identity rather than by column name means those columns
     cost one reduction between them instead of one apiece, and reports the
-    same float for each, because it is literally the same reduction.
+    same float for each, because it is literally the same reduction. The
+    caller knows ``zero_columns`` to hold zeros only, so they are not read.
     """
     totals: Dict[int, float] = {}
     sums: Dict[str, float] = {}
     for name, values in columns.items():
+        if name in zero_columns:
+            sums[name] = 0.0
+            continue
         key = id(values)
         total = totals.get(key)
         if total is None:
             # Reduced over the same contiguous values, in the same order
             # pandas would use, so a summary total is bit-identical to the
             # detailed frame's total rather than merely close to it.
-            total = totals[key] = float(np.sum(values))
+            total = totals[key] = float(np.add.reduce(values))
         sums[name] = total
     return sums
 
@@ -1318,6 +1440,28 @@ class _AgingState:
     end_of_life_events: List[EndOfLifeEvent] = field(default_factory=list)
     # True once the pack is switched off (BatteryConfig.skipped_replacement_action).
     retired: bool = False
+    # The lowest health an end-of-life check of the span saw, before any swap.
+    lowest_soh_percent: float = math.inf
+
+    @classmethod
+    def fresh(cls, battery_config: BatteryConfig, *, day_start_soc: float, day_start_t_cell: float) -> "_AgingState":
+        """A new pack: full health, no age and no use."""
+        return cls(
+            soh_fraction=1.0,
+            soh_percent=100.0,
+            fec_cum=0.0,
+            fec_lifetime=0.0,
+            cumulative_cal_seconds=0.0,
+            cumulative_cycle_deg=0.0,
+            cumulative_cal_deg=0.0,
+            resistance_growth=0.0,
+            eff_charge=battery_config.charge_efficiency,
+            eff_discharge=battery_config.discharge_efficiency,
+            n_replacements=0,
+            replaced_capacity_wh=0.0,
+            day_start_soc=day_start_soc,
+            day_start_t_cell=day_start_t_cell,
+        )
 
 
 def _apply_resistance_fade(
@@ -1358,6 +1502,41 @@ def _apply_resistance_fade(
     )
 
 
+def _age_one_period(
+    aging: _AgingState,
+    lifecycle: DegradationLifecycle,
+    battery_config: BatteryConfig,
+    day: DegradationDay,
+) -> DegradationStep:
+    """Age the installed pack by one period, its resistance included, mutating *aging* in place."""
+    degradation_step = lifecycle.step(day)
+    aging.soh_fraction = degradation_step.soh_fraction
+    aging.soh_percent = aging.soh_fraction * 100.0
+    aging.lowest_soh_percent = min(aging.lowest_soh_percent, aging.soh_percent)
+    # The lifecycle reports the installed pack's running total, so the day's
+    # own rainflow count is the increment over yesterday's total. Taking it
+    # here, before the replacement check below can zero the pack counter, is
+    # what keeps a retired pack's final part-period in the lifetime figure.
+    aging.fec_lifetime += degradation_step.fec - aging.fec_cum
+    aging.fec_cum = degradation_step.fec
+    calendar_seconds_before = aging.cumulative_cal_seconds
+    aging.cumulative_cal_seconds = degradation_step.calendar_seconds
+    aging.cumulative_cycle_deg += degradation_step.cycle_degradation
+    aging.cumulative_cal_deg += degradation_step.calendar_degradation
+
+    if battery_config.enable_resistance_fade:
+        _apply_resistance_fade(
+            aging,
+            battery_config,
+            degradation_step.cycle_records,
+            mean_t_cell=day.mean_temperature_c,
+            mean_soc_absolute=day.mean_soc,
+            dt_days=len(day.soc) * day.step_seconds / 86400.0,
+            calendar_seconds_before=calendar_seconds_before,
+        )
+    return degradation_step
+
+
 def _apply_battery_replacement(
     aging: _AgingState,
     battery_config: BatteryConfig,
@@ -1371,7 +1550,7 @@ def _apply_battery_replacement(
     grid_origin_energy_wh: float,
     battery_energy_beginning: float,
 ) -> Tuple[float, float, float, float]:
-    """Swap in a new pack, returning ``(energy, pv_origin, grid_origin, day_end_soc)``.
+    """Swap in a new or used pack, returning ``(energy, pv_origin, grid_origin, day_end_soc)``.
 
     Replacement happens *inside* the closing timestep, after that step's
     results were already recorded. The recorded end-of-step state is
@@ -1381,28 +1560,33 @@ def _apply_battery_replacement(
     unattributed (ADR 0002 A8).
     """
     replacement_energy_removed = battery_energy_wh
-    aging.soh_fraction = 1.0
-    aging.soh_percent = 100.0
-    aging.fec_cum = 0.0
-    aging.cumulative_cal_seconds = 0.0
-    aging.resistance_growth = 0.0
+    state = battery_config.replacement_state or {}
+    lifecycle.reset(battery_config.replacement_state)
+    aging.soh_fraction = lifecycle.soh()
+    aging.soh_percent = aging.soh_fraction * 100.0
+    aging.fec_cum = float(state.get("fec_cum", 0.0))
+    aging.cumulative_cal_seconds = float(state.get("cumulative_calendar_seconds", 0.0))
+    aging.resistance_growth = float(state.get("resistance_growth", 0.0))
     aging.eff_charge = battery_config.charge_efficiency
     aging.eff_discharge = battery_config.discharge_efficiency
-    aging.cumulative_cycle_deg = 0.0
-    aging.cumulative_cal_deg = 0.0
+    if battery_config.enable_resistance_fade and aging.resistance_growth:
+        aging.eff_charge, aging.eff_discharge = resistance_to_efficiency(
+            aging.resistance_growth, aging.eff_charge, aging.eff_discharge
+        )
+    aging.cumulative_cycle_deg = float(state.get("cumulative_cycle_degradation", 0.0))
+    aging.cumulative_cal_deg = float(state.get("cumulative_calendar_degradation", 0.0))
     aging.n_replacements += 1
     aging.replaced_capacity_wh += battery_config.nominal_energy_wh
 
-    battery_energy_wh = battery_config.nominal_energy_wh * battery_config.max_soc
+    battery_energy_wh = battery_config.nominal_energy_wh * aging.soh_fraction * battery_config.max_soc
     replacement_energy_added = battery_energy_wh
-    lifecycle.reset()
 
     out.replaced[step_index] = True
     out.replaced_capacity[step_index] = battery_config.nominal_energy_wh
     out.columns["Battery_Energy"][step_index] = battery_energy_wh
     out.columns["Battery_SOC_Normalized"][step_index] = 1.0
     out.columns["Battery_SOC_Absolute"][step_index] = battery_config.max_soc
-    out.columns["Battery_SOH"][step_index] = 100.0
+    out.columns["Battery_SOH"][step_index] = aging.soh_percent
     out.columns["Battery_PV_Origin_Energy_End"][step_index] = 0.0
     out.columns["Battery_Grid_Origin_Energy_End"][step_index] = 0.0
     out.columns["Battery_Replacement_Energy_Removed"][step_index] = replacement_energy_removed / hours_per_step
@@ -1624,31 +1808,31 @@ def _dispatch_no_battery_vectorized(
     # here is algebraically equivalent but differs by one ULP at low load.
     pv_production_wh = pv_dc_wh - clipping_loss_dc_wh - conversion_loss_wh
 
-    # Inverter_Loss is PV_Direct_Inverter_Loss when there is no battery: it is
-    # divided once and assigned twice. On the reduced summary buffer the
-    # second assignment writes the array the first one already filled, which
-    # is what makes sharing it safe: both names carry the same values.
-    curtailment_w = clipping_loss_dc_wh / hours_per_step
-    grid_export_w = grid_export_wh / hours_per_step
-    conversion_w = conversion_loss_wh / hours_per_step
+    # Inverter_Loss is PV_Direct_Inverter_Loss when there is no battery. The
+    # reduced summary buffer holds both names in one array.
+    def store(name: str, energy_wh: np.ndarray) -> None:
+        # Divided into the row itself, without an array in between.
+        np.divide(energy_wh, hours_per_step, out=out.columns[name][steps])
 
-    out.columns["PV_DC"][steps] = pv_dc_wh / hours_per_step
-    out.columns["PV_Production"][steps] = pv_production_wh / hours_per_step
-    out.columns["Houseload"][steps] = load_wh / hours_per_step
-    out.columns["PV_Delta"][steps] = (pv_production_wh - load_wh) / hours_per_step
-    out.columns["Import_From_Grid"][steps] = grid_import_wh / hours_per_step
+    store("PV_DC", pv_dc_wh)
+    store("PV_Production", pv_production_wh)
+    store("Houseload", load_wh)
+    store("PV_Delta", pv_production_wh - load_wh)
+    store("Import_From_Grid", grid_import_wh)
     out.columns["Battery_SOH"][steps] = 100.0
     out.columns["T_cell"][steps] = temperature_values[steps]
 
-    out.columns["PV_DC_To_Inverter"][steps] = (pv_dc_wh - clipping_loss_dc_wh) / hours_per_step
-    out.columns["PV_DC_Curtailed"][steps] = curtailment_w
-    out.columns["PV_AC_To_Load"][steps] = pv_ac_to_load_wh / hours_per_step
-    out.columns["PV_AC_Export"][steps] = grid_export_w
-    out.columns["PV_Direct_Inverter_Loss"][steps] = conversion_w
-    out.columns["Inverter_Night_Consumption"][steps] = (
-        0.0 if night_consumption_wh is None else night_consumption_wh / hours_per_step
-    )
-    out.columns["Inverter_Loss"][steps] = conversion_w
+    store("PV_DC_To_Inverter", pv_dc_wh - clipping_loss_dc_wh)
+    store("PV_DC_Curtailed", clipping_loss_dc_wh)
+    store("PV_AC_To_Load", pv_ac_to_load_wh)
+    store("PV_AC_Export", grid_export_wh)
+    store("PV_Direct_Inverter_Loss", conversion_loss_wh)
+    if night_consumption_wh is None:
+        out.columns["Inverter_Night_Consumption"][steps] = 0.0
+    else:
+        store("Inverter_Night_Consumption", night_consumption_wh)
+    if out.columns["Inverter_Loss"] is not out.columns["PV_Direct_Inverter_Loss"]:
+        store("Inverter_Loss", conversion_loss_wh)
     if battery_config.has_site_limit and not defer_site_limit:
         if _float_site_limits(battery_config):
             _apply_site_limits_to_steps(
@@ -1770,6 +1954,57 @@ def _mean(values: np.ndarray) -> float:
     return float(np.mean(values))
 
 
+class _ByIdentity:
+    """A cache key for a large immutable value: equal only to the same object, which it keeps alive."""
+
+    __slots__ = ("value",)
+
+    def __init__(self, value: Any) -> None:
+        self.value = value
+
+    def __hash__(self) -> int:
+        return id(self.value)
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, _ByIdentity) and self.value is other.value
+
+
+@functools.lru_cache(maxsize=8)
+def _vehicle_period_arrays(
+    schedule: VehicleSchedule,
+    period_labels: _ByIdentity,
+    charge_periods: Tuple[str, ...],
+    discharge_periods: Tuple[str, ...],
+    export_periods: Tuple[str, ...],
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """The vehicle's charge, discharge and export steps, and what charging lies ahead of each step.
+
+    Read-only, and the same for every project year and for the households
+    that share a schedule, so they are kept for the last few.
+    """
+    n_steps = len(schedule.plugged)
+    charge = np.zeros(n_steps, dtype=np.bool_)
+    discharge = np.ones(n_steps, dtype=np.bool_)
+    export = np.zeros(n_steps, dtype=np.bool_)
+    if charge_periods:
+        charge = np.isin(period_labels.value, charge_periods)
+    if discharge_periods:
+        discharge = np.isin(period_labels.value, discharge_periods)
+    if export_periods:
+        export = np.isin(period_labels.value, export_periods)
+    charge_mask = charge if charge_periods else None
+    arrays = (
+        charge,
+        discharge,
+        export,
+        _vehicle_charge_ahead(schedule.steps_to_departure, charge_mask),
+        _vehicle_charge_steps_ahead(schedule.steps_to_departure, charge_mask),
+    )
+    for array in arrays:
+        array.setflags(write=False)
+    return arrays
+
+
 def _apply_daily_degradation(
     aging: _AgingState,
     lifecycle: DegradationLifecycle,
@@ -1789,6 +2024,7 @@ def _apply_daily_degradation(
     pv_origin_energy_wh: float,
     grid_origin_energy_wh: float,
     battery_energy_beginning: float,
+    surroundings_c: float,
     replacement_skipped_by: Optional[str] = None,
     keep_record: bool = True,
 ) -> Tuple[float, float, float]:
@@ -1803,7 +2039,9 @@ def _apply_daily_degradation(
 
     The period's SOC and cell-temperature endpoints become the next starting
     boundary; a replacement moves that endpoint to the fresh pack's
-    max SOC, since the recorded state was rewritten to match.
+    max SOC, since the recorded state was rewritten to match, and to
+    ``surroundings_c``, the temperature around the pack in the closing step:
+    the new pack has carried no current yet.
 
     ``replacement_skipped_by`` names the rule that skips this period's
     end-of-life swap, one of the skip reasons of :data:`END_OF_LIFE_REASONS`
@@ -1817,18 +2055,16 @@ def _apply_daily_degradation(
     the period's close, and so does a kept pack's period that closes at zero
     health; a retired pack is never replaced.
     """
-    period_steps = len(soc_absolute_day)
-    period_seconds = period_steps * hours_per_step * 3600.0
-    dt_days = period_seconds / 86400.0
     day_end_soc_absolute = float(soc_absolute_day[-1])
     day_end_t_cell = float(t_cell_day[-1])
 
     # np.mean is add.reduce over the size; doing it directly skips ~4 us of
     # wrapper per call and returns the same bits.
     mean_soc_abs = _mean(soc_absolute_day)
-    mean_t_cell = _mean(t_cell_day)
-
-    degradation_step = lifecycle.step(
+    degradation_step = _age_one_period(
+        aging,
+        lifecycle,
+        battery_config,
         DegradationDay(
             soc=soc_absolute_day,
             time_ticks=time_ticks,
@@ -1839,32 +2075,9 @@ def _apply_daily_degradation(
             start_temperature_c=aging.day_start_t_cell,
             finalize_cycles=finalize_cycles,
             soc_mean=mean_soc_abs,
-            temperature_mean_c=mean_t_cell,
-        )
+            temperature_mean_c=_mean(t_cell_day),
+        ),
     )
-    aging.soh_fraction = degradation_step.soh_fraction
-    aging.soh_percent = aging.soh_fraction * 100.0
-    # The lifecycle reports the installed pack's running total, so the day's
-    # own rainflow count is the increment over yesterday's total. Taking it
-    # here, before the replacement check below can zero the pack counter, is
-    # what keeps a retired pack's final part-period in the lifetime figure.
-    aging.fec_lifetime += degradation_step.fec - aging.fec_cum
-    aging.fec_cum = degradation_step.fec
-    calendar_seconds_before = aging.cumulative_cal_seconds
-    aging.cumulative_cal_seconds = degradation_step.calendar_seconds
-    aging.cumulative_cycle_deg += degradation_step.cycle_degradation
-    aging.cumulative_cal_deg += degradation_step.calendar_degradation
-
-    if battery_config.enable_resistance_fade:
-        _apply_resistance_fade(
-            aging,
-            battery_config,
-            degradation_step.cycle_records,
-            mean_t_cell=mean_t_cell,
-            mean_soc_absolute=mean_soc_abs,
-            dt_days=dt_days,
-            calendar_seconds_before=calendar_seconds_before,
-        )
 
     reached_end_of_life = aging.soh_fraction <= battery_config.eol_percentage
     skipped_action = battery_config.skipped_replacement_action
@@ -1901,6 +2114,7 @@ def _apply_daily_degradation(
                 battery_energy_beginning=battery_energy_beginning,
             )
         )
+        day_end_t_cell = surroundings_c
         aging.past_end_of_life = False
     else:
         cycle_degradation_for_row = degradation_step.cycle_degradation
@@ -1993,30 +2207,35 @@ def _build_summary_row(
     final_soh_percent: float,
     n_replacements: int,
     replaced_capacity_wh: float,
+    column_sums: Optional[Mapping[str, float]] = None,
 ) -> Tuple[Dict[str, float], float]:
     """Summarise a completed run, returning ``(summary_row, total_pv_wh)``.
 
     ``total_pv`` is both a summary row and a separate public return value, so
     it is computed once here and handed back rather than recomputed.
+    ``column_sums`` are the :func:`_column_sums` of ``buffers``, when the
+    caller has them.
     """
-    total_pv = np.sum(buffers.columns["PV_Production"]) * hours_per_step
-    total_load = np.sum(buffers.columns["Houseload"]) * hours_per_step
-    total_sell = np.sum(buffers.columns["PV_AC_Export"]) * hours_per_step
+
+    def total(name: str) -> np.float64:
+        return np.float64(np.sum(buffers.columns[name]) if column_sums is None else column_sums[name])
+
+    total_pv = total("PV_Production") * hours_per_step
+    total_load = total("Houseload") * hours_per_step
+    total_sell = total("PV_AC_Export") * hours_per_step
     for source in ("Battery_AC_Export", "Vehicle_AC_Export"):
-        total_sell += np.sum(buffers.columns[source]) * hours_per_step
-    total_import = np.sum(buffers.columns["Import_From_Grid"]) * hours_per_step
+        total_sell += total(source) * hours_per_step
+    total_import = total("Import_From_Grid") * hours_per_step
     # The home meter also serves a vehicle charger; what the vehicle returns
     # to the house is already in the house load (#503).
     demand = total_load
     if "PV_AC_To_Vehicle" in buffers.columns:
         demand = demand + hours_per_step * (
-            np.sum(buffers.columns["PV_AC_To_Vehicle"])
-            + np.sum(buffers.columns["Grid_AC_To_Vehicle"])
-            - np.sum(buffers.columns["Vehicle_AC_To_Load"])
+            total("PV_AC_To_Vehicle") + total("Grid_AC_To_Vehicle") - total("Vehicle_AC_To_Load")
         )
 
     percentage_imported = (total_import / demand * 100) if demand > 0 else 0
-    unserved = np.sum(buffers.columns["Site_Load_Unserved"]) * hours_per_step
+    unserved = total("Site_Load_Unserved") * hours_per_step
     percentage_unserved = (unserved / demand * 100) if demand > 0 else 0
 
     summary = {
@@ -2078,7 +2297,7 @@ def _resolve_dispatch_day(execution_backend: str) -> Any:
     return require_numba_dispatch_day()
 
 
-def _resolve_packed_day(dispatch_day: Any) -> Optional[Callable[[List[Any]], None]]:
+def _resolve_packed_day(dispatch_day: Any) -> Optional[Callable[[Sequence[Any]], None]]:
     """The callable that runs a span's packing of ``_day_arguments`` on *dispatch_day*'s backend.
 
     None for any other callable, a test's stand-in for one, which then gets
@@ -2126,7 +2345,7 @@ class _CoreRun:
     controller_instructions: Optional[DispatchInstructions] = None
     vehicle_carry: Optional[VehicleCarry] = None
     vehicle_end_of_life_events: Tuple[EndOfLifeEvent, ...] = ()
-    vehicle_degradation_tracking: List[Dict[str, Any]] = field(default_factory=list)
+    vehicle_degradation_tracking: Sequence[Dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass(frozen=True, slots=True)
@@ -2183,7 +2402,10 @@ class SimulationSummary:
     ledger_schema_version: str = LEDGER_SCHEMA_VERSION
     vehicle_carry: Optional[VehicleCarry] = None
     vehicle_end_of_life_events: Tuple[EndOfLifeEvent, ...] = ()
-    vehicle_degradation_tracking: List[Dict[str, Any]] = field(default_factory=list)
+    vehicle_degradation_tracking: Sequence[Dict[str, Any]] = field(default_factory=list)
+    # The lowest health an end-of-life check of the span saw, before any swap;
+    # None when the span aged no pack.
+    lowest_soh_percent: Optional[float] = None
 
 
 def frame_replaced_capacity_wh(results_df: pd.DataFrame) -> float:
@@ -2266,7 +2488,8 @@ def _build_simulation_summary(
     buffers = core.buffers
     aging = core.aging
     columns = buffers.column_arrays()
-    column_sums = _column_sums(columns)
+    # About half of the rows are a vehicle's, and reading them costs most of all: their memory is not touched before.
+    column_sums = _column_sums(columns, _VEHICLE_COLUMNS if core.vehicle_carry is None else frozenset())
 
     summary_row, total_pv = _build_summary_row(
         buffers,
@@ -2274,6 +2497,7 @@ def _build_simulation_summary(
         final_soh_percent=aging.soh_percent,
         n_replacements=aging.n_replacements,
         replaced_capacity_wh=aging.replaced_capacity_wh,
+        column_sums=column_sums,
     )
 
     final_state = None
@@ -2317,6 +2541,7 @@ def _build_simulation_summary(
         end_of_life_events=tuple(aging.end_of_life_events),
         weighted_sums=weighted_column_sums(columns, weights),
         in_service_t_cell_sum=float(np.sum(columns["T_cell"][: retiring + 1])) if retiring is not None else None,
+        lowest_soh_percent=float(aging.lowest_soh_percent) if core.degradation_periods > 0 else None,
     )
 
 
@@ -2564,7 +2789,7 @@ def _simulate_core(
             )
         if inverter_units is not None:
             raise ValueError("inverter_units need the per-step series, not aligned inputs")
-        _units = None
+        _units = aligned.inverter_units
         rng = aligned.index
         _pv_dc_vals = aligned.pv_dc_w
         _load_vals = aligned.load_w
@@ -2653,7 +2878,9 @@ def _simulate_core(
     out = (
         _PvOnlySummaryBuffers(n_steps, site_limited=battery_config.has_site_limit)
         if pv_only_summary
-        else _ResultBuffers(n_steps)
+        else _ResultBuffers(
+            n_steps, _year_memory.take(n_steps) if summary_only and has_battery and vehicle_config is None else None
+        )
     )
     if has_battery and battery_soh_decimal > 0.0:
         degradation_day_start_soc = min(
@@ -2816,14 +3043,24 @@ def _simulate_core(
         from breos.vehicle.lifecycle import VehicleLifecycle
         from breos.weather import build_battery_temperature_series
 
-        vehicle_temp = build_battery_temperature_series(
-            vehicle_config.battery_temperature if vehicle_temperature_series is None else "weather",
+        known_temp = _values_on_index(
+            vehicle_temperature_series
+            if vehicle_temperature_series is not None or vehicle_config.battery_temperature != "weather"
+            else pd.Series(_temp_vals, index=rng),
             rng,
-            weather_df=pd.DataFrame({"temp_air": _temp_vals}, index=rng)
-            if vehicle_temperature_series is None
-            else pd.DataFrame({"temp_air": vehicle_temperature_series}),
-            indoor_model={"enabled": False},
-        ).to_numpy(dtype=float)
+        )
+        vehicle_temp = (
+            known_temp
+            if known_temp is not None
+            else build_battery_temperature_series(
+                vehicle_config.battery_temperature if vehicle_temperature_series is None else "weather",
+                rng,
+                weather_df=pd.DataFrame({"temp_air": _temp_vals}, index=rng)
+                if vehicle_temperature_series is None
+                else pd.DataFrame({"temp_air": vehicle_temperature_series}),
+                indoor_model={"enabled": False},
+            ).to_numpy(dtype=float)
+        )
         vehicle_ticks, vehicle_ticks_per_second = _datetime_index_ticks(rng)
         initial_vehicle_soh = 1.0 if vehicle_carry is None else vehicle_carry.soh_fraction
         if not math.isfinite(initial_vehicle_soh) or not 0.0 <= initial_vehicle_soh <= 1.0:
@@ -2869,9 +3106,6 @@ def _simulate_core(
             initial_temperature=float(vehicle_temp[0]),
             rainflow_kernel=_resolve_rainflow_kernel(execution_backend),
         )
-        charge_v = np.zeros(n_steps, dtype=np.bool_)
-        discharge_v = np.ones(n_steps, dtype=np.bool_)
-        export_v = np.zeros(n_steps, dtype=np.bool_)
         if vehicle_config.charge_periods or vehicle_config.discharge_periods or vehicle_config.export_periods:
             if vehicle_tariff is None or not vehicle_tariff.index.equals(rng):
                 raise ValueError(
@@ -2884,16 +3118,13 @@ def _simulate_core(
             ) - set(vehicle_tariff.schedule.periods)
             if unknown:
                 raise ValueError(f"unknown vehicle tariff periods: {sorted(unknown)}")
-            charge_v = np.isin(vehicle_tariff.period_labels, vehicle_config.charge_periods)
-            if vehicle_config.discharge_periods:
-                discharge_v = np.isin(vehicle_tariff.period_labels, vehicle_config.discharge_periods)
-            if vehicle_config.mode == "v2g":
-                export_v = np.isin(vehicle_tariff.period_labels, vehicle_config.export_periods)
-        charge_mask_v = charge_v if vehicle_config.charge_periods else None
-        ahead_v = _vehicle_charge_ahead(vehicle_schedule.steps_to_departure, charge_mask_v)
-        steps_v = _vehicle_charge_steps_ahead(vehicle_schedule.steps_to_departure, charge_mask_v)
-        for array in (charge_v, discharge_v, ahead_v, export_v, steps_v):
-            array.setflags(write=False)
+        charge_v, discharge_v, export_v, ahead_v, steps_v = _vehicle_period_arrays(
+            vehicle_schedule,
+            _ByIdentity(None if vehicle_tariff is None else vehicle_tariff.period_labels),
+            tuple(vehicle_config.charge_periods),
+            tuple(vehicle_config.discharge_periods),
+            tuple(vehicle_config.export_periods) if vehicle_config.mode == "v2g" else (),
+        )
         vehicle_state = dict(
             vehicle_config=vehicle_config,
             vehicle_schedule=vehicle_schedule,
@@ -2947,16 +3178,10 @@ def _simulate_core(
             vehicle_retired=vehicle_lifecycle.retired,
         )
 
-    def dispatch_vehicle_only(lo: int, hi: int) -> None:
+    def vehicle_only_day() -> Dict[str, Any]:
         # House rows have already been filled by the unchanged vectorised
         # PV-only path. The shared day loop then dispatches only the vehicle.
-        dispatch_day(
-            out,
-            _pv_dc_vals,
-            _load_vals,
-            _temp_vals,
-            lo,
-            hi,
+        return dict(
             battery_config=battery_config,
             battery_soh_decimal=battery_soh_decimal,
             Battery_Energy_Wh=0.0,
@@ -2974,6 +3199,99 @@ def _simulate_core(
             curve_rows=_own_curve_rows,
             stationary_active=False,
             **vehicle_state,
+        )
+
+    def dispatch_vehicle_only(lo: int, hi: int) -> None:
+        dispatch_day(out, _pv_dc_vals, _load_vals, _temp_vals, lo, hi, **vehicle_only_day())
+
+    def pack_vehicle_only(lo: int) -> Tuple[Any, ...]:
+        return _day_arguments(out, _pv_dc_vals, _load_vals, _temp_vals, lo, n_steps, **vehicle_only_day())
+
+    def build_vehicle_span(stationary: Optional[DegradationLifecycle]) -> Optional["VehicleSpan"]:
+        """The compiled pass over whole days, or None where the loop below runs every day."""
+        if vehicle_config is None or vehicle_lifecycle is None or execution_backend != "numba":
+            return None
+        from breos._numba_dispatch import _dispatch_day_numba, _run_vehicle_span_numba
+        from breos._vehicle_span import VehicleSpan
+
+        # A test's stand-in for the dispatch gets the per-day call it was written for.
+        if dispatch_day is not _dispatch_day_numba or not VehicleSpan.supports(
+            vehicle_lifecycle, stationary, aging, has_battery=has_battery, step_seconds=hours_per_step * 3600.0
+        ):
+            return None
+        return VehicleSpan(
+            run_kernel=_run_vehicle_span_numba,
+            vehicle_config=vehicle_config,
+            vehicle_lifecycle=vehicle_lifecycle,
+            vehicle_temperature=vehicle_temp,
+            allow_terminal_replacement=vehicle_allow_terminal_replacement,
+            years_after_span=vehicle_replacement_years_after_span,
+            index=rng,
+            steps_per_day=steps_per_day,
+            hours_per_step=hours_per_step,
+            finalize=finalize_degradation,
+            battery_config=battery_config,
+            aging=None if stationary is None else aging,
+            lifecycle=stationary,  # type: ignore[arg-type]  # supports() checked it
+            keep_battery_records=not summary_only,
+        )
+
+    def build_battery_span() -> Optional["BatterySpan"]:
+        """The compiled pass over ordinary days, or None where the loop below runs every day."""
+        if session is not None or vehicle_config is not None or execution_backend != "numba":
+            return None
+        from breos._battery_span import BatterySpan, SpanBattery
+        from breos._numba_dispatch import _dispatch_day_numba, _run_battery_span_numba
+
+        step_seconds = hours_per_step * 3600.0
+        # A test's stand-in for the dispatch gets the per-day call it was written for.
+        if dispatch_day is not _dispatch_day_numba or not SpanBattery.supports(
+            degradation_lifecycle, aging, steps_per_day=steps_per_day, step_seconds=step_seconds
+        ):
+            return None
+        return BatterySpan(
+            run_kernel=_run_battery_span_numba,
+            battery=SpanBattery(
+                battery_config,
+                aging,
+                degradation_lifecycle,  # type: ignore[arg-type]  # supports() checked it
+                n_steps=n_steps,
+                steps_per_day=steps_per_day,
+                step_seconds=step_seconds,
+            ),
+            index=rng,
+            steps_per_day=steps_per_day,
+            step_seconds=step_seconds,
+            finalize=finalize_degradation,
+            keep_records=not summary_only,
+        )
+
+    def build_planner_span() -> Optional["PlannerSpan"]:
+        """The compiled pass over a daily planner's plain days, or None where the loop below runs every day."""
+        if session is None or execution_backend != "numba":
+            return None
+        from breos._numba_dispatch import _dispatch_day_numba, _run_planner_span_numba
+        from breos._planner_span import PlannerSpan
+
+        if dispatch_day is not _dispatch_day_numba or not PlannerSpan.supports(
+            session, battery_config, aging, degradation_lifecycle, hours_per_step * 3600.0
+        ):
+            return None
+        return PlannerSpan(
+            run_kernel=_run_planner_span_numba,
+            session=session,
+            battery_config=battery_config,
+            aging=aging,
+            lifecycle=degradation_lifecycle,  # type: ignore[arg-type]  # supports() checked it
+            index=rng,
+            steps_per_day=steps_per_day,
+            hours_per_step=hours_per_step,
+            pv_dc_w=_pv_dc_vals,
+            load_w=_load_vals,
+            temperature_c=_temp_vals,
+            cap_wh=cap_wh,
+            finalize=finalize_degradation,
+            keep_records=not summary_only,
         )
 
     session: Optional[_ControllerSession] = None
@@ -3025,10 +3343,19 @@ def _simulate_core(
             defer_site_limit=vehicle_config is not None,
         )
         if vehicle_config is not None:
-            for lo in range(0, n_steps, steps_per_day):
+            vehicle_span = build_vehicle_span(None)
+            lo = 0
+            while lo < n_steps:
+                if vehicle_span is not None:
+                    # Returns at a day it dispatched and Python must close.
+                    lo = vehicle_span.advance(lo, pack_vehicle_only(lo), degradation_tracking)
+                    if lo == n_steps:
+                        break
                 hi = min(lo + steps_per_day, n_steps)
-                dispatch_vehicle_only(lo, hi)
+                if vehicle_span is None:
+                    dispatch_vehicle_only(lo, hi)
                 close_vehicle_day(lo, hi)
+                lo = hi
         return _CoreRun(
             buffers=out,
             rng=rng,
@@ -3103,15 +3430,91 @@ def _simulate_core(
     # state reaches derived arguments, and a controller can rebind the
     # instructions' scalars each day; both pack every day.
     run_packed = _resolve_packed_day(dispatch_day) if session is None and vehicle_config is None else None
-    packed: Optional[List[Any]] = None
+    packed: Optional[Tuple[Any, ...]] = None
+
+    def pack_span(lo: int) -> Tuple[Any, ...]:
+        """The arguments of the compiled passes from step ``lo``, at the present state."""
+        return _day_arguments(
+            out,
+            _pv_dc_vals,
+            _load_vals,
+            _temp_vals,
+            lo,
+            n_steps,
+            battery_soh_decimal=battery_soh_decimal,
+            Battery_Energy_Wh=Battery_Energy_Wh,
+            Battery_PV_Origin_Energy_Wh=Battery_PV_Origin_Energy_Wh,
+            Battery_Grid_Origin_Energy_Wh=Battery_Grid_Origin_Energy_Wh,
+            eff_charge=eff_charge,
+            eff_discharge=eff_discharge,
+            **span_dispatch,
+            **vehicle_state,
+        )
+
+    battery_span = build_battery_span()
+    vehicle_span = build_vehicle_span(degradation_lifecycle)
+    planner_span = build_planner_span()
+    dispatch_segment = dispatch_day
+    if planner_span is not None:
+        from breos._numba_dispatch import _dispatch_planner_day_numba as dispatch_segment
     window_start = 0
     while window_start < n_steps:
+        if planner_span is not None and not aging.retired and planner_span.ready(window_start):
+            assert session is not None
+            session.hand_over(window_start)
+            opened = planner_span.advance(window_start, pack_span(window_start), degradation_tracking)
+            if opened > window_start:
+                degradation_periods += (opened - window_start) // steps_per_day
+                window_start = opened
+                battery_soh_decimal, eff_charge, eff_discharge = (
+                    aging.soh_fraction,
+                    aging.eff_charge,
+                    aging.eff_discharge,
+                )
+                Battery_Energy_Wh = float(out.columns["Battery_Energy"][opened - 1])
+                Battery_PV_Origin_Energy_Wh = float(out.columns["Battery_PV_Origin_Energy_End"][opened - 1])
+                Battery_Grid_Origin_Energy_Wh = float(out.columns["Battery_Grid_Origin_Energy_End"][opened - 1])
+                if window_start == n_steps:
+                    break
+        # A compiled pass closes the ordinary days, and returns with the first other one dispatched.
+        dispatched = vehicle_span is not None or (battery_span is not None and not aging.retired)
+        if dispatched:
+            if vehicle_span is not None and aging.retired:
+                _dispatch_no_battery_vectorized(
+                    out,
+                    _pv_dc_vals,
+                    _load_vals,
+                    _temp_vals,
+                    battery_config=battery_config,
+                    hours_per_step=hours_per_step,
+                    cap_wh=cap_wh,
+                    steps=slice(window_start, n_steps),
+                    ac_derate=_derate_vals,
+                    curve_rows=_curve_rows,
+                    span_chain=ac_pv_chain,
+                    execution_backend=execution_backend,
+                    defer_site_limit=True,
+                )
+                span_arguments = pack_vehicle_only(window_start)
+            else:
+                span_arguments = pack_span(window_start)
+            compiled_span = cast(Union["VehicleSpan", "BatterySpan"], vehicle_span or battery_span)
+            opened = compiled_span.advance(window_start, span_arguments, degradation_tracking)
+            degradation_periods += -(-(opened - window_start) // steps_per_day)
+            window_start = opened
+            if window_start == n_steps:
+                break
         window_end = min(window_start + steps_per_day, n_steps)
         # Without a controller a window is one dispatch call. With one, a
         # civil-day start inside the window splits it (ADR 0002 A11): each
         # segment continues from the previous segment's stored energy and
         # origins, and health stays fixed until the window closes below.
         segment_start = window_start
+        if dispatched:
+            segment_start = window_end
+            Battery_Energy_Wh = float(out.columns["Battery_Energy"][window_end - 1])
+            Battery_PV_Origin_Energy_Wh = float(out.columns["Battery_PV_Origin_Energy_End"][window_end - 1])
+            Battery_Grid_Origin_Energy_Wh = float(out.columns["Battery_Grid_Origin_Energy_End"][window_end - 1])
         while segment_start < window_end:
             if session is None:
                 segment_end = window_end
@@ -3124,6 +3527,8 @@ def _simulate_core(
             if aging.retired:
                 # A retired pack neither charges nor discharges, whatever the
                 # instructions say: the steps are the PV-only system's.
+                # They leave most rows alone, which must then be zero.
+                cast(_ResultBuffers, out).matrix[:, segment_start:segment_end] = 0.0
                 _dispatch_no_battery_vectorized(
                     out,
                     _pv_dc_vals,
@@ -3144,10 +3549,7 @@ def _simulate_core(
                     dispatch_vehicle_only(segment_start, segment_end)
             elif packed is not None:
                 assert run_packed is not None
-                _restate_day(
-                    packed,
-                    segment_start,
-                    segment_end,
+                day = _day_state(
                     Battery_Energy_Wh,
                     Battery_PV_Origin_Energy_Wh,
                     Battery_Grid_Origin_Energy_Wh,
@@ -3155,6 +3557,7 @@ def _simulate_core(
                     eff_charge,
                     eff_discharge,
                 )
+                packed = (packed[0], segment_start, segment_end, day, *packed[4:])
                 run_packed(packed)
             else:
                 day_state: Dict[str, Any] = dict(
@@ -3168,12 +3571,10 @@ def _simulate_core(
                     **vehicle_state,
                 )
                 if run_packed is None:
-                    dispatch_day(out, _pv_dc_vals, _load_vals, _temp_vals, segment_start, segment_end, **day_state)
+                    dispatch_segment(out, _pv_dc_vals, _load_vals, _temp_vals, segment_start, segment_end, **day_state)
                 else:
-                    packed = list(
-                        _day_arguments(
-                            out, _pv_dc_vals, _load_vals, _temp_vals, segment_start, segment_end, **day_state
-                        )
+                    packed = _day_arguments(
+                        out, _pv_dc_vals, _load_vals, _temp_vals, segment_start, segment_end, **day_state
                     )
                     run_packed(packed)
             if session is not None:
@@ -3223,6 +3624,7 @@ def _simulate_core(
             pv_origin_energy_wh=Battery_PV_Origin_Energy_Wh,
             grid_origin_energy_wh=Battery_Grid_Origin_Energy_Wh,
             battery_energy_beginning=battery_energy_beginning,
+            surroundings_c=float(_temp_vals[last_step]),
             replacement_skipped_by=_replacement_skipped_by(
                 battery_config,
                 final_period=window_end == n_steps,
@@ -3390,7 +3792,7 @@ class _DetailedRun:
     controller_instructions: Optional[DispatchInstructions]
     vehicle_carry: Optional[VehicleCarry] = None
     vehicle_end_of_life_events: Tuple[EndOfLifeEvent, ...] = ()
-    vehicle_degradation_tracking: List[Dict[str, Any]] = field(default_factory=list)
+    vehicle_degradation_tracking: Sequence[Dict[str, Any]] = field(default_factory=list)
 
 
 def _simulate_detailed_run(
@@ -3418,7 +3820,7 @@ def _simulate_detailed_run(
         controller_instructions=core.controller_instructions,
         vehicle_carry=core.vehicle_carry,
         vehicle_end_of_life_events=core.vehicle_end_of_life_events,
-        vehicle_degradation_tracking=core.vehicle_degradation_tracking,
+        vehicle_degradation_tracking=list(core.vehicle_degradation_tracking),
     )
 
 

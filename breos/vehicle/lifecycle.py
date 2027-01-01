@@ -9,11 +9,12 @@ from __future__ import annotations
 
 import math
 from dataclasses import replace
-from typing import Any, Callable, Mapping
+from typing import Callable, Mapping
 
 import numpy as np
 import pandas as pd
 
+from breos._vehicle_span import DailyRecords
 from breos.battery import EndOfLifeEvent, _mean
 from breos.degradation.native import (
     _get_degradation_params,
@@ -50,6 +51,7 @@ def _build_vehicle_lifecycle(
             initial_state=state,
             initial_fec=float(state.get("fec_cum", 0.0)),
             initial_calendar_seconds=float(state.get("cumulative_calendar_seconds", 0.0)),
+            compiled=rainflow_kernel is not None,
         )
     check_carried_calendar_model(state, config.calendar_model, "vehicle")
     if (
@@ -111,7 +113,7 @@ class VehicleLifecycle:
         self.history = [] if carry is None else list(carry.end_of_life_events)
         self.elapsed_steps = 0 if carry is None else carry.elapsed_steps
         self.events: list[EndOfLifeEvent] = []
-        self.tracking: list[dict[str, Any]] = []
+        self.tracking = DailyRecords()
 
     def _settle(self) -> float:
         terminal = self.lifecycle.finalize_cycles()

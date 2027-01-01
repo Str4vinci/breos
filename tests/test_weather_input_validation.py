@@ -354,7 +354,7 @@ def test_finite_measured_noise_still_needs_poa_nan_cleanup(
 
     def capture(*args, **kwargs):
         poa = original(*args, **kwargs)
-        raw_poa.append(poa.copy())
+        raw_poa.append({name: np.array(values) for name, values in poa.items()})
         return poa
 
     monkeypatch.setattr(pvlib.irradiance, "get_total_irradiance", capture)
@@ -370,6 +370,6 @@ def test_finite_measured_noise_still_needs_poa_nan_cleanup(
             tiny_weather, porto_location, [array], transposition_model="reindl", diffuse_iam=diffuse_iam
         )
     assert np.isfinite(tiny_weather.to_numpy()).all()
-    assert raw_poa[0].loc[stamp, ["poa_global", "poa_diffuse", "poa_sky_diffuse"]].isna().all()
+    assert all(np.isnan(raw_poa[0][name][12]) for name in ("poa_global", "poa_diffuse", "poa_sky_diffuse"))
     assert np.isfinite(power).all()
     assert power.sum() > 0
