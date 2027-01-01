@@ -35,13 +35,14 @@ Battery over 20 years
 Economics, 20 years, EUR, 3 % discount rate
   Prices from               cost preset residential_pt
   Investment                    7788 EUR
-  Net present value             1538 EUR
+  Net present value             1012 EUR
   Discounted payback              18 years
   LCOE                         0.106 EUR/kWh
 ```
 
-Your last digits can differ: PVGIS updates its typical year from time to
-time. [Interpreting results](interpreting-results.md) explains each line.
+Your numbers can differ: PVGIS updates its typical year from time to time. For
+Porto, the year downloaded in December 2026 gives 5 % less PV energy than the one of
+July, and a net present value of 1012 instead of 1384 EUR. [Interpreting results](interpreting-results.md) explains each line.
 Results of BREOS 0.6.2 and earlier are not directly comparable; see
 [Migrating from BREOS 0.6.2](interpreting-results.md#migrating-from-breos-062).
 

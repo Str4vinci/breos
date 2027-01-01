@@ -102,16 +102,21 @@ each earlier default.
 
 0.9.1 is a bug-fix release.
 
+## 0.10.0
+
+0.10.0 adds trackers, used batteries and country prices.
+
+- Trackers brought level with fixed arrays: comparisons with measured data,
+  shading between trackers, and trackers in the optimizer and in
+  `breos.prepare_site`.
+- Used batteries, as the first battery or as a replacement.
+- Household cost presets for 25 European countries with their sources. Most
+  still have provisional prices.
+- Long studies that continue after an interruption, and faster runs.
+- Weather from NASA POWER for when PVGIS is down.
+
 ## Next releases
 
-- **0.10** — trackers, used batteries, and country prices.
-  - Already on `develop`: used batteries, household prices for 25 European
-    countries with their sources (most still have provisional prices), long
-    studies that continue after an interruption, and faster runs. See the
-    [CHANGELOG](CHANGELOG.md).
-  - Trackers brought level with fixed arrays: comparisons with measured data,
-    shading between trackers, and trackers in the optimizer and in
-    `breos.prepare_site`.
 - **0.11** — prices per time step, and support schemes.
   - Dynamic tariffs, demand response signals, and export decided from prices
     by the planner, for the home battery and the vehicle.

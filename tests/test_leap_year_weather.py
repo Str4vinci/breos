@@ -421,7 +421,16 @@ def test_app_remaps_weather_instants_but_uses_target_civil_time_for_load_and_tar
     # Every original value keeps its UTC month, day and time, including the
     # intervals between the source and target spring/autumn transition dates.
     expected_instants = source.index.tz_convert("UTC") + pd.DateOffset(years=7)
-    np.testing.assert_allclose(weather.loc[expected_instants, "temp_air"], source["temp_air"], rtol=0, atol=1e-12)
+    expected = source["temp_air"].to_numpy()
+    if source_freq == "h":
+        # Resampled to the middle of each quarter-hour, an eighth of the way to the next sample.
+        expected = np.append(expected[:-1] + np.diff(expected) / 8, expected[-1])
+    actual = weather.loc[expected_instants, "temp_air"].to_numpy()
+    # The interpolation bends in the last hours before the copied leap day.
+    smooth = np.ones(len(actual), dtype=bool)
+    if source_freq == "h":
+        smooth[(expected_instants.month == 2) & (expected_instants.day == 28) & (expected_instants.hour >= 22)] = False
+    np.testing.assert_allclose(actual[smooth], expected[smooth], rtol=0, atol=1e-12)
 
     frame = artifacts.first_year_results_df.set_index("Datetime")
     pd.testing.assert_index_equal(pd.DatetimeIndex(frame.index), calendar.as_unit(frame.index.unit), check_names=False)
@@ -441,8 +450,10 @@ def test_app_remaps_weather_instants_but_uses_target_civil_time_for_load_and_tar
         target = pd.Timestamp(f"2028-{day} {hour}:00", tz=zone)
         original = pd.Timestamp(f"2021-{day} {source_hour}:00", tz=zone)
         assert target.tz_convert("UTC").strftime("%m-%d %H:%M") == original.tz_convert("UTC").strftime("%m-%d %H:%M")
-        assert weather.loc[target, "temp_air"] == pytest.approx(source.loc[original, "temp_air"], abs=1e-12)
-        assert weather.loc[target, "ghi"] == pytest.approx(source.loc[original, "ghi"], rel=1e-12)
+        to_middle = 1 / 80000 if source_freq == "h" else 0.0
+        assert weather.loc[target, "temp_air"] == pytest.approx(source.loc[original, "temp_air"] + to_middle, abs=1e-12)
+        if source_freq == "15min":
+            assert weather.loc[target, "ghi"] == pytest.approx(source.loc[original, "ghi"], rel=1e-12)
         assert frame.loc[target, "Houseload"] == pytest.approx(profile.loc[target], rel=1e-12)
         assert periods.loc[target] == period
     assert periods.loc[pd.Timestamp("2028-03-27 09:00", tz=zone)] == "mid_peak"

@@ -51,7 +51,7 @@ Year 1 energy
 Economics, 20 years, EUR, 3 % discount rate
   Prices from               cost preset residential_pt
   Investment                    7788 EUR
-  Net present value             1538 EUR
+  Net present value             1012 EUR
   Discounted payback              18 years
 ```
 
@@ -82,8 +82,8 @@ print(f"NPV savings: {result['npv_savings']:.0f} EUR")
 ```
 
 `result()` returns a plain JSON-serializable dict. Money fields are in the
-currency recorded in `result["provenance"]["currency"]` (EUR for the bundled
-cost presets). The
+currency recorded in `result["provenance"]["currency"]` (each bundled cost
+preset uses its country's currency). The
 [configuration reference](https://breos.readthedocs.io/en/latest/getting-started/configuration.html)
 lists every option, and
 [interpreting results](https://breos.readthedocs.io/en/latest/getting-started/interpreting-results.html)

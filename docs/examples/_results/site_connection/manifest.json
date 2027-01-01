@@ -1,13 +1,13 @@
 {
  "case": "site_connection",
  "title": "Site import and export ratings in Porto",
- "breos_version": "0.9.1",
- "git_describe": "v0.9.1-262-g9ecf97d6",
- "generated_utc": "2026-12-24T16:38:03+00:00",
- "runtime_s": 3.0,
+ "breos_version": "0.10.0",
+ "git_describe": "v0.9.1-395-g19fb674e",
+ "generated_utc": "2026-12-30T19:41:04+00:00",
+ "runtime_s": 3.9,
  "cheap": true,
  "configs": {
-  "configs/examples/vehicle-to-grid-portugal.toml": "22e069aa55d7e3a51952c95bbde0994117ae39f3ebd6176b9b30a67f37cefdd8"
+  "configs/examples/vehicle-to-grid-portugal.toml": "cd9ea1ff859b09e730566cf43b909df8bdef3547d4de3988bfa6bd501bcfa46c"
  },
  "weather": {
   "validation/data/weather/porto_tmy_2005_2023_pvgis-sarah3.csv.gz": {
@@ -40,6 +40,6 @@
  "site_export_limit_kva": 1.5,
  "site_power_factor": 0.9,
  "files": {
-  "connections.csv": "30813955cd6ad4ae61923f0cef218bd41aee87bea1302b60c07b103fe09fd774"
+  "connections.csv": "1d353df4b7cae6fcc732f0e03c21c4edd5aa292f7b3909ec606c554d495491e5"
  }
 }

@@ -175,7 +175,7 @@ scenario and sweep a dotted key:
 schedule = "pt_mainland_2026_daily_bi"
 currency = "EUR"
 import_prices = { peak = 0.2310, off_peak = 0.1210 }
-export_prices = { all = 0.0500 }
+export_prices = { all = 0.0270 }
 
 [sweep]
 "tariff.import_prices.off_peak" = [0.1010, 0.1210, 0.1410]

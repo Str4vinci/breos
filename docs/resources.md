@@ -35,6 +35,7 @@ provided locally through `rlp_directory`; see [Load Profile Data](legal/load-pro
 |---|---|---|
 | [PVGIS online tool](https://joint-research-centre.ec.europa.eu/pvgis-online-tool_en) | EU/JRC solar resource data and PVGIS workflows. | BREOS can fetch PVGIS TMY data through pvlib; acknowledge PVGIS/JRC where required. |
 | [PVGIS data download](https://joint-research-centre.ec.europa.eu/photovoltaic-geographical-information-system-pvgis/pvgis-data-download_en) | PVGIS geodata and source/citation details. | Review the source-specific acknowledgement text. |
+| [NASA POWER](https://power.larc.nasa.gov/) | Typical and real weather years when PVGIS is unavailable. | Set `weather_provider = "nasa-power"`. The sunlight grid is about 100 km wide, and there is no terrain shading. |
 | [Open-Meteo Historical Weather API](https://open-meteo.com/en/docs/historical-weather-api) | Historical weather/reanalysis variables such as temperature, wind, and solar radiation. | Review current pricing/terms for commercial or high-volume use. |
 | [NREL NSRDB API](https://developer.nrel.gov/docs/solar/nsrdb/) | Satellite-derived solar radiation and meteorological data, especially for U.S. and covered regions. | Requires an API key for downloads. |
 | [Meteonorm API documentation](https://docs.meteonorm.com/api) | Licensed TMY, climate, forecast, and observation data workflows. | Commercial product; use with an appropriate Meteonorm license/API key. |

@@ -1,10 +1,10 @@
 {
  "case": "orientation",
  "title": "Array tilt and azimuth",
- "breos_version": "0.9.1",
- "git_describe": "v0.9.1-263-g0d6b796c-dirty",
- "generated_utc": "2026-12-24T20:06:47+00:00",
- "runtime_s": 222.3,
+ "breos_version": "0.10.0",
+ "git_describe": "v0.9.1-386-ga23113eb",
+ "generated_utc": "2026-12-30T17:49:17+00:00",
+ "runtime_s": 61.8,
  "cheap": false,
  "configs": {
   "configs/examples/pv-only.toml": "b05d6a251ee3a4b9a4510866f9268b740434280ced704f9e8e4654363c35c8b0"
@@ -138,8 +138,8 @@
   200
  ],
  "files": {
-  "orientations.csv": "582d782237f0074950b71c280ed99d52e12a3b0794d1c682e2fd57ea951acdda",
-  "fine.csv": "a3d1595c5ccf04ffecfb8342f0408e117c78f79464ca260e4dba951eab311f55",
-  "default.json": "7c384cd75d4958477b6a2c8362d51b1171d602f120941e476ea27f2ec86c434b"
+  "orientations.csv": "9c0f269961375a07df6dfe1bfe7eec86a2f2018d7df3ae863c4374a2a6c51025",
+  "fine.csv": "033436179385fdd36ca483efd63888c3d6fcdf6c3e9c3961898a8b66c368d3c0",
+  "default.json": "eb81150b004d8564688c7a3ee1c9b4a55c5481c1102001b6f17b8912c9975b96"
  }
 }

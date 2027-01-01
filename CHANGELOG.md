@@ -2,7 +2,12 @@
 
 All notable changes to BREOS are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
-## [Unreleased]
+## [0.10.0] - 2027-01-01
+
+BREOS 0.10.0 sizes and prepares systems on trackers, models used batteries, has
+cost presets for 25 European countries and lets long studies continue after an
+interruption. Many runs are faster. Runs with the Portuguese, German or Spanish
+cost preset give other financial results than in 0.9.1.
 
 ### Added
 
@@ -13,7 +18,8 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   PVGIS stays the default. NASA POWER has no terrain shading and a coarser
   sunlight grid; at seven sites its typical year gave 0 to 18 % less sunlight on a
   tilted surface. `breos.fetch_nasa_power_weather` returns the same weather.
-- The error of a failed PVGIS download names the ways to go on.
+- When a PVGIS download fails, the error lists the ways to continue: try again
+  later, set `weather_file` or use `weather_provider = "nasa-power"`.
 - `dual_axis_layout` describes a group of dual-axis trackers: the size of one
   tracker, the number of trackers and their spacing. They then shade each other
   when the sun is low. Without it, a dual-axis tracker stands alone, as before.
@@ -37,8 +43,10 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 - Cost presets for homes in Austria, Belgium (Flanders), France, Great Britain,
   the Netherlands and Switzerland: `residential_at`, `residential_be`,
   `residential_fr`, `residential_gb` (GBP), `residential_nl` and
-  `residential_ch` (CHF). They use the prices known for 2027 and name the
-  source and date of each price.
+  `residential_ch` (CHF). They use prices for 2027 where these are known and name
+  the source and date of each price. The PV price of `residential_fr` and the PV
+  and battery prices of `residential_be` are provisional, because their sources
+  do not state the VAT.
 - Provisional cost presets for homes in Denmark, Finland, Ireland, Italy,
   Luxembourg, Norway and Sweden. The PV or battery prices, or both, come from
   single sellers or comparison sites.
@@ -53,11 +61,13 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 - `[costs] battery_replacement_cost_fixed` adds a price to each battery
   replacement that does not depend on its size, such as labour. It is 0 by
   default. Until now a replacement could only cost the price per kWh, or a whole
-  price of your own.
+  price of your own. A whole price (`battery_replacement_cost`) replaces the
+  calculated one, so include the labour in it.
 - `[costs] inverter_cost_fixed` adds a price for each PV or hybrid inverter that
   does not depend on its size, and `battery_inverter_cost_fixed` the same for an
   AC-coupled battery's own inverter. `inverter_replacement_labour` adds the
-  labour of each inverter replacement. All three are 0 by default, in App, Monte
+  labour of each inverter replaced at the end of its own life, not of a battery
+  inverter replaced with its battery. All three are 0 by default, in App, Monte
   Carlo, sweeps, communities and the optimizer.
 - `battery_replacement_soh` replaces a worn battery with a used one, which brings
   its own age, use and resistance. It needs `battery_replacement_cost`, the price
@@ -77,7 +87,8 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   its workers.
 - `extend_search_horizon` scores the designs of a saved search again over a
   longer horizon, for example 30 years after 20. It simulates only the years
-  that change, 11 of 30 in this example, and each design's values are bit for
+  that change, 11 of 30 in this example (more with
+  `battery.replacement_min_remaining_years` above 1), and each design's values are bit for
   bit those of a new projection. It is not a new search: it adds no designs, and
   a new search over the longer horizon can find others. The extension writes its
   own file and only reads the saved one.
@@ -90,7 +101,8 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   interrupted sweep can continue: give the same command again. With
   `--extend-from FILE`, the saved file of the same sweep over fewer
   `projection_years`, and a new `--restart-file`, a sweep simulates only the
-  first year and the years that change, 12 of 30 after 20. The CSV is the same as
+  first year and the years that change, 12 of 30 after 20 (more with
+  `battery_replacement_min_remaining_years` above 1). The CSV is the same as
   that of a new sweep. A sweep with economic battery replacement, a vehicle or
   `daily_persistence` smart charging cannot be saved.
 - `breos montecarlo --restart-file FILE`, and `run_montecarlo(restart_file=...)`
@@ -98,7 +110,7 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   can continue: give the same command again. With `--extend-from FILE`
   (`extend_from`), the saved file of the same study over fewer years, and a new
   `--restart-file`, each run simulates only the years that change, 11 of 30 after
-  20, and draws weather and load only for the new years. With a `seed`, the
+  20 (more with `battery_replacement_min_remaining_years` above 1), and draws weather and load only for the new years. With a `seed`, the
   results are bit for bit those of a new study. A study with economic battery
   replacement or a vehicle cannot be saved.
 - A saved study can start another one with a new end-of-life rule for the
@@ -129,37 +141,43 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   effect on them. For 20 modules in Porto the yearly DC energy falls by 1.4 %
   at a `gcr` of 0.2, 4.7 % at the default 0.35 and 9.0 % at 0.5. Trackers that
   backtrack, which is the default, give the same results as before.
-- Two kinds of config that ran before are now refused. A rate of 1 or more is a
+- Some configs that ran before are now refused. A rate of 1 or more is a
   percentage given as a fraction: write 0.05 for 5 %. This applies to
   `discount_rate`, `inflation_rate`, `import_price_escalation` (also in
   `[reference_tariff]`) and `om_escalation`, in App and the optimizer. The
   `[location]` table of App and of a community takes only `latitude`,
-  `longitude` and `timezone`; it ignored other keys, so remove them.
+  `longitude` and `timezone`; it ignored other keys, so remove them. The
+  optimizer checks a top-level `gcr` for fixed panels too, where it has no effect:
+  remove it, or give a number above 0 and at most 1.
 - App and Monte Carlo warn about a weather file whose metadata states coordinates more than
   50 km from the location, for example with latitude and longitude swapped, and
   about a time zone more than 3.5 hours from the solar time of the longitude.
   The run continues, and its results do not change.
 - The electricity prices of the `residential_pt` cost preset are the regulated
   ones for 2027 at 6.9 kVA (ERSE). Import costs 0.2153 EUR/kWh (was 0.2582) and
-  the fixed charge is 0.4576 EUR per day (was 0.30). Export pays 0.0345 EUR/kWh
-  (was 0.04), the market price of the last twelve months less 25 %. The PV and
-  battery prices stay and are provisional.
+  the fixed charge is 0.4576 EUR per day (was 0.30). Export pays 0.027 EUR/kWh
+  (was 0.04), the middle of three offers of two suppliers for the surplus of a
+  home, which is sold when solar power is cheap. The PV and battery prices stay
+  and are provisional.
 - The `residential_de` and `residential_es` cost presets have new prices, each
   with a source. In Germany, import costs 0.33 EUR/kWh (was 0.4042), export pays
-  0.07 (was 0.079), PV costs 6900 EUR plus 722 EUR/kWp and a battery 1321 EUR
-  plus 268 EUR/kWh (was 400 EUR plus 500 EUR/kWh). In Spain, import costs 0.1949
-  (was 0.2841), export pays 0.044 (was 0.08), PV costs 1487 EUR/kWp and a battery
-  780 EUR/kWh. A small plug-in system sets `installation_cost_pv` to 0.
-- The default and preset price of a hybrid inverter is now 102.48 EUR/kW, the
-  value of its source; it was 102.58. A DC-coupled system with a battery costs
+  0.07 (was 0.079), the fixed charge is 0.4904 EUR per day (was 0.30), PV costs
+  6900 EUR plus 722 EUR/kWp and a battery 1321 EUR plus 268 EUR/kWh (was 400 EUR
+  plus 500 EUR/kWh). For a small plug-in system, set `installation_cost_pv` to 0,
+  so that the 6900 EUR do not apply. In Spain, import costs 0.1949 (was 0.2841),
+  export pays 0.03 (was 0.08), the fixed charge is 0.5056 EUR per day (was 0.30),
+  PV costs 1487 EUR/kWp and a battery 780 EUR/kWh. Both PV prices include a simple
+  inverter of 0.8 kW per kWp.
+- The price of a hybrid inverter is now 102.48 EUR/kW by default and in the
+  Portuguese and German presets, the value of its source; it was 102.58. A DC-coupled system with a battery costs
   0.10 EUR less for each kW of its inverter, at the start and at each inverter
   replacement.
 - The optimizer's `battery.initial_soh` is a fraction, as in App: 0.8 instead of
   80. A value above 1 is refused. Below 1 the battery now starts with the age and
-  use of its past, not only with less capacity, so results change, and it must be
-  above `battery.eol_percentage`.
-- The optimizer refuses `battery.enable_resistance_fade` with the BLAST engine
-  when it reads the config, as App does, and takes only true or false for it.
+  use of its past, not only with less capacity, so results change, and the value must
+  be above `battery.eol_percentage`.
+- The optimizer refuses `battery.enable_resistance_fade = true` with the BLAST
+  engine when it reads the config, as App does. The key takes only true or false.
 - The BLAST state that `return_degradation_state=True` returns holds only the
   newest value of each model array, as the native state does. It held one value
   per simulated day, 1.6 to 3.5 MB as JSON after 19 years, and is now about
@@ -167,7 +185,7 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   Code that read the daily history from the state can use the `SOH` and
   `Cumulative_FEC` columns of the daily degradation table.
 - Without Numba, runs with module-shaded strings in parallel on one input are
-  about 10 % faster. The voltage at which an inverter starts is now solved only at the
+  about 10 % faster. The open-circuit voltage of an input is now solved only at the
   steps where it decides whether the inverter starts. Results do not change, but
   the solver's count of recovered steps can be lower.
 - The yearly cost projection takes about a third of the time, 1.6 instead of
@@ -189,10 +207,8 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   can therefore change the results.
 - Runs start faster. `import breos` takes 0.02 instead of 0.9 s, because pandas,
   pvlib and SciPy load only when they are needed, and `breos --help` takes 0.5
-  instead of 0.8 s. A run of 25 years, hourly, takes 37 instead of 73 ms with PV
-  only and 240 instead of 285 ms with a battery: load, temperature and inverter
-  data are prepared once per projection, not once per year. Results do not
-  change.
+  instead of 0.8 s. Load, temperature and inverter data are prepared once per
+  projection, not once per year. Results do not change.
 - Configurations with large shading tables are copied and recorded faster.
   Results do not change.
 - With Numba, `evaluate` of a prepared orientation takes about half the time:
@@ -201,8 +217,6 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   bits as before. Panels whose shading tables share their axes can come as one
   mapping with an array of all tables.
 - With Numba, BLAST battery ageing runs in compiled code. Results do not change.
-- With Numba, module shading takes about a third less time to compile in the first
-  run after an installation. Results do not change.
 - The optimizer and Monte Carlo are faster. They compute the money and the
   headline figures of a design or run directly from its yearly totals, and build
   the yearly tables only when they are asked for. A Monte Carlo study with PV
@@ -217,15 +231,14 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   model, the default settings `forecast = "persistence"` and
   `decision_boundary = "civil_day"`, at least two `target_levels`, and no site
   import or export limit. Results do not change.
-- With Numba, the first run after an installation compiles only the code it uses:
-  none for a car or an AC-coupled battery without one. A run with the faster daily
-  planner compiles the simulated day once instead of three times. Results do not
-  change.
+- With Numba, the first run after an installation can take longer than in 0.9.1,
+  because more code is compiled: up to 4 times with module shading. It compiles
+  only the parts that the run uses, such as an electric car. Results do not change.
 - The summary of `breos run` names where the prices come from: the cost preset or
   the BREOS defaults, and the prices of your own.
 - `breos run`, `breos sweep` and `breos montecarlo` check for a missing folder or
   permission at the output before they simulate.
-- A sweep or Monte Carlo study without Numba suggests to install `breos[fast]`.
+- A sweep or Monte Carlo study without Numba suggests installing `breos[fast]`.
 - `breos --version` answers without loading the simulator.
 - The `breos` command starts through `breos.__main__`, and `python -m breos` now
   works too. An editable installation needs `uv sync` or `pip install -e .` once
@@ -259,6 +272,34 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   Totals change only where there is such an offset, for example when a vehicle
   charges while the battery exports, and a separate export factor. Yearly tables
   of a vehicle without its reference household can also change with one factor (#635).
+- `breos run --output` refuses a path that is the config, weather, load, battery
+  temperature or car trip file of the run. It used to write the result over that
+  file.
+- `breos montecarlo` checks its outputs against the load, battery temperature and
+  car trip files before the study. It used to refuse them only after the last run,
+  so the results were lost.
+- The battery export margin in `provenance.smart_charging.export_margin_table`, and
+  its warning, use the efficiency stated in `[[inverters]]`. They used the top-level
+  `inverter_efficiency`, 0.96 by default. Energy and money results do not change.
+- The `resolved_config` of a run with `[[inverters]]` can be run again. BREOS accepts
+  `inverter_ac_rating_kw` and `inverter_efficiency` beside `[[inverters]]` when they
+  equal the values the inverters give, and still refuses other values.
+- The optimizer refuses a grid carbon intensity in `[emissions]` that is negative,
+  not finite or not a number. A negative one gave avoided emissions with the wrong
+  sign.
+- In 15-minute runs on hourly PVGIS weather, PV came too early against the load and the
+  tariff: by 22 minutes with PVGIS-ERA5 and about 3 minutes with PVGIS-SARAH3. Each
+  quarter-hour is now read at its own middle. Yearly PV energy hardly changes. With a
+  battery and a day and night tariff, the net present value of a Melbourne example falls
+  by 1.7 %. Hourly runs do not change.
+- The Portuguese tariff examples sell at 0.027 EUR/kWh, as the `residential_pt` preset
+  does. They sold at 0.05.
+- When PVGIS or NASA POWER is down, the error says so and names the other service. A
+  failed NASA POWER download showed only the network error.
+- `dual_axis_layout` on panels without `tracking = "dual_axis"` gives a warning. It had
+  no effect, and BREOS did not say so.
+- `Site_Baseline_Grid_Import` in `App.timeseries()` is the load when the site has no
+  limit. It was 0. No result used it.
 
 ## [0.9.1] - 2026-12-22
 

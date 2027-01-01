@@ -1,13 +1,13 @@
 {
  "case": "which_tariff",
  "title": "Simple, bi-hourly and tri-hourly tariffs",
- "breos_version": "0.9.1",
- "git_describe": "v0.9.1-263-g0d6b796c-dirty",
- "generated_utc": "2026-12-24T20:00:53+00:00",
- "runtime_s": 30.6,
+ "breos_version": "0.10.0",
+ "git_describe": "v0.9.1-395-g19fb674e",
+ "generated_utc": "2026-12-30T19:41:00+00:00",
+ "runtime_s": 29.6,
  "cheap": false,
  "configs": {
-  "configs/examples/tariff-comparison.toml": "7ffde52188a4e89f76c91f3cc58225b558992cbb82df06ce55602487b6ee7540"
+  "configs/examples/tariff-comparison.toml": "38941b5668522bf8c1067c19e4ff807ac4cb123558157f64fc580bba0f9291b7"
  },
  "weather": {
   "validation/data/weather/porto_tmy_2005_2023_pvgis-sarah3.csv.gz": {
@@ -34,7 +34,7 @@
     "all": 0.195
    },
    "export_prices": {
-    "all": 0.05
+    "all": 0.027
    },
    "fixed_charge_per_day": 0.3
   },
@@ -46,7 +46,7 @@
     "off_peak": 0.121
    },
    "export_prices": {
-    "all": 0.05
+    "all": 0.027
    },
    "fixed_charge_per_day": 0.3
   },
@@ -59,7 +59,7 @@
     "off_peak": 0.121
    },
    "export_prices": {
-    "all": 0.05
+    "all": 0.027
    },
    "fixed_charge_per_day": 0.3
   }
@@ -76,6 +76,6 @@
   5.0
  ],
  "files": {
-  "offers.csv": "65021af1c6b26392c5462031b13ec3de09ff70a4071918b58880e5033528229e"
+  "offers.csv": "a70a4a53730b76f909427b14ead6c5c909db34c18b52789c55e3a75d242c7f6b"
  }
 }

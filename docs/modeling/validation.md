@@ -1,8 +1,7 @@
 # External validation
 
-BREOS 0.8.0 was checked against five public measured datasets, and the 0.10
-development version against a sixth, for trackers. Each check
-isolates one part of the model. None of the datasets supports one unqualified
+BREOS 0.8.0 was checked against five public measured datasets, and BREOS 0.10.0
+against a sixth, for trackers. Each check isolates one part of the model. None of the datasets supports one unqualified
 weather-to-AC accuracy score, so each result is reported at the measurement
 boundary that its source data can support.
 

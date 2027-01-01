@@ -33,7 +33,7 @@ cost_preset = "residential_pt"
 schedule = "pt_mainland_2026_daily_bi"
 currency = "EUR"
 import_prices = { peak = 0.28, off_peak = 0.11 }  # illustrative supplier prices
-export_prices = { all = 0.05 }
+export_prices = { all = 0.027 }
 fixed_charge_per_day = 0.25
 
 [[participants]]
@@ -52,5 +52,5 @@ n_modules = 4
 cost_preset = "residential_pt"
 [participants.costs]
 electricity_cost = 0.22
-electricity_sold_cost = 0.05
+electricity_sold_cost = 0.027
 daily_power_cost = 0.25

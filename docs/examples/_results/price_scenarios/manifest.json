@@ -1,13 +1,13 @@
 {
  "case": "price_scenarios",
  "title": "Price scenarios with App.revalue",
- "breos_version": "0.9.1",
- "git_describe": "v0.9.1-262-g9ecf97d6",
- "generated_utc": "2026-12-24T16:38:00+00:00",
- "runtime_s": 3.5,
+ "breos_version": "0.10.0",
+ "git_describe": "v0.9.1-395-g19fb674e",
+ "generated_utc": "2026-12-30T19:40:46+00:00",
+ "runtime_s": 4.1,
  "cheap": true,
  "configs": {
-  "configs/examples/time-of-use-portugal.toml": "dbc5079b082d90fd06f61b8620c5819c3cc3055e4288cde527e19dd59cc8a080"
+  "configs/examples/time-of-use-portugal.toml": "8de4c0abd22f4af6e12ea2353f17702f473ae1d7ef28fa7f383ec8f1618c40ac"
  },
  "weather": {
   "validation/data/weather/porto_tmy_2005_2023_pvgis-sarah3.csv.gz": {
@@ -29,10 +29,10 @@
  "scenarios": 24,
  "base_peak_price": 0.231,
  "base_import_price_escalation": 0.02,
- "simulate_s": 1.65,
- "revalue_all_s": 0.18,
+ "simulate_s": 1.92,
+ "revalue_all_s": 0.3,
  "files": {
-  "scenarios.csv": "66be1d366551538bd04beead326aa9cbb0fadddd219379012a660d9f33c39fdb",
-  "parity.json": "3afcbd7a94158d7fbdfe53e8323dd791a8b204b728b25fa20a2c320a724f1a3f"
+  "scenarios.csv": "faca249fe8b4857f0c742f6bdb0dc28a879bae707c40e69f638d9e55b886d451",
+  "parity.json": "c3b307501c93faa28f7edc1119da74a63a70a9e8c187d8f8bb2b620d18c01159"
  }
 }
