@@ -129,8 +129,19 @@ class TestBatteryConfig:
 
     def test_the_older_models_have_no_soc_floor(self):
         for model, parameters in CALENDAR_PARAMETERS.items():
-            if not model.startswith("lfp_lab"):
+            if not model.startswith("lfp_lab") and not model.endswith("_v3"):
                 assert parameters[4] == 0.0
+
+    def test_v3_lies_between_v2_and_the_laboratory_fit(self):
+        def loss(model, years, soc=0.5):
+            k0, ea, b, n, floor, *_ = _get_degradation_params(model)
+            return 100 * update_battery_soh_calendar(1.0, k0, ea, n, b, 25.0, 0.0, years * 365.25, soc, floor)[1]
+
+        v3 = "naumann_lam_field_calibrated_v3"
+        assert loss(v3, 1.0, soc=1.0) == pytest.approx(4.125, abs=0.01)
+        assert loss(v3, 20.0) == pytest.approx(23.9, abs=0.1)
+        for years in (1.0, 10.0, 20.0):
+            assert loss("lfp_lab", years) < loss(v3, years) < loss("naumann_lam_field_calibrated_v2", years)
 
     def test_xu_equation_adds_up_over_any_steps_and_starts_fast(self):
         parameters = _get_degradation_params("lfp_lab_xu")

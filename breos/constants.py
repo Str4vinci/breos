@@ -106,6 +106,19 @@ NAUMANN_LAM_FIELD_CALIBRATED_V2_EA_J_MOL = LAM_EA_J_MOL
 NAUMANN_LAM_FIELD_CALIBRATED_V2_EXPONENT_B = 0.7108636007561147
 NAUMANN_LAM_FIELD_CALIBRATED_V2_SOC_EXPONENT_N = LAM_SOC_EXPONENT_N
 
+# === Naumann + Lam field-calibrated parameters v3 ===
+# The laboratory storage tests of the lfp_lab models and the capacity tests of the
+# same five home systems as v2, fitted together with equal weight. The homes set
+# the rate. Corrected against v2: the batteries' ages count from the installation,
+# the last test of system 14 is read again, and the last tests of systems 20 and 21
+# are lower limits, because both delivered more in normal use.
+# SOC stress = floor + (1 - floor) * SOC^n.
+NAUMANN_LAM_FIELD_CALIBRATED_V3_K0_FRAC = 1.7574e-07
+NAUMANN_LAM_FIELD_CALIBRATED_V3_EA_J_MOL = 39414.0
+NAUMANN_LAM_FIELD_CALIBRATED_V3_EXPONENT_B = 0.71633
+NAUMANN_LAM_FIELD_CALIBRATED_V3_SOC_EXPONENT_N = 0.5948
+NAUMANN_LAM_FIELD_CALIBRATED_V3_SOC_FLOOR = 0.0385
+
 # Default battery parameters
 # For 95% round-trip efficiency, use sqrt(0.95) ≈ 0.9747 for each direction
 _ROUND_TRIP_EFFICIENCY = 0.95
