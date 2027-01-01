@@ -1044,6 +1044,12 @@ def _instants_to_wall_clock(
     sub = pd.Timedelta(minutes=1)
     parts = max(1, step // sub)
     utc_index = instants.tz_convert("UTC").tz_localize(None)
+    # Where the first and the last minute of every reading lie in one local row, at its start, no reading is split.
+    begins = instants.tz_convert(tz).tz_localize(None)
+    if begins[0] == begins[0].floor(freq) and begins.equals(
+        (instants + step - sub).tz_convert(tz).tz_localize(None).floor(freq)
+    ):
+        sub, parts = step, 1
     # Readings are evenly spaced at a whole number of minutes, so they share
     # one sub-minute remainder.
     remainder = utc_index[0] - utc_index[0].floor("min")

@@ -273,6 +273,11 @@ Configuration emits one `UserWarning` per such asset, naming its id:
 producer-only connections rarely qualify for a network credit, and BREOS
 does not judge eligibility. Participants do not receive this warning.
 
+`peak_power` compares the peaks of the sites with the peak of `"all sites"` as
+one. The more the sites' peaks fall at different times, the further the joint peak
+is below their sum. Homes that share one standard load profile all peak at the same
+time, so this needs measured loads.
+
 `shared_coverage_of_import` is presented first: shared use / metered
 participant import, the coverage of a household's grid purchases, bounded
 by 100%. `shared_coverage_of_load` divides shared use by gross household

@@ -82,6 +82,15 @@ def test_example_offline_closure_and_result_fields(config, monkeypatch):
     ):
         np.testing.assert_allclose(result.yearly[name], 0, rtol=0, atol=1e-7)
     np.testing.assert_allclose(result.interval_closure, 0, rtol=0, atol=1e-9)
+    peaks = result.peak_power
+    sites = ledger.loc[ledger.index.get_level_values("site_id").isin(list(peaks.index))]
+    net = (sites["Metered_Import"] - sites["Metered_Export"]).unstack("interval") * 4 / 1000
+    assert list(peaks.index) == ["apt-1", "apt-2", "apt-3", "shared-roof", "all sites"]
+    net = net.droplevel("site_type").reindex(peaks.index[:-1])
+    for row, power in [*net.iterrows(), ("all sites", net.sum())]:
+        assert peaks.loc[row, "Import_Peak_kW"] == pytest.approx(max(power.max(), 0))
+        assert peaks.loc[row, "Export_Peak_kW"] == pytest.approx(max(-power.min(), 0))
+    assert peaks.loc["all sites", "Load_Peak_kW"] <= peaks["Load_Peak_kW"].iloc[:-1].sum() + 1e-9
     for account in result.participants.values():
         assert account.community_benefit == account.npv_savings - account.npv_alone
         assert account.benefit_residual == pytest.approx(0, abs=1e-7)

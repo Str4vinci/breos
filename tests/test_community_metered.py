@@ -6,6 +6,7 @@ import pytest
 
 from breos.community.config import parse_community_config
 from breos.community.money import price_community
+from breos.community.results import build_result
 from breos.community.runner import run_community
 from breos.load_profiles import load_meter_readings
 from tests.community_conservation import assert_settlement_closure
@@ -92,7 +93,8 @@ def test_a_house_alone_saves_nothing_and_sharing_is_its_only_gain(year_file, off
     house = metered(year_file)
     if tariff:
         house = {"id": "house", "metered": house["metered"], "tariff": TOU}
-    money = price_community(run_community(parse_community_config(community(house, BUYER)), deps=offline_deps))
+    run = run_community(parse_community_config(community(house, BUYER)), deps=offline_deps)
+    money = price_community(run)
     account = money.participants["house"]
     assert account.npv_alone == 0.0
     assert account.npv_savings == pytest.approx(account.community_benefit)
@@ -110,6 +112,9 @@ def test_a_house_alone_saves_nothing_and_sharing_is_its_only_gain(year_file, off
     by_hand = bought * 1.02**years - sold * 1.01**years
     np.testing.assert_allclose(account.alone_cashflows["Cost_System_Annual"], by_hand, rtol=1e-9)
     # The meter does not show these.
+    peaks = build_result(run, money).peak_power
+    assert peaks["Load_Peak_kW"][["house", "all sites"]].isna().all()
+    assert peaks.loc["house", "Import_Peak_kW"] == pytest.approx(imported.max() * 4)
     assert account.energy[["Load_Wh", "Own_PV_Production_Wh"]].isna().all(axis=None)
     assert money.yearly["Shared_Coverage_Of_Load"].isna().all()
     assert money.yearly["Shared_Coverage_Of_Metered_Import"].gt(0).all()

@@ -9,6 +9,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from breos import load_profiles
 from breos.holidays import _easter_sunday, _portugal_national_holidays
 from breos.load_profiles import (
     PROFILES,
@@ -750,6 +751,46 @@ def test_a_reading_off_the_hour_is_split_by_its_overlap(tmp_path):
 
     day = load.iloc[:, 0]["2025-06-10"].to_numpy()
     assert day[12] / day[3] == pytest.approx((53 * 1000 + 7 * 100) / 60 / 100)
+
+
+def _by_minutes(stamps, values, timezone, freq):
+    """A file's year on the local clock: the mean of each row's minutes, and of both autumn hours."""
+    minutes = int(pd.Timedelta(freq) / pd.Timedelta(minutes=1)) if freq != "h" else 60
+    wall = stamps.tz_convert("UTC").repeat(minutes) + pd.to_timedelta(np.tile(range(minutes), len(stamps)), "min")
+    wall = wall.tz_convert(timezone).tz_localize(None)
+    rows = pd.Series(np.repeat(values, minutes), index=[t.replace(year=2025) for t in wall.floor(freq)])
+    means = rows.groupby(level=0).mean().reindex(pd.date_range("2025-01-01", "2026-01-01", freq=freq, inclusive="left"))
+    sizes = rows.groupby(level=0).size().reindex(means.index, fill_value=0).to_numpy()
+    if (sizes == 0).any():
+        means.iloc[np.flatnonzero(sizes == 0)] = means.iloc[np.flatnonzero(sizes > minutes)].to_numpy()
+    return means.to_numpy()
+
+
+@pytest.mark.parametrize(
+    ("timezone", "freq", "split"),
+    [
+        ("Europe/Lisbon", "15min", False),
+        ("Europe/Berlin", "h", False),
+        ("UTC", "h", False),
+        ("America/New_York", "15min", False),
+        ("Asia/Kolkata", "15min", False),
+        ("Asia/Kolkata", "h", True),
+        ("Asia/Kathmandu", "15min", False),
+        ("Australia/Lord_Howe", "15min", False),
+        ("Australia/Lord_Howe", "h", True),
+    ],
+)
+def test_whole_readings_land_where_their_minutes_do(monkeypatch, timezone, freq, split):
+    stamps = pd.date_range("2025-01-01", "2026-01-01", freq=freq, inclusive="left", tz="UTC")
+    values = np.random.default_rng(639).uniform(50, 3000, len(stamps))
+    lengths, place = [], load_profiles._on_one_calendar_year
+    monkeypatch.setattr(
+        load_profiles, "_on_one_calendar_year", lambda wall, step: lengths.append(len(wall)) or place(wall, step)
+    )
+    frame = pd.DataFrame({load_profiles.LOAD_COLUMN: values})
+    placed = load_profiles._instants_to_wall_clock(frame, stamps, timezone, freq, "file")
+    assert (lengths[0] > len(stamps)) == split
+    np.testing.assert_allclose(placed.iloc[:, 0], _by_minutes(stamps, values, timezone, freq), rtol=1e-12)
 
 
 @pytest.mark.parametrize(

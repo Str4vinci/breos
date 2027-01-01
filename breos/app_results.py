@@ -412,6 +412,7 @@ def peak_power_fields(
         "load_peak_kw": round(float(load.max()) / 1000, 3),
         "load_factor": round(float(load.mean() / load.max()), 4) if load.max() > 0 else None,
     }
+    imported = np.maximum(exchange, 0.0)
     for name, power in (("import", exchange), ("export", -exchange)):
         # The first step at the peak: without the tolerance, a rounding residue would move or invent the time.
         step = int(np.argmax(power >= power.max() - _POWER_TOLERANCE_W))
@@ -419,6 +420,8 @@ def peak_power_fields(
         fields[f"grid_{name}_peak_kw"] = round(float(power[step]) / 1000, 3) if used else 0.0
         time = results_df["Datetime"].iloc[step] if used else None
         fields[f"grid_{name}_peak_time"] = None if time is None else pd.Timestamp(time).tz_convert(timezone).isoformat()
+    used = fields["grid_import_peak_time"] is not None
+    fields["grid_import_load_factor"] = round(float(imported.mean() / imported.max()), 4) if used else None
     ramp = float(np.abs(np.diff(exchange)).max()) if len(exchange) > 1 else 0.0
     fields["grid_ramp_peak_kw"] = round(ramp / 1000, 3)
     if site_limited:

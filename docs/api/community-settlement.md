@@ -108,6 +108,7 @@ freezes field assignment, not DataFrames or the provenance dict.
 | `settlement_totals` | Project year → site/community Wh sums, indexed by `site_type`, `site_id`; `Coefficient` is not summed. |
 | `interval_money` | First-year money ledger, indexed by interval/type/id, with site rows only. |
 | `interval_closure` | First-year shared-payment and boundary residuals, indexed by interval. |
+| `peak_power` | First-year peaks of the load, import and export in kW (means of 15 minutes) and the mean import over its peak, for each site and for `"all sites"` as one. The load of a household known only by its meter, and so of all sites, is NaN. |
 | `provenance` | JSON-safe community settings, source and per-site records described below. |
 | `shared_coverage_of_import` | Presented first: yearly shared use / metered participant import, coverage of household grid purchases bounded by 100%; zero for zero import. |
 | `shared_coverage_of_load` | Yearly shared use / gross participant load, as a Series; can exceed 100% with battery grid charging; zero for zero load. |

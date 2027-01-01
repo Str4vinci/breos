@@ -36,6 +36,8 @@ def test_peaks_are_net_at_the_meter():
         "load_factor": 0.5,
         "grid_import_peak_kw": 1.0,
         "grid_import_peak_time": "2025-01-01T01:00:00+01:00",
+        # 1000, 500, 0 and 300 W of import, over the 1000 W peak.
+        "grid_import_load_factor": 0.45,
         "grid_export_peak_kw": 1.5,
         "grid_export_peak_time": "2025-01-01T01:30:00+01:00",
         "grid_ramp_peak_kw": 2.0,
@@ -55,6 +57,7 @@ def test_a_house_without_load_or_grid_flow_has_no_peak():
     fields = peak_power_fields(_steps(Houseload=0.0), "15min", "Europe/Lisbon")
     assert (fields["load_peak_kw"], fields["load_factor"]) == (0.0, None)
     assert (fields["grid_import_peak_kw"], fields["grid_import_peak_time"]) == (0.0, None)
+    assert fields["grid_import_load_factor"] is None
 
 
 def test_an_app_run_reports_its_peaks_and_the_hours_at_its_limits():

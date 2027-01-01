@@ -9,6 +9,7 @@ from dataclasses import dataclass, fields, is_dataclass
 from types import MappingProxyType
 from typing import Any, Literal
 
+import numpy as np
 import pandas as pd
 
 from breos.app_config import ResolvedAppConfig, resolve_location
@@ -43,7 +44,9 @@ class CommunityResult:
     returned by :meth:`breos.Community.settlement`. Every year's energy totals
     and maximum absolute interval residuals remain available. DataFrames and
     provenance are readable/mutable, as App's result dict is; the dataclass
-    freezes field assignment, not pandas contents. No summary or serializer
+    freezes field assignment, not pandas contents. ``peak_power`` has the
+    first-year peaks of each site and, in the row ``"all sites"``, of all
+    sites as one: below the sum of the sites' peaks where these fall at different times. No summary or serializer
     is added: App's plain result dict has no such methods either.
     """
 
@@ -57,6 +60,7 @@ class CommunityResult:
     interval_money: pd.DataFrame
     interval_closure: pd.DataFrame
     provenance: dict[str, Any]
+    peak_power: pd.DataFrame
 
     @property
     def shared_coverage_of_import(self) -> pd.Series:
@@ -122,6 +126,32 @@ def _site_provenance(site: SiteRun, account: ParticipantAccount | AssetAccount) 
     return record
 
 
+def _peak_power(run: CommunityRun, accounts: Mapping[str, ParticipantAccount | AssetAccount]) -> pd.DataFrame:
+    """First-year peaks (kW, mean of 15 minutes) of each site and of all sites together."""
+
+    def peaks(load_w: np.ndarray, exchange_w: np.ndarray) -> dict[str, float]:
+        imported = np.maximum(exchange_w, 0.0)
+        return {
+            "Load_Peak_kW": float(load_w.max()) / 1000,
+            "Import_Peak_kW": float(imported.max()) / 1000,
+            "Export_Peak_kW": float(np.maximum(-exchange_w, 0.0).max()) / 1000,
+            "Import_Load_Factor": float(imported.mean() / imported.max()) if imported.max() > 0 else float("nan"),
+        }
+
+    loads, exchanges = {}, {}
+    for key in sorted(run.sites):
+        site, meter = run.sites[key], run.sites[key].meters[0]
+        loads[key] = site.load_w.to_numpy(dtype=float)
+        account = accounts[key]
+        if isinstance(account, ParticipantAccount) and np.isnan(account.energy["Load_Wh"].iloc[0]):
+            loads[key] = np.full(len(loads[key]), np.nan)  # Known only by its meter.
+        # Wh in 15 minutes to W.
+        exchanges[key] = (np.asarray(meter.import_wh, dtype=float) - np.asarray(meter.export_wh, dtype=float)) * 4.0
+    rows = {key: peaks(loads[key], exchanges[key]) for key in loads}
+    rows["all sites"] = peaks(np.sum(list(loads.values()), axis=0), np.sum(list(exchanges.values()), axis=0))
+    return pd.DataFrame.from_dict(rows, orient="index").rename_axis("site_id")
+
+
 def build_result(run: CommunityRun, money: CommunityMoney) -> CommunityResult:
     """Wrap priced accounts and capture provenance before releasing physics."""
     settings = run.config.community
@@ -163,4 +193,5 @@ def build_result(run: CommunityRun, money: CommunityMoney) -> CommunityResult:
         money.ledgers[1],
         money.interval_closure[1],
         provenance,
+        _peak_power(run, accounts),
     )

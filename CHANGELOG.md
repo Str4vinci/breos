@@ -63,7 +63,10 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   export in the first year, with the time of the last two, the load factor and
   the largest step change. With site limits they also give the hours in which a
   limit binds. `breos.plotting.plot_load_duration` draws the load duration
-  curves (part of #618).
+  curves. `CommunityResult.peak_power` has the peaks of each site of a community
+  and of all sites as one (#618).
+- Load files with UTC offsets are placed on the local clock about eight times
+  faster when no reading lies across two local steps (#639).
 - `smart_charging.target_usable_fraction` also takes a list of twelve targets,
   January to December, for `mode = "fixed_target"`.
 - `smart_charging.target_interval = "hour"` lets the experimental

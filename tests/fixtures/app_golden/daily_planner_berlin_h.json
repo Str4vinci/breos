@@ -113,6 +113,7 @@
   "grid_export_revenue_year1_prices": 79.1,
   "grid_import_cost_year1_prices": 215.65,
   "grid_import_kwh": 1599.25,
+  "grid_import_load_factor": 0.055,
   "grid_import_peak_kw": 3.319,
   "grid_import_peak_time": "2025-12-27T22:00:00+01:00",
   "grid_independence_pct": 60.02,
@@ -692,7 +693,7 @@
   "yearly[1].year": 2
  },
  "generated_with": {
-  "breos_commit": "f6182447a4102bdda136f871a1123be2357b01b6",
+  "breos_commit": "3c39bae483e49a1fac91b0242bcf556074eb8a96",
   "numpy": "2.4.6",
   "pandas": "3.0.5",
   "pvlib": "0.15.2",
