@@ -55,6 +55,7 @@ optional packages for some workflows:
 | `weather` | Open-Meteo historical weather |
 | `fast` | Numba dispatch accelerator |
 | `excel` | Excel meter files for `breos convert-meter` |
+| `parquet` | Parquet files for the tables of a Monte Carlo study |
 
 Name one extra, or several separated by commas:
 

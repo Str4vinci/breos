@@ -59,6 +59,7 @@ breos = "breos.__main__:main"
 [project.optional-dependencies]
 fast = ["numba>=0.63.1"]
 excel = ["openpyxl>=3.1.5"]
+parquet = ["pyarrow>=22.0"]
 plots = ["matplotlib>=3.10.8"]
 optimization = ["pymoo>=0.6.1.6"]
 weather = [
@@ -74,7 +75,7 @@ dev = [
     "mypy>=1.18",
     "pandas-stubs>=2.3",
     "rainflow>=3.2.0",
-    "breos[fast,excel,plots,optimization,weather]",
+    "breos[fast,excel,parquet,plots,optimization,weather]",
 ]
 docs = [
     "sphinx>=8.1",

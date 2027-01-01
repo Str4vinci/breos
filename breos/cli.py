@@ -8,6 +8,7 @@ import csv
 import datetime as dt
 import functools
 import hashlib
+import importlib.util
 import itertools
 import json
 import logging
@@ -24,7 +25,7 @@ from collections.abc import Callable, Iterator
 from contextlib import nullcontext, suppress
 from multiprocessing.connection import wait
 from pathlib import Path
-from typing import Any, NamedTuple, Sequence
+from typing import TYPE_CHECKING, Any, NamedTuple, Sequence
 
 from breos._run_summary import format_run_summary
 from breos._sweep_restart import SavedRun, open_sweep_records, refuse_unsaved_run, simulate_saved
@@ -53,6 +54,9 @@ from breos.pv_modules import MODULES
 from breos.resources import load_config_json
 from breos.solar import resolve_pvwatts_losses
 from breos.utils import package_version
+
+if TYPE_CHECKING:
+    import pandas as pd
 
 # Printed as one line instead of a traceback. ImportError covers a missing
 # optional extra, such as numba for execution_backend="numba".
@@ -960,6 +964,21 @@ def _check_output_paths(
     _check_writable(outputs, make_parents)
 
 
+def _check_table_format(path: Path) -> None:
+    """Refuse a Parquet table before a long run when nothing can write it."""
+    if path.suffix.lower() == ".parquet" and importlib.util.find_spec("pyarrow") is None:
+        raise ValueError(f'writing {path} needs pyarrow: pip install "breos[parquet]", or name a .csv file')
+
+
+def _write_table(table: pd.DataFrame, path: Path) -> None:
+    """Write ``table`` as Parquet when the name ends in ``.parquet``, and as CSV otherwise."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.suffix.lower() == ".parquet":
+        table.to_parquet(path, engine="pyarrow", compression="zstd", index=False)
+    else:
+        table.to_csv(path, index=False)
+
+
 def _check_writable(outputs: list[Path], make_parents: bool = True) -> None:
     """Refuse a destination that cannot be written, before a long run and without touching the file."""
     for output in outputs:
@@ -1050,8 +1069,12 @@ def _montecarlo(args: argparse.Namespace) -> int:
     outputs = [out_path, provenance_path, *([] if args.restart_file is None else [args.restart_file])]
     yearly_path = None
     if settings.collect_yearly:
-        yearly_path = args.yearly_output or out_path.with_name(f"{out_path.stem}_yearly.csv")
+        yearly_path = args.yearly_output or out_path.with_name(
+            f"{out_path.stem}_yearly{'.parquet' if out_path.suffix.lower() == '.parquet' else '.csv'}"
+        )
         outputs.append(yearly_path)
+    for table in (out_path, *([] if yearly_path is None else [yearly_path])):
+        _check_table_format(table)
 
     weather_path = Path(settings.weather_file)
     inputs = [args.config, weather_path, *([] if args.extend_from is None else [args.extend_from])]
@@ -1087,13 +1110,11 @@ def _montecarlo(args: argparse.Namespace) -> int:
     # Links and folders may have changed during a long study.
     _check_output_paths(inputs, outputs)
 
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    # A CSV keeps no attrs, so each row names the currency of its money.
+    # A file keeps no attrs, so each row names the currency of its money.
     currency = result.provenance["currency"]
-    result.runs.assign(currency=currency).to_csv(out_path, index=False)
+    _write_table(result.runs.assign(currency=currency), out_path)
     if yearly_path is not None and result.yearly is not None:
-        yearly_path.parent.mkdir(parents=True, exist_ok=True)
-        result.yearly.assign(currency=currency).to_csv(yearly_path, index=False)
+        _write_table(result.yearly.assign(currency=currency), yearly_path)
 
     provenance = {
         **result.provenance,
@@ -1428,8 +1449,15 @@ def build_parser() -> argparse.ArgumentParser:
             'compiled backend and needs: pip install "breos[fast]".'
         ),
     )
-    mc.add_argument("--output", type=Path, help="Per-run results CSV path (default: monte_carlo_results.csv).")
-    mc.add_argument("--yearly-output", type=Path, help="Optional per-year trajectory CSV path.")
+    mc.add_argument(
+        "--output",
+        type=Path,
+        help=(
+            "Per-run results path (default: monte_carlo_results.csv). A name that ends in .parquet writes Parquet, "
+            'which needs: pip install "breos[parquet]".'
+        ),
+    )
+    mc.add_argument("--yearly-output", type=Path, help="Optional per-year trajectory path, CSV or .parquet.")
     mc.add_argument("--provenance-output", type=Path, help="Optional provenance JSON path.")
     mc.add_argument(
         "--collect-yearly",

@@ -128,6 +128,23 @@ and projection year, carrying the energy, degradation, and discounted-cost
 ledger. Use it for your own cost-envelope or fan-chart analysis; it is off by
 default because it is much larger.
 
+CSV opens in any program and is the default. For a large study, name the results
+`--output runs.parquet` and install `breos[parquet]`: the yearly table is then
+Parquet too, and the contents are the same. Parquet files keep the type of every
+column, and pandas, Polars, DuckDB and R read them. For 10 000 runs of 20 years
+(200 000 yearly rows with 84 columns) on one computer:
+
+| | CSV | Parquet |
+|---|---:|---:|
+| File size | 232 MB | 89 MB |
+| Write | 8.1 s | 0.5 s |
+| Read all columns in pandas | 0.8 s | 0.08 s |
+| Read three columns in pandas | 0.4 s | 0.005 s |
+
+`--yearly-output` can have another ending than `--output`, so the runs can stay in
+CSV for a spreadsheet. In the provenance, `runs_csv` and `yearly_csv` name the
+files in either format.
+
 `--plots` writes payback, NPV, grid-independence, final-SoH, and LCOE
 distributions into a `plots/` directory next to the results CSV. `--json`
 prints a machine-readable summary to stdout for scripting.

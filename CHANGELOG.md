@@ -87,6 +87,9 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   that of the yearly growth of the import price. Both are off by default.
 - `run_montecarlo(progress=...)` is called after each run, and can stop the study.
   `breos montecarlo --progress` shows the count.
+- `breos montecarlo --output runs.parquet` writes the tables of a study as Parquet
+  files, which are smaller and faster to write and read. It needs the new extra
+  `breos[parquet]`. CSV stays the default (part of #573).
 - The Monte Carlo summary of `npv_savings` has `negative_probability`, the share
   of runs that end with a loss.
 - Monte Carlo takes `[[support]]` and `[loan]`. Each run has `irr` and, with them,
