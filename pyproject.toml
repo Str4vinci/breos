@@ -88,6 +88,13 @@ docs = [
     "sphinxext-opengraph>=0.10",
 ]
 
+[tool.uv]
+# Sphinx before 9.2 (which needs Python 3.13) and MyST-Parser before 5.2 cap
+# docutils below 0.23, and docutils has two security advisories before 0.23.1.
+# This changes only uv.lock, not the package metadata. Remove it when the docs
+# tools of every supported Python version allow docutils 0.23.1.
+override-dependencies = ["docutils>=0.23.1"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 # Slow endurance/multi-year tests are deselected by default so the normal suite
