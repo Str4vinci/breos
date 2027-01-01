@@ -1,12 +1,13 @@
 # 0003 — Economic basis, escalators, and currency-neutral results
 
 - **Status:** Accepted (E1–E10); implemented in 0.7.0. E11–E13
-  Proposed, implemented for 0.7.1. E14 Proposed. E15 Accepted, for 0.9.0
+  Proposed, implemented for 0.7.1. E14 Proposed. E15 Accepted, for 0.9.0.
+  E16 Proposed, for 0.11
 - **Date:** 2026-09-26; E1, E6 and E8 accepted 2026-09-26; E2–E5, E7, E9 and
   the E6 inflation default accepted 2026-09-27; E10 accepted 2026-10-01; E9
   amended 2026-10-01; E11 and E12 proposed 2026-10-03; E13 proposed
   2026-10-03; E14 proposed 2026-11-27; E4 amended and E15 accepted
-  2026-12-17
+  2026-12-17; E16 proposed 2027-01-01
 
 ## Context
 
@@ -727,6 +728,31 @@ again every `inverter_lifetime_years`, 15 by default.
 
 With a 20-year horizon the Porto quickstart pays 451 EUR × (1.02 / 1.03)^15 =
 390 EUR, and its NPV falls from 5035 to 4646 EUR.
+
+### E16. An optional age limit for the battery — Proposed 2027-01-01
+
+The ageing models cover the loss of capacity. With the 0.11 default a home
+battery can pass 20 years above its threshold, which says nothing about failed
+cells or electronics. `battery_lifetime_years` lets the user state an age at
+which the battery is replaced anyway.
+
+- **Off by default.** No measured failure rate supports a number, so BREOS
+  imposes none.
+- **One end of life.** A degradation period that closes at the limit is a
+  crossing as one at the health threshold is, and every later rule is shared:
+  the guards of E11, keep or retire (E12), the booking time, the event. The
+  event's `trigger` names the limit. A limit in the valuation step alone, as
+  the inverter has (E15), would leave the old pack's health in the simulation.
+- **The pack's own age.** It is counted in steps and carried between years as
+  `pack_age_years`. The ageing model's clock will not do: `lfp_lab_xu` counts
+  stress-weighted seconds. A span of 365 or 366 days is one year, so the limit
+  falls on a whole project year with a leap year's calendar too. A carried
+  state without an age is refused when a limit is set.
+- **Used packs** bring the days of their past. One at or past the limit is
+  refused, since each replacement would be due at once.
+- **Not with the economic decision (E14).** Keeping an old pack of good
+  capacity looks free to the model, so the decision would undo the limit.
+- **Residual value (E10)** counts capacity, not the years left to the limit.
 
 ## Consequences
 

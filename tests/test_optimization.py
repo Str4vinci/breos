@@ -607,6 +607,7 @@ def test_parallel_search_scores_and_reports_the_designs_of_a_serial_search(synth
         "Projected_First_End_Of_Life_Action",
         "Projected_First_End_Of_Life_Reason",
         "Projected_First_End_Of_Life_SOH_%",
+        "Projected_First_End_Of_Life_Trigger",
         "Projected_First_End_Of_Life_Years",
         "Projected_Grid_Independence_%",
         "Projected_Grid_Independence_FinalYear_%",

@@ -172,8 +172,10 @@ def test_a_study_continued_and_extended_from_its_file_is_a_new_one(
     [
         (NATIVE, {"battery_eol_percentage": 0.97, "battery_replacement_min_remaining_years": 0.0}),
         (TARIFF, {"battery_eol_percentage": 0.98}),
+        (TARIFF, {"battery_lifetime_years": 1}),
+        ({**TARIFF, "battery_lifetime_years": 1}, {"battery_lifetime_years": "never"}),
     ],
-    ids=["looser", "tariff-stricter"],
+    ids=["looser", "tariff-stricter", "an-age-limit", "no-age-limit"],
 )
 def test_a_saved_study_takes_another_end_of_life_rule(study, tmp_path, config, rule):
     old = study(config, 3, "old.db")

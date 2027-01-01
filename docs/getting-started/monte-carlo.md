@@ -358,7 +358,7 @@ below. Every other setting and input must be the same as in the first study.
 
 The same options start a study with another end-of-life rule from the saved runs,
 over the same number of years or more. These settings of the config file make up
-the rule, and any of them can change: `battery_eol_percentage`, `battery_enable_replacement`,
+the rule, and any of them can change: `battery_eol_percentage`, `battery_lifetime_years`, `battery_enable_replacement`,
 `battery_allow_terminal_replacement`, `battery_replacement_min_remaining_years`
 and `battery_skipped_replacement_action`.
 The file of `--extend-from` is only read, and `--restart-file` names a new one:

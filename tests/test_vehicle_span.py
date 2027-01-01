@@ -109,8 +109,9 @@ def test_compiled_days_match_the_python_loop(case, freq, day_closes):
         assert compiled.vehicle_end_of_life_events == python.vehicle_end_of_life_events
         assert repr(compiled.degradation_tracking) == repr(python.degradation_tracking)
         assert repr(dataclasses.asdict(compiled.aging)) == repr(dataclasses.asdict(python.aging))
-        assert repr(_build_final_degradation_state(compiled.lifecycle, compiled.aging)) == repr(
-            _build_final_degradation_state(python.lifecycle, python.aging)
+        ages = [run.aging.pack_age_years(len(run.rng)) for run in (compiled, python)]
+        assert repr(_build_final_degradation_state(compiled.lifecycle, compiled.aging, pack_age_years=ages[0])) == repr(
+            _build_final_degradation_state(python.lifecycle, python.aging, pack_age_years=ages[1])
         )
         assert compiled.degradation_periods == python.degradation_periods
 

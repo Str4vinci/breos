@@ -49,6 +49,7 @@ from breos.constants import (
     THERMAL_RESISTANCE_REFERENCE_PACK_KWH,
     default_power_limit_c_rate,
 )
+from breos.degradation._native_day_kernel import NO_LIFETIME_STEP
 from breos.degradation.native import (  # noqa: F401  -- the documented primitives stay importable here
     check_carried_calendar_model,
     check_carried_cycle_model,
@@ -155,6 +156,14 @@ class BatteryConfig:
     ``eol_percentage`` defaults to 0.70 (replace the battery when its state
     of health falls to 70% of nominal capacity), matching the App config
     default ``battery_eol_percentage``.
+
+    ``lifetime_years`` is an age limit in whole years; the default None sets
+    none. A pack that reaches it is at its end of life as one at
+    ``eol_percentage`` is, whichever comes first, and everything below
+    applies to both. Age counts from installation, plus a used pack's past: a
+    span of 365 or 366 days is one year, so a limit falls on the same date
+    of a later project year, and any other span counts 365 days to a year.
+    It is no result of the ageing model, which covers capacity only.
 
     ``allow_terminal_replacement`` decides whether the end-of-life check at
     the close of this span's final degradation period may replace the pack.
@@ -275,6 +284,8 @@ class BatteryConfig:
     # The degradation state a replacement starts from, as a run returns it for
     # initial_degradation_state; None installs a new pack.
     replacement_state: Optional[Mapping[str, Any]] = field(default=None, kw_only=True)
+    # Age limit in whole years; None sets none.
+    lifetime_years: Optional[int] = field(default=None, kw_only=True)
     # The native engine's loss with full equivalent cycles; a key of CYCLE_PARAMETERS.
     cycle_model: str = field(default="naumann", kw_only=True)
 
@@ -322,6 +333,24 @@ class BatteryConfig:
             self.replacement_limit = int(self.replacement_limit)
         if self.replacement_limit_action not in SKIPPED_REPLACEMENT_ACTIONS:
             raise ValueError(f"replacement_limit_action must be one of: {', '.join(SKIPPED_REPLACEMENT_ACTIONS)}")
+
+        if self.lifetime_years is not None:
+            if (
+                isinstance(self.lifetime_years, (bool, np.bool_))
+                or not isinstance(self.lifetime_years, (int, np.integer))
+                or self.lifetime_years < 1
+            ):
+                raise ValueError("lifetime_years must be None or a whole number of years, at least 1")
+            self.lifetime_years = int(self.lifetime_years)
+            if self.replacement_state is not None:
+                age = self.replacement_state.get("pack_age_years")
+                if age is None:
+                    raise ValueError("lifetime_years needs pack_age_years in replacement_state")
+                if age >= self.lifetime_years:
+                    raise ValueError(
+                        f"the used replacement battery is {age:.1f} years old, at or past lifetime_years "
+                        f"({self.lifetime_years})"
+                    )
 
         self.nominal_energy_wh = _finite("nominal_energy_wh", self.nominal_energy_wh)
         self.initial_soh = _finite("initial_soh", self.initial_soh)
@@ -1228,10 +1257,12 @@ END_OF_LIFE_EVENTS_ATTR = "end_of_life_events"
 
 @dataclass(frozen=True, slots=True)
 class EndOfLifeEvent:
-    """One crossing of the end-of-life threshold inside a simulated span.
+    """One crossing into end of life inside a simulated span.
 
     A crossing is a degradation period that closes with the installed pack's
-    state of health at or below ``eol_percentage``. ``step`` is the
+    state of health at or below ``eol_percentage``, or with the pack at or
+    past ``lifetime_years``. ``trigger`` says which limit it reached:
+    ``"capacity"``, ``"age"`` or ``"both"``. ``step`` is the
     zero-based closing step of that period and ``timestamp`` its index
     label; the event happens at that step's end, the instant a replacement
     is booked at. ``soh_pct`` is the health the end-of-life check compared
@@ -1258,6 +1289,7 @@ class EndOfLifeEvent:
     action: str
     reason: str
     soh_pct: float
+    trigger: str = "capacity"
 
     def to_record(self) -> Dict[str, Any]:
         """The event as JSON-safe values, its timestamp in ISO 8601."""
@@ -1267,6 +1299,7 @@ class EndOfLifeEvent:
             "action": self.action,
             "reason": self.reason,
             "soh_pct": float(self.soh_pct),
+            "trigger": self.trigger,
         }
 
     @classmethod
@@ -1278,6 +1311,7 @@ class EndOfLifeEvent:
             str(record["action"]),
             str(record["reason"]),
             float(record["soh_pct"]),
+            str(record["trigger"]),
         )
 
 
@@ -1324,14 +1358,39 @@ class _AgingState:
     replaced_capacity_wh: float
     day_start_soc: float
     day_start_t_cell: float
-    # True once the installed pack is in service at or below its end-of-life
-    # threshold without a replacement, so the crossing is recorded once.
+    # The step the installed pack entered service before, counted from the
+    # span's first; negative by the age it brings, None when that is unknown.
+    # And the steps of one year.
+    pack_start_step: Optional[int] = 0
+    year_steps: int = 1
+    # True once the installed pack is in service past its end of life
+    # without a replacement, so the crossing is recorded once.
     past_end_of_life: bool = False
     end_of_life_events: List[EndOfLifeEvent] = field(default_factory=list)
     # True once the pack is switched off (BatteryConfig.skipped_replacement_action).
     retired: bool = False
     # The lowest health an end-of-life check of the span saw, before any swap.
     lowest_soh_percent: float = math.inf
+
+    def install(self, step: int, age_years: Optional[float]) -> None:
+        """Date a pack that enters service before ``step`` at ``age_years``, None when unknown."""
+        self.pack_start_step = None if age_years is None else step - round(age_years * self.year_steps)
+
+    def pack_age_years(self, steps: int) -> Optional[float]:
+        """The installed pack's age after the span's first ``steps``, None when unknown."""
+        return None if self.pack_start_step is None else (steps - self.pack_start_step) / self.year_steps
+
+    def lifetime_step(self, battery_config: BatteryConfig) -> int:
+        """The steps of the span after which the installed pack is at its age limit."""
+        if battery_config.lifetime_years is None:
+            return NO_LIFETIME_STEP
+        # A span with a limit starts from a pack of known age.
+        assert self.pack_start_step is not None
+        return self.pack_start_step + battery_config.lifetime_years * self.year_steps
+
+    def at_lifetime(self, battery_config: BatteryConfig, steps: int) -> bool:
+        """Whether the installed pack is at or past its age limit after the span's first ``steps``."""
+        return steps >= self.lifetime_step(battery_config)
 
     @classmethod
     def fresh(cls, battery_config: BatteryConfig, *, day_start_soc: float, day_start_t_cell: float) -> "_AgingState":
@@ -1465,6 +1524,7 @@ def _apply_battery_replacement(
         )
     aging.cumulative_cycle_deg = float(state.get("cumulative_cycle_degradation", 0.0))
     aging.cumulative_cal_deg = float(state.get("cumulative_calendar_degradation", 0.0))
+    aging.install(step_index + 1, state.get("pack_age_years") if state else 0.0)
     aging.n_replacements += 1
     aging.replaced_capacity_wh += battery_config.nominal_energy_wh
 
@@ -1941,7 +2001,10 @@ def _apply_daily_degradation(
         ),
     )
 
-    reached_end_of_life = aging.soh_fraction <= battery_config.eol_percentage
+    capacity_reached = aging.soh_fraction <= battery_config.eol_percentage
+    age_reached = aging.at_lifetime(battery_config, step_index + 1)
+    reached_end_of_life = capacity_reached or age_reached
+    trigger = "both" if capacity_reached and age_reached else "age" if age_reached else "capacity"
     skipped_action = battery_config.skipped_replacement_action
     if (
         replacement_skipped_by is None
@@ -1959,7 +2022,7 @@ def _apply_daily_degradation(
         and not aging.retired
     ):
         aging.end_of_life_events.append(
-            EndOfLifeEvent(step_index, step_times[step_index], "replaced", "end_of_life", aging.soh_percent)
+            EndOfLifeEvent(step_index, step_times[step_index], "replaced", "end_of_life", aging.soh_percent, trigger)
         )
         cycle_degradation_for_row = degradation_step.cycle_degradation + _settle_terminal_cycles(aging, lifecycle)
         battery_energy_wh, pv_origin_energy_wh, grid_origin_energy_wh, day_end_soc_absolute = (
@@ -1987,7 +2050,12 @@ def _apply_daily_degradation(
             retire = skipped_action == "retire"
             aging.end_of_life_events.append(
                 EndOfLifeEvent(
-                    step_index, step_times[step_index], "retired" if retire else "kept", reason, aging.soh_percent
+                    step_index,
+                    step_times[step_index],
+                    "retired" if retire else "kept",
+                    reason,
+                    aging.soh_percent,
+                    trigger,
                 )
             )
             aging.past_end_of_life = True
@@ -2096,6 +2164,8 @@ def _build_summary_row(
 def _build_final_degradation_state(
     degradation_lifecycle: DegradationLifecycle,
     aging: _AgingState,
+    *,
+    pack_age_years: Optional[float],
 ) -> Dict[str, Any]:
     """Assemble the carry state a follow-on run can be resumed from.
 
@@ -2113,6 +2183,8 @@ def _build_final_degradation_state(
         "degradation_engine": adapter_snapshot.pop("degradation_engine"),
         "fec_cum": float(adapter_snapshot.pop("fec_cum")),
         "cumulative_calendar_seconds": float(adapter_snapshot.pop("cumulative_calendar_seconds")),
+        # Left out when a carried state did not say how old its pack was.
+        **({} if pack_age_years is None else {"pack_age_years": pack_age_years}),
         "resistance_growth": float(aging.resistance_growth),
         "cumulative_cycle_degradation": float(aging.cumulative_cycle_deg),
         "cumulative_calendar_degradation": float(aging.cumulative_cal_deg),
@@ -2327,7 +2399,9 @@ def _build_simulation_summary(
 
     final_state = None
     if return_degradation_state:
-        final_state = _build_final_degradation_state(core.lifecycle, aging)
+        final_state = _build_final_degradation_state(
+            core.lifecycle, aging, pack_age_years=aging.pack_age_years(len(core.rng))
+        )
     retiring = retiring_step(aging.end_of_life_events)
 
     return SimulationSummary(
@@ -2756,6 +2830,7 @@ def _simulate_core(
         replaced_capacity_wh=0.0,
         day_start_soc=0.0 if battery_retired else degradation_day_start_soc,
         day_start_t_cell=degradation_day_start_t_cell,
+        year_steps=n_steps if 365 <= n_steps / steps_per_day <= 366 else 365 * steps_per_day,
         # A pack continued at or below its threshold crossed it in an earlier
         # span, which recorded the crossing. A fresh pack that starts there
         # crosses at its first period close.
@@ -2763,6 +2838,18 @@ def _simulate_core(
         or (initial_degradation_state is not None and battery_soh_decimal <= battery_config.eol_percentage),
         retired=battery_retired,
     )
+    if initial_degradation_state is not None:
+        aging.install(0, initial_degradation_state.get("pack_age_years"))
+    elif initial_calendar_seconds or not has_battery:
+        aging.install(0, None)
+    if battery_config.lifetime_years is not None and has_battery:
+        if aging.pack_start_step is None:
+            raise ValueError(
+                "lifetime_years needs the installed battery's age: an initial_degradation_state with pack_age_years, "
+                "as this version of BREOS returns it"
+            )
+        # Reached at the close of an earlier span, which recorded it.
+        aging.past_end_of_life = aging.past_end_of_life or aging.at_lifetime(battery_config, 0)
 
     # Per-step energy caps (Wh) for the shared inverter AC nameplate and the
     # battery's own charge/discharge power limits.
@@ -3507,7 +3594,9 @@ def simulate_energy_balance(
     if not return_degradation_state:
         return result
 
-    final_degradation_state = _build_final_degradation_state(core.lifecycle, core.aging)
+    final_degradation_state = _build_final_degradation_state(
+        core.lifecycle, core.aging, pack_age_years=core.aging.pack_age_years(len(core.rng))
+    )
     return (*result, final_degradation_state)
 
 

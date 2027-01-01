@@ -110,10 +110,22 @@ KEPT = {"eol_percentage": NATIVE_EOL, "enable_replacement": False}
             2,
         ),
         ({}, {"eol_percentage": 0.95}, {"eol_percentage": 0.96}, OLD_YEARS, OLD_YEARS),
+        # Three days stand for a year here, and the pack's age counts days: never old enough, yet counted as if.
+        ({}, {"eol_percentage": 0.95}, {"eol_percentage": 0.95, "lifetime_years": 2}, NEW_YEARS, 2),
         (BLAST, {"eol_percentage": 0.965}, {"eol_percentage": BLAST_EOL}, NEW_YEARS, 2),
         (BLAST, {"eol_percentage": BLAST_EOL}, {"eol_percentage": 0.965}, OLD_YEARS, 2),
     ],
-    ids=["stricter", "looser", "replaced", "retired", "minimum", "not-reached", "blast-stricter", "blast-looser"],
+    ids=[
+        "stricter",
+        "looser",
+        "replaced",
+        "retired",
+        "minimum",
+        "not-reached",
+        "age",
+        "blast-stricter",
+        "blast-looser",
+    ],
 )
 def test_another_end_of_life_rule_from_a_saved_year_is_the_full_run(
     engine, old_rule, new_rule, years, first_year, backend
@@ -123,6 +135,7 @@ def test_another_end_of_life_rule_from_a_saved_year_is_the_full_run(
     full = _project(years, battery=new_rule, **common)
     minimum = new_rule.get("replacement_min_remaining_years", 0.0)
     rule = {"min_remaining_years": minimum, "eol_percentage": new_rule["eol_percentage"]}
+    rule["lifetime_years"] = new_rule.get("lifetime_years")
     assert restart_year(old.restart_record, **rule, new_end_of_life_rule=True) == first_year
     restarted = _project(years, battery=new_rule, **common, restart_from=(old.restart_record, first_year))
     assert _saved(restarted) == _saved(full)

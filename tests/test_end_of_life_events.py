@@ -124,6 +124,7 @@ def test_app_lists_every_crossing_and_repeats_the_first():
         "action": "kept",
         "reason": "min_remaining_years",
         "soh_pct": None,
+        "trigger": "capacity",
     }
     assert events[-1]["soh_pct"] < 100.0 * EVERY_PERIOD_EOL
     assert result["battery_first_end_of_life_years"] == events[0]["time_years"] == round(24 / 8760, 4)

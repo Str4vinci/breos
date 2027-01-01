@@ -85,6 +85,10 @@ class RainflowArrays(NamedTuple):
     out_i: np.ndarray
 
 
+# A step no span reaches: a pack without an age limit.
+NO_LIFETIME_STEP = 2**62
+
+
 class PackRules(NamedTuple):
     """When a pack's day close is an end-of-life event, which the Python path handles."""
 
@@ -96,6 +100,8 @@ class PackRules(NamedTuple):
     min_remaining_steps: float
     past_end_of_life: bool
     retired: bool
+    # The steps of the span after which the pack is at its age limit.
+    lifetime_step: int
 
 
 def pairwise_mean(values: np.ndarray) -> float:
@@ -223,7 +229,7 @@ def age_pack_day(
 
 def needs_end_of_life_check(soh: float, rules: PackRules, hi: int, n_steps: int) -> bool:
     """Whether a day closing at step ``hi`` with health ``soh`` swaps, retires or records a crossing."""
-    if soh <= rules.eol_fraction:
+    if soh <= rules.eol_fraction or hi >= rules.lifetime_step:
         if not rules.past_end_of_life:
             return True
         if rules.can_replace:

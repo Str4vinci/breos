@@ -259,7 +259,8 @@ def end_of_life_fields(events: Sequence[Mapping[str, Any]], soh_digits: int) -> 
     retirement at zero health (reason ``"zero_health"``), in project order:
     its project ``year``, ``time_years`` from commissioning (the instant a
     replacement is booked at), ``date``, the ``action`` taken, the
-    ``reason`` for it and the ``soh_pct`` at the crossing; with
+    ``reason`` for it, the ``soh_pct`` at the crossing and the ``trigger``,
+    the limit it reached (capacity, age or both); with
     ``battery_replacement_decision = "economic"``, each decided crossing's
     ``decision`` too (ADR 0003 E14). The
     ``battery_first_end_of_life_*`` fields repeat the first crossing, or are
@@ -280,6 +281,7 @@ def end_of_life_fields(events: Sequence[Mapping[str, Any]], soh_digits: int) -> 
         "battery_first_end_of_life_years": first.get("time_years"),
         "battery_first_end_of_life_action": first.get("action"),
         "battery_first_end_of_life_reason": first.get("reason"),
+        "battery_first_end_of_life_trigger": first.get("trigger"),
         "battery_first_end_of_life_soh_pct": first.get("soh_pct"),
     }
 

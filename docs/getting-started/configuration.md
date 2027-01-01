@@ -325,10 +325,56 @@ the result reports its health and past.
   price of the first battery.
 - Every replacement in the project has this health and price.
 
+## Battery age limit
+
+The ageing models cover the loss of capacity only. They do not predict a
+failed cell, a failed battery controller or a maker that ends its support, so
+a battery that still holds 75 % of its capacity after 20 years is not a
+promise that it still works. `battery_lifetime_years` sets the age at which
+you expect to replace it anyway:
+
+```toml
+battery_lifetime_years = 15   # whole years; "never" is the default
+```
+
+- The battery is at its end of life at this age or at
+  `battery_eol_percentage`, whichever comes first. Everything that follows is
+  the same for both: the replacement and its price, the rules of the next
+  section, and the end-of-life event. The event's `trigger` says which limit
+  it was.
+- The age counts from installation. A limit of 15 years falls exactly 15
+  project years after it, and again 15 years after that.
+- A used battery brings the years of its past (see
+  [A used battery](#a-used-battery)). One that is already at the limit on the
+  day it enters the project is refused.
+- With the default `battery_replacement_min_remaining_years = 3`, a limit
+  reached in the last three years of the project buys no battery, and the
+  old one stays in service. Set `battery_skipped_replacement_action =
+  "retire"` to switch it off instead.
+- The limit is your assumption, not a result. For comparison, NREL's cost
+  baseline assumes a life of 15 years for
+  [utility-scale batteries](https://atb.nrel.gov/electricity/2024/utility-scale_battery_storage).
+- It can decide the economics. In the [quickstart](quickstart.md) home, a limit
+  of 15 years buys one more battery and lowers the net present value from 2744
+  to 717 EUR.
+- It cannot be combined with `battery_replacement_decision = "economic"`.
+  That decision compares a new battery with keeping the old one, and the
+  model sees nothing wrong with an old battery of good capacity.
+- `[terminal_value]` credits the capacity left at the end of the project. It
+  does not count the years left before the limit, so it can value a battery
+  that is close to its limit too high.
+- The battery of a `[vehicle]` has no age limit.
+
+The optimizer takes the limit as `[battery] lifetime_years`, and a direct
+{py:class}`~breos.battery.BatteryConfig` call as `lifetime_years`, with None
+for no limit. There, a span of 365 or 366 days counts as one year and any
+other span counts 365 days to a year.
+
 ## Battery replacement at the end of the horizon
 
 BREOS replaces the battery when its state of health falls to
-`battery_eol_percentage`. The check runs when each degradation period closes.
+`battery_eol_percentage`, or when it reaches its
+[age limit](#battery-age-limit) if you set one. The check runs when each degradation period closes.
 A degradation period is a fixed window of one day of simulation steps (24
 hourly or 96 fifteen-minute steps), counted from the start of the simulated
 span; it is not a civil or tariff day. By default the check also runs when

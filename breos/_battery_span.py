@@ -310,6 +310,7 @@ class SpanBattery:
             min_remaining_steps=float(config.replacement_min_remaining_years * self._n_steps),
             past_end_of_life=bool(aging.past_end_of_life),
             retired=bool(aging.retired),
+            lifetime_step=aging.lifetime_step(config),
         )
         rainflow = _ready_rainflow(self._adapter, self._step_seconds, self._steps_per_day)
         return self.health, self.pack, rainflow, self.fade, self.resistance, rules, self.records

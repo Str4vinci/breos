@@ -28,8 +28,8 @@ charge-path input. Discharge power is measured as AC delivered to load.
    breos.battery.BatteryConfig
 ```
 
-Each crossing of the end-of-life threshold in a simulated span, replaced or
-not, is reported as an {py:class}`~breos.battery.EndOfLifeEvent` (ADR 0003
+Each crossing of the end-of-life threshold or the age limit in a simulated
+span, replaced or not, is reported as an {py:class}`~breos.battery.EndOfLifeEvent` (ADR 0003
 E11).
 
 ```{eval-rst}

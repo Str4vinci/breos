@@ -65,7 +65,13 @@ from breos.constants import (
     SKIPPED_REPLACEMENT_ACTIONS,
 )
 from breos.degradation.native import check_resistance_fade_model
-from breos.economics import DEFAULT_DISCOUNT_RATE, DEFAULT_INFLATION_RATE, PANEL_WP_REMOVED, _is_calculated_price
+from breos.economics import (
+    DEFAULT_DISCOUNT_RATE,
+    DEFAULT_INFLATION_RATE,
+    NEVER_REPLACED,
+    PANEL_WP_REMOVED,
+    _is_calculated_price,
+)
 from breos.emissions import EmissionsParams
 from breos.pv.decomposition import DECOMPOSITION_MODELS
 from breos.pv.model_options import PV_MODEL_CONFIG_KEYS
@@ -282,6 +288,7 @@ BATTERY_TABLE = TableSpec(
             ),
             anything,
         ),
+        "lifetime_years": _app_check("battery_lifetime_years"),
         "enable_resistance_fade": boolean,
         # Stored normalised, as App stores its top-level calendar_model.
         "calendar_model": check_calendar_model,
@@ -543,9 +550,14 @@ def _check_used_batteries(battery: Mapping[str, Any]) -> None:
 
 
 def _check_replacement_decision(battery: Mapping[str, Any]) -> None:
-    """An economic decision needs a threshold a fresh pack is above (ADR 0003 E14)."""
+    """An economic decision needs a threshold a fresh pack is above, and no age limit (ADR 0003 E14, E16)."""
     if battery.get("replacement_decision", "threshold") != "economic":
         return
+    if battery.get("lifetime_years", NEVER_REPLACED) != NEVER_REPLACED:
+        raise ValueError(
+            "battery.lifetime_years cannot be combined with battery.replacement_decision = 'economic': the ageing "
+            "model covers capacity only, so keeping a battery past its age limit would look free"
+        )
     eol = battery.get("eol_percentage")
     if eol is not None and float(eol) >= 1.0:
         raise ValueError("battery.replacement_decision = 'economic' needs battery.eol_percentage below 1")
@@ -765,6 +777,7 @@ def resolve_optimization_config(config: Mapping[str, Any], *, battery_kwh: float
     _check_replacement_decision(battery)
     battery.setdefault("replacement_cost", None)
     battery.setdefault("replacement_cost_per_kwh", None)
+    battery.setdefault("lifetime_years", DEFAULTS["battery_lifetime_years"])
     battery.setdefault("enable_replacement", True)
     battery.setdefault("allow_terminal_replacement", True)
     battery.setdefault("replacement_min_remaining_years", DEFAULT_REPLACEMENT_MIN_REMAINING_YEARS)

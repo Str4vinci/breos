@@ -1584,7 +1584,7 @@ def run_montecarlo(
             ones draw afresh.
         extend_from: The ``restart_file`` of the same study over fewer
             ``years_per_run``, or with another end-of-life rule for the
-            battery: ``battery_eol_percentage``,
+            battery: ``battery_eol_percentage``, ``battery_lifetime_years``,
             ``battery_enable_replacement``,
             ``battery_allow_terminal_replacement``,
             ``battery_replacement_min_remaining_years`` and

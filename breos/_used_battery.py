@@ -50,6 +50,19 @@ class UsedPack:
         }
 
 
+def refuse_expired_pack(pack: UsedPack | None, lifetime_years: int | str | None, setting: str, limit: str) -> None:
+    """Refuse a used pack that enters the project at or past its age limit; ``setting`` and ``limit`` name the keys."""
+    if pack is None or lifetime_years is None or isinstance(lifetime_years, str):
+        return
+    age = pack.degradation_state["pack_age_years"]
+    if age >= lifetime_years:
+        raise ValueError(
+            f"the used battery of '{setting}' ({pack.requested_soh:g}) is {age:.1f} years old on the day it enters "
+            f"the project, which '{limit}' ({lifetime_years}) does not allow; describe a harder past, start at a "
+            "higher health or raise the limit"
+        )
+
+
 def warn_about_past(pack: UsedPack) -> None:
     """Emit the BLAST warnings of the pack's past, once per project."""
     for record in _blast_warnings(pack.degradation_state):
@@ -127,7 +140,7 @@ def used_pack(
             days -= 1
             _, aging, lifecycle = live(days)
 
-    state = _build_final_degradation_state(lifecycle, aging)
+    state = _build_final_degradation_state(lifecycle, aging, pack_age_years=days / 365)
     for key in _PROJECT_KEYS:
         state.pop(key, None)
     for record in _blast_warnings(state):

@@ -161,7 +161,7 @@ must be the same as in the first sweep. A `[period]` sweep, or one that varies
 
 The same options start a sweep with another end-of-life rule from the saved runs,
 over the same `projection_years` or more. These settings of the config file make
-up the rule, and any of them can change: `battery_eol_percentage`, `battery_enable_replacement`,
+up the rule, and any of them can change: `battery_eol_percentage`, `battery_lifetime_years`, `battery_enable_replacement`,
 `battery_allow_terminal_replacement`, `battery_replacement_min_remaining_years`
 and `battery_skipped_replacement_action`.
 The file of `--extend-from` is only read, and `--restart-file` names a new one:

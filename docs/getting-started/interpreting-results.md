@@ -361,6 +361,7 @@ than 1 Wh):
 | `battery_first_end_of_life_years` | Time of the first crossing, in years from commissioning; None without one |
 | `battery_first_end_of_life_action` | What was done at the first crossing: `"replaced"`, `"kept"` or `"retired"`; None without one |
 | `battery_first_end_of_life_reason` | Why, as in `battery_end_of_life_events`; None without one |
+| `battery_first_end_of_life_trigger` | The limit it reached: `"capacity"`, `"age"` or `"both"`; None without one |
 | `battery_first_end_of_life_soh_pct` | State of health at the first crossing; None without one |
 | `battery_degradation_history` | The battery's state at the end of each project year, with the year's use and stress; see [Degradation history](#degradation-history) |
 | `battery_replacement_decision` | Only with `battery_replacement_decision = "economic"`: the objective, the threshold rule's replacements and NPV, every simulated branch (`replacements`, then `"keep"`, `"retire"` or None for the threshold run, and `npv`), the branch `chosen` and the `extra_projections` run. See [Deciding replacement on economics](configuration.md#deciding-replacement-on-economics) |
@@ -377,7 +378,7 @@ and the old pack ages below the threshold until the end of the project. See
 ### End-of-life events
 
 A crossing is a degradation period that closes with the installed pack at or
-below `battery_eol_percentage`. Each entry of `battery_end_of_life_events`
+below `battery_eol_percentage`, or at its `battery_lifetime_years`. Each entry of `battery_end_of_life_events`
 records one:
 
 | Field | Description |
@@ -388,6 +389,7 @@ records one:
 | `action` | `"replaced"`: a new pack was installed. `"kept"`: no pack was bought and the old one stays in service below its threshold. `"retired"`: no pack was bought and the old one was switched off; the project finishes PV-only (`battery_skipped_replacement_action = "retire"`, or a kept pack whose state of health reached 0) |
 | `reason` | `"end_of_life"` for a replacement. For a skipped one, `"replacement_disabled"` (`battery_enable_replacement = false`), `"min_remaining_years"` (less than `battery_replacement_min_remaining_years` was left) or `"terminal_period"` (the final period with `battery_allow_terminal_replacement = false`). `"zero_health"` for a kept pack retired when its state of health reached 0. `"economic"` when `battery_replacement_decision = "economic"` found keeping or retiring the pack worth more than a new one |
 | `soh_pct` | State of health at the crossing, the value compared with the threshold |
+| `trigger` | The limit the pack reached: `"capacity"` (`battery_eol_percentage`), `"age"` (`battery_lifetime_years`) or `"both"` in the same period. `reason` stays `"end_of_life"` for every replacement |
 | `decision` | Only with `battery_replacement_decision = "economic"`, on each crossing it decided: `chosen` (`"replace"`, `"keep"` or `"retire"`), the crossing's number among the decided ones, and `npv`, the NPV of each alternative. Replacing is valued at its best continuation, with later crossings decided the same way |
 
 A replaced pack's successor can cross again, so a long horizon can list
@@ -407,10 +409,11 @@ and the old battery was retained. With
 
 Monte Carlo reports the first crossing of each trajectory as
 `first_end_of_life_years`, `first_end_of_life_action`,
-`first_end_of_life_reason` and `first_end_of_life_soh_pct`; the projected
+`first_end_of_life_reason`, `first_end_of_life_trigger` and
+`first_end_of_life_soh_pct`; the projected
 optimizer reports it as `Projected_First_End_Of_Life_Years`,
-`Projected_First_End_Of_Life_Action`, `Projected_First_End_Of_Life_Reason`
-and `Projected_First_End_Of_Life_SOH_%`. Without a crossing the times and
+`Projected_First_End_Of_Life_Action`, `Projected_First_End_Of_Life_Reason`,
+`Projected_First_End_Of_Life_Trigger` and `Projected_First_End_Of_Life_SOH_%`. Without a crossing the times and
 health are NaN and the text fields None.
 
 ### Degradation history

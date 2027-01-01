@@ -27,7 +27,7 @@ from breos._controller import (
     concatenate_instructions,
 )
 from breos._projection_money import ProjectedMoney, YearColumns, projected_money
-from breos._used_battery import UsedPack, used_pack, warn_about_past
+from breos._used_battery import UsedPack, refuse_expired_pack, used_pack, warn_about_past
 from breos.app_config import ResolvedAppConfig, build_costs_dict, inverter_lifetime_arguments
 from breos.battery import (
     _BATTERY_EXPORT_ORIGIN_FLOWS,
@@ -50,6 +50,7 @@ from breos.battery import (
 from breos.degradation.history import BatteryHistory
 from breos.dispatch_instructions import DispatchInstructions
 from breos.economics import (
+    NEVER_REPLACED,
     PriceFactors,
     TerminalHealthCredit,
     cost_analysis_projection,
@@ -71,20 +72,26 @@ def _site_limits_w(resolved: ResolvedAppConfig) -> tuple[float, float]:
     return (math.inf, math.inf) if resolved.export is None else resolved.export.site_limits_w
 
 
+def age_limit(setting: int | str | None) -> int | None:
+    """A battery's ``lifetime_years`` setting as :class:`BatteryConfig` takes it: None for ``"never"``."""
+    return None if setting is None or setting == NEVER_REPLACED else int(setting)
+
+
 def starting_pack(cfg: dict[str, Any]) -> UsedPack | None:
     """The used pack an App configuration starts with, or None for a new one."""
-    return _pack_at(cfg, cfg.get("battery_initial_soh", 1.0))
+    return _pack_at(cfg, "battery_initial_soh")
 
 
 def replacement_pack(cfg: dict[str, Any]) -> UsedPack | None:
     """The used pack that replaces a worn one, or None for a new one."""
-    return _pack_at(cfg, cfg.get("battery_replacement_soh", 1.0))
+    return _pack_at(cfg, "battery_replacement_soh")
 
 
-def _pack_at(cfg: dict[str, Any], soh: float) -> UsedPack | None:
+def _pack_at(cfg: dict[str, Any], setting: str) -> UsedPack | None:
+    soh = cfg.get(setting, 1.0)
     if soh == 1:
         return None
-    return used_pack(
+    pack = used_pack(
         soh,
         BatteryHistory(**(cfg.get("battery_history") or {})),
         calendar_model=cfg["calendar_model"],
@@ -93,6 +100,8 @@ def _pack_at(cfg: dict[str, Any], soh: float) -> UsedPack | None:
         degradation_engine=str(cfg.get("degradation_engine", "native")).strip().lower(),
         blast_model=cfg.get("blast_model"),
     )
+    refuse_expired_pack(pack, cfg.get("battery_lifetime_years"), setting, "battery_lifetime_years")
+    return pack
 
 
 def build_battery_config(cfg: dict[str, Any], resolved: ResolvedAppConfig, *, initial_soh: float) -> BatteryConfig:
@@ -120,6 +129,7 @@ def build_battery_config(cfg: dict[str, Any], resolved: ResolvedAppConfig, *, in
         nominal_energy_wh=battery_kwh * 1000,
         initial_soh=initial_soh,
         eol_percentage=cfg["battery_eol_percentage"],
+        lifetime_years=age_limit(cfg.get("battery_lifetime_years")),
         max_soc=cfg["battery_max_soc"],
         min_soc=cfg["battery_min_soc"],
         inverter_efficiency=cfg["inverter_efficiency"],
@@ -946,6 +956,7 @@ def horizon_restart_year(old_years: int, min_remaining_years: float) -> int:
 # configs name them ``battery_<name>`` and optimizer configs ``battery.<name>``.
 END_OF_LIFE_RULE = (
     "eol_percentage",
+    "lifetime_years",
     "enable_replacement",
     "allow_terminal_replacement",
     "replacement_min_remaining_years",
@@ -954,16 +965,22 @@ END_OF_LIFE_RULE = (
 
 
 def restart_year(
-    saved: RestartRecord, *, min_remaining_years: float, eol_percentage: float, new_end_of_life_rule: bool
+    saved: RestartRecord,
+    *,
+    min_remaining_years: float,
+    eol_percentage: float,
+    lifetime_years: int | None = None,
+    new_end_of_life_rule: bool,
 ) -> int:
     """The first project year, counted from 1, that a longer horizon or another end-of-life rule can change.
 
-    ``min_remaining_years`` and ``eol_percentage`` are the new rule's. A run
-    reads its end-of-life rule only when a pack's health reaches the
-    threshold. Until then, two rules give the same years, so the first year
-    that either rule can change is the one of the saved run's first
-    end-of-life event, or an earlier one whose lowest health is at or below
-    the new threshold. It is never later than :func:`horizon_restart_year`.
+    ``min_remaining_years``, ``eol_percentage`` and ``lifetime_years`` are the
+    new rule's. A run reads its end-of-life rule only when a pack's health
+    reaches the threshold or its age the limit. Until then, two rules give
+    the same years, so the first year that either rule can change is the one
+    of the saved run's first end-of-life event, or an earlier one whose
+    lowest health is at or below the new threshold, or whose pack reaches
+    the new age limit. It is never later than :func:`horizon_restart_year`.
     """
     year = horizon_restart_year(len(saved.states), min_remaining_years)
     if not new_end_of_life_rule:
@@ -977,6 +994,11 @@ def restart_year(
         for number, lowest in enumerate(saved.lowest_soh_pct, start=1)
         if lowest is not None and lowest <= threshold_pct
     ]
+    if lifetime_years is not None and saved.lowest_soh_pct[0] is not None:
+        # Before the first event the first pack is still installed. Rounded
+        # down, which can only make a year run again that nothing changes.
+        age = (saved.states[0].degradation_state or {}).get("pack_age_years", 0.0)
+        reached.append(max(1, math.floor(lifetime_years - age)))
     return min([year, *events, *reached])
 
 
@@ -1053,6 +1075,7 @@ def end_of_life_record(event: EndOfLifeEvent, year_idx: int, n_steps: int) -> di
         "action": event.action,
         "reason": event.reason,
         "soh_pct": float(event.soh_pct),
+        "trigger": event.trigger,
     }
 
 
@@ -1067,6 +1090,7 @@ def first_end_of_life_metrics(events: Sequence[Mapping[str, Any]]) -> dict[str, 
         "first_end_of_life_years": float(first.get("time_years", math.nan)),
         "first_end_of_life_action": first.get("action"),
         "first_end_of_life_reason": first.get("reason"),
+        "first_end_of_life_trigger": first.get("trigger"),
         "first_end_of_life_soh_pct": float(first.get("soh_pct", math.nan)),
     }
 
@@ -1974,6 +1998,7 @@ def run_projection(
             saved,
             min_remaining_years=cfg["battery_replacement_min_remaining_years"],
             eol_percentage=cfg["battery_eol_percentage"],
+            lifetime_years=age_limit(cfg.get("battery_lifetime_years")),
             new_end_of_life_rule=new_end_of_life_rule,
         )
         restart = (saved, year)

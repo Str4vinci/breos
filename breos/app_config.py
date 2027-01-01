@@ -1401,6 +1401,19 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         ),
         summary="battery.history",
     ),
+    "battery_lifetime_years": AppConfigField(
+        affects_inputs=False,
+        check=_inverter_lifetime,
+        default=NEVER_REPLACED,
+        cli_type=_inverter_lifetime_argument,
+        cli_help="Whole years after which the battery is replaced even if its capacity is still good, or 'never' (default).",
+        doc=(
+            "Whole years after which the battery is at its end of life, even above `battery_eol_percentage`; whichever "
+            'limit comes first counts. `"never"` leaves the decision to capacity alone. See '
+            "[Battery age limit](configuration.md#battery-age-limit)"
+        ),
+        summary="battery.lifetime_years",
+    ),
     "battery_enable_replacement": AppConfigField(
         affects_inputs=False,
         check=boolean,
@@ -2483,6 +2496,11 @@ def _validate_replacement_decision(cfg: dict[str, Any]) -> None:
     """The economic replacement decision prices one building's whole lifetime (ADR 0003 E14)."""
     if cfg["battery_replacement_decision"] != "economic":
         return
+    if cfg["battery_lifetime_years"] != NEVER_REPLACED:
+        raise ValueError(
+            "'battery_lifetime_years' cannot be combined with 'battery_replacement_decision' = 'economic': the ageing "
+            "model covers capacity only, so keeping a battery past its age limit would look free"
+        )
     if cfg.get("period") is not None:
         raise ValueError(
             "'battery_replacement_decision' = 'economic' needs the lifetime economics, which a [period] window "

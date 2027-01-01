@@ -24,7 +24,7 @@ import pandas as pd
 from breos._daily_persistence import DailyPersistenceController, daily_persistence_provenance
 from breos._projection_money import ProjectedMoney, YearColumns, money_from_frames, projected_money
 from breos._restart_file import RestartFile, pack_record, unpack_record
-from breos._used_battery import UsedPack, used_pack
+from breos._used_battery import UsedPack, refuse_expired_pack, used_pack
 from breos.app_config import _TRACKER_GEOMETRY_KEYS
 from breos.app_inputs import require_hourly_weather_on_local_hours, resample_hourly_weather
 from breos.battery import AlignedSimulationInputs, BatteryConfig, align_simulation_inputs
@@ -41,6 +41,7 @@ from breos.degradation.results import used_battery_provenance
 from breos.dispatch_instructions import DispatchInstructions
 from breos.economics import (
     DEFAULT_INVERTER_LIFETIME_YEARS,
+    NEVER_REPLACED,
     _recorded_currency,
     calculate_costs,
     cost_analysis_projection,
@@ -87,6 +88,7 @@ from breos.projection import (
     ProjectionYear,
     RestartRecord,
     YearBoundary,
+    age_limit,
     decide_replacements,
     first_end_of_life_metrics,
     project_years,
@@ -265,6 +267,7 @@ def _build_battery_config_from_spec(
     return BatteryConfig(
         nominal_energy_wh=nominal_energy_wh,
         initial_soh=initial_soh,
+        lifetime_years=age_limit(batt_spec.get("lifetime_years")),
         inverter_efficiency=inverter_efficiency,
         inverter_ac_capacity_w=inverter_ac_capacity_w,
         enable_replacement=enable_replacement,
@@ -281,7 +284,7 @@ def _pack(batt_spec: Mapping[str, Any], health_key: str) -> Optional[UsedPack]:
     soh = batt_spec.get(health_key, 1.0)
     if soh == 1:
         return None
-    return used_pack(
+    pack = used_pack(
         soh,
         BatteryHistory(**(batt_spec.get("history") or {})),
         calendar_model=str(batt_spec.get("calendar_model", BatteryConfig.calendar_model)),
@@ -290,6 +293,8 @@ def _pack(batt_spec: Mapping[str, Any], health_key: str) -> Optional[UsedPack]:
         degradation_engine=batt_spec.get("degradation_engine", "native"),
         blast_model=batt_spec.get("blast_model"),
     )
+    refuse_expired_pack(pack, batt_spec.get("lifetime_years"), f"battery.{health_key}", "battery.lifetime_years")
+    return pack
 
 
 # The projected metric each first-crossing field is reported under.
@@ -297,6 +302,7 @@ _PROJECTED_END_OF_LIFE_METRICS = {
     "first_end_of_life_years": "Projected_First_End_Of_Life_Years",
     "first_end_of_life_action": "Projected_First_End_Of_Life_Action",
     "first_end_of_life_reason": "Projected_First_End_Of_Life_Reason",
+    "first_end_of_life_trigger": "Projected_First_End_Of_Life_Trigger",
     "first_end_of_life_soh_pct": "Projected_First_End_Of_Life_SOH_%",
 }
 
@@ -350,6 +356,7 @@ def _battery_replacement_treatment(
         "description": "Projected scoring simulates every year and records actual replacement events.",
         "higher_fidelity_basis": "App multiyear SOH propagation",
         "enable_replacement": bool(battery.get("enable_replacement", True)),
+        "lifetime_years": battery.get("lifetime_years", NEVER_REPLACED),
         "allow_terminal_replacement": bool(battery.get("allow_terminal_replacement", True)),
         "replacement_min_remaining_years": float(battery.get("replacement_min_remaining_years", 0.0)),
         "skipped_replacement_action": str(battery.get("skipped_replacement_action", "keep")),
@@ -626,6 +633,7 @@ def _evaluate_projected_design_metrics(
             saved,
             min_remaining_years=battery.replacement_min_remaining_years,
             eol_percentage=battery.eol_percentage,
+            lifetime_years=battery.lifetime_years,
             new_end_of_life_rule=new_rule,
         )
         restart = (saved, year)
@@ -2849,7 +2857,8 @@ def extend_search_horizon(
         config: The config of the saved search with a longer
             ``simulation.years_projection`` (or ``financials.project_lifespan``),
             another end-of-life rule, or both. The rule is
-            ``battery.eol_percentage``, ``battery.enable_replacement``,
+            ``battery.eol_percentage``, ``battery.lifetime_years``,
+            ``battery.enable_replacement``,
             ``battery.allow_terminal_replacement``,
             ``battery.replacement_min_remaining_years`` and
             ``battery.skipped_replacement_action``. Every other setting must

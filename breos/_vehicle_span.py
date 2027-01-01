@@ -64,6 +64,7 @@ from breos.degradation._native_day_kernel import (
     DAY_RECORD_SIZE,
     H_RESISTANCE,
     HEALTH_SIZE,
+    NO_LIFETIME_STEP,
     P_CALENDAR_SECONDS,
     P_CUMULATIVE_CALENDAR,
     P_CUMULATIVE_CYCLE,
@@ -312,7 +313,7 @@ _NO_RAINFLOW = RainflowArrays(
 )
 _NO_FADE = FadeModel((0.0, 0.0, 0.0, 0.0, 1.0, 3.0, 0.0), (0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0))
 _NO_RESISTANCE = ResistanceModel(False, False, _NO_FADE, 1.0, 1.0)
-_NO_RULES = PackRules(-1.0, False, False, 0, 0.0, False, True)
+_NO_RULES = PackRules(-1.0, False, False, 0, 0.0, False, True, NO_LIFETIME_STEP)
 
 
 class VehicleSpan:
@@ -369,6 +370,7 @@ class VehicleSpan:
             allow_terminal_replacement=bool(allow_terminal_replacement),
             steps_after_span=int(years_after_span) * n_steps,
             min_remaining_steps=float(config.replacement_min_remaining_years * n_steps),
+            lifetime_step=NO_LIFETIME_STEP,
         )
         self._vehicle_can_replace = bool(config.enable_replacement)
         self._vehicle_records = np.empty((n_days, DAY_RECORD_SIZE))
