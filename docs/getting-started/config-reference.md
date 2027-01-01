@@ -70,6 +70,7 @@ is a `breos run` option that overrides the config file.
 | `execution_backend` | `"auto"` | `--execution-backend` | How the time-step loops run. `"auto"` runs `"numba"` when Numba is installed and `"python"` otherwise; `"python"` is the numerical reference; `"numba"` is the optional compiled path and needs `pip install "breos[fast]"`. The compiled path reproduces the reference bit for bit, except with `module_shading`: see [Numba and module shading](../how-to/sky-model-and-horizon.md#numba-and-module-shading). One of `"auto"`, `"python"`, `"numba"` |
 | `export` | *unset* | — | Storage export prices (for the vehicle in `"v2g"` mode or the stationary battery) and site connection limits. `prices` needs a `[tariff]` and is required when a store names `export_periods`. PV exported directly keeps `tariff.export_prices`. The sizing optimizer supports stationary battery export and site connection limits. Energy community participants with PV support stationary battery export. Community sites support connection limits. Load-only community households can set an import limit and an optional power factor, which needs a limit. See [`[export]`](#export) |
 | `export_emissions_factor_gco2_kwh` | `None` | `--export-emissions-factor-gco2-kwh` | Displacement factor for exported PV, in gCO2/kWh. `None` uses the preset's avoided-grid factor and reports that fallback |
+| `export_tax` | *unset* | — | A yearly tax on the income from export; see [`[export_tax]`](#export_tax) and [Tax on export income](configuration.md#tax-on-export-income) |
 | `gcr` | `0.35` | `--gcr` | Ground coverage ratio, the row width over the row spacing, for single-axis tracking and infinite-sheds bifacial geometry |
 | `horizon_profile` | `None` | — | Far-horizon profile as `[[azimuth_deg, elevation_deg], ...]`. Points are circularly interpolated; direct beam is removed while the sun is on or below the terrain line. Needs weather explicitly marked as unshaded |
 | `iam_model` | `"ashrae"` | `--iam-model` | Beam incidence-angle modifier. `"physical"` uses pvlib's physical optics model and `"martin_ruiz"` its empirical model; the Ashrae default preserves historical results. One of `"ashrae"`, `"physical"`, `"martin_ruiz"` |
@@ -397,6 +398,15 @@ A loan for the system, as `[loan]` in TOML; see [Support and loans](configuratio
 | `years` | yes | Number of equal yearly payments, the first one year after day one |
 | `amount` |  | Size in the currency of the run |
 | `share` |  | Size as a fraction of `total_investment`. Set this or `amount` |
+
+## export_tax
+
+A yearly tax on the income from export, as `[export_tax]` in TOML; see [Tax on export income](configuration.md#tax-on-export-income).
+
+| Key | Required | Description |
+|---|---|---|
+| `rate` | yes | Tax on one unit of taxable export income, as a fraction. Where only a part of the income counts, multiply the tax rate by that part |
+| `free_income` |  | Yearly export income without tax, in the currency of the run. It does not grow with inflation. Default `0` |
 
 ## tariff_change
 

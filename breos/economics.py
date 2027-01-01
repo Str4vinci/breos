@@ -10,7 +10,7 @@ This module handles:
 
 import math
 from copy import deepcopy
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from numbers import Real
 from typing import Any, Dict, Mapping, NamedTuple, Optional, Sequence, Tuple, Union, cast
 
@@ -799,6 +799,7 @@ def projection_rates_record(cfg: Dict[str, Any]) -> Dict[str, Any]:
         "real_discount_rate": (1 + cfg["discount_rate"]) / (1 + cfg["inflation_rate"]) - 1,
         # A plain int for the JSON of the result: the config keeps 12.0 or a NumPy integer as given.
         "inverter_lifetime_years": lifetime if isinstance(lifetime, str) else int(lifetime),
+        **({"export_tax": asdict(ExportTax(**cfg["export_tax"]))} if cfg.get("export_tax") else {}),
     }
 
 
@@ -1036,6 +1037,7 @@ COST_PROJECTION_COLUMNS = (
     "Degradation_Factor",
     "Cost_Import",
     "Revenue_Export",
+    "Cost_Export_Tax",
     "Cost_Operation",
     "Cost_Daily",
     "Cost_Network_Charge",
@@ -1086,6 +1088,29 @@ def _values(frame: pd.DataFrame, column: str) -> np.ndarray:
     return pd.to_numeric(series.astype(object).where(series.notna(), np.nan)).to_numpy()
 
 
+@dataclass(frozen=True)
+class ExportTax:
+    """A yearly tax on what a system earns with its export (ADR 0003 E19).
+
+    ``rate`` is the tax on one unit of taxable income, from 0 (excluded) to 1.
+    The first ``free_income`` of each year, in the currency of the run and not
+    adjusted for inflation, pays nothing.
+    """
+
+    rate: float
+    free_income: float = 0.0
+
+    def __post_init__(self) -> None:
+        if not 0.0 < self.rate <= 1.0:
+            raise ValueError(f"export_tax.rate must be above 0 and at most 1, got {self.rate}")
+        if not (np.isfinite(self.free_income) and self.free_income >= 0.0):
+            raise ValueError(f"export_tax.free_income must be a finite number, at least 0, got {self.free_income}")
+
+    def of(self, income: np.ndarray) -> np.ndarray:
+        """The tax on each year's ``income``, at the prices of that year."""
+        return self.rate * np.maximum(income - self.free_income, 0.0)
+
+
 class PriceFactors(NamedTuple):
     """Factors on the escalated prices, one for each project year.
 
@@ -1111,6 +1136,7 @@ def value_year_rows(
     inverter_lifetime_years: InverterLifetimes = DEFAULT_INVERTER_LIFETIME_YEARS,
     battery_inverter_lifetime_years: Union[int, str, None] = None,
     price_factors: Optional[PriceFactors] = None,
+    export_tax: Optional[ExportTax] = None,
 ) -> pd.DataFrame:
     """Turn priced year rows into each year's component cashflows (the valuation stage).
 
@@ -1146,7 +1172,8 @@ def value_year_rows(
     ``Cost_No_Sys_Annual``. Rows without them value as before, bit for bit.
 
     ``price_factors`` multiplies the escalated prices of each year; see
-    :class:`PriceFactors`.
+    :class:`PriceFactors`. ``export_tax`` adds ``Cost_Export_Tax``, the tax on
+    the year's ``Revenue_Export``, to the yearly cost of the system.
     """
 
     # Arrays until the frame at the end: a pandas column costs far more than its few values.
@@ -1230,6 +1257,9 @@ def value_year_rows(
     )
     if "Cost_Network_Credit" in flows:
         flows["Cost_System_Annual"] = flows["Cost_System_Annual"] - flows["Cost_Network_Credit"]
+    if export_tax is not None:
+        flows["Cost_Export_Tax"] = export_tax.of(flows["Revenue_Export"])
+        flows["Cost_System_Annual"] = flows["Cost_System_Annual"] + flows["Cost_Export_Tax"]
     frame = pd.DataFrame(flows, index=year_rows.index)
     frame.attrs["total_replacement_cost"] = replacement_total_t0(replacement_base)
     frame.attrs["inverter_replacements"] = swaps
@@ -1428,6 +1458,7 @@ def cost_analysis_projection(
     inverter_lifetime_years: InverterLifetimes = DEFAULT_INVERTER_LIFETIME_YEARS,
     battery_inverter_lifetime_years: Union[int, str, None] = None,
     price_factors: Optional[PriceFactors] = None,
+    export_tax: Optional[ExportTax] = None,
 ) -> pd.DataFrame:
     """
     Perform multi-year cost projection analysis from simulated year rows.
@@ -1473,6 +1504,7 @@ def cost_analysis_projection(
         price_factors: Factors by year on the escalated import and export
             prices, for a price path that does not grow evenly; see
             :class:`PriceFactors`.
+        export_tax: A yearly tax on the export income; see :class:`ExportTax`.
 
     Returns:
         DataFrame with yearly cost projections
@@ -1504,6 +1536,7 @@ def cost_analysis_projection(
         inverter_lifetime_years=inverter_lifetime_years,
         battery_inverter_lifetime_years=battery_inverter_lifetime_years,
         price_factors=price_factors,
+        export_tax=export_tax,
     )
     proj = discount_cashflows(
         flows, total_investment=costs["total_initial_cost"], discount_rate=discount_rate, currency=currency

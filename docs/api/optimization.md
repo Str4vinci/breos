@@ -95,6 +95,7 @@ call takes them as DataFrames.
 | `emissions` | the `EmissionsParams` fields; the search then reports `Projected_CO2_*` for every Pareto row |
 | `tariff`, `reference_tariff`, `smart_charging`, `terminal_value` | the App's tables; `terminal_value` is accepted and ignored |
 | `support`, `loan` | the App's [`[[support]]` and `[loan]`](../getting-started/configuration.md#support-and-loans) (none); `support` is a list of tables |
+| `export_tax` | the App's [`[export_tax]`](../getting-started/configuration.md#tax-on-export-income) (none): each design's NPV is after this tax |
 | top level | `currency` (the tariff's, else EUR), `pv_module`, `inverter_efficiency`, `dc_output_scale` (1), `ac_output_scale` (1), and the App's PV model keys (`transposition_model`, `albedo`, `iam_model`, ...) |
 
 Where two keys set one thing, the first one set wins:

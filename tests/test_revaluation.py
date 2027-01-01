@@ -250,6 +250,7 @@ def test_revaluation_keys_are_the_prices():
         "currency",
         "discount_rate",
         "export",
+        "export_tax",
         "import_price_escalation",
         "inflation_rate",
         "inverter_lifetime_years",

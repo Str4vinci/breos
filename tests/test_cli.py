@@ -875,7 +875,7 @@ def test_sweep_applies_dotted_tariff_and_smart_charging_keys(monkeypatch, tmp_pa
             "location.foo",
             r"Unknown sweep key 'location\.foo'.*Dotted keys are supported only under 'ac_cable', "
             r"'battery_history', 'battery_indoor_model', 'costs', 'dual_axis_layout', 'electrical_environment', 'export', "
-            r"'loan', 'period', "
+            r"'export_tax', 'loan', 'period', "
             r"'reference_tariff', "
             r"'smart_charging', 'tariff'",
         ),

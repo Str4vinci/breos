@@ -794,6 +794,24 @@ to 134 EUR better (median 42 EUR) in the 84 cases where replacing pays.
   swap of the span. Without it the threshold holds and results are bit-identical.
 - **Reporting.** The crossing stays the first end of life, with the action `"deferred"`.
 
+### E19. Tax on export income — Proposed 2027-01-01
+
+Some countries tax what a household earns with its export, mostly above a yearly limit.
+
+- **Table.** `[export_tax]` has `rate`, on one unit of taxable income, and `free_income`
+  a year, 0 by default. App and the optimizer take the same table.
+- **Calculation.** Each year: `rate × max(0, Revenue_Export − free_income)`, after the
+  escalation of the export price and any price path, in `Cost_Export_Tax`, part of
+  `Cost_System_Annual`. The limit is nominal. It is no part of the LCOE, as the export
+  income is none.
+- **Every decision sees it:** economic replacement, the cheapest tariff and the
+  optimizer's NPV. The daily planner of smart charging does not: it plans before tax.
+- **No preset sets it.** The rate depends on the person, and the limit can be shared with
+  other income.
+- **Left out.** A limit above which the whole income is taxed (Czechia, 50 000 CZK, which
+  no home reaches), the cost of operation as a deduction, a vehicle, communities and a
+  `[period]`.
+
 ## Consequences
 
 - With no new keys, flat App results match the golden baseline except for

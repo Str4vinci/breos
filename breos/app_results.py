@@ -216,6 +216,7 @@ def financial_to_dicts(cost_proj: pd.DataFrame, total_initial_cost: float) -> li
                 # (ADR 0003 E7); a replacement is booked at its swap instant.
                 "cost_import": round(float(row["Cost_Import"]), 2),
                 "revenue_export": round(float(row["Revenue_Export"]), 2),
+                **({"export_tax": round(float(row["Cost_Export_Tax"]), 2)} if "Cost_Export_Tax" in row else {}),
                 "cost_operation": round(float(row["Cost_Operation"]), 2),
                 "cost_fixed_charge": round(float(row["Cost_Daily"]), 2),
                 "cost_replacement": round(float(row["Cost_Replacement"]), 2),

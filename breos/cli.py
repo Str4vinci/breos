@@ -610,6 +610,7 @@ _SWEEP_PRICE_KEYS = frozenset(
         "battery_replacement_cost",
         "costs",
         "discount_rate",
+        "export_tax",
         "import_price_escalation",
         "inflation_rate",
         "inverter_lifetime_years",

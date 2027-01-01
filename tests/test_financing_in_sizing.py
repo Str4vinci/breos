@@ -89,6 +89,24 @@ def test_support_and_loan_leave_the_other_columns_as_they_are(run):
     np.testing.assert_array_equal(financed["Objective_NPV"], beside["Projected_Financed_NPV"])
 
 
+def test_designs_are_valued_after_the_tax_on_export(run):
+    plain = _list(run)
+    tax = {"rate": 0.3, "free_income": 50.0}
+    taxed = _list(run, {"export_tax": tax})
+    design = run(
+        evaluate_projected_design, {"export_tax": tax}, n_modules=10, battery_kwh=6.0, tilt=30.0, azimuth=180.0
+    )
+    due = design.financial["Cost_Export_Tax"]
+    np.testing.assert_allclose(due, 0.3 * (design.financial["Revenue_Export"] - 50.0))
+    assert due.gt(0).all()
+    untaxed = run(evaluate_projected_design, n_modules=10, battery_kwh=6.0, tilt=30.0, azimuth=180.0)
+    np.testing.assert_allclose(design.financial["Cost_System_Annual"] - untaxed.financial["Cost_System_Annual"], due)
+    # The search values its designs from the rows alone.
+    assert taxed["NPV"].iloc[2] == pytest.approx(design.metrics["Projected_NPV"], rel=1e-12)
+    assert taxed["NPV"].iloc[2] < plain["NPV"].iloc[2]
+    assert design.provenance["economics"]["export_tax"] == tax
+
+
 def _plotted(designs):
     figure = plot_pareto_front(designs)
     plt.close(figure)

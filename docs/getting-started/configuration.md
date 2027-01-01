@@ -1884,6 +1884,48 @@ years = 10
   [Size a system with support and a loan](optimization.md#size-a-system-with-support-and-a-loan).
 - Energy communities do not take them yet.
 
+## Tax on export income
+
+In some countries a household pays income tax on what it earns with its export.
+BREOS counts the whole income unless you set the tax:
+
+```toml
+[export_tax]
+rate = 0.30          # on one unit of taxable income
+free_income = 400    # a year, in the currency of the run; 0 by default
+```
+
+Each year the tax is `rate` times the export income above `free_income`. It raises the
+yearly cost of the system, so it is in the savings, the payback and the yearly return,
+and the financial rows show it as `export_tax`. The LCOE does not change, since it
+does not count the export income either.
+
+- `rate` depends on your other income. Where only a part of the export income is
+  taxable, multiply by that part: 22 % on 85 % of the income is `0.187`.
+- `free_income` does not grow with inflation, while the export income does if
+  `sell_price_inflation` is above 0.
+- The tax covers all export income of the year: from PV and from the battery, without
+  deducting any cost.
+- [Economic replacement](#deciding-replacement-on-economics), the
+  [cheapest tariff](#take-the-cheapest-tariff-each-year), the optimizer and Monte Carlo
+  take it into account. Smart charging with a daily plan does not.
+- A vehicle, energy communities and `[period]` do not take it.
+
+No cost preset sets a tax. These are rules for households that we read in December
+2026. They are not tax advice: check the rule that applies to you.
+
+| Country | Without tax, a year | Above it |
+|---|---|---|
+| Denmark | [7000 DKK for each owner](https://skat.dk/borger/bolig-og-ejendomme/solceller-og-andre-vedvarende-energianlaeg/skat-af-solceller-og-andre-vedvarende-energianlaeg) | 60 % of the excess is taxable income |
+| Ireland | [400 EUR for each person on the bill](https://revenue.ie/en/tax-professionals/tdm/income-tax-capital-gains-tax-corporation-tax/part-07/07-01-44.pdf); 600 EUR announced for 2027 | The excess is taxable income |
+| Italy | [No limit found](https://www.gse.it/servizi-per-te/fotovoltaico/ritiro-dedicato/regolazione-economica-del-servizio) | All of it is taxable income |
+| Norway | [15 000 NOK for each home](https://www.skatteetaten.no/en/person/taxes/get-the-taxes-right/property-and-belongings/houses-property-and-plots-of-land/sale-of-surplus-power-from-your-own-home-or-holiday-home/) | 22 % on 85 % of the excess |
+| Portugal | [1000 EUR, up to 1 MW](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/cirs_rep/Pages/irs12.aspx) | The excess is taxable income |
+| Sweden | [40 000 SEK for each home](https://www.skatteverket.se/privat/fastigheterochbostad/mikroproduktionavfornybarelprivatbostad.4.12815e4f14a62bc048f41a7.html), shared with its rent income | The excess is taxed as capital income |
+
+Germany exempts systems of homes [up to 30 kWp](https://www.gesetze-im-internet.de/estg/__3.html),
+and France [up to 3 kWp](https://www.service-public.gouv.fr/particuliers/vosdroits/F36490/1?idFicheParent=F31487).
+
 ## Hourly prices from a file
 
 A contract with market prices has another price in each hour. `tariff.price_file`

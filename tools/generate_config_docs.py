@@ -33,6 +33,7 @@ from breos.app_config import (  # noqa: E402
     COSTS_TABLE,
     DUAL_AXIS_LAYOUT_TABLE,
     ELECTRICAL_ENVIRONMENT_TABLE,
+    EXPORT_TAX_TABLE,
     INDOOR_MODEL_TABLE,
     INVERTER_TABLE,
     LOAN_TABLE,
@@ -191,6 +192,12 @@ TABLES: tuple[tuple[str, TableSpec, str], ...] = (
         "loan",
         LOAN_TABLE,
         "A loan for the system, as `[loan]` in TOML; see [Support and loans](configuration.md#support-and-loans).",
+    ),
+    (
+        "export_tax",
+        EXPORT_TAX_TABLE,
+        "A yearly tax on the income from export, as `[export_tax]` in TOML; see "
+        "[Tax on export income](configuration.md#tax-on-export-income).",
     ),
     (
         "tariff_change",

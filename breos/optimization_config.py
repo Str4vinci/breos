@@ -30,6 +30,7 @@ from breos.app_config import (
     COSTS_TABLE,
     DEFAULTS,
     EXPORT_TABLE,
+    EXPORT_TAX_TABLE,
     INDOOR_MODEL_TABLE,
     LOAN_TABLE,
     REFERENCE_TARIFF_TABLE,
@@ -474,6 +475,7 @@ OPTIMIZATION_TABLES: Mapping[str, TableSpec] = {
     "smart_charging": SMART_CHARGING_TABLE,
     "export": EXPORT_TABLE,
     "loan": LOAN_TABLE,
+    "export_tax": EXPORT_TAX_TABLE,
 }
 
 
@@ -881,7 +883,7 @@ def resolve_optimization_config(config: Mapping[str, Any], *, battery_kwh: float
             "optimization.polish refines the front of every design scored; set "
             "optimization.pareto_front = 'all_evaluated' or optimization.polish = 'off'"
         )
-    for key in ("emissions", "tariff", "reference_tariff", "smart_charging", "export", "support", "loan"):
+    for key in ("emissions", "tariff", "reference_tariff", "smart_charging", "export", "support", "loan", "export_tax"):
         resolved.setdefault(key, None)
     _check_financing(resolved)
     return resolved

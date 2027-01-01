@@ -67,6 +67,7 @@ from breos.economics import (
     NEVER_REPLACED,
     SIZE_PRICE_UNITS,
     CostParams,
+    ExportTax,
     calculate_costs,
     default_amount_cost_keys,
     price_for_system,
@@ -1188,6 +1189,17 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         doc="A loan for the system; see [`[loan]`](#loan) and [Support and loans](configuration.md#support-and-loans)",
         default_doc="*unset*",
         summary="economics.loan",
+    ),
+    # Without a default, so other runs' records do not gain an empty key.
+    "export_tax": AppConfigField(
+        affects_inputs=False,
+        revalue=True,
+        doc=(
+            "A yearly tax on the income from export; see [`[export_tax]`](#export_tax) and "
+            "[Tax on export income](configuration.md#tax-on-export-income)"
+        ),
+        default_doc="*unset*",
+        summary="economics.export_tax",
     ),
     "tariff_change": AppConfigField(
         affects_inputs=False,
@@ -3512,6 +3524,32 @@ LOAN_TABLE = TableSpec(
 )
 
 
+def _check_export_tax(table: dict[str, Any], where: str) -> None:
+    ExportTax(**table)
+
+
+EXPORT_TAX_TABLE = TableSpec(
+    "export_tax",
+    {
+        "rate": number(minimum=0, maximum=1, min_exclusive=True),
+        "free_income": number(minimum=0),
+    },
+    required=frozenset({"rate"}),
+    check=_check_export_tax,
+    docs={
+        "rate": "Tax on one unit of taxable export income, as a fraction. Where only a part of the income counts, "
+        "multiply the tax rate by that part",
+        "free_income": "Yearly export income without tax, in the currency of the run. It does not grow with "
+        "inflation. Default `0`",
+    },
+)
+
+
+def configured_export_tax(cfg: Mapping[str, Any]) -> ExportTax | None:
+    """The export tax of a validated config, None without one."""
+    return ExportTax(**cfg["export_tax"]) if cfg.get("export_tax") else None
+
+
 def _a_table(value: Any, where: str) -> dict[str, Any]:
     if not isinstance(value, Mapping):
         raise TypeError(f"'{where}' must be a table")
@@ -3545,6 +3583,7 @@ NESTED_TABLE_SPECS: Mapping[str, TableSpec] = {
     "export": EXPORT_TABLE,
     "terminal_value": TERMINAL_VALUE_TABLE,
     "loan": LOAN_TABLE,
+    "export_tax": EXPORT_TAX_TABLE,
     "smart_charging": SMART_CHARGING_TABLE,
     "vehicle": VEHICLE_TABLE,
     "period": PERIOD_TABLE,
@@ -3922,6 +3961,11 @@ def _validate_economics(cfg: dict[str, Any]) -> None:
         cfg["tariff_change"] = list_of(TARIFF_CHANGE_TABLE.validate)(cfg["tariff_change"], "tariff_change")
     if cfg["loan"] is not None:
         cfg["loan"] = LOAN_TABLE.validate(cfg["loan"])
+    if cfg.get("export_tax") is not None:
+        cfg["export_tax"] = EXPORT_TAX_TABLE.validate(cfg["export_tax"])
+        for key in ("vehicle", "period"):
+            if cfg.get(key) is not None:
+                raise ValueError(f"'export_tax' is not supported with [{key}] yet")
     if "costs" in cfg:
         COSTS_TABLE.validate(cfg["costs"])
     if cfg["currency"] is not None:

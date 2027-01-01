@@ -25,7 +25,7 @@ from breos._daily_persistence import DailyPersistenceController, daily_persisten
 from breos._projection_money import ProjectedMoney, YearColumns, money_from_frames, projected_money
 from breos._restart_file import RestartFile, pack_record, unpack_record
 from breos._used_battery import UsedPack, refuse_expired_pack, used_pack
-from breos.app_config import _TRACKER_GEOMETRY_KEYS
+from breos.app_config import _TRACKER_GEOMETRY_KEYS, configured_export_tax
 from breos.app_inputs import require_hourly_weather_on_local_hours, resample_hourly_weather
 from breos.battery import AlignedSimulationInputs, BatteryConfig, align_simulation_inputs
 from breos.constants import (
@@ -42,6 +42,7 @@ from breos.dispatch_instructions import DispatchInstructions
 from breos.economics import (
     DEFAULT_INVERTER_LIFETIME_YEARS,
     NEVER_REPLACED,
+    ExportTax,
     _recorded_currency,
     calculate_costs,
     cost_analysis_projection,
@@ -528,6 +529,7 @@ def _evaluate_projected_design_metrics(
     replacement_pack: Optional[UsedPack] = None,
     support: Sequence[Support] = (),
     loan: Optional[Loan] = None,
+    export_tax: Optional[ExportTax] = None,
 ) -> Dict[str, Any]:
     """Evaluate one design over the projected horizon using production engines.
 
@@ -689,6 +691,7 @@ def _evaluate_projected_design_metrics(
             costs=costs,
             num_years=years_projection,
             **_projection_rates(fin_cfg),
+            export_tax=export_tax,
             battery_inverter_lifetime_years=batt_spec.get("inverter_lifetime_years"),
             emissions_params=emissions_params,
             currency=currency,
@@ -701,6 +704,7 @@ def _evaluate_projected_design_metrics(
             projection.year_rows,
             costs,
             **_projection_rates(fin_cfg),
+            export_tax=export_tax,
             battery_inverter_lifetime_years=batt_spec.get("inverter_lifetime_years"),
             emissions_params=emissions_params,
             baseline_import_price_escalation=reference_import_price_escalation,
@@ -1546,6 +1550,7 @@ class _DesignStudy:
             restart_from=restart_from,
             support=self.support,
             loan=self.loan,
+            export_tax=configured_export_tax(self.config),
         )
 
     @property
@@ -1563,7 +1568,9 @@ class _DesignStudy:
         engine = str((config.get("battery") or {}).get("degradation_engine", "native"))
         return {
             **self.pricing.provenance(),
-            "economics": projection_rates_record(_projection_rates(config["financials"])),
+            "economics": projection_rates_record(
+                {**_projection_rates(config["financials"]), "export_tax": config["export_tax"]}
+            ),
             **(
                 {
                     "financing": {
@@ -2466,7 +2473,7 @@ def _restart_header(
         "execution_backend": problem.study.execution_backend,
     }
     # Unset, they are left out, so that a file from before they existed can still be used.
-    for name in ("support", "loan"):
+    for name in ("support", "loan", "export_tax"):
         if not config[name]:
             del config[name]
     for name, key, unset in (("financials", "npv_objective", "projected"), ("constraints", "max_own_money", None)):

@@ -861,7 +861,8 @@ years, of a battery replacement in that year, or `None`. From year 1,
 escalated and not discounted, beside the system's `cost_import`,
 `revenue_export`, `cost_operation`, `cost_fixed_charge`,
 `cost_replacement` (the battery) and `cost_inverter_replacement`, paid at the
-end of that year. With a
+end of that year. With a [tax on export income](configuration.md#tax-on-export-income)
+they also have `export_tax`. With a
 [no-system reference tariff](configuration.md#no-system-reference-tariff),
 they are at the reference's prices and escalation. With an
 [annual network credit](configuration.md#annual-network-credit), the rows of

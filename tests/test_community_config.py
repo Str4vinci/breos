@@ -551,10 +551,12 @@ def test_duplicate_normalised_keys_name_the_site(config):
         parse_community_config(config)
 
 
-@pytest.mark.parametrize("key", ["support", "loan"])
-def test_a_community_refuses_support_and_a_loan(config, key):
-    config["participants"][1][key] = {"support": [{"amount": 10.0}], "loan": {"amount": 10.0, "rate": 0, "years": 1}}[
-        key
-    ]
+@pytest.mark.parametrize("key", ["support", "loan", "export_tax"])
+def test_a_community_refuses_support_a_loan_and_an_export_tax(config, key):
+    config["participants"][1][key] = {
+        "support": [{"amount": 10.0}],
+        "loan": {"amount": 10.0, "rate": 0, "years": 1},
+        "export_tax": {"rate": 0.2},
+    }[key]
     with pytest.raises(ValueError, match=f"'{key}': not supported in a community yet"):
         parse_community_config(config)

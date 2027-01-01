@@ -23,7 +23,7 @@ the columns of the [ledger schema](energy-balance.md#ledger-schema).
 `App.revalue(changes)` returns the result a finished run would give at other
 prices, without changing the App or its `result()`. `changes` may set only
 the economics keys: `costs`, `cost_preset`, `currency`, `tariff`, `reference_tariff`,
-`terminal_value`, `support`, `loan`, `discount_rate`, `inflation_rate`,
+`terminal_value`, `support`, `loan`, `export_tax`, `discount_rate`, `inflation_rate`,
 `battery_replacement_cost`, `inverter_lifetime_years`,
 `battery_inverter_lifetime_years` and the escalators
 (`import_price_escalation`, `om_escalation`, `sell_price_inflation`,
@@ -60,7 +60,7 @@ for storage_cost in (500, 400, 300):
 - `"repriced"`: the stored simulation was priced again. This is the case for
   flat prices, a tariff removed, new prices on the same tariff schedule when
   the smart-charging instructions do not change, any change to
-  `reference_tariff`, `support` or `loan`, and `terminal_value`, which is
+  `reference_tariff`, `support`, `loan` or `export_tax`, and `terminal_value`, which is
   recomputed from the retained final battery health. Flat prices give the same floats as a new
   run. A re-priced tariff sums each year's energy by period instead of by
   step, so it agrees with a new run to rounding.

@@ -28,7 +28,7 @@ from breos._controller import (
 )
 from breos._projection_money import ProjectedMoney, YearColumns, projected_money
 from breos._used_battery import UsedPack, refuse_expired_pack, used_pack, warn_about_past
-from breos.app_config import ResolvedAppConfig, build_costs_dict, inverter_lifetime_arguments
+from breos.app_config import ResolvedAppConfig, build_costs_dict, configured_export_tax, inverter_lifetime_arguments
 from breos.battery import (
     _BATTERY_EXPORT_ORIGIN_FLOWS,
     _BILLED_PREFIX,
@@ -2464,6 +2464,7 @@ def _valuation_arguments(cfg: dict[str, Any], resolved: ResolvedAppConfig) -> di
     return {
         "inflation_rate": cfg["inflation_rate"],
         "sell_price_inflation": cfg["sell_price_inflation"],
+        "export_tax": configured_export_tax(cfg),
         # Absent from a hand-built cfg: then the escalators inherit inflation.
         "import_price_escalation": cfg.get("import_price_escalation"),
         "om_escalation": cfg.get("om_escalation"),

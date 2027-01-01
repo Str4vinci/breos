@@ -21,6 +21,7 @@ import pandas as pd
 from breos.economics import (
     _NO_PRODUCTION_KWH,
     DEFAULT_INVERTER_LIFETIME_YEARS,
+    ExportTax,
     InverterLifetimes,
     PriceFactors,
     _booking_exponents,
@@ -198,6 +199,7 @@ def projected_money(
     battery_inverter_lifetime_years: int | str | None = None,
     emissions_params: "EmissionsParams | None" = None,
     price_factors: PriceFactors | None = None,
+    export_tax: ExportTax | None = None,
 ) -> ProjectedMoney | None:
     """The money of a projection's ``year_rows``, or None when only the frames can value them.
 
@@ -217,6 +219,7 @@ def projected_money(
             battery_inverter_lifetime=battery_inverter_lifetime_years,
             emissions=emissions_params,
             price_factors=price_factors,
+            export_tax=export_tax,
         )
     except _Unsupported:
         return None
@@ -236,6 +239,7 @@ def _projected_money(
     battery_inverter_lifetime: int | str | None,
     emissions: "EmissionsParams | None",
     price_factors: PriceFactors | None,
+    export_tax: ExportTax | None,
 ) -> ProjectedMoney:
     years = np.arange(1, len(rows) + 1)
     if "Grid_AC_To_Vehicle_kWh" in rows or "Billed_Days" in rows or "Replacement_Cost" in rows:
@@ -274,9 +278,10 @@ def _projected_money(
         len(rows), costs, inverter_lifetimes, battery_inverter_lifetime, battery_in_service_hours=in_service
     )
     inverter = inverter_t0 * (1 + inflation_rate) ** years
+    export_revenue = money.exports * sell_factors
     system = (
         money.imports * import_factors
-        - money.exports * sell_factors
+        - export_revenue
         + operation
         + money.fixed * import_factors
         + replacement
@@ -284,6 +289,8 @@ def _projected_money(
     )
     if "Network_Credit" in rows:
         system = system - rows["Network_Credit"] * import_factors
+    if export_tax is not None:
+        system = system + export_tax.of(export_revenue)
 
     # breos.economics.discount_cashflows.
     investment = costs["total_initial_cost"]

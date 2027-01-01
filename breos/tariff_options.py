@@ -14,8 +14,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from breos.app_config import TariffOption
-from breos.economics import resolve_escalation_rates
+from breos.app_config import TariffOption, configured_export_tax
+from breos.economics import ExportTax, resolve_escalation_rates
 from breos.projection import (
     BASELINE_NETWORK_CREDIT_COLUMNS,
     SYSTEM_NETWORK_CREDIT_COLUMNS,
@@ -41,15 +41,24 @@ class TariffChoice:
     records: tuple[dict[str, Any], ...]
 
 
-def _bills(priced: pd.DataFrame, baseline: bool, import_factors: np.ndarray, export_factors: np.ndarray) -> np.ndarray:
-    """A household's bill in each year, at that year's prices."""
+def _bills(
+    priced: pd.DataFrame,
+    baseline: bool,
+    import_factors: np.ndarray,
+    export_factors: np.ndarray,
+    export_tax: ExportTax | None = None,
+) -> np.ndarray:
+    """A household's bill in each year, at that year's prices, with the tax on its export income."""
     prefix = "Baseline_" if baseline else ""
     # Summed before escalating, so bills equal in the first year stay equal.
     bills = priced[f"{prefix}Import_Cost"].to_numpy(dtype=float) + priced[f"{prefix}Fixed_Charge"].to_numpy(dtype=float)
     if (credit := f"{prefix}Network_Credit") in priced:
         bills = bills - priced[credit].to_numpy(dtype=float)
     bills = bills * import_factors
-    return bills if baseline else bills - priced["Export_Revenue"].to_numpy(dtype=float) * export_factors
+    if baseline:
+        return bills
+    revenue = priced["Export_Revenue"].to_numpy(dtype=float) * export_factors
+    return bills - revenue if export_tax is None else bills - revenue + export_tax.of(revenue)
 
 
 def _cheapest(bills: Sequence[np.ndarray], options: Sequence[TariffOption]) -> list[int]:
@@ -101,7 +110,7 @@ def choose_cheapest_tariffs(
         priced.append(rows)
     offers = [option for option, _ in options]
 
-    system_bills = [_bills(rows, False, import_factors, export_factors) for rows in priced]
+    system_bills = [_bills(rows, False, import_factors, export_factors, configured_export_tax(cfg)) for rows in priced]
     chosen = _cheapest(system_bills, offers)
     baseline_bills = None
     if fixed_reference:

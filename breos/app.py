@@ -128,6 +128,8 @@ def _check_currency_change(old: ResolvedAppConfig, currency: str, changes: Mappi
         kept.append("support")
     if old.cfg["loan"] is not None and not ("loan" in changes and changes["loan"] is None):
         kept += _kept_amounts(old.cfg["loan"], changes.get("loan"), ("amount",), "loan")
+    if old.cfg.get("export_tax") and not ("export_tax" in changes and changes["export_tax"] is None):
+        kept += _kept_amounts(old.cfg["export_tax"], changes.get("export_tax"), ("free_income",), "export_tax")
     for name in ("tariff", "reference_tariff"):
         table = old.cfg.get(name)
         if not isinstance(table, Mapping) or (name in changes and changes[name] is None):
@@ -234,7 +236,7 @@ class App:
         ``cost_preset``, ``currency``, ``tariff``, ``reference_tariff``,
         ``export``, the discount rate, the escalators, the inverter lifetimes,
         ``battery_replacement_cost``, ``terminal_value``, ``support``,
-        ``loan``, ``tariff_change`` and ``tariff_option``. A ``support``,
+        ``loan``, ``export_tax``, ``tariff_change`` and ``tariff_option``. A ``support``,
         ``tariff_change`` or ``tariff_option`` list replaces the old one
         whole. The ``vehicle``
         table may change only its charger, V2G, pack, replacement,
@@ -248,7 +250,7 @@ class App:
         old ``costs`` table set, a non-zero ``battery_replacement_cost``, and
         each non-zero price list, fixed charge
         and ``annual_network_credit`` amount of a ``tariff`` or
-        ``reference_tariff`` the run keeps, a ``support`` or ``loan`` with an amount, and ``export.prices`` (a key set to None, or a table
+        ``reference_tariff`` the run keeps, a ``support`` or ``loan`` with an amount, an ``export_tax`` with a tax-free income, and ``export.prices`` (a key set to None, or a table
         removed, counts), and a cost preset in the new currency or none. A
         run whose ``smart_charging.wear_cost_per_kwh`` is not zero cannot
         change currency; build a new App for it.
