@@ -1322,7 +1322,8 @@ def _simulate_trajectory(
     if projection.restart_record is not None:
         sampling = {"pv_model_factor": float(pv_model_factor), "generator": rng.bit_generator.state}
         if entropy is not None:
-            sampling["entropy"] = entropy
+            # Named for the price paths, which were the first to need it: saved studies hold this key.
+            sampling["price_entropy"] = entropy
         metrics["_restart_record"] = pack_record(replace(projection.restart_record, sampling=sampling))
     return metrics, trajectory
 
@@ -1497,7 +1498,7 @@ def _run_trajectory_index(
         saved = unpack_record(saved_record)
         assert saved.sampling is not None
         pv_model_factor, rng.bit_generator.state = saved.sampling["pv_model_factor"], saved.sampling["generator"]
-        entropy = saved.sampling.get("entropy")
+        entropy = saved.sampling.get("price_entropy")
     price_factors = load_level = import_price_growth = None
     if entropy is not None and settings.uncertain_prices:
         price_factors = _sample_price_factors(settings, run_idx, entropy, study.years_per_run)

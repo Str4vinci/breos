@@ -1523,7 +1523,7 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         default="weather",
         doc=(
             'Battery temperature used for degradation: `"weather"`, a fixed temperature in °C, or a timestamped CSV '
-            "path. The indoor model then remaps it unless `battery_indoor_model` disables it"
+            "path. The indoor model then remaps it unless `battery_indoor_model` disables it or the battery is outdoors"
         ),
         summary="battery.temperature",
     ),
@@ -1541,7 +1541,7 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     "battery_indoor_model": AppConfigField(
         default=None,
         doc=(
-            "Indoor-temperature model settings. `None` applies the default indoor buffering; `{enabled = false}` uses "
+            "Indoor-temperature model settings. `None` applies the default indoor buffering to a battery indoors; `{enabled = false}` uses "
             "`battery_temperature` without remapping. See [`[battery_indoor_model]`](#battery_indoor_model)"
         ),
         summary="battery.indoor_model",

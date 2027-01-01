@@ -88,7 +88,7 @@ TABLES: tuple[tuple[str, TableSpec, str], ...] = (
         INDOOR_MODEL_TABLE,
         "The indoor-buffering model, as `[battery_indoor_model]` in TOML. It remaps the resolved "
         "`battery_temperature` (weather, fixed or CSV) to an indoor battery temperature. Omitting the table applies "
-        "it with the defaults.",
+        'it with the defaults, unless `battery_location` is `"outdoors_shade"`.',
     ),
     (
         "battery_history",

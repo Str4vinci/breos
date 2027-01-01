@@ -7,6 +7,7 @@ import pandas as pd
 import pytest
 
 from breos import montecarlo
+from breos._restart_file import unpack_record
 from breos.cli import main
 from breos.montecarlo import (
     MonteCarloSettings,
@@ -15,7 +16,7 @@ from breos.montecarlo import (
     _sample_load_scale,
     run_montecarlo,
 )
-from tests.test_montecarlo_restart import BASE, TARIFF, VEHICLE
+from tests.test_montecarlo_restart import BASE, TARIFF, VEHICLE, _records
 
 CONFIG = {**BASE, "battery_replacement_min_remaining_years": 1.0}
 
@@ -111,7 +112,7 @@ def test_backends_and_processes_draw_the_same(study):
 
 
 def test_lasting_use_spreads_the_savings_more_than_yearly_use(study):
-    common = {"n_runs": 40, "years_per_run": 12, "collect_yearly": False}
+    common = {"n_runs": 40, "years_per_run": 25, "collect_yearly": False}
     yearly = study(**common).runs["npv_savings"].std()
     lasting = study(**common, load_uncertainty=0, load_level_uncertainty=0.1).runs["npv_savings"].std()
     assert lasting > 2 * yearly
@@ -137,6 +138,14 @@ def test_wrong_settings_are_refused(settings, message):
 def test_price_growth_is_refused_where_price_paths_are(study, extra):
     with pytest.raises(ValueError, match="import_price_growth_uncertainty are not supported"):
         study({**CONFIG, **extra}, import_price_growth_uncertainty=0.01)
+
+
+@pytest.mark.parametrize("setting", ["import_price_uncertainty", "load_level_uncertainty"])
+def test_a_saved_run_keeps_the_key_its_draws_come_from(study, tmp_path, setting):
+    # Another name would leave the draws out when a saved study continues.
+    study(file=tmp_path / "runs.db", **{setting: 0.1})
+    records = [unpack_record(content) for content in _records(tmp_path / "runs.db").values()]
+    assert [record.sampling["price_entropy"] for record in records] == [5] * 4
 
 
 @pytest.mark.parametrize("n_procs", [1, 2])
