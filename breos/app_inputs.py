@@ -58,6 +58,7 @@ from breos.weather import (
     _weather_metadata_sidecar_path,
     build_battery_temperature_series,
     fill_leap_day,
+    location_indoor_model,
     parse_weather_filename,
     read_weather_csv,
     relabel_right_labeled_interval_means,
@@ -906,7 +907,7 @@ def prepare_simulation_inputs(
         cfg["battery_temperature"],
         index=dc_system_base.index,
         weather_df=weather,
-        indoor_model=cfg["battery_indoor_model"],
+        indoor_model=location_indoor_model(cfg["battery_location"], cfg["battery_indoor_model"]),
     )
     return PreparedSimulationInputs(
         weather=weather,

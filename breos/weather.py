@@ -2011,6 +2011,28 @@ def apply_indoor_temperature_model(
     return t_indoor.clip(lower=floor_c, upper=ceiling_c)
 
 
+# Where a battery stands. Neither a garage nor a sunny wall is offered: no measured temperatures support one.
+BATTERY_LOCATIONS = ("indoors", "outdoors_shade")
+
+
+def location_indoor_model(location: str, indoor_model: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """The indoor-model settings of a battery at ``location``: none outdoors, where the air is at the weather's temperature."""
+    return {"enabled": False} if location == "outdoors_shade" else indoor_model
+
+
+def check_battery_location(location: str, temperature: Any, indoor_model: Any, prefix: str) -> None:
+    """Refuse an outdoor battery with a temperature or an indoor model of its own; ``prefix`` starts the key names."""
+    if location != "outdoors_shade":
+        return
+    if not (temperature is None or (isinstance(temperature, str) and temperature.lower() == "weather")):
+        raise ValueError(
+            f"'{prefix}location' = 'outdoors_shade' takes the air temperature from the weather; remove "
+            f"'{prefix}temperature', or keep it and set '{prefix}indoor_model' = {{enabled = false}} without a location"
+        )
+    if indoor_model is not None:
+        raise ValueError(f"'{prefix}indoor_model' describes a battery indoors; remove it or '{prefix}location'")
+
+
 def build_battery_temperature_series(
     temp_config: Any,
     index: pd.DatetimeIndex,

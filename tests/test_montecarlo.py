@@ -94,6 +94,7 @@ def test_montecarlo_precompute_threads_explicit_battery_temperature(monkeypatch)
         "resolution": "h",
         "battery_temperature": 25.0,
         "battery_indoor_model": {"enabled": False},
+        "battery_location": "indoors",
     }
     settings = MonteCarloSettings(weather_file="unused.csv")
 

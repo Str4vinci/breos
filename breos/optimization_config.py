@@ -79,7 +79,7 @@ from breos.smart_charging import PLANNER_MODES
 from breos.solar import default_azimuth
 from breos.tariffs import DEFAULT_CURRENCY, check_currency, run_currency
 from breos.utils import warn_caller
-from breos.weather import IRRADIANCE_RESAMPLING_POLICIES
+from breos.weather import BATTERY_LOCATIONS, IRRADIANCE_RESAMPLING_POLICIES, check_battery_location
 
 # Search defaults. They apply when [constraints] leaves a key out, and the
 # resolved values are recorded in the optimizer's provenance.
@@ -296,6 +296,7 @@ BATTERY_TABLE = TableSpec(
         # Read by the battery temperature builder, which checks it.
         "temperature": anything,
         "indoor_model": optional(table(INDOOR_MODEL_TABLE)),
+        "location": choice(BATTERY_LOCATIONS),
         "degradation_engine": choice(DEGRADATION_ENGINES),
         "blast_model": anything,
         "replacement_cost": anything,
@@ -771,6 +772,8 @@ def resolve_optimization_config(config: Mapping[str, Any], *, battery_kwh: float
     battery = resolved["battery"] = resolved.get("battery") or {}
     battery.setdefault("temperature", DEFAULTS["battery_temperature"])
     battery.setdefault("indoor_model", None)
+    battery.setdefault("location", DEFAULTS["battery_location"])
+    check_battery_location(battery["location"], battery["temperature"], battery["indoor_model"], "battery.")
     battery.setdefault("degradation_engine", "native")
     battery.setdefault("blast_model", None)
     _check_blast_model(battery)

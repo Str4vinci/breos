@@ -10,6 +10,9 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   that age or at `battery_eol_percentage`, whichever comes first. The default is
   `"never"`. The optimizer takes it as `[battery] lifetime_years`. Each
   end-of-life event has a `trigger`: `"capacity"`, `"age"` or `"both"`.
+- `battery_location = "outdoors_shade"` ages the battery at the weather's air
+  temperature. The default, `"indoors"`, is as before. The optimizer takes it as
+  `[battery] location`.
 - `calendar_model` accepts `lfp_lab`, `lfp_lab_low` and `lfp_lab_high`: one
   calendar ageing law fitted to laboratory storage tests of three LFP cell types,
   with the middle, the slowest and the fastest rate.

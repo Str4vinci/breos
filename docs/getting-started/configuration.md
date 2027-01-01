@@ -134,11 +134,30 @@ operating range the field-calibrated aging parameters were fit for, and
 simulating a 0–1.00 window models a battery management system that no real
 product ships.
 
-Battery temperature is also a degradation input. By default, BREOS derives it
-from the weather data and applies the indoor-buffering model. A numeric
-`battery_temperature` is treated as an outdoor or supplied temperature and is
-still buffered unless the indoor model is disabled. For a study that assumes
-an exact constant battery temperature, configure both values explicitly:
+## Battery temperature and location
+
+Heat ages a battery: in the quickstart home, each degree more around the
+battery costs about one point of capacity after 20 years. `battery_location`
+says where it stands:
+
+| `battery_location` | Temperature around the battery |
+|---|---|
+| `"indoors"` (default) | The outdoor temperature, buffered by the building: 30 % of it and 70 % of 22 °C, kept between 15 and 35 °C |
+| `"outdoors_shade"` | The weather's air temperature, as it is |
+
+- The four indoor numbers are assumptions without a measured source. Six
+  measured battery rooms in Germany were warmer, at 22 °C on average over the year
+  ([Figgener et al. 2024](https://doi.org/10.1038/s41560-024-01620-9)).
+- BREOS has no setting for a garage or for a battery in the sun, because it has
+  no measured temperatures for them. Direct sun makes a battery hotter than the
+  air, and makers advise against it.
+- Outdoors in a cold winter, real batteries charge more slowly or not at all
+  near 0 °C. BREOS does not model that.
+- The heat of the cells' own losses is added in both cases.
+
+If you know the temperature around your battery, give it instead: a number, or
+a CSV file of readings. BREOS still buffers it as an outdoor temperature unless
+you switch the indoor model off:
 
 ```python
 breos.App({

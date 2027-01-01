@@ -127,6 +127,7 @@ from breos.tariffs import (
 from breos.utils import package_version, warn_caller
 from breos.weather import (
     build_battery_temperature_series,
+    location_indoor_model,
     relabel_right_labeled_interval_means,
     resample_to_15min,
     weather_metadata,
@@ -1369,7 +1370,7 @@ class _DesignStudy:
                 battery["temperature"],
                 grid,
                 weather_df=weather,
-                indoor_model=battery["indoor_model"],
+                indoor_model=location_indoor_model(battery["location"], battery["indoor_model"]),
                 align_weather_year=frames is not None,
             ),
             battery_replacement_treatment=_battery_replacement_treatment(battery, config["costs"]),

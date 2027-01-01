@@ -173,7 +173,12 @@ from breos.tariffs import (
 from breos.utils import get_hours_per_step, warn_caller
 from breos.vehicle.config import VEHICLE_TABLE, VehicleConfig, validate_vehicle
 from breos.vehicle.export import vehicle_export_warnings
-from breos.weather import IRRADIANCE_RESAMPLING_POLICIES, validate_irradiance_resampling
+from breos.weather import (
+    BATTERY_LOCATIONS,
+    IRRADIANCE_RESAMPLING_POLICIES,
+    check_battery_location,
+    validate_irradiance_resampling,
+)
 
 if TYPE_CHECKING:
     from breos.financing import Loan, Support
@@ -1521,6 +1526,17 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
             "path. The indoor model then remaps it unless `battery_indoor_model` disables it"
         ),
         summary="battery.temperature",
+    ),
+    "battery_location": AppConfigField(
+        check=choice(BATTERY_LOCATIONS, case_insensitive=False),
+        default="indoors",
+        cli_help="Where the battery stands: 'indoors' (default) or 'outdoors_shade', at the weather's air temperature.",
+        doc=(
+            'Where the battery stands. `"indoors"` buffers the outdoor temperature as `battery_indoor_model` says; '
+            '`"outdoors_shade"` takes the weather\'s air temperature as it is. See '
+            "[Battery temperature and location](configuration.md#battery-temperature-and-location)"
+        ),
+        summary="battery.location",
     ),
     "battery_indoor_model": AppConfigField(
         default=None,
@@ -3892,6 +3908,7 @@ def _validate_battery_and_degradation(cfg: dict[str, Any]) -> None:
         raise FileNotFoundError(f"battery_temperature file not found: {battery_temperature}")
     if cfg["battery_indoor_model"] is not None:
         INDOOR_MODEL_TABLE.validate(cfg["battery_indoor_model"])
+    check_battery_location(cfg["battery_location"], battery_temperature, cfg["battery_indoor_model"], "battery_")
     if cfg["battery_history"] is not None:
         cfg["battery_history"] = BATTERY_HISTORY_TABLE.validate(cfg["battery_history"])
     used = False

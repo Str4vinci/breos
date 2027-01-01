@@ -119,6 +119,7 @@ from breos.weather import (
     _weather_years,
     build_battery_temperature_series,
     fill_leap_day,
+    location_indoor_model,
     resample_to_15min,
     weather_metadata,
 )
@@ -475,7 +476,7 @@ def _build_pv_years(
             cfg["battery_temperature"],
             index=cast(pd.DatetimeIndex, dc_by_year[year].index),
             weather_df=weather,
-            indoor_model=cfg["battery_indoor_model"],
+            indoor_model=location_indoor_model(cfg["battery_location"], cfg["battery_indoor_model"]),
         )
         inverter_by_year[year] = InverterSteps(
             build_inverter_ac_derate(resolved, weather, cast(pd.DatetimeIndex, dc_by_year[year].index)),
