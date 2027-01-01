@@ -8,8 +8,10 @@ This module handles:
 - Payback period analysis
 """
 
+import math
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
+from numbers import Real
 from typing import Any, Dict, Mapping, NamedTuple, Optional, Sequence, Tuple, Union, cast
 
 import numpy as np
@@ -62,6 +64,17 @@ COST_CONFIG_KEY_TO_PARAM: dict[str, str] = {
     "maintenance_cost": "maintenance_cost_fixed",
     "operation_cost": "operation_cost",
 }
+
+
+# The prices per unit that may depend on the size of the equipment, and the unit of that size.
+SIZE_PRICE_UNITS: dict[str, str] = {
+    "storage_cost_per_kwh": "kWh",
+    "installation_cost_per_kwp": "kWp",
+    "inverter_cost_per_kw_hybrid": "kW",
+    "inverter_cost_per_kw_simple": "kW",
+    "battery_inverter_cost_per_kw": "kW",
+}
+SizePrices = Tuple[Tuple[float, float], ...]
 
 
 # The flat energy prices, which a time-of-use tariff replaces.
@@ -156,6 +169,9 @@ class CostParams:
     battery_replacement_cost_fixed: float = 0.0  # currency per battery replacement, beside the pack
     installation_cost_per_kwp: float = 0.0  # currency/kWp of modules, for a price quoted per installed kWp
     installation_cost_pv: float = 0.0  # currency, fixed, for a system with PV modules
+    # Prices by size, by config key (SIZE_PRICE_UNITS): each replaces the
+    # field of that price, which price_for_system fills in for one system.
+    size_prices: Dict[str, SizePrices] = field(default_factory=dict)
 
 
 # The error for the 0.6 cost key, in App and the optimizer.
@@ -196,7 +212,121 @@ def cost_params_from_config(
         discount_rate=financials_config.get("discount_rate", defaults.discount_rate),
         pv_degradation_rate=financials_config.get("pv_degradation_rate", defaults.pv_degradation_rate),
     )
-    return CostParams(**params)
+    return CostParams(**split_size_prices(params))
+
+
+def size_prices(value: Any, where: str) -> SizePrices:
+    """A price list ``[[size, price], ...]``, checked, as pairs of floats.
+
+    Sizes rise, every size and price is above 0, and the total, size times
+    price, never falls from one size to the next: with the power law that
+    :func:`price_at_size` draws between two sizes it then never falls at all.
+    """
+    pairs = isinstance(value, (list, tuple)) and all(isinstance(p, (list, tuple)) and len(p) == 2 for p in value)
+    if not pairs or any(isinstance(x, bool) or not isinstance(x, Real) for p in value for x in p):
+        raise TypeError(
+            f"'{where}' must be a number or a list of [size, price] pairs, such as [[50, 500], [200, 375]], got "
+            f"{value!r}. In a sweep, put each price list in a list of its own"
+        )
+    points = tuple((float(size), float(price)) for size, price in value)
+    if len(points) < 2:
+        raise ValueError(f"'{where}' needs at least two [size, price] pairs; give one price as a plain number")
+    if any(not math.isfinite(x) or x <= 0.0 for point in points for x in point):
+        raise ValueError(f"'{where}' needs finite sizes and prices above 0; give a price of 0 as a plain number")
+    for (size, price), (larger, its_price) in zip(points, points[1:], strict=False):
+        if larger <= size:
+            raise ValueError(f"'{where}' needs sizes that rise, got {size:g} and then {larger:g}")
+        # The margin is for rounding: an equal total is allowed.
+        if larger * its_price < size * price * (1 - 1e-12):
+            raise ValueError(
+                f"'{where}' makes size {larger:g} cheaper in total ({larger * its_price:g}) than size {size:g} "
+                f"({size * price:g})"
+            )
+    return points
+
+
+def price_at_size(points: SizePrices, size: float) -> float:
+    """The price per unit at ``size``: a power law between two sizes, the nearest size's price outside them."""
+    if size <= points[0][0]:
+        return points[0][1]
+    for (low, low_price), (high, high_price) in zip(points, points[1:], strict=False):
+        if size == high:
+            return high_price
+        if size < high:
+            share = math.log(size / low) / math.log(high / low)
+            return low_price * (high_price / low_price) ** share
+    return points[-1][1]
+
+
+def split_size_prices(params: Dict[str, Any]) -> Dict[str, Any]:
+    """:class:`CostParams` arguments with every price list moved to ``size_prices``.
+
+    The field of a moved price becomes NaN, so that money computed without
+    :func:`price_for_system` is NaN and not wrong.
+    """
+    lists = {key: params[name] for key, name in COST_CONFIG_KEY_TO_PARAM.items() if _is_list(params.get(name))}
+    if not lists:
+        return params
+    checked = {key: size_prices(value, f"costs.{key}") for key, value in lists.items() if key in SIZE_PRICE_UNITS}
+    if len(checked) < len(lists):
+        key = min(set(lists) - set(checked))
+        raise TypeError(f"'costs.{key}' must be a number; only {', '.join(SIZE_PRICE_UNITS)} take prices by size")
+    return {**params, **{COST_CONFIG_KEY_TO_PARAM[key]: math.nan for key in checked}, "size_prices": checked}
+
+
+def _is_list(value: Any) -> bool:
+    return isinstance(value, (list, tuple))
+
+
+def _inverter_power_kw(
+    cost_params: CostParams, total_power_kw: float, inverter_ac_capacity_w: Optional[float]
+) -> float:
+    if inverter_ac_capacity_w is not None:
+        return inverter_ac_capacity_w / 1000
+    if cost_params.dc_ac_ratio > 0:
+        return total_power_kw / cost_params.dc_ac_ratio
+    return total_power_kw
+
+
+def price_for_system(
+    cost_params: CostParams,
+    *,
+    n_modules: int,
+    module_power_w: float,
+    battery_capacity_wh: float,
+    inverter_ac_capacity_w: Optional[float] = None,
+    battery_inverter_ac_capacity_w: Optional[float] = None,
+) -> Tuple[CostParams, Dict[str, Dict[str, Any]]]:
+    """``cost_params`` with each price by size at this system's size, and a record of the prices used.
+
+    The size is the whole system's: nominal battery kWh, kWp of modules, kW
+    AC of all inverters. The record maps a config key to its ``size``,
+    ``unit`` and ``price_per_unit``, for the equipment this system has.
+    Without prices by size the parameters come back as they are.
+    """
+    if not cost_params.size_prices:
+        return cost_params, {}
+    pv_kwp = n_modules * module_power_w / 1000
+    inverter_kw = _inverter_power_kw(cost_params, pv_kwp, inverter_ac_capacity_w)
+    sizes = {
+        "storage_cost_per_kwh": battery_capacity_wh / 1000,
+        "installation_cost_per_kwp": pv_kwp,
+        "inverter_cost_per_kw_hybrid": inverter_kw,
+        "inverter_cost_per_kw_simple": inverter_kw,
+        "battery_inverter_cost_per_kw": (battery_inverter_ac_capacity_w or 0.0) / 1000,
+    }
+    # calculate_costs pays one of the two inverter prices.
+    hybrid = battery_capacity_wh > 1 and battery_inverter_ac_capacity_w is None
+    unpaid = "inverter_cost_per_kw_simple" if hybrid else "inverter_cost_per_kw_hybrid"
+    prices: Dict[str, Any] = {}
+    record: Dict[str, Dict[str, Any]] = {}
+    for key, points in cost_params.size_prices.items():
+        size = float(sizes[key])
+        price = price_at_size(size_prices(points, f"costs.{key}"), size)
+        prices[COST_CONFIG_KEY_TO_PARAM[key]] = price
+        if size > 0.0 and key != unpaid:
+            record[key] = {"size": size, "unit": SIZE_PRICE_UNITS[key], "price_per_unit": price}
+    return replace(cost_params, size_prices={}, **prices), record
 
 
 def _is_calculated_price(configured: Any) -> bool:
@@ -309,13 +439,16 @@ def calculate_costs(
     if battery_coupling not in ("dc", "ac"):
         raise ValueError(f"battery_coupling must be 'dc' or 'ac', got {battery_coupling!r}")
 
+    cost_params, _ = price_for_system(
+        cost_params,
+        n_modules=n_modules,
+        module_power_w=module_power_w,
+        battery_capacity_wh=battery_capacity_wh,
+        inverter_ac_capacity_w=inverter_ac_capacity_w,
+        battery_inverter_ac_capacity_w=battery_inverter_ac_capacity_w,
+    )
     total_power_kw = n_modules * module_power_w / 1000
-    if inverter_ac_capacity_w is not None:
-        inverter_power_kw = inverter_ac_capacity_w / 1000
-    elif cost_params.dc_ac_ratio > 0:
-        inverter_power_kw = total_power_kw / cost_params.dc_ac_ratio
-    else:
-        inverter_power_kw = total_power_kw
+    inverter_power_kw = _inverter_power_kw(cost_params, total_power_kw, inverter_ac_capacity_w)
     has_battery = battery_capacity_wh > 1
 
     pv_cost = cost_params.module_cost_per_w * module_power_w * n_modules

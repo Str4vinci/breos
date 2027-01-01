@@ -19,6 +19,9 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 - `calendar_model` accepts `naumann_lam_field_calibrated_v3_low` and
   `naumann_lam_field_calibrated_v3_high`: the default law with the rate of the
   slowest and of the fastest of the five homes it was fitted to.
+- Five prices per unit under `[costs]`, such as `storage_cost_per_kwh`, also take a list
+  of `[size, price]` pairs, so that a large system pays less per unit (#579). One
+  number gives the same results as before.
 - `calendar_model = "lfp_lab_xu"` fits the storage equation of Xu et al. (2018) to
   the same laboratory tests. It cannot be combined with `enable_resistance_fade`.
 - `cycle_model` chooses the cycle ageing law of the native engine, for the home

@@ -553,6 +553,8 @@ def _provenance(
     }
     if resolved.export is not None and resolved.export.has_site_limit:
         provenance["site_connection"] = resolved.export.site_limit_record()
+    if resolved.size_prices:
+        provenance["economics"]["size_prices"] = deepcopy(dict(resolved.size_prices))
     if input_repairs is not None:  # an empty list is recorded as given
         provenance["input_repairs"] = deepcopy(input_repairs)
     if artifacts.tariff is not None:

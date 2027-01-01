@@ -65,9 +65,13 @@ from breos.economics import (
     DEFAULT_INFLATION_RATE,
     DEFAULT_INVERTER_LIFETIME_YEARS,
     NEVER_REPLACED,
+    SIZE_PRICE_UNITS,
     CostParams,
     calculate_costs,
     default_amount_cost_keys,
+    price_for_system,
+    size_prices,
+    split_size_prices,
 )
 from breos.electrical import (
     DEFAULT_CONDUCTOR_TEMP_C,
@@ -1594,9 +1598,17 @@ ALLOWED_CONFIG_KEYS: frozenset[str] = frozenset(APP_CONFIG_FIELDS)
 # Cost override keys use the preset-catalog vocabulary; ``breos.economics``
 # translates them to CostParams for App and the lower-level helper alike.
 COST_OVERRIDE_KEYS: frozenset[str] = frozenset(COST_CONFIG_KEY_TO_PARAM)
+_plain_price = number(minimum=0)
+
+
+def _price_or_sizes(value: Any, where: str) -> Any:
+    """One price per unit, or a list of ``[size, price]`` pairs."""
+    return size_prices(value, where) if isinstance(value, (list, tuple)) else _plain_price(value, where)
+
+
 COSTS_TABLE = TableSpec(
     "costs",
-    keys=dict.fromkeys(COST_OVERRIDE_KEYS, number(minimum=0)),
+    keys={key: _price_or_sizes if key in SIZE_PRICE_UNITS else _plain_price for key in COST_OVERRIDE_KEYS},
     docs={
         "electricity_cost": "Flat import price, per kWh at year-1 prices",
         "electricity_sold_cost": "Flat export price, per kWh at year-1 prices",
@@ -1604,19 +1616,20 @@ COSTS_TABLE = TableSpec(
         "module_cost_per_w": "PV module price per W of module rating",
         "storage_cost_per_kwh": (
             "Battery price per kWh of nominal capacity; also the t = 0 price of each replacement, unless "
-            "`battery_replacement_cost` sets one"
+            "`battery_replacement_cost` sets one; a number, or [prices by size](configuration.md#prices-that-depend-on-the-size)"
         ),
         "inverter_cost_per_kw_hybrid": (
             'Hybrid inverter price per kW of AC rating, for a DC-coupled system with a battery (`battery_coupling = "dc"`)'
+            "; a number, or [prices by size](configuration.md#prices-that-depend-on-the-size)"
         ),
         "inverter_cost_per_kw_simple": (
             'PV inverter price per kW of AC rating, for a PV-only system and, with `battery_coupling = "ac"`, for '
-            "the PV inverter whether or not there is a battery"
+            "the PV inverter whether or not there is a battery; a number, or [prices by size](configuration.md#prices-that-depend-on-the-size)"
         ),
         "battery_inverter_cost_per_kw": (
             'An AC-coupled battery inverter\'s price per kW of its AC rating, required with `battery_coupling = "ac"` '
             "and a battery; paid again at each battery replacement. It has no default; 0 states that another price, "
-            "such as `storage_cost_per_kwh`, already includes it"
+            "such as `storage_cost_per_kwh`, already includes it; a number, or [prices by size](configuration.md#prices-that-depend-on-the-size)"
         ),
         "inverter_cost_fixed": (
             "The part of the price of each PV or hybrid inverter that does not depend on its size, added to the price "
@@ -1633,7 +1646,7 @@ COSTS_TABLE = TableSpec(
         "installation_cost_per_module": "Installation cost per PV module",
         "installation_cost_per_kwp": (
             "Installation cost per kWp of modules, added to the cost per module. For a quote per installed kWp, set "
-            "`module_cost_per_w` and the costs per module to 0 and leave out the inverter, which BREOS prices apart"
+            "`module_cost_per_w` and the costs per module to 0 and leave out the inverter, which BREOS prices apart; a number, or [prices by size](configuration.md#prices-that-depend-on-the-size)"
         ),
         "installation_cost_pv": (
             "Fixed PV installation cost, whatever the number of modules; not paid by a system without modules"
@@ -1976,6 +1989,8 @@ class ResolvedAppConfig:
     tariff_changes: tuple[TariffChange, ...] = ()
     # The configured [[tariff_option]] tables, in their order.
     tariff_options: tuple[TariffOption, ...] = ()
+    # The prices per unit read from [costs] price lists, by key; cost_params holds them as numbers.
+    size_prices: Mapping[str, Mapping[str, Any]] | None = None
 
 
 #: What a configuration holds beside tables and lists.
@@ -4287,7 +4302,27 @@ def resolve_costs(cfg: dict[str, Any]) -> CostParams:
     params["discount_rate"] = cfg["discount_rate"]
     params["pv_degradation_rate"] = cfg["pv_degradation_rate"]
 
-    return CostParams(**params)
+    return CostParams(**split_size_prices(params))
+
+
+def _priced_for_system(
+    cost_params: CostParams,
+    n_modules: int,
+    module_power_w: float,
+    battery_kwh: float,
+    inverter_w: float | None,
+    battery_inverter_w: float | None,
+) -> dict[str, Any]:
+    """The fields of :class:`ResolvedAppConfig` that hold the prices of this system."""
+    priced, record = price_for_system(
+        cost_params,
+        n_modules=n_modules,
+        module_power_w=module_power_w,
+        battery_capacity_wh=battery_kwh * 1000,
+        inverter_ac_capacity_w=inverter_w,
+        battery_inverter_ac_capacity_w=battery_inverter_w,
+    )
+    return {"cost_params": priced, "size_prices": record or None}
 
 
 def resolve_emissions(cfg: dict[str, Any]) -> EmissionsParams | None:
@@ -4672,7 +4707,9 @@ def resolve_app_config(config: dict[str, Any], *, horizon: int | None = None) ->
             smart_charging=specs.smart_charging,
             vehicle=specs.vehicle,
             export=specs.export,
-            cost_params=cost_params,
+            **_priced_for_system(
+                cost_params, n_modules, avg_module_power_w, cfg["battery_kwh"], ac_capacity_w, battery_inverter_w
+            ),
             emissions_params=resolve_emissions(cfg),
             period=resolve_period(cfg, timezone),
             reference_tariff=specs.reference_tariff,
@@ -4736,7 +4773,14 @@ def resolve_app_revaluation(
             smart_charging=smart_charging,
             vehicle=vehicle,
             export=export,
-            cost_params=cost_params,
+            **_priced_for_system(
+                cost_params,
+                cfg["n_modules"],
+                original.avg_module_power_w,
+                cfg["battery_kwh"],
+                original.inverter_ac_capacity_w,
+                original.battery_inverter_ac_capacity_w,
+            ),
             tariff_options=options,
         ),
         read,

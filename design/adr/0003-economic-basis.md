@@ -754,6 +754,25 @@ which the battery is replaced anyway.
   capacity looks free to the model, so the decision would undo the limit.
 - **Residual value (E10)** counts capacity, not the years left to the limit.
 
+### E17. Prices that depend on the size (#579) — Proposed 2027-01-01
+
+One price per unit for every size makes large systems too dear: the issue's battery
+bands fall from 500 to 300 EUR/kWh between 50 kWh and 1 MWh. A fixed amount plus one
+price per kWh fits one segment, and is 24 % and 50 % too high at 50 kWh and 5 MWh.
+
+- **Form.** Five `[costs]` keys take `[[size, price], ...]`. Between two sizes the price
+  is a power law; outside them it is the nearest price, with no extrapolation.
+- **The total never falls.** `size × price` must not fall from one size to the next. With
+  a power law that makes it rise everywhere, which the budget search of `size_grid` needs.
+  The whole system's cost can still fall where a battery changes the inverter's price.
+- **One place.** `price_for_system` turns the lists into numbers once the equipment is
+  sized: in `calculate_costs`, and in the App and its revaluation before anything reads
+  `cost_params`. Until then the field is NaN, so a reader that forgets gives no plausible
+  wrong number. The resolved configuration keeps the list.
+- **Residual value (E10)** credits the pack at the price per kWh. A turnkey price holds
+  works that have no such value, so the guide for business quotes keeps them apart.
+- **No preset.** The bands are a synthesis, uncertain from 50 to 500 kWh.
+
 ## Consequences
 
 - With no new keys, flat App results match the golden baseline except for

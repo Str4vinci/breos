@@ -46,6 +46,7 @@ from breos.economics import (
     calculate_costs,
     cost_analysis_projection,
     cost_params_from_config,
+    price_for_system,
     price_year_rows,
     projection_rates_record,
 )
@@ -559,6 +560,14 @@ def _evaluate_projected_design_metrics(
 
     cost_params = cost_params_from_config(costs_cfg, fin_cfg)
     battery_inverter_w = _battery_inverter_ac_capacity_w(batt_spec, battery_kwh)
+    sized_keys = sorted(cost_params.size_prices)
+    cost_params, used_prices = price_for_system(
+        cost_params,
+        n_modules=n_modules,
+        module_power_w=pv_params.Mpp,
+        battery_capacity_wh=battery_kwh * 1000.0,
+        battery_inverter_ac_capacity_w=battery_inverter_w,
+    )
     costs = calculate_costs(
         n_modules=n_modules,
         module_power_w=pv_params.Mpp,
@@ -716,6 +725,8 @@ def _evaluate_projected_design_metrics(
         "Projected_Payback_Year": float(payback_year) if payback_year is not None else np.nan,
         "Projected_Payback_Year_Interpolated": payback_interpolated if payback_interpolated is not None else np.nan,
         "Projected_Initial_Cost": float(costs["total_initial_cost"]),
+        # Each price by size at this design's size, NaN for equipment it has not.
+        **{f"Projected_Unit_Price_{key}": used_prices.get(key, {}).get("price_per_unit", np.nan) for key in sized_keys},
         # An AC-coupled study's battery inverter, per candidate (ADR 0004 C14).
         **(
             {

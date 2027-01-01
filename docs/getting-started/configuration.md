@@ -1475,6 +1475,39 @@ as labour, is `battery_replacement_cost_fixed`, 0 by default:
 
 `battery_replacement_cost` replaces the whole last column.
 
+(prices-that-depend-on-the-size)=
+#### Prices that depend on the size
+
+A large battery costs less per kWh than a small one. Five prices per unit also take
+a list of `[size, price]` pairs:
+
+| Key | Size |
+| --- | --- |
+| `storage_cost_per_kwh` | nominal battery capacity, kWh |
+| `installation_cost_per_kwp` | PV modules, kWp |
+| `inverter_cost_per_kw_hybrid`, `inverter_cost_per_kw_simple` | AC rating of all PV or hybrid inverters, kW |
+| `battery_inverter_cost_per_kw` | AC rating of the battery's own inverter, kW |
+
+```toml
+[costs]
+storage_cost_per_kwh = [[50, 500], [200, 375], [1000, 300]]
+```
+
+- Between two sizes the price follows a power law, a straight line when both axes are
+  logarithmic. 100 kWh costs 433 per kWh here. Below the first size and above the last
+  one, the nearest price holds.
+- Sizes must rise, and a larger size must not cost less in total than a smaller one.
+- BREOS reads each price once, at the size of the system. A replacement pays the same
+  price per kWh. In a sizing search each design pays the price of its own size.
+- `provenance.economics.size_prices` in the result gives the size and the price used. The
+  table of a search has a column `Projected_Unit_Price_<key>` for each list.
+- In a [sweep](../how-to/parameter-sweep.md), put each list in a list of its own:
+  `storage_cost_per_kwh = [400, [[50, 500], [200, 375]]]` runs one price and one list.
+
+No preset has such a list: BREOS has no public source that is good enough for
+prices between 50 and 500 kWh. [Enter a quote for a business](../how-to/business-quote.md)
+shows how to use your own offers.
+
 Part of an inverter's price does not depend on its size. `inverter_cost_fixed`
 adds an amount for each PV or hybrid inverter, and `battery_inverter_cost_fixed`
 for an AC-coupled battery's own inverter. Both are 0 by default:
