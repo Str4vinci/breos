@@ -246,7 +246,7 @@ requires-dist = [
     { name = "openpyxl", marker = "extra == 'excel'", specifier = ">=3.1.5" },
     { name = "pandas", specifier = ">=2.3.3" },
     { name = "pandas-stubs", marker = "extra == 'dev'", specifier = ">=2.3" },
-    { name = "pvlib", specifier = ">=0.14.0,<0.16" },
+    { name = "pvlib", specifier = ">=0.14.0,<0.17" },
     { name = "pyarrow", marker = "extra == 'parquet'", specifier = ">=22.0" },
     { name = "pydata-sphinx-theme", marker = "extra == 'docs'", specifier = ">=0.16" },
     { name = "pymoo", marker = "extra == 'optimization'", specifier = ">=0.6.1.6" },

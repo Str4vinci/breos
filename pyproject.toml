@@ -41,7 +41,7 @@ classifiers = [
 dependencies = [
     "numpy>=2.0",
     "pandas>=2.3.3",
-    "pvlib>=0.14.0,<0.16",
+    "pvlib>=0.14.0,<0.17",
     "scipy>=1.14",
     "threadpoolctl>=3.5.0",
 ]
