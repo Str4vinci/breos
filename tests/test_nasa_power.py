@@ -188,3 +188,43 @@ def test_a_pvgis_error_without_a_message_names_the_other_provider(monkeypatch, t
     monkeypatch.setattr("pvlib.iotools.get_pvgis_tmy", no_message)
     with pytest.raises(ConnectionError, match="--weather-provider nasa-power"):
         App(APP).simulate()
+
+
+def _answer(status, body):
+    response = requests.Response()
+    response.status_code, response._content = status, body
+    return response
+
+
+@pytest.mark.parametrize(
+    ("answer", "problem"),
+    [
+        (requests.ConnectionError("no route"), "does not answer"),
+        (requests.Timeout("timed out"), "does not answer"),
+        (_answer(503, b"down"), "is down .*error 503"),
+        (_answer(200, b"<html>maintenance</html>"), "is down .*not answer with weather data"),
+        (_answer(400, b'{"message": "Location over sea"}'), "did not supply weather .*over sea"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("config", "service", "advice"),
+    [
+        ({}, "PVGIS", 'Try --weather-provider nasa-power (config: weather_provider = "nasa-power"), set'),
+        ({"weather_provider": "nasa-power"}, "NASA POWER", "Try --weather-provider pvgis (config:"),
+        ({"weather_provider": "nasa-power", "weather_year": 2019}, "NASA POWER", "and remove 'weather_year'"),
+    ],
+)
+def test_a_failed_download_says_why_and_names_the_other_provider(
+    monkeypatch, tmp_path, answer, problem, config, service, advice
+):
+    def request(*_args, **_kwargs):
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("BREOS_CACHE_DIR", "off")
+    monkeypatch.setattr(requests.Session, "request", request)
+    with pytest.raises(ConnectionError, match=f"^{service} {problem}") as error:
+        App({**APP, **config}).simulate()
+    assert advice in str(error.value)

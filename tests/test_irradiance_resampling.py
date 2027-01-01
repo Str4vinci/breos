@@ -399,7 +399,7 @@ def test_quadrature_interpolates_instant_samples_without_conservation():
     source["dni"] = 0.5 * (sky.dni.to_numpy() + 5.0)
     source["dhi"] = 1.5 * (sky.dhi.to_numpy() + 5.0)
     result = resample_to_15min(source, irradiance_resampling="quadrature", **COORDINATES)
-    cos_zenith, minute_sky = _minute_geometry(result, pd.Timedelta(minutes=15))
+    cos_zenith, minute_sky = _minute_geometry(result, pd.Timedelta(minutes=7.5))
     dni = 0.5 * (minute_sky.dni.to_numpy() + 5.0)
     dhi = 1.5 * (minute_sky.dhi.to_numpy() + 5.0)
     np.testing.assert_allclose(result.dni, dni.reshape(-1, 15).mean(axis=1), rtol=1e-9)

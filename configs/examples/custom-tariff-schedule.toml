@@ -18,7 +18,7 @@ projection_years = 3   # a short horizon; the default is 20
 [tariff]
 currency = "EUR"
 import_prices = { peak = 0.31, off_peak = 0.12 }
-export_prices = { all = 0.05 }
+export_prices = { all = 0.027 }
 fixed_charge_per_day = 0.20
 
 [tariff.custom_schedule]

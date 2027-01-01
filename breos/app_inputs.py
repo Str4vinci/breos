@@ -610,9 +610,12 @@ def load_weather_for_simulation(
         weather = read_weather_csv(weather_file)
         _require_one_year_weather(weather)
     elif weather_provider == "nasa-power":
-        weather, _ = fetch_nasa_power_weather(
-            resolved.lat, resolved.lon, weather_year, sample_year=start_year, timezone=resolved.timezone
-        )
+        try:
+            weather, _ = fetch_nasa_power_weather(
+                resolved.lat, resolved.lon, weather_year, sample_year=start_year, timezone=resolved.timezone
+            )
+        except OSError as exc:
+            raise ConnectionError(_weather_service_error("NASA POWER", exc, "pvgis", weather_year)) from exc
     elif resolved.loc_key and weather_path.is_dir():
         try:
             weather = deps.load_weather(
@@ -648,10 +651,7 @@ def load_weather_for_simulation(
                 use_horizon=horizon_profile is None,
             )
         except OSError as exc:  # every error of requests is one
-            raise ConnectionError(
-                f"PVGIS did not supply weather ({type(exc).__name__}: {exc}). Try again later, set 'weather_file' to "
-                "a weather file, or set 'weather_provider' to 'nasa-power' (CLI: --weather-provider nasa-power)."
-            ) from exc
+            raise ConnectionError(_weather_service_error("PVGIS", exc, "nasa-power")) from exc
 
     _ensure_weather_horizon_metadata(weather)
     # Both weather loaders return a DatetimeIndex.
@@ -701,6 +701,27 @@ def load_weather_for_simulation(
         # a full-year run computes for it.
         weather = cut_to_period(weather, period)
     return weather
+
+
+def _weather_service_error(service: str, exc: OSError, other: str, weather_year: str | int = "typical") -> str:
+    """Say whether ``service`` is down, does not answer or refuses the request, and name the ``other`` provider."""
+    import requests
+
+    status = getattr(getattr(exc, "response", None), "status_code", None)
+    if status is not None and status >= 500:
+        problem = f"{service} is down (it answered with error {status})"
+    elif isinstance(exc, requests.exceptions.JSONDecodeError):
+        problem = f"{service} is down (it did not answer with weather data)"
+    elif isinstance(exc, (requests.ConnectionError, requests.Timeout)):
+        problem = f"{service} does not answer. It is down, or this computer has no internet access"
+    else:
+        problem = f"{service} did not supply weather ({type(exc).__name__}: {exc})"
+    # PVGIS supplies a typical year only.
+    year = "" if weather_year == "typical" else " and remove 'weather_year'"
+    return (
+        f'{problem}. Try --weather-provider {other} (config: weather_provider = "{other}"){year}, '
+        "set 'weather_file' to a weather file, or try again later."
+    )
 
 
 def _require_one_year_weather(weather: pd.DataFrame) -> None:

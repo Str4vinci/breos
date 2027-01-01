@@ -2,9 +2,9 @@
  "case": "battery_worth",
  "title": "Battery size and storage price",
  "breos_version": "0.10.0",
- "git_describe": "v0.9.1-380-g1e0e1902",
- "generated_utc": "2026-12-26T15:39:00+00:00",
- "runtime_s": 6.3,
+ "git_describe": "v0.9.1-386-ga23113eb",
+ "generated_utc": "2026-12-30T17:48:06+00:00",
+ "runtime_s": 3.6,
  "cheap": true,
  "configs": {
   "configs/examples/quickstart.toml": "f6c4bca0d4c3b28c126e5eb3bd8e41f12fb0f144297447dfe7b530202c759156"
@@ -60,7 +60,7 @@
  ],
  "preset_storage_cost_per_kwh": 500.0,
  "files": {
-  "designs.json": "09d8a7f1c4b78a10f7ace6a9469f3d692b5e66f52271f0206f668168e29caee3",
-  "storage_prices.csv": "65c3b992936705a6a2fd77784cdb28df72bcab3002ce4fe95e24f1aae03caae5"
+  "designs.json": "5d0e550e6226669214035daf79d6734c3d6cb8ade2624f10fa3aeb5336f46e82",
+  "storage_prices.csv": "bd83fc49fd55b502cfff7f4e1781321c3c3daa19c9119f85af272f367d7c7271"
  }
 }

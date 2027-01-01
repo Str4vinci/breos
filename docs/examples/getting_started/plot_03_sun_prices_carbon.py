@@ -75,8 +75,13 @@ say(
     f"The same array delivers {drop * 100:.0f} % less usable energy in Berlin "
     f"({number(berlin_sun['usable_ac_system_production_kwh'])} against "
     f"{number(porto['usable_ac_system_production_kwh'])} kWh). At Porto's prices, NPV savings fall from "
-    f"{money(porto['npv_savings'], currency)} to {money(berlin_sun['npv_savings'], currency)} and payback moves "
-    f"from year {porto['payback_year']} to year {berlin_sun['payback_year']}. Self-consumption rises, from "
+    f"{money(porto['npv_savings'], currency)} to {money(berlin_sun['npv_savings'], currency)} and payback "
+    + (
+        f"stays in year {porto['payback_year']}"
+        if porto["payback_year"] == berlin_sun["payback_year"]
+        else f"moves from year {porto['payback_year']} to year {berlin_sun['payback_year']}"
+    )
+    + ". Self-consumption rises, from "
     f"{porto['self_consumption_pct']:.0f} % to {berlin_sun['self_consumption_pct']:.0f} %, only because there is "
     "less surplus to export."
 )

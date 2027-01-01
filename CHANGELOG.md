@@ -325,16 +325,17 @@ cost preset give other financial results than in 0.9.1.
   The run continues, and its results do not change.
 - The electricity prices of the `residential_pt` cost preset are the regulated
   ones for 2027 at 6.9 kVA (ERSE). Import costs 0.2153 EUR/kWh (was 0.2582) and
-  the fixed charge is 0.4576 EUR per day (was 0.30). Export pays 0.0345 EUR/kWh
-  (was 0.04), the market price of the last twelve months less 25 %. The PV and
-  battery prices stay and are provisional.
+  the fixed charge is 0.4576 EUR per day (was 0.30). Export pays 0.027 EUR/kWh
+  (was 0.04), the middle of three offers of two suppliers for the surplus of a
+  home, which is sold when solar power is cheap. The PV and battery prices stay
+  and are provisional.
 - The `residential_de` and `residential_es` cost presets have new prices, each
   with a source. In Germany, import costs 0.33 EUR/kWh (was 0.4042), export pays
   0.07 (was 0.079), the fixed charge is 0.4904 EUR per day (was 0.30), PV costs
   6900 EUR plus 722 EUR/kWp and a battery 1321 EUR plus 268 EUR/kWh (was 400 EUR
   plus 500 EUR/kWh). For a small plug-in system, set `installation_cost_pv` to 0,
   so that the 6900 EUR do not apply. In Spain, import costs 0.1949 (was 0.2841),
-  export pays 0.044 (was 0.08), the fixed charge is 0.5056 EUR per day (was 0.30),
+  export pays 0.03 (was 0.08), the fixed charge is 0.5056 EUR per day (was 0.30),
   PV costs 1487 EUR/kWp and a battery 780 EUR/kWh. Both PV prices include a simple
   inverter of 0.8 kW per kWp.
 - The price of a hybrid inverter is now 102.48 EUR/kW by default and in the
@@ -441,6 +442,34 @@ cost preset give other financial results than in 0.9.1.
   Totals change only where there is such an offset, for example when a vehicle
   charges while the battery exports, and a separate export factor. Yearly tables
   of a vehicle without its reference household can also change with one factor (#635).
+- `breos run --output` refuses a path that is the config, weather, load, battery
+  temperature or car trip file of the run. It used to write the result over that
+  file.
+- `breos montecarlo` checks its outputs against the load, battery temperature and
+  car trip files before the study. It used to refuse them only after the last run,
+  so the results were lost.
+- The battery export margin in `provenance.smart_charging.export_margin_table`, and
+  its warning, use the efficiency stated in `[[inverters]]`. They used the top-level
+  `inverter_efficiency`, 0.96 by default. Energy and money results do not change.
+- The `resolved_config` of a run with `[[inverters]]` can be run again. BREOS accepts
+  `inverter_ac_rating_kw` and `inverter_efficiency` beside `[[inverters]]` when they
+  equal the values the inverters give, and still refuses other values.
+- The optimizer refuses a grid carbon intensity in `[emissions]` that is negative,
+  not finite or not a number. A negative one gave avoided emissions with the wrong
+  sign.
+- In 15-minute runs on hourly PVGIS weather, PV came too early against the load and the
+  tariff: by 22 minutes with PVGIS-ERA5 and about 3 minutes with PVGIS-SARAH3. Each
+  quarter-hour is now read at its own middle. Yearly PV energy hardly changes. With a
+  battery and a day and night tariff, the net present value of a Melbourne example falls
+  by 1.7 %. Hourly runs do not change.
+- The Portuguese tariff examples sell at 0.027 EUR/kWh, as the `residential_pt` preset
+  does. They sold at 0.05.
+- When PVGIS or NASA POWER is down, the error says so and names the other service. A
+  failed NASA POWER download showed only the network error.
+- `dual_axis_layout` on panels without `tracking = "dual_axis"` gives a warning. It had
+  no effect, and BREOS did not say so.
+- `Site_Baseline_Grid_Import` in `App.timeseries()` is the load when the site has no
+  limit. It was 0. No result used it.
 
 ## [0.9.1] - 2026-12-22
 

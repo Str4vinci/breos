@@ -444,7 +444,7 @@
   "provenance.smart_charging.discharge_periods[0]": "all",
   "provenance.smart_charging.experimental": true,
   "provenance.smart_charging.final_stored_energy.grid_origin_wh": 462.0268035442218,
-  "provenance.smart_charging.final_stored_energy.pv_origin_wh": 4.819811112371628e-25,
+  "provenance.smart_charging.final_stored_energy.pv_origin_wh": 4.897689121731441e-25,
   "provenance.smart_charging.final_stored_energy.total_wh": 462.0268035442218,
   "provenance.smart_charging.final_stored_energy.unattributed_wh": 0.0,
   "provenance.smart_charging.forecast_horizon_days": 1,
@@ -653,7 +653,7 @@
   "yearly[1].year": 2
  },
  "generated_with": {
-  "breos_commit": "765028996c43775c5f43874887f54fdbf99b6caa",
+  "breos_commit": "d6f5ea939411f65595d9987a85d9d96770942131",
   "numpy": "2.4.6",
   "pandas": "3.0.5",
   "pvlib": "0.15.2",

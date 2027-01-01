@@ -1353,7 +1353,8 @@ def resample_to_15min(
     the weather metadata: interval means (``radiation_time_basis=
     "interval_mean"``) at the middle of their hour, read back at the middle of
     each quarter-hour; instant samples at their label plus any recorded
-    ``irradiance_time_offset_hours``. Right-labelled interval means are first
+    ``irradiance_time_offset_hours``, read back at the middle of each
+    quarter-hour, which the returned metadata then records. Right-labelled interval means are first
     moved to the start of their hour. Without metadata the rows are treated
     as instant samples at their labels.
 
@@ -1415,9 +1416,13 @@ def resample_to_15min(
     # hourly mean at the start of its hour and read each quarter-hour at its
     # start, so the result would run 22.5 minutes early. Shifting only the
     # source points by the difference keeps the target grid on the output
-    # labels; for instant samples the difference is zero.
+    # labels. The provider offset of an instant sample says when the hourly
+    # value was taken, so it moves the source only: a quarter-hour is always
+    # read at its own middle, where the load and the tariff of the step apply.
     source_offset = _representative_time_offset(weather_metadata, pd.Timedelta(hours=1), require_metadata=False)
     target_offset = _representative_time_offset(weather_metadata, pd.Timedelta(minutes=15), require_metadata=False)
+    if time_basis == "instant":
+        target_offset = pd.Timedelta(minutes=7.5)
     x_original = (
         _datetime_index_seconds(cast(pd.DatetimeIndex, df_hourly.index))
         + (source_offset - target_offset).total_seconds()
@@ -1598,6 +1603,8 @@ def resample_to_15min(
     )
     if closure_before is not None:
         weather_metadata["irradiance_closure"] = {"before": closure_before, "after": closure_diagnostic()}
+    if time_basis == "instant":
+        weather_metadata["irradiance_time_offset_hours"] = target_offset / pd.Timedelta(hours=1)
     if quadrature_record:
         weather_metadata["irradiance_quadrature"] = quadrature_record
     df_15min.attrs[WEATHER_METADATA_KEY] = weather_metadata

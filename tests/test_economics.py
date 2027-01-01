@@ -95,7 +95,7 @@ class TestCostDefaultsSingleSource:
 
         assert app_config.resolve_costs(cfg) == CostParams(
             electricity_cost=0.2153,
-            electricity_sold_cost=0.0345,
+            electricity_sold_cost=0.027,
             daily_power_cost=0.4576,
             module_cost_per_w=0.125,
             battery_cost_per_kwh=500,

@@ -69,12 +69,14 @@ def test_resampling_right_labeled_means_preserves_physical_interval_start():
     assert weather_representative_time_offset(resampled, "15min") == pd.Timedelta(minutes=7.5)
 
 
-def test_pvgis_provider_offset_survives_resampling_exactly():
+def test_resampled_instants_stand_for_the_middle_of_their_quarter_hour():
     weather = _timed_weather(basis="instant", label="provider_hour", irradiance_offset_hours=0.1714)
 
     resampled = resample_to_15min(weather, method="linear")
 
-    assert weather_representative_time_offset(resampled, "15min") == pd.Timedelta(hours=0.1714)
+    # The provider offset places the hourly samples. The load and the tariff of a step do not know it.
+    assert weather_representative_time_offset(resampled, "15min") == pd.Timedelta(minutes=7.5)
+    assert weather_representative_time_offset(weather, "h") == pd.Timedelta(hours=0.1714)
 
 
 def test_preloaded_years_restore_content_bound_timestamp_metadata(tmp_path):
@@ -459,8 +461,9 @@ def _hourly_ramp_weather(metadata):
         # Left-labelled hourly means: each quarter-hour is the mean over its own
         # 15 minutes, the ramp's value at the quarter's midpoint.
         ({"radiation_time_basis": "interval_mean", "timestamp_label_basis": "left"}, 0.125),
-        # Instant samples stay at their labels.
-        ({"radiation_time_basis": "instant", "irradiance_time_offset_hours": 0.0}, 0.0),
+        # Instant samples stay where they were taken; each quarter-hour is read at its midpoint.
+        ({"radiation_time_basis": "instant", "irradiance_time_offset_hours": 0.0}, 0.125),
+        # Undeclared weather is read at its labels.
         ({}, 0.0),
     ],
 )
