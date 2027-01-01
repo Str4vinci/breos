@@ -1036,6 +1036,8 @@ def _montecarlo(args: argparse.Namespace) -> int:
         "import_price_uncertainty": args.import_price_uncertainty,
         "export_price_uncertainty": args.export_price_uncertainty,
         "price_correlation": args.price_correlation,
+        "load_level_uncertainty": args.load_level_uncertainty,
+        "import_price_growth_uncertainty": args.import_price_growth_uncertainty,
     }
     chosen = {name: value for name, value in mc_cfg.items() if name != "weather_file"}
     chosen.update({name: value for name, value in flags.items() if value is not None})
@@ -1067,7 +1069,17 @@ def _montecarlo(args: argparse.Namespace) -> int:
     if args.restart_file is not None:
         _check_writable([args.restart_file], make_parents=False)
     _suggest_numba(settings.execution_backend or config.get("execution_backend"))
-    result = run_montecarlo(config, settings, restart_file=args.restart_file, extend_from=args.extend_from)
+
+    def show(finished: int, runs: int) -> None:
+        print(f"\r{finished} of {runs} runs", end="\n" if finished == runs else "", file=sys.stderr, flush=True)
+
+    result = run_montecarlo(
+        config,
+        settings,
+        restart_file=args.restart_file,
+        extend_from=args.extend_from,
+        progress=show if args.progress else None,
+    )
     # The weather loader records the digest when it reads the source, which
     # may have changed by the time a long simulation finishes.
     metadata = result.provenance.get("runtime_weather", {}).get("metadata", {})
@@ -1380,6 +1392,22 @@ def build_parser() -> argparse.ArgumentParser:
         help="Correlation of the yearly import and export price changes, from -1 to 1; needed with both uncertainties.",
     )
     mc.add_argument(
+        "--load-level-uncertainty",
+        type=float,
+        help=(
+            "Standard deviation of one factor on the household's use that each run draws once and keeps, such as 0.1. "
+            "--load-uncertainty is drawn again every year."
+        ),
+    )
+    mc.add_argument(
+        "--import-price-growth-uncertainty",
+        type=float,
+        help=(
+            "Standard deviation of a difference in the yearly growth of the import price that each run draws once and "
+            "keeps, such as 0.01 for one point a year. Not with --import-price-uncertainty."
+        ),
+    )
+    mc.add_argument(
         "--load-distribution",
         choices=("normal", "uniform"),
         help="Demand multiplier distribution; uncertainty is sigma for normal or half-width for uniform.",
@@ -1422,6 +1450,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Start from the saved runs of the same study over fewer years, or with another end-of-life rule for "
         "the battery. This file is only read; --restart-file must name another one for the new study.",
     )
+    mc.add_argument("--progress", action="store_true", help="Count the finished runs on standard error.")
     mc.add_argument("--plots", action="store_true", help="Generate Monte Carlo distribution plots next to the CSV.")
     mc.add_argument("--json", action="store_true", help="Write machine-readable JSON summary to stdout.")
     mc.set_defaults(func=_montecarlo)

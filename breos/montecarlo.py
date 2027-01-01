@@ -30,7 +30,7 @@ from copy import deepcopy
 from dataclasses import asdict, dataclass, field, replace
 from multiprocessing import Pool
 from pathlib import Path
-from typing import Any, Sequence, cast
+from typing import Any, Callable, Sequence, cast
 
 import numpy as np
 import pandas as pd
@@ -62,7 +62,7 @@ from breos.battery import (
 )
 from breos.degradation.results import used_battery_provenance
 from breos.dispatch_instructions import DispatchInstructions
-from breos.economics import PriceFactors, projection_rates_record
+from breos.economics import PriceFactors, projection_rates_record, resolve_escalation_rates
 from breos.exceedance import yield_exceedance
 from breos.execution import (
     aggregate_jit_cache_states,
@@ -124,6 +124,17 @@ from breos.weather import (
     weather_metadata,
 )
 
+# The settings that None or 0 turns off, with their draws.
+_OPTIONAL_UNCERTAINTIES = (
+    "import_price_uncertainty",
+    "export_price_uncertainty",
+    "load_level_uncertainty",
+    "import_price_growth_uncertainty",
+)
+# A larger setting is most likely meant in percent.
+MAX_PRICE_GROWTH_UNCERTAINTY = 0.1
+# Keeps the price above 0 in every year.
+_LOWEST_PRICE_GROWTH = -0.5
 # Per-run columns summarized across runs, under the same names.
 _SUMMARY_METRICS = (
     "npv_savings",
@@ -192,11 +203,21 @@ class MonteCarloSettings:
     export_price_uncertainty: float | None = None
     # Correlation of the two changes in one year, from -1 to 1; needed with both.
     price_correlation: float | None = None
+    # Standard deviation of one factor on the household's use that a
+    # trajectory draws once and keeps, unlike ``load_uncertainty``, which each
+    # year draws again. None or 0 leaves it out.
+    load_level_uncertainty: float | None = None
+    # Standard deviation of a difference in the yearly growth of the import
+    # price that a trajectory draws once and keeps: 0.01 is one point a year.
+    # None or 0 leaves it out. Not with ``import_price_uncertainty``.
+    import_price_growth_uncertainty: float | None = None
 
     @property
     def uncertain_prices(self) -> bool:
-        """Whether each trajectory draws a price path."""
-        return bool(self.import_price_uncertainty or self.export_price_uncertainty)
+        """Whether each trajectory has prices of its own."""
+        return bool(
+            self.import_price_uncertainty or self.export_price_uncertainty or self.import_price_growth_uncertainty
+        )
 
     def __post_init__(self) -> None:
         # Checked when the settings are made, so build_year_cache refuses
@@ -211,7 +232,7 @@ class MonteCarloSettings:
             math.isfinite(self.model_uncertainty_pct) and self.model_uncertainty_pct >= 0.0
         ):
             raise ValueError("model_uncertainty_pct must be a finite, non-negative number or None")
-        for name in ("import_price_uncertainty", "export_price_uncertainty"):
+        for name in _OPTIONAL_UNCERTAINTIES:
             value = getattr(self, name)
             if value is not None and not (math.isfinite(value) and value >= 0.0):
                 raise ValueError(f"{name} must be a finite, non-negative number or None")
@@ -223,6 +244,15 @@ class MonteCarloSettings:
             raise ValueError(
                 "price_correlation, from -1 to 1, is needed with both import_price_uncertainty and "
                 "export_price_uncertainty, and only then"
+            )
+        if self.import_price_growth_uncertainty and self.import_price_uncertainty:
+            raise ValueError(
+                "import_price_growth_uncertainty and import_price_uncertainty both widen the import price; set one"
+            )
+        if (self.import_price_growth_uncertainty or 0.0) > MAX_PRICE_GROWTH_UNCERTAINTY:
+            raise ValueError(
+                f"import_price_growth_uncertainty is a fraction a year, at most {MAX_PRICE_GROWTH_UNCERTAINTY:g}; "
+                "0.01 is one point a year"
             )
         # The load scale multiplies demand, so a negative bound would make demand negative.
         if not (math.isfinite(self.min_load_scale) and self.min_load_scale >= 0.0):
@@ -303,8 +333,8 @@ def _sample_pv_model_factor(settings: MonteCarloSettings, run_idx: int) -> float
     return max(0.0, 1.0 + float(rng.normal(0.0, sigma / 100.0)))
 
 
-def _price_entropy(settings: MonteCarloSettings) -> int:
-    """What a trajectory's price path is drawn from: the seed, or fresh entropy without one."""
+def _run_entropy(settings: MonteCarloSettings) -> int:
+    """What a trajectory's own prices and load level are drawn from: the seed, or fresh entropy without one."""
     return cast(int, np.random.SeedSequence(settings.seed).entropy)
 
 
@@ -330,19 +360,33 @@ def _sample_price_factors(settings: MonteCarloSettings, run_idx: int, entropy: i
     )
 
 
+def _sample_import_price_growth(settings: MonteCarloSettings, run_idx: int, entropy: int, growth: float) -> float:
+    """One trajectory's yearly growth of the import price: the configured ``growth`` plus one normal draw."""
+    rng = np.random.default_rng(np.random.SeedSequence(entropy, spawn_key=(run_idx, 4)))
+    drawn = growth + float(rng.normal(0.0, settings.import_price_growth_uncertainty or 0.0))
+    return max(drawn, _LOWEST_PRICE_GROWTH)
+
+
+def _sample_load_level(settings: MonteCarloSettings, run_idx: int, entropy: int) -> float:
+    """One trajectory's lasting factor on the household's use, not below 0."""
+    rng = np.random.default_rng(np.random.SeedSequence(entropy, spawn_key=(run_idx, 2)))
+    return max(0.0, float(rng.normal(1.0, settings.load_level_uncertainty or 0.0)))
+
+
 def _sample_load_scale(
     rng: np.random.Generator,
     load_uncertainty: float,
     min_scale: float,
     max_scale: float | None,
     distribution: str = "normal",
+    level: float = 1.0,
 ) -> float:
-    """Draw a demand multiplier and enforce the configured physical bounds."""
+    """Draw a year's demand multiplier, apply the run's ``level`` and enforce the configured physical bounds."""
     if distribution == "normal":
         scale = float(rng.normal(1.0, load_uncertainty))
     else:
         scale = float(rng.uniform(1.0 - load_uncertainty, 1.0 + load_uncertainty))
-    scale = max(float(min_scale), scale)
+    scale = max(float(min_scale), scale * level)
     if max_scale is not None:
         scale = min(float(max_scale), scale)
     return scale
@@ -692,11 +736,14 @@ def _reject_uncertain_prices(resolved: ResolvedAppConfig, settings: MonteCarloSe
         return
     if resolved.cfg["battery_replacement_decision"] == "economic":
         raise ValueError(
-            "import_price_uncertainty and export_price_uncertainty are not supported with "
+            "import_price_uncertainty, export_price_uncertainty and import_price_growth_uncertainty are not supported with "
             "battery_replacement_decision = 'economic': the decision would know the prices of later years"
         )
     if resolved.vehicle is not None:
-        raise ValueError("import_price_uncertainty and export_price_uncertainty are not supported with [vehicle] yet")
+        raise ValueError(
+            "import_price_uncertainty, export_price_uncertainty and import_price_growth_uncertainty are not supported "
+            "with [vehicle] yet"
+        )
 
 
 def _reject_app_weather(cfg: dict[str, Any]) -> None:
@@ -1065,7 +1112,9 @@ def _simulate_trajectory(
     rng: np.random.Generator,
     pv_model_factor: float = 1.0,
     price_factors: PriceFactors | None = None,
-    price_entropy: int | None = None,
+    entropy: int | None = None,
+    load_level: float | None = None,
+    import_price_growth: float | None = None,
     *,
     record_restart: bool = False,
     saved: RestartRecord | None = None,
@@ -1075,8 +1124,10 @@ def _simulate_trajectory(
 
     ``pv_model_factor`` scales the trajectory's PV in every year: a model
     bias persists, unlike the weather. ``price_factors`` multiplies the
-    escalated prices of each year, and ``price_entropy``, what they were drawn
-    from, goes into the restart record. ``record_restart`` adds the packed
+    escalated prices of each year, ``import_price_growth`` is the growth they
+    follow, for the metrics, and ``load_level`` multiplies the load of every
+    year; None leaves each out. ``entropy``, what these were drawn from, goes
+    into the restart record. ``record_restart`` adds the packed
     restart record to the metrics. With ``saved``, the record of the run over
     as many years or fewer, only the years that the horizon, or the
     ``new_end_of_life_rule``, can change are simulated, and ``rng`` must be
@@ -1100,6 +1151,7 @@ def _simulate_trajectory(
                 settings.min_load_scale,
                 settings.max_load_scale,
                 settings.load_distribution,
+                1.0 if load_level is None else load_level,
             )
         # Scaling after alignment rather than before it: elementwise the same
         # product, because reindexing only selects elements and zero-fills.
@@ -1258,6 +1310,10 @@ def _simulate_trajectory(
     if price_factors is not None:
         for name, factors in zip(("import", "export"), price_factors, strict=True):
             metrics[f"final_{name}_price_factor"] = float(factors[-1])
+    if load_level is not None:
+        metrics["load_level"] = load_level
+    if import_price_growth is not None:
+        metrics["import_price_growth"] = import_price_growth
     metrics.update(_owner_metrics(cfg, money))
     if terminal is not None:
         metrics["_terminal_value_provenance"] = terminal.provenance
@@ -1265,8 +1321,8 @@ def _simulate_trajectory(
         metrics.update(_vehicle_run_metrics(vehicle_result))
     if projection.restart_record is not None:
         sampling = {"pv_model_factor": float(pv_model_factor), "generator": rng.bit_generator.state}
-        if price_entropy is not None:
-            sampling["price_entropy"] = price_entropy
+        if entropy is not None:
+            sampling["entropy"] = entropy
         metrics["_restart_record"] = pack_record(replace(projection.restart_record, sampling=sampling))
     return metrics, trajectory
 
@@ -1304,6 +1360,8 @@ def _summarize(runs: pd.DataFrame) -> dict[str, dict[str, float]]:
         "mean_site_pv_dc_curtailed_kwh",
         "final_import_price_factor",
         "final_export_price_factor",
+        "load_level",
+        "import_price_growth",
     ):
         if col not in runs.columns:
             continue
@@ -1433,22 +1491,33 @@ def _run_trajectory_index(
     rng = np.random.default_rng(np.random.SeedSequence(settings.seed, spawn_key=(run_idx,)))
     if saved_record is None:
         saved, pv_model_factor = None, _sample_pv_model_factor(settings, run_idx)
-        price_entropy = _price_entropy(settings) if settings.uncertain_prices else None
+        entropy = _run_entropy(settings) if settings.uncertain_prices or settings.load_level_uncertainty else None
     else:
         # From the record and not drawn again, so a study without a seed keeps its draws too.
         saved = unpack_record(saved_record)
         assert saved.sampling is not None
         pv_model_factor, rng.bit_generator.state = saved.sampling["pv_model_factor"], saved.sampling["generator"]
-        price_entropy = saved.sampling.get("price_entropy")
-    price_factors = None
-    if price_entropy is not None:
-        price_factors = _sample_price_factors(settings, run_idx, price_entropy, study.years_per_run)
+        entropy = saved.sampling.get("entropy")
+    price_factors = load_level = import_price_growth = None
+    if entropy is not None and settings.uncertain_prices:
+        price_factors = _sample_price_factors(settings, run_idx, entropy, study.years_per_run)
+        if settings.import_price_growth_uncertainty:
+            growth = resolve_escalation_rates(study.cfg["inflation_rate"], study.cfg["import_price_escalation"])[
+                "import_price_escalation"
+            ]
+            import_price_growth = _sample_import_price_growth(settings, run_idx, entropy, growth)
+            ratio = (1.0 + import_price_growth) / (1.0 + growth)
+            price_factors = price_factors._replace(imports=ratio ** np.arange(study.years_per_run, dtype=float))
+    if entropy is not None and settings.load_level_uncertainty:
+        load_level = _sample_load_level(settings, run_idx, entropy)
     metrics, trajectory = _simulate_trajectory(
         study,
         rng,
         pv_model_factor=pv_model_factor,
         price_factors=price_factors,
-        price_entropy=price_entropy,
+        entropy=entropy,
+        load_level=load_level,
+        import_price_growth=import_price_growth,
         record_restart=record_restart,
         saved=saved,
         new_end_of_life_rule=new_end_of_life_rule,
@@ -1493,10 +1562,8 @@ def _restart_header(
     """
     # The horizon is years_per_run, and these change no number of a run.
     left_out = ["execution_backend", "n_procs", "collect_yearly"]
-    # None and 0 both leave a price certain.
-    left_out += [
-        name for name in ("import_price_uncertainty", "export_price_uncertainty") if not getattr(settings, name)
-    ]
+    # None and 0 both leave it certain.
+    left_out += [name for name in _OPTIONAL_UNCERTAINTIES if not getattr(settings, name)]
     if settings.price_correlation is None:
         left_out.append("price_correlation")
     config = {
@@ -1522,13 +1589,20 @@ def _restart_header(
 _BATCH_RUNS_PER_WORKER = 8
 
 
+def _run_task(task: tuple[Any, ...]) -> tuple[int, dict[str, Any], pd.DataFrame | None, str | None]:
+    """:func:`_run_trajectory_index` with its arguments as one, for ``Pool.imap``."""
+    return _run_trajectory_index(*task)
+
+
 def _run_with_restart_file(
-    study: _Study, pool: Any, file: RestartFile, earlier: RestartFile | None
+    study: _Study, pool: Any, file: RestartFile, earlier: RestartFile | None, finished: Callable[[int], None]
 ) -> tuple[list[tuple[int, dict[str, Any], pd.DataFrame | None, str | None]], dict[str, int]]:
     """Every run's output, and how many runs started from a record of ``file`` and of ``earlier``.
 
     Only the parent process calls it, so only the parent uses the files.
     Workers get and return packed records, and each batch is stored whole.
+    ``finished`` hears the number of finished runs after each run, and of a
+    batch's last run once the batch is stored.
     """
     n_runs, size = study.settings.n_runs, _BATCH_RUNS_PER_WORKER * study.settings.n_procs
     saved, saved_earlier = set(file.names()), set() if earlier is None else set(earlier.names())
@@ -1544,16 +1618,18 @@ def _run_with_restart_file(
             tasks.append((run_idx, study if pool is None else None, saved_record, name not in saved, new_rule))
             started["from_restart_file"] += source is file
             started["from_earlier_study"] += source is not None and source is earlier
-        if pool is None:
-            batch = [_run_trajectory_index(*task) for task in tasks]
-        else:
-            batch = pool.starmap(_run_trajectory_index, tasks)
+        batch = []
+        for output in map(_run_task, tasks) if pool is None else pool.imap(_run_task, tasks):
+            batch.append(output)
+            if len(batch) < len(tasks):
+                finished(start + len(batch))
         file.write(
             (name, metrics.pop("_restart_record"))
             for name, (_run_idx, metrics, *_rest) in zip(names, batch, strict=True)
             if name not in saved
         )
         outputs.extend(batch)
+        finished(len(outputs))
     return outputs, started
 
 
@@ -1564,6 +1640,7 @@ def run_montecarlo(
     year_cache: MonteCarloYearCache | None = None,
     restart_file: str | Path | None = None,
     extend_from: str | Path | None = None,
+    progress: Callable[[int, int], object] | None = None,
 ) -> MonteCarloResult:
     """Run a Monte Carlo study over weather years and demand uncertainty.
 
@@ -1595,6 +1672,11 @@ def run_montecarlo(
             in full. The result is bit for bit that of a new study with the
             same ``seed``. The file is only read, and ``restart_file`` must
             name another one.
+        progress: Called in this process after each run, in the order of the
+            runs, with the number of finished runs and ``n_runs``. An
+            exception it raises stops the study, ends the worker processes
+            and reaches the caller. With a ``restart_file`` the stored
+            batches of runs are kept. It changes no result.
 
     The weather, the load and any tariff share the ``settings.target_year``
     calendar. The load is the one an App run of that year would build. The
@@ -1627,6 +1709,8 @@ def run_montecarlo(
             ``battery_replacement_decision = "economic"`` or a ``[vehicle]``
             table.
     """
+    if progress is not None and not callable(progress):
+        raise TypeError("progress must be a callable that takes the finished runs and all runs")
     if extend_from is not None and (
         restart_file is None or Path(restart_file).resolve() == Path(extend_from).resolve()
     ):
@@ -1764,6 +1848,11 @@ def run_montecarlo(
         vehicle_schedule,
     )
     restart_counts = None
+
+    def finished(runs: int) -> None:
+        if progress is not None:
+            progress(runs, settings.n_runs)
+
     if restart_file is not None:
         if _input_file_digests(cfg, settings) != input_files:
             raise ValueError("the weather or battery temperature file changed while BREOS read it; run the study again")
@@ -1793,12 +1882,22 @@ def run_montecarlo(
             if RestartFile.has_study(restart_file)
             else RestartFile.create(restart_file, header, inputs) as file,
         ):
-            outputs, restart_counts = _run_with_restart_file(study, pool, file, earlier)
-    elif settings.n_procs == 1:
-        outputs = [_run_trajectory_index(run_idx, study) for run_idx in range(settings.n_runs)]
+            outputs, restart_counts = _run_with_restart_file(study, pool, file, earlier, finished)
     else:
-        with Pool(settings.n_procs, initializer=_initialize_pool_worker, initargs=(study,)) as pool:
-            outputs = pool.map(_run_trajectory_index, range(settings.n_runs))
+        outputs = []
+        with (
+            nullcontext()
+            if settings.n_procs == 1
+            else Pool(settings.n_procs, initializer=_initialize_pool_worker, initargs=(study,)) as pool
+        ):
+            runs = range(settings.n_runs)
+            for output in (
+                (_run_trajectory_index(run_idx, study) for run_idx in runs)
+                if pool is None
+                else pool.imap(_run_trajectory_index, runs)
+            ):
+                outputs.append(output)
+                finished(len(outputs))
 
     rows: list[dict[str, Any]] = []
     yearly_frames: list[pd.DataFrame] = []
@@ -1865,7 +1964,27 @@ def run_montecarlo(
                     "price_model": "log-normal random walk from year 1, mean 1, on the escalated prices",
                     "price_random_stream": "numpy.random.SeedSequence(base_seed, spawn_key=(zero_based_run_index, 1))",
                 }
-                if settings.uncertain_prices
+                if settings.import_price_uncertainty or settings.export_price_uncertainty
+                else {}
+            ),
+            **(
+                {
+                    "import_price_growth_model": "configured growth plus one normal draw for each run, kept for all years",
+                    "import_price_growth_random_stream": (
+                        "numpy.random.SeedSequence(base_seed, spawn_key=(zero_based_run_index, 4))"
+                    ),
+                }
+                if settings.import_price_growth_uncertainty
+                else {}
+            ),
+            **(
+                {
+                    "load_level_model": "one normal draw around 1 for each run, not below 0, on every year's load scale",
+                    "load_level_random_stream": (
+                        "numpy.random.SeedSequence(base_seed, spawn_key=(zero_based_run_index, 2))"
+                    ),
+                }
+                if settings.load_level_uncertainty
                 else {}
             ),
             "execution": execution,

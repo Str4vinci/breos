@@ -104,10 +104,11 @@ def _assert_same(result, new):
     [
         (NATIVE, 1, (2, 4), {"model_uncertainty_pct": 5.0}),
         (TARIFF, 2, (3, 5), {"load_distribution": "uniform"}),
+        (NATIVE, 2, (2, 4), {"load_level_uncertainty": 0.1, "import_price_growth_uncertainty": 0.01}),
         (PV_ONLY, 1, (3, 5), {}),
         (USED, 1, (3, 5), {}),
     ],
-    ids=["native", "tariff-two-workers", "no-battery", "used"],
+    ids=["native", "tariff-two-workers", "lasting-draws", "no-battery", "used"],
 )
 def test_a_study_continued_and_extended_from_its_file_is_a_new_one(
     study, tmp_path, monkeypatch, config, n_procs, restart_years, settings
@@ -189,13 +190,19 @@ def test_a_saved_study_takes_another_end_of_life_rule(study, tmp_path, config, r
 
 
 def test_a_study_without_a_seed_keeps_what_its_runs_drew(study):
-    settings = {"seed": None, "model_uncertainty_pct": 5.0}
+    settings = {
+        "seed": None,
+        "model_uncertainty_pct": 5.0,
+        "load_level_uncertainty": 0.1,
+        "import_price_growth_uncertainty": 0.01,
+    }
     short = study(NATIVE, 2, "2.db", **settings)
     _assert_same(study(NATIVE, 2, "2.db", **settings), short)
     # Twice from the same file: the new years are drawn from the saved state.
     long = study(NATIVE, 4, "4.db", "2.db", **settings)
     _assert_same(study(NATIVE, 4, "again.db", "2.db", **settings), long)
-    assert long.runs["pv_model_factor"].equals(short.runs["pv_model_factor"])
+    for drawn in ("pv_model_factor", "load_level", "import_price_growth"):
+        assert long.runs[drawn].equals(short.runs[drawn]) and long.runs[drawn].nunique() == len(long.runs)
     drawn = ["run", "Year", "Weather_Year", "Load_Scale"]
     kept = long.yearly.loc[long.yearly["Year"] <= 2, drawn].reset_index(drop=True)
     pd.testing.assert_frame_equal(kept, short.yearly[drawn], check_exact=True)

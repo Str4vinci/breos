@@ -261,6 +261,62 @@ market, can change more.
   table has `Import_Price_Factor` and `Export_Price_Factor`.
 - `battery_replacement_decision = "economic"` and `[vehicle]` do not support it.
 
+## What stays the same for a whole run
+
+`load_uncertainty` draws the household's use again in every project year, so years
+of high and low use cancel out and the savings of 20 years look more certain than
+they are. A household that uses more than you assumed often does so every year. Two
+settings draw one value for each run and keep it. Both are off by default:
+
+```toml
+[montecarlo]
+load_uncertainty = 0                    # no change from year to year
+load_level_uncertainty = 0.10           # the household's use, kept for the whole run
+import_price_growth_uncertainty = 0.01  # one point a year, kept for the whole run
+```
+
+- `load_level_uncertainty` is the standard deviation of one factor on the use,
+  normal around 1. It multiplies the yearly draw of `load_uncertainty`, which keeps
+  its default of 0.10 unless you set it, and `min_load_scale` and `max_load_scale`
+  apply to the product. The runs CSV has the factor as `load_level`.
+- `import_price_growth_uncertainty` is the standard deviation of a difference that
+  is added to the yearly growth of the import price (`import_price_escalation`, or
+  `inflation_rate`). At 0.01 and a growth of 2 %, two of three runs grow by 1 to 3 %
+  a year. Half of the runs grow faster than configured and half slower. Like the
+  price path above, it also moves the fixed charge, the network credit and the bill
+  without the system. The runs CSV has the growth as `import_price_growth`.
+- It cannot be combined with `import_price_uncertainty`: both describe how far the
+  import price can move. After 25 years a random walk of 0.055, as in Portugal, has
+  spread the price by about 27 %, and a growth uncertainty of 0.01 by about 24 %. After
+  10 years it is 17 and 9 %. For Spain, 0.01 is too small.
+- The values above are examples. BREOS has no measured spread for the use of one
+  household over many years.
+- On the command line they are `--load-level-uncertainty` and
+  `--import-price-growth-uncertainty`. Each has a random stream of its own, so the
+  weather years and the yearly draws of the other runs do not change.
+
+## Show progress and stop a study
+
+`breos montecarlo --progress` counts the finished runs on standard error. In Python,
+`progress` is called after each run with the number of finished runs and of all runs.
+An exception that it raises stops the study:
+
+```python
+class Stopped(Exception):
+    pass
+
+def progress(finished, runs):
+    print(f"{finished} of {runs}")
+    if stop_requested():
+        raise Stopped
+
+result = breos.run_montecarlo(config, settings, progress=progress)
+```
+
+A stopped study gives no result. With a `restart_file`, the same call continues it
+later. The results are the same with and without `progress`, and it costs no
+measurable time.
+
 ## Support and loans in a study
 
 A study takes the [`[[support]]` and `[loan]`](configuration.md#support-and-loans)

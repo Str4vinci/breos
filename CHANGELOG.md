@@ -79,6 +79,11 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   `--import-price-uncertainty`, `--export-price-uncertainty`) are the standard
   deviation of the yearly change of the logarithm of each price, and
   `price_correlation` ties the two. The mean price stays the configured one.
+- Monte Carlo can keep a draw for a whole run. `load_level_uncertainty` is the
+  standard deviation of the household's use, and `import_price_growth_uncertainty`
+  that of the yearly growth of the import price. Both are off by default.
+- `run_montecarlo(progress=...)` is called after each run, and can stop the study.
+  `breos montecarlo --progress` shows the count.
 - The Monte Carlo summary of `npv_savings` has `negative_probability`, the share
   of runs that end with a loss.
 - Monte Carlo takes `[[support]]` and `[loan]`. Each run has `irr` and, with them,

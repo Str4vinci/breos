@@ -1876,6 +1876,8 @@ MONTECARLO_TABLE = TableSpec(
         "import_price_uncertainty": number(minimum=0, allow_none=True),
         "export_price_uncertainty": number(minimum=0, allow_none=True),
         "price_correlation": number(minimum=-1, maximum=1, allow_none=True),
+        "load_level_uncertainty": number(minimum=0, allow_none=True),
+        "import_price_growth_uncertainty": number(minimum=0, allow_none=True),
     },
 )
 
