@@ -2,9 +2,9 @@
  "case": "east_west",
  "title": "East-west and south-facing arrays",
  "breos_version": "0.10.0",
- "git_describe": "v0.9.1-386-ga23113eb",
- "generated_utc": "2026-12-30T17:48:16+00:00",
- "runtime_s": 5.0,
+ "git_describe": "v0.10.0-161-gecad6fe5",
+ "generated_utc": "2027-01-01T10:19:39+00:00",
+ "runtime_s": 4.9,
  "cheap": true,
  "configs": {
   "configs/examples/east-west-roof.toml": "3c7ac2449fc6717d2828c23e108fd9ff649eb252082a07f6fc8f8f6965a577a8"
@@ -50,8 +50,8 @@
   "winter": 3
  },
  "files": {
-  "designs.csv": "e59539007ec4cb0f3c3ef29342d00e590aebdc22f270d214402cc04a58e7a8c6",
-  "week_summer.csv": "ff929891aa32b9f56252deabd5300073f6c635df3b342e2724db54de59c27d39",
-  "week_winter.csv": "2f0a7530c09058cc8a405a5dc1cc3c0f681db16aa6eef3adcdd553fd87ae24db"
+  "designs.csv": "e9a3c490eb4633ef6cf38befbd426cd9ce8b9cbdafdf6324b6de3cf24f09d18b",
+  "week_summer.csv": "2f511cc83bf2f5605931d43191ed2b30647002e506effeb2dd0f04f4afcc0701",
+  "week_winter.csv": "4db44ab072cf1e5202b3d27354620467b8d278f1fcb4c903595d90e917faa17f"
  }
 }

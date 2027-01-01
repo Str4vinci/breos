@@ -1,13 +1,13 @@
 offer,battery_kwh,baseline,npv_savings,payback_year,bill_year1,no_system_bill_year1,project_cost,no_system_project_cost,grid_import_kwh
-simple,0.0,same offer,2667.2,12,324.76,889.5,13100.7,15767.9,2016.66
-simple,0.0,today's simple offer,2667.2,12,324.76,889.5,13100.7,15767.9,2016.66
-bi-hourly,0.0,same offer,3834.49,10,285.83,916.64,12414.54,16249.03,2016.66
-bi-hourly,0.0,today's simple offer,3353.36,11,285.83,889.5,12414.54,15767.9,2016.66
-tri-hourly,0.0,same offer,3258.12,11,295.61,893.72,12584.66,15842.78,2016.66
-tri-hourly,0.0,today's simple offer,3183.23,11,295.61,889.5,12584.66,15767.9,2016.66
-simple,5.0,same offer,351.37,20,128.37,889.5,15416.52,15767.9,824.36
-simple,5.0,today's simple offer,351.37,20,128.37,889.5,15416.52,15767.9,824.36
-bi-hourly,5.0,same offer,1593.29,17,91.21,916.64,14655.74,16249.03,824.36
-bi-hourly,5.0,today's simple offer,1112.16,18,91.21,889.5,14655.74,15767.9,824.36
-tri-hourly,5.0,same offer,1238.99,18,89.1,893.72,14603.79,15842.78,824.36
-tri-hourly,5.0,today's simple offer,1164.1,18,89.1,889.5,14603.79,15767.9,824.36
+simple,0.0,same offer,2201.42,13,367.79,889.5,13566.48,15767.9,2058.22
+simple,0.0,today's simple offer,2201.42,13,367.79,889.5,13566.48,15767.9,2058.22
+bi-hourly,0.0,same offer,3353.41,11,329.69,916.64,12895.62,16249.03,2058.22
+bi-hourly,0.0,today's simple offer,2872.27,12,329.69,889.5,12895.62,15767.9,2058.22
+tri-hourly,0.0,same offer,2790.06,12,338.77,893.72,13052.73,15842.78,2058.22
+tri-hourly,0.0,today's simple offer,2715.17,12,338.77,889.5,13052.73,15767.9,2058.22
+simple,5.0,same offer,2102.39,16,172.08,889.5,13665.51,15767.9,872.09
+simple,5.0,today's simple offer,2102.39,16,172.08,889.5,13665.51,15767.9,872.09
+bi-hourly,5.0,same offer,3325.72,13,136.05,916.64,12923.31,16249.03,872.09
+bi-hourly,5.0,today's simple offer,2844.59,14,136.05,889.5,12923.31,15767.9,872.09
+tri-hourly,5.0,same offer,2964.71,14,134.59,893.72,12878.07,15842.78,872.09
+tri-hourly,5.0,today's simple offer,2889.82,14,134.59,889.5,12878.07,15767.9,872.09

@@ -893,6 +893,8 @@ AGEING_MODELS = (
     ),
     ("nmc_gr_50ah_b1", "BLAST NMC-Gr 50 Ah", {"degradation_engine": "blast", "blast_model": "nmc_gr_50ah_b1"}),
 )
+# What each native calendar fit was fitted to.
+AGEING_CALENDAR_DATA = {"native_v3": "laboratory and field", "native_lab": "laboratory", "native_v2": "field"}
 # One pack serves the whole projection, so its health can be followed past end
 # of life. The PV array keeps its first-year output, so the only feedback into
 # the dispatch is the battery's own fade.
@@ -1112,7 +1114,7 @@ def ageing(ctx: Context) -> Output:
                 "cell_capacity_ah": profile.nominal_capacity_ah if profile is not None else None,
                 "basis": "laboratory cell model"
                 if profile is not None
-                else "field calendar fit, laboratory cycle model",
+                else f"{AGEING_CALENDAR_DATA[key]} calendar fit, laboratory cycle model",
                 "first_end_of_life_years": events[0]["time_years"] if events else None,
                 "battery_soh_end_pct": result["battery_soh_end_pct"],
                 "experimental_range_warnings": warned,
@@ -1189,7 +1191,12 @@ def ageing(ctx: Context) -> Output:
 @case("replacement_timing", "Battery replacement timing", cheap=False)
 def replacement_timing(ctx: Context) -> Output:
     # Without the inverter purchase after 15 years, only the battery's timing moves the NPV.
-    overrides = {"terminal_value": {"basis": "battery_health_fraction"}, "inverter_lifetime_years": "never"}
+    # At the default threshold of 70 % the battery stays in use for the whole project.
+    overrides = {
+        "battery_eol_percentage": 0.80,
+        "terminal_value": {"basis": "battery_health_fraction"},
+        "inverter_lifetime_years": "never",
+    }
     base = with_overrides(ctx.config(QUICKSTART), overrides)
 
     def row(result: Mapping[str, Any], **extra: Any) -> dict[str, Any]:
@@ -1207,20 +1214,33 @@ def replacement_timing(ctx: Context) -> Output:
         }
 
     horizons = list(range(6, 26))
+    # Without the rule, and with its default, that skips a replacement in the last three years.
+    rules = (0, 3)
     horizon_rows = [
-        row(ctx.simulate(with_overrides(base, {"projection_years": years})).result(), projection_years=years)
+        row(
+            ctx.simulate(
+                with_overrides(base, {"projection_years": years, "battery_replacement_min_remaining_years": rule})
+            ).result(),
+            projection_years=years,
+            min_remaining_years=rule,
+        )
+        for rule in rules
         for years in horizons
     ]
-    # The first replacement falls between 14.5 and 16.3 years across the
-    # module counts, so a 16-year horizon puts it on both sides of the end.
-    module_horizon = 16
+    # The first replacement falls between 13.3 and 14.7 years across the
+    # module counts, so a 14-year horizon puts it on both sides of the end.
+    module_horizon = 14
     module_counts = list(range(8, 15))
     module_rows = []
     for count in module_counts:
-        for allow in (True, False):
+        for rule in rules:
             config = with_overrides(
                 base,
-                {"n_modules": count, "battery_allow_terminal_replacement": allow, "projection_years": module_horizon},
+                {
+                    "n_modules": count,
+                    "battery_replacement_min_remaining_years": rule,
+                    "projection_years": module_horizon,
+                },
             )
             result = ctx.simulate(config).result()
             module_rows.append(
@@ -1228,7 +1248,7 @@ def replacement_timing(ctx: Context) -> Output:
                     result,
                     n_modules=count,
                     pv_kwp=result["pv_kwp"],
-                    terminal_replacement=allow,
+                    min_remaining_years=rule,
                     projection_years=len(result["yearly"]),
                 )
             )

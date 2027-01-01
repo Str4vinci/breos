@@ -1,17 +1,17 @@
 {
  "replacement_outlays_difference_npv": 0.0,
- "wear_npv": 3.000355165306246,
+ "wear_npv": 25.70919443874118,
  "study_mode": "v2g",
  "reference_mode": "v2h",
  "comparable": true,
  "reason": null,
- "vehicle_export_revenue_npv": 328.2826578082884,
- "wear_npv_per_kwh_exported": 0.0019017734361124884,
- "operating_savings_npv": -110.60821001309273,
+ "vehicle_export_revenue_npv": 358.7166608423842,
+ "wear_npv_per_kwh_exported": 0.014893949412700655,
+ "operating_savings_npv": -57.753614047606106,
  "charger_premium": 400.0,
- "home_bill_savings_npv": -498.5582849948007,
- "export_revenue_gain_npv": 387.9500749817081,
+ "home_bill_savings_npv": -463.76829335777757,
+ "export_revenue_gain_npv": 406.0146793101714,
  "away_savings_npv": 0.0,
  "unserved_savings_npv": 0.0,
- "npv": -513.608565178399
+ "npv": -483.4628084863473
 }

@@ -2,12 +2,12 @@
  "case": "montecarlo",
  "title": "Monte Carlo analysis of weather and demand",
  "breos_version": "0.10.0",
- "git_describe": "v0.9.1-386-ga23113eb-dirty",
- "generated_utc": "2026-12-30T17:52:55+00:00",
- "runtime_s": 65.8,
+ "git_describe": "v0.10.0-161-gecad6fe5",
+ "generated_utc": "2027-01-01T10:24:13+00:00",
+ "runtime_s": 86.9,
  "cheap": false,
  "configs": {
-  "configs/examples/montecarlo.toml": "f8aed7e52e2a98849b02c9337dbe73b90ffe1f35e9dcba0ac618cde84cd32442"
+  "configs/examples/montecarlo.toml": "8bcf7c89e267c4d0369c0fd60722fedc882672e02a57b98899dcb2e0804ac041"
  },
  "weather": {
   "validation/data/weather/porto_tmy_2005_2023_pvgis-sarah3.csv.gz": {
@@ -15,7 +15,7 @@
    "attribution": "PVGIS typical meteorological year 2005-2023 (PVGIS-SARAH3). PVGIS data © European Union, 2001-2024, reused under Commission Decision 2011/833/EU."
   },
   "weather/porto_historical_2005_2024_openmeteo.csv": {
-   "sha256": "018470f03011e16328219c5a00f9e2e9eae9ac02d7cdb141232e456f44c8747b",
+   "sha256": "de5d3d28056c84510c7547f29698b93612f30445a270bfd78e90894bae6e9ebb",
    "attribution": "Weather data by Open-Meteo.com, licensed CC BY 4.0.",
    "note": "fetched at regeneration time; not committed"
   }
@@ -37,7 +37,7 @@
   "end": "2024-12-31"
  },
  "n_runs": 10000,
- "n_procs": 6,
+ "n_procs": 4,
  "example_config_n_runs": 100,
  "runs_columns": [
   "run",
@@ -47,8 +47,8 @@
   "currency"
  ],
  "files": {
-  "runs.csv.gz": "35cfaa4fc03fa2e6d16604a5d628bc82b83cc7ee7c83a3fbbe40de5d1f98fb75",
-  "summary.json": "3440a76fe1e54237dc31ced5e4a1a6cf5efd33e5274ea2dad9f60d51f7c08a2e",
+  "runs.csv.gz": "7636e833447979afb755f7e4be1d435fc390c870cd83a70775b71a9b25b2ae57",
+  "summary.json": "9dbe6f8257240453fc52440484f8bb210eeeca2ea460991e17d0b2121c93ee37",
   "weather_years.csv": "e56deac7c5898d407d3d1f090e57c085a94f13adccf225ee8d9501e4f7a79709"
  }
 }

@@ -2,12 +2,12 @@
  "case": "nsga2_front",
  "title": "Multi-objective sizing with NSGA-II",
  "breos_version": "0.10.0",
- "git_describe": "v0.9.1-386-ga23113eb",
- "generated_utc": "2026-12-30T17:51:49+00:00",
- "runtime_s": 228.9,
+ "git_describe": "v0.10.0-161-gecad6fe5",
+ "generated_utc": "2027-01-01T10:28:29+00:00",
+ "runtime_s": 255.5,
  "cheap": false,
  "configs": {
-  "configs/optimization/projected-optimization.toml": "fe4d301396665f1d759a4939cd8873d5b819851bbafee2794c9c861ddeececee"
+  "configs/optimization/projected-optimization.toml": "808b4d7669a413241a9e85d3dd97223b86070cdf61f6b5b22bdb6e18974db7d5"
  },
  "weather": {
   "validation/data/weather/porto_tmy_2005_2023_pvgis-sarah3.csv.gz": {
@@ -27,9 +27,9 @@
  "currency": "EUR",
  "annual_consumption_kwh": 4000.0,
  "load_profile": "demandlib_h0",
- "n_procs": 6,
+ "n_procs": 4,
  "execution_backend": "python",
- "generations": 40,
+ "generations": 38,
  "constraints": {
   "budget": 15000.0,
   "max_area_m2": 25.0,
@@ -39,8 +39,8 @@
   "max_tilt_deg": "adjust",
   "enforce_zeb": false
  },
- "module_area_m2": 2.5833,
+ "module_area_m2": 1.9981,
  "files": {
-  "pareto.csv": "2292ca2ad444e9f61942a92cd110567c49fe1f279f9b59fc7f02ddef401053a7"
+  "pareto.csv": "94dbfecd8a81d84205f8d212717214feb7484b9b8339a45fd531c6b119f35f01"
  }
 }

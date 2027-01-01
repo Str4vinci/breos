@@ -164,7 +164,7 @@ fig = plot_pv_loss_waterfall(result["pv_loss_waterfall"], yearly=result["yearly"
 # %%
 # The battery over the project
 # ----------------------------
-# The yearly ledger holds the state of health at the end of each year; the
+# The yearly ledger holds the state of health at the end of each year; a
 # new pack starts at 100 %. The pack is replaced when its usable capacity
 # reaches the end-of-life threshold, at the time the financial ledger records.
 
@@ -199,7 +199,8 @@ say(
     + ", ".join(str(event["year"]) for event in events)
     + f", and the replacement costs {money(result['battery_replacement_cost_npv'], currency)} in present value."
     if events
-    else "The pack lasts the whole project."
+    else f"The pack stays above the end-of-life threshold and ends at {health[-1]:.1f} % of its first capacity. "
+    "This counts the loss of capacity only. A battery can need replacement earlier because of its age or a fault."
 )
 # sphinx_gallery_end_ignore
 

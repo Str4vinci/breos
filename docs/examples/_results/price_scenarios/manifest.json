@@ -2,9 +2,9 @@
  "case": "price_scenarios",
  "title": "Price scenarios with App.revalue",
  "breos_version": "0.10.0",
- "git_describe": "v0.9.1-395-g19fb674e",
- "generated_utc": "2026-12-30T19:40:46+00:00",
- "runtime_s": 4.1,
+ "git_describe": "v0.10.0-161-gecad6fe5",
+ "generated_utc": "2027-01-01T10:22:46+00:00",
+ "runtime_s": 3.3,
  "cheap": true,
  "configs": {
   "configs/examples/time-of-use-portugal.toml": "8de4c0abd22f4af6e12ea2353f17702f473ae1d7ef28fa7f383ec8f1618c40ac"
@@ -29,10 +29,10 @@
  "scenarios": 24,
  "base_peak_price": 0.231,
  "base_import_price_escalation": 0.02,
- "simulate_s": 1.92,
- "revalue_all_s": 0.3,
+ "simulate_s": 1.53,
+ "revalue_all_s": 0.18,
  "files": {
-  "scenarios.csv": "faca249fe8b4857f0c742f6bdb0dc28a879bae707c40e69f638d9e55b886d451",
-  "parity.json": "c3b307501c93faa28f7edc1119da74a63a70a9e8c187d8f8bb2b620d18c01159"
+  "scenarios.csv": "0da7af8cb471914106f04607e2d5a304e3aa950f13f008c986abb1f6b7aaa5c4",
+  "parity.json": "8687792355014a9178f001c22867d65c72c82c1cf3cb3f99a934855f6e61a74f"
  }
 }
