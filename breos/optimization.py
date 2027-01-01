@@ -382,6 +382,8 @@ def _battery_replacement_treatment(
     if battery.get("replacement_decision", "threshold") == "economic":
         # Only an economic study records it, so threshold provenance is unchanged.
         treatment["replacement_decision"] = "economic"
+        if battery.get("replacement_delay_to") is not None:
+            treatment["replacement_delay_to"] = battery["replacement_delay_to"]
         treatment["economic_decision"] = (
             "At each end-of-life crossing a new pack is bought only if replacing gives the highest Projected_NPV "
             "of replace, keep and retire over the rest of the horizon, each alternative simulated with perfect "

@@ -671,8 +671,10 @@ battery_replacement_delay_to = 0.55     # never wait below 55 % health
   two-rate tariffs, it gained 49 EUR and 3 EUR in two cases and nothing in the
   others, where keeping the worn battery was already best. Use it where a battery
   earns much: cheap replacements, high import prices, heavy use.
-- It took at most about twice as long there, 1.9 s and not 1.0 s. Fast ageing, a long
-  horizon and a low limit add sequences.
+- It took at most about twice as long there, 1.9 s and not 1.0 s. The number of
+  sequences multiplies with each replacement in the horizon, so fast ageing, a long
+  horizon and a low limit can take far longer. BREOS stops with an error at 1000
+  projections for one decision.
 - A delayed replacement gives two entries in `battery_end_of_life_events`: the crossing,
   with the action `"deferred"` and the `decision`, and the replacement. `decision.npv`
   then has a value for `defer`, and `replace_at_health` names the health chosen. In

@@ -104,6 +104,8 @@ def _site_provenance(site: SiteRun, account: ParticipantAccount | AssetAccount) 
         "start_date": cfg["start_date"],
         "economics": projection_rates_record(cfg),
     }
+    if isinstance(resolved, ResolvedAppConfig) and resolved.size_prices:
+        record["economics"]["size_prices"] = _json_record(resolved.size_prices)
     year = int(cfg["start_date"][:4])
     if site.tariff is not None:
         record["tariff"] = tariff_provenance(site.tariff, calendar_year=year)

@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import pandas as pd
 import pytest
 
 from breos import App
 from breos import projection as projection_module
+from breos.montecarlo import MonteCarloSettings, run_montecarlo
 from breos.projection import swap_healths
 from tests.test_app_replacement_control import _optimizer_design
-from tests.test_terminal_replacement import _app
+from tests.test_terminal_replacement import BLAST, _app, _mc_config
+
+pytestmark = pytest.mark.filterwarnings("ignore::breos.degradation.validation.BlastExperimentalRangeWarning")
 
 # A battery that ages fast enough to cross several healths in a few years.
 FAST = {
@@ -25,6 +29,7 @@ def test_the_healths_tried():
     assert swap_healths(0.8, 0.55) == (0.8, 0.75, 0.7, 0.65, 0.6, 0.55)
     assert swap_healths(0.7, 0.62) == (0.7, 0.65, 0.62)
     assert swap_healths(0.7, 0.68) == (0.7, 0.68)
+    assert swap_healths(0.8, 0.79999999999) == (0.8, 0.79999999999)
 
 
 @pytest.mark.parametrize(
@@ -41,36 +46,96 @@ def test_a_wrong_delay_is_refused(config, message):
         App({**base, **config})
 
 
-@pytest.fixture(scope="module")
-def plans():
-    """A decided run, and the projection and its NPV of every sequence of swaps it tried, simulated whole."""
-    tried = {}
+def _tried(run_it):
+    """What ``run_it`` returns, and each sequence of swaps it tried: as it ran, and simulated whole."""
+    tried = []
     original = projection_module.decide_delayed_replacements
 
     def keep(run, npv, healths, **options):
+        runs = {}
+        tried.append(runs)
+
         def recorded(limit, plan):
             shared = run(limit, plan)
             whole = run(limit, projection_module.SwapPlan(plan.healths))
-            tried[plan.healths, limit[1]] = (shared, whole, float(npv(shared)), float(npv(whole)))
+            runs[plan.healths, limit[1]] = (shared, whole, float(npv(shared)), float(npv(whole)))
             return shared
 
         return original(recorded, npv, healths, **options)
 
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(projection_module, "decide_delayed_replacements", keep)
-        app = _app(**FAST, **DELAY, **CHEAP)
+        return run_it(), tried
+
+
+@pytest.fixture(scope="module")
+def plans():
+    app, (tried,) = _tried(lambda: _app(**FAST, **DELAY, **CHEAP))
     return app, tried
+
+
+def _assert_shared_runs_are_whole(tried):
+    for shared, whole, shared_npv, whole_npv in tried.values():
+        assert shared_npv == whole_npv
+        assert shared.carry.soh_pct == whole.carry.soh_pct
+        # As frames, in which a missing figure equals a missing one.
+        for rows in ("year_rows", "yearly_df"):
+            a, b = (pd.DataFrame(getattr(run, rows)) for run in (shared, whole))
+            pd.testing.assert_frame_equal(a, b, check_exact=True)
+        assert shared.end_of_life_events == whole.end_of_life_events
 
 
 def test_a_run_that_shares_years_is_the_whole_run(plans):
     _, tried = plans
     assert max(len(healths) for healths, _ in tried) >= 2
-    for shared, whole, shared_npv, whole_npv in tried.values():
-        assert shared_npv == whole_npv
-        assert shared.carry.soh_pct == whole.carry.soh_pct
-        assert shared.yearly_df.equals(whole.yearly_df)
-        swaps = [[e for e in run.end_of_life_events if e["action"] == "replaced"] for run in (shared, whole)]
-        assert swaps[0] == swaps[1]
+    _assert_shared_runs_are_whole(tried)
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"resolution": "15min", "projection_years": 4},
+        {"enable_resistance_fade": True},
+        {"battery_initial_soh": 0.97, "projection_years": 4},
+        {"start_date": "2024-01-01", "projection_years": 5},
+        {"battery_allow_terminal_replacement": False, "battery_replacement_min_remaining_years": 0},
+        {**BLAST, "battery_eol_percentage": 0.97, "battery_replacement_delay_to": 0.9},
+        # Two swaps in one year.
+        {"battery_eol_percentage": 0.985, "battery_replacement_delay_to": 0.95, "projection_years": 3},
+    ],
+    ids=["15 minutes", "resistance", "used", "leap year", "no terminal swap", "BLAST", "two swaps a year"],
+)
+def test_sharing_years_changes_nothing(extra):
+    app, (tried,) = _tried(lambda: _app(**{**FAST, **DELAY, **CHEAP, **extra}))
+    assert any(run.total_replacements and min(healths) < 0.985 for (healths, _), (run, *_) in tried.items() if healths)
+    _assert_shared_runs_are_whole(tried)
+    record = app.result()["battery_replacement_decision"]
+    assert record["chosen"]["npv"] == max(branch["npv"] for branch in record["branches"])
+    if "battery_eol_percentage" in extra and "degradation_engine" not in extra:
+        assert any(max(run.yearly_df["Replacements"]) > 1 for run, *_ in tried.values())
+
+
+def test_monte_carlo_delays_on_the_years_it_drew(tmp_path, write_multiyear_weather):
+    weather = write_multiyear_weather(tmp_path / "multi.csv")
+    settings = MonteCarloSettings(weather_file=str(weather), n_runs=2, years_per_run=4, seed=11, n_procs=1)
+    config = _mc_config(**{**FAST, **DELAY, **CHEAP, "projection_years": 4})
+    del config["cost_preset"]
+    study, tried = _tried(lambda: run_montecarlo(config, settings))
+    assert len(tried) == 2
+    for runs in tried:
+        _assert_shared_runs_are_whole(runs)
+    economic = run_montecarlo({**config, "battery_replacement_delay_to": None}, settings)
+    assert (study.runs["npv_savings"] >= economic.runs["npv_savings"]).all()
+
+
+def test_healths_reached_in_one_step_are_one_swap_and_the_search_is_bounded(monkeypatch):
+    close = {**FAST, **DELAY, **CHEAP, "projection_years": 1, "battery_eol_percentage": 0.99999}
+    close |= {"battery_replacement_delay_to": 0.999985, "battery_replacement_min_remaining_years": 0.99}
+    record = _app(**close).result()["battery_replacement_decision"]
+    assert all(set(branch["replaced_at_health"]) <= {0.99999} for branch in record["branches"])
+    monkeypatch.setattr(projection_module, "MAX_SWAP_PROJECTIONS", 5)
+    with pytest.raises(ValueError, match="more than 5 projections to compare"):
+        _app(**FAST, **DELAY, **CHEAP)
 
 
 def test_every_sequence_is_compared_and_the_best_one_reported(plans):
@@ -82,7 +147,7 @@ def test_every_sequence_is_compared_and_the_best_one_reported(plans):
     reported = {(tuple(b["replaced_at_health"]), b["then"] or "keep"): b["npv"] for b in record["branches"]}
     assert reported == {key: pytest.approx(npv, abs=0.005) for key, npv in made.items()}
     assert record["chosen"]["npv"] == max(reported.values()) == result["npv_savings"]
-    assert record["extra_projections"] == len(reported) - 1
+    assert record["extra_projections"] == len(tried) - 1 >= len(reported) - 1
 
     plain = _app(**FAST, **CHEAP)
     assert record["threshold_npv"] == plain.result()["npv_savings"]

@@ -32,10 +32,13 @@ storage_cost_per_kwh = 330
 battery_inverter_cost_per_kw = 0    # the cabinet's price holds its inverter
 installation_cost_battery = 9000    # paid once, not at a replacement
 battery_replacement_cost_fixed = 2000
+maintenance_cost_per_panel = 0      # the default is for homes
+maintenance_cost = 1500             # per year, from a service contract
 ```
 
 - **Count the battery's inverter once.** A cabinet usually holds it. Set
   `battery_inverter_cost_per_kw` to 0, which says that another price includes it.
+  `[terminal_value]` then credits the inverter as part of the battery too.
 - **Keep the works apart.** Foundations and switchgear stay when the battery is replaced.
   Inside `storage_cost_per_kwh` they would be paid again at each replacement, and
   `[terminal_value]` would credit them as if they were battery. If your offer gives one

@@ -1991,7 +1991,10 @@ def run_montecarlo(
             "execution": execution,
             **({} if restart_counts is None else {"restart": restart_counts}),
             **used_batteries,
-            "economics": projection_rates_record(cfg),
+            "economics": {
+                **projection_rates_record(cfg),
+                **({"size_prices": resolved.size_prices} if resolved.size_prices else {}),
+            },
             **_financing_record(cfg, resolved, years_per_run),
             **(
                 {"terminal_value": {"basis": "battery_health_fraction", "trajectories": terminal_records}}

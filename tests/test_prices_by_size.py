@@ -161,3 +161,34 @@ def test_a_sweep_takes_a_price_list_in_a_list_of_its_own():
     grid = _normalise_sweep_grid({"costs": {"storage_cost_per_kwh": [400, STORAGE]}})
     runs = _sweep_run_configs({"costs": {}}, grid)
     assert [config["costs"]["storage_cost_per_kwh"] for _, config in runs] == [400, STORAGE]
+
+
+def test_sizes_of_one_total_cost_exactly_that_total():
+    points = size_prices([[10, 500], [20, 250]], "x")
+    sizes = np.linspace(10, 20, 1001)
+    totals = np.array([size * price_at_size(points, size) for size in sizes])
+    assert (totals <= 5000.0).all()
+    np.testing.assert_allclose(totals, 5000.0, rtol=1e-15)
+    # Both budget checks of the optimizer read this investment.
+    params = cost_params_from_config(
+        {"storage_cost_per_kwh": points, "other_costs": 1000, "installation_cost_battery": 0}
+    )
+    for size in range(10, 21):
+        costs = calculate_costs(0, 400.0, size * 1000.0, params)
+        assert costs["total_initial_cost"] <= 6000.0
+
+
+def test_monte_carlo_records_the_prices_used(tmp_path, write_multiyear_weather):
+    from breos.montecarlo import MonteCarloSettings, run_montecarlo
+
+    weather = write_multiyear_weather(tmp_path / "multi.csv")
+    settings = MonteCarloSettings(weather_file=str(weather), n_runs=2, years_per_run=2, seed=1, n_procs=1)
+    config = {"location": "porto", "n_modules": 8, "annual_consumption_kwh": 4000, "battery_kwh": 4.0}
+
+    def study(costs):
+        return run_montecarlo({**config, "projection_years": 2, "costs": costs}, settings)
+
+    sized = study(SIZED)
+    used = sized.provenance["economics"]["size_prices"]
+    plain = study({key: entry["price_per_unit"] for key, entry in used.items()})
+    pd.testing.assert_series_equal(sized.runs["npv_savings"], plain.runs["npv_savings"])

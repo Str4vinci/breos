@@ -1468,7 +1468,7 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         doc=(
             'Lowest health, as a fraction, to which `battery_replacement_decision = "economic"` may delay a '
             "replacement. It then also tries a replacement at every 0.05 of health from `battery_eol_percentage` "
-            "down to this value, which can take twice as long. `None` replaces at the threshold or not at all. See "
+            "down to this value, which takes longer. `None` replaces at the threshold or not at all. See "
             "[Delaying a replacement](configuration.md#delaying-a-replacement)"
         ),
         summary="battery.replacement_delay_to",

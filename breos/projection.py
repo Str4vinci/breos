@@ -1681,6 +1681,9 @@ def project_years(
         total_replacements, first_year_results_df = start.total_replacements, start.first_year_results_df
         for record, saved in zip(records, start.records, strict=True):
             record.extend(saved)
+        if swap_plan is not None:
+            # The run before kept this pack at its threshold; this one swaps it later.
+            end_of_life_events[:] = [event for event in end_of_life_events if event["reason"] != "economic"]
     states: list[CarryState] = []
     lowest_soh_pct: list[float | None] = []
     shared_alignment = _SharedAlignment()
@@ -2213,11 +2216,13 @@ _ACTION_ALTERNATIVE = {"kept": "keep", "retired": "retire"}
 
 # The step in health between the swaps that a delayed replacement compares (ADR 0003 E18).
 SWAP_HEALTH_STEP = 0.05
+# The projections one such decision may run.
+MAX_SWAP_PROJECTIONS = 1000
 
 
 def swap_healths(eol_percentage: float, delay_to: float) -> tuple[float, ...]:
     """The healths a swap is tried at: the threshold, every 0.05 below it, and ``delay_to``."""
-    steps = math.ceil(round((eol_percentage - delay_to) / SWAP_HEALTH_STEP, 9))
+    steps = max(1, math.ceil(round((eol_percentage - delay_to) / SWAP_HEALTH_STEP, 9)))
     return (
         *(round(eol_percentage - i * SWAP_HEALTH_STEP, 10) if i else eol_percentage for i in range(steps)),
         delay_to,
@@ -2237,7 +2242,8 @@ def decide_delayed_replacements(
     them the pack is kept, retired, or swapped at one of ``healths``, and the
     next pack is decided in the same way. Every sequence of these decisions
     is simulated, each from the year in which it leaves the run before it.
-    A swap that the horizon or a guard does not allow is no alternative. A
+    A swap that the horizon or a guard does not allow is no alternative, and
+    two healths reached in the same step are one swap. A
     tie keeps the threshold run, then the plan with more swaps, then the
     earlier swaps, then keep before retire.
 
@@ -2249,6 +2255,20 @@ def decide_delayed_replacements(
     crossings: dict[tuple[float, ...], dict[str, Any]] = {}
     jit_cache_states: list[str] = []
     best: tuple[tuple[Any, ...], tuple[tuple[float, ...], str | None], ProjectionRun] | None = None
+    projections = 0
+
+    def simulate(plan: SwapPlan, action: str) -> ProjectionRun:
+        nonlocal projections
+        if projections == MAX_SWAP_PROJECTIONS:
+            raise ValueError(
+                f"a delayed replacement has more than {MAX_SWAP_PROJECTIONS} projections to compare: the battery is "
+                "replaced too often for the healths tried. Raise the health the delay stops at, or lower the "
+                "end-of-life threshold"
+            )
+        projections += 1
+        projection = run((len(plan.healths), action), plan)
+        jit_cache_states.extend(projection.jit_cache_states)
+        return projection
 
     def price(plan: tuple[float, ...], then: str | None, projection: ProjectionRun) -> None:
         nonlocal best
@@ -2258,29 +2278,37 @@ def decide_delayed_replacements(
         if best is None or rank > best[0]:
             best = (rank, (plan, then), projection)
 
-    def explore(plan: tuple[float, ...], start: YearBoundary | None) -> bool:
-        """Price every sequence that begins with the swaps of ``plan``; False if it cannot make them."""
+    def explore(plan: tuple[float, ...], start: YearBoundary | None, sibling: float | None = None) -> float | None:
+        """Price every sequence that begins with the swaps of ``plan``, and return the time of its last swap.
+
+        None if it cannot make them. ``sibling`` is the time of the swap at
+        the health tried before: the same time is the same sequences again.
+        """
         years = SwapPlan(plan, start)
-        kept = run((len(plan), "keep"), years)
-        jit_cache_states.extend(kept.jit_cache_states)
+        kept = simulate(years, "keep")
         if kept.total_replacements < len(plan):
-            return False
+            return None
+        swapped = max(
+            (event["time_years"] for event in kept.end_of_life_events if event["action"] == "replaced"), default=0.0
+        )
+        if swapped == sibling:
+            return swapped
         last = _after_last_swap(kept.end_of_life_events)
         crossing = next((event for event in last if event["reason"] == "economic"), None)
         price(plan, None if crossing is None else "keep", kept)
         if crossing is None:
-            return True
+            return swapped
         crossings[plan] = dict(crossing)
         at_crossing = next(year for year in years.boundaries if year.year_idx + 1 == crossing["year"])
-        retired = run((len(plan), "retire"), SwapPlan(plan, at_crossing))
-        jit_cache_states.extend(retired.jit_cache_states)
-        price(plan, "retire", retired)
+        price(plan, "retire", simulate(SwapPlan(plan, at_crossing), "retire"))
+        before: float | None = None
         for health in healths:
             year = years.start_at(health, crossing["year"])
-            if year is None or not explore((*plan, health), year):
+            before = None if year is None else explore((*plan, health), year, before)
+            if before is None:
                 # A lower health comes later still.
                 break
-        return True
+        return swapped
 
     explore((), None)
     assert best is not None
@@ -2340,7 +2368,7 @@ def decide_delayed_replacements(
         "chosen": branch((plan, then)),
         "threshold_npv": values[threshold_plan],
         "branches": [branch(key) for key in values],
-        "extra_projections": len(values) - 1,
+        "extra_projections": projections - 1,
     }
     return replace(
         chosen,

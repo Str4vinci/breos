@@ -253,6 +253,11 @@ def price_at_size(points: SizePrices, size: float) -> float:
         if size == high:
             return high_price
         if size < high:
+            total = low * low_price
+            if math.isclose(total, high * high_price, rel_tol=1e-12):
+                # One total for every size between them: rounding must not put one above a budget the others meet.
+                price = total / size
+                return price if price * size <= total else math.nextafter(price, 0.0)
             share = math.log(size / low) / math.log(high / low)
             return low_price * (high_price / low_price) ** share
     return points[-1][1]
@@ -309,7 +314,8 @@ def price_for_system(
     pv_kwp = n_modules * module_power_w / 1000
     inverter_kw = _inverter_power_kw(cost_params, pv_kwp, inverter_ac_capacity_w)
     sizes = {
-        "storage_cost_per_kwh": battery_capacity_wh / 1000,
+        # calculate_costs reads 1 Wh or less as no battery.
+        "storage_cost_per_kwh": battery_capacity_wh / 1000 if battery_capacity_wh > 1 else 0.0,
         "installation_cost_per_kwp": pv_kwp,
         "inverter_cost_per_kw_hybrid": inverter_kw,
         "inverter_cost_per_kw_simple": inverter_kw,

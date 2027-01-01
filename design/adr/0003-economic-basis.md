@@ -784,7 +784,8 @@ to 134 EUR better (median 42 EUR) in the 84 cases where replacing pays.
 - **Every sequence.** Each pack is kept, retired, or swapped at the threshold or a health
   0.05, 0.10, … below it, and its successor again. The sequences form a tree, all of it
   simulated, since a later pack's best health depends on when the earlier one went. A
-  swap the horizon or a guard rules out ends its branch, which keeps the tree small.
+  swap the horizon or a guard rules out ends its branch, and two healths reached in the same step are one swap. The tree still multiplies with
+  each replacement, so a decision stops with an error at 1000 projections.
 - **Shared years (#548).** A branch starts in the year its pack reaches the new health,
   from the state of the run that kept the pack. Tests hold it equal to a whole run.
 - **Retire at the crossing only.** Keeping the pack for a while and then
