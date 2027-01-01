@@ -2,8 +2,8 @@
  "case": "replacement_timing",
  "title": "Battery replacement timing",
  "breos_version": "0.10.0",
- "git_describe": "v0.10.0-161-gecad6fe5-dirty",
- "generated_utc": "2027-01-01T10:33:20+00:00",
+ "git_describe": "v0.10.0-162-ga2e6a891",
+ "generated_utc": "2027-01-01T10:35:40+00:00",
  "runtime_s": 62.9,
  "cheap": false,
  "configs": {
