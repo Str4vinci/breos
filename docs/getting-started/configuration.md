@@ -245,7 +245,9 @@ capacity, and its CAPEX includes the battery inverter.
 `calendar_model = "naumann_lam_field_calibrated_v3"` is the default. It is fitted
 to laboratory storage tests and to five home storage systems together. `"lfp_lab"`
 is fitted to the laboratory tests alone; `"lfp_lab_low"` and `"lfp_lab_high"` are
-the slowest and the fastest of its three cell types.
+the slowest and the fastest of its three cell types. The default with the ending
+`_low` or `_high` is a battery that ages slowly or fast; see
+[a slow and a fast battery](../api/degradation-models.md#a-slow-and-a-fast-battery).
 `"naumann_lam_field_calibrated_v2"` was the default in 0.9 and 0.10;
 `"naumann_lam_field_calibrated_v1"`, also without its version, was the default
 before 0.9.

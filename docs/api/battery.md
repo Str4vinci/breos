@@ -4,7 +4,8 @@ Configuration, indoor temperature modelling, and the calendar and cycle
 degradation primitives used by the energy balance.
 
 The default calendar model, `naumann_lam_field_calibrated_v3`, is fitted to
-laboratory storage tests and to five home storage systems together. `lfp_lab` is
+laboratory storage tests and to five home storage systems together; with the ending
+`_low` or `_high` it has the rate of the slowest or the fastest of those homes. `lfp_lab` is
 fitted to the laboratory tests alone; `lfp_lab_low` and `lfp_lab_high` are the slowest
 and the fastest of its three cell types, and `lfp_lab_xu` is another equation on
 the same tests. `cycle_model` chooses the law for the wear of use; see

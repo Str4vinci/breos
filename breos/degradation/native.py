@@ -56,7 +56,9 @@ from breos.constants import (
     NAUMANN_LAM_FIELD_CALIBRATED_V2_SOC_EXPONENT_N,
     NAUMANN_LAM_FIELD_CALIBRATED_V3_EA_J_MOL,
     NAUMANN_LAM_FIELD_CALIBRATED_V3_EXPONENT_B,
+    NAUMANN_LAM_FIELD_CALIBRATED_V3_HIGH_K0_FRAC,
     NAUMANN_LAM_FIELD_CALIBRATED_V3_K0_FRAC,
+    NAUMANN_LAM_FIELD_CALIBRATED_V3_LOW_K0_FRAC,
     NAUMANN_LAM_FIELD_CALIBRATED_V3_SOC_EXPONENT_N,
     NAUMANN_LAM_FIELD_CALIBRATED_V3_SOC_FLOOR,
     NAUMANN_SOC_EXPONENT_N,
@@ -81,6 +83,14 @@ _FIELD_CALIBRATED_V1 = (
     NAUMANN_LAM_FIELD_CALIBRATED_EXPONENT_B,
     NAUMANN_LAM_FIELD_CALIBRATED_SOC_EXPONENT_N,
     0.0,
+    0.0,
+    0.0,
+)
+_V3_SHAPE = (
+    NAUMANN_LAM_FIELD_CALIBRATED_V3_EA_J_MOL,
+    NAUMANN_LAM_FIELD_CALIBRATED_V3_EXPONENT_B,
+    NAUMANN_LAM_FIELD_CALIBRATED_V3_SOC_EXPONENT_N,
+    NAUMANN_LAM_FIELD_CALIBRATED_V3_SOC_FLOOR,
     0.0,
     0.0,
 )
@@ -115,15 +125,10 @@ CALENDAR_PARAMETERS: Mapping[str, CalendarParameters] = {
         0.0,
     ),
     # The v3 fit, the default: laboratory storage tests and the home systems of v2 together.
-    "naumann_lam_field_calibrated_v3": (
-        NAUMANN_LAM_FIELD_CALIBRATED_V3_K0_FRAC,
-        NAUMANN_LAM_FIELD_CALIBRATED_V3_EA_J_MOL,
-        NAUMANN_LAM_FIELD_CALIBRATED_V3_EXPONENT_B,
-        NAUMANN_LAM_FIELD_CALIBRATED_V3_SOC_EXPONENT_N,
-        NAUMANN_LAM_FIELD_CALIBRATED_V3_SOC_FLOOR,
-        0.0,
-        0.0,
-    ),
+    "naumann_lam_field_calibrated_v3": (NAUMANN_LAM_FIELD_CALIBRATED_V3_K0_FRAC, *_V3_SHAPE),
+    # v3 with the rate of the slowest and of the fastest of its five homes.
+    "naumann_lam_field_calibrated_v3_low": (NAUMANN_LAM_FIELD_CALIBRATED_V3_LOW_K0_FRAC, *_V3_SHAPE),
+    "naumann_lam_field_calibrated_v3_high": (NAUMANN_LAM_FIELD_CALIBRATED_V3_HIGH_K0_FRAC, *_V3_SHAPE),
     # The fit to laboratory storage tests of three LFP cell types: the central
     # rate, and the slowest and the fastest cell type.
     "lfp_lab": (LFP_LAB_K0_FRAC, *_LFP_LAB_SHAPE),

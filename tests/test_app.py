@@ -665,7 +665,8 @@ def test_native_result_reports_the_normalised_calendar_model(_patch_weather, spe
     assert result["provenance"]["resolved_config"]["calendar_model"] == "naumann_lam"
 
 
-def test_the_laboratory_calendar_models_age_a_battery_in_their_order(_patch_weather):
+@pytest.mark.parametrize("middle_model", ["lfp_lab", "naumann_lam_field_calibrated_v3"])
+def test_the_slow_and_fast_calendar_models_age_a_battery_in_their_order(_patch_weather, middle_model):
     def health(model):
         app = App({**_SIX_MODULE_BASE, "battery_kwh": 5.0, "projection_years": 5, "calendar_model": model})
         app.simulate()
@@ -673,11 +674,13 @@ def test_the_laboratory_calendar_models_age_a_battery_in_their_order(_patch_weat
         assert degradation["model_key"] == model
         return degradation["final_soh_pct"]
 
-    low, middle, high = (health(model) for model in ("lfp_lab_low", "lfp_lab", "lfp_lab_high"))
+    models = (f"{middle_model}_low", middle_model, f"{middle_model}_high")
+    low, middle, high = (health(model) for model in models)
     assert low > middle > high
     # The models differ in the rate only, so the losses keep the ratio of the rates.
-    rate = {model: CALENDAR_PARAMETERS[model][0] for model in ("lfp_lab_low", "lfp_lab", "lfp_lab_high")}
-    expected = (rate["lfp_lab_high"] - rate["lfp_lab"]) / (rate["lfp_lab"] - rate["lfp_lab_low"])
+    rate = {model: CALENDAR_PARAMETERS[model][0] for model in models}
+    slow, default, fast = (rate[model] for model in models)
+    expected = (fast - default) / (default - slow)
     assert (middle - high) / (low - middle) == pytest.approx(expected, rel=0.03)
 
 

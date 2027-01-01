@@ -85,6 +85,41 @@ The
 gives the evidence for the default. No model in BREOS has a sudden loss of
 capacity late in life.
 
+### A slow and a fast battery
+
+`naumann_lam_field_calibrated_v3_low` and `naumann_lam_field_calibrated_v3_high`
+are the default law with the calendar rate of the slowest and of the fastest of the
+five home systems it was fitted to, each home taken alone: 0.80 and 1.27 times the
+default rate. Run all three to see how much a result depends on how well your
+battery ages. This is a model sensitivity range. It is not a confidence interval,
+because five homes cannot show how far batteries differ, and it says nothing about
+failures other than capacity loss. Cycle ageing, temperature and the replacement
+rules are the same in all three.
+
+`breos sweep` runs them with one command:
+
+```toml
+[sweep]
+calendar_model = [
+    "naumann_lam_field_calibrated_v3_low",
+    "naumann_lam_field_calibrated_v3",
+    "naumann_lam_field_calibrated_v3_high",
+]
+battery_eol_percentage = [0.70, 0.80]
+```
+
+For the [quickstart](../getting-started/quickstart.md) home over 20 years:
+
+| Ageing | State of health, year 20, no replacement | Replaced at 70 % | NPV of savings | Replaced at 80 % | NPV of savings |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Slow | 78.9 % | no | 2809 EUR | no: 18.4 years, less than 3 left | 2809 EUR |
+| Default | 75.7 % | no | 2744 EUR | after 14.7 years | 715 EUR |
+| Fast | 71.4 % | no | 2657 EUR | after 11.5 years | 625 EUR |
+
+The rate alone moves the savings by about 150 EUR. Whether a replacement falls
+inside the project moves them by about 2000 EUR, and that depends on
+`battery_eol_percentage` and on `battery_lifetime_years` more than on the rate.
+
 ### The laboratory storage models
 
 `lfp_lab` is one calendar law fitted to the storage tests of three LFP cell

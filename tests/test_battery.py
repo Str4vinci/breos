@@ -129,7 +129,7 @@ class TestBatteryConfig:
 
     def test_the_older_models_have_no_soc_floor(self):
         for model, parameters in CALENDAR_PARAMETERS.items():
-            if not model.startswith("lfp_lab") and not model.endswith("_v3"):
+            if not model.startswith("lfp_lab") and "_v3" not in model:
                 assert parameters[4] == 0.0
 
     def test_v3_lies_between_v2_and_the_laboratory_fit(self):
@@ -140,6 +140,10 @@ class TestBatteryConfig:
         v3 = "naumann_lam_field_calibrated_v3"
         assert loss(v3, 1.0, soc=1.0) == pytest.approx(4.137, abs=0.002)
         assert loss(v3, 20.0) == pytest.approx(23.9, abs=0.1)
+        # The rates of the slowest and the fastest home; the law is the same.
+        for model, factor in ((f"{v3}_low", 0.80), (f"{v3}_high", 1.27)):
+            for years, soc in ((1.0, 1.0), (20.0, 0.2)):
+                assert loss(model, years, soc) == pytest.approx(factor * loss(v3, years, soc))
         for years in (1.0, 10.0, 20.0):
             assert loss("lfp_lab", years) < loss(v3, years) < loss("naumann_lam_field_calibrated_v2", years)
 

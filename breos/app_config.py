@@ -961,7 +961,8 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         normalizer=_model_key,
         doc=(
             "Battery calendar aging model. The default, the v3 field calibration, is fitted to laboratory storage "
-            "tests and to five home systems together. "
+            "tests and to five home systems together; with the ending `_low` or `_high` it has the rate of the slowest "
+            "or the fastest of those homes. "
             '`"lfp_lab"` is fitted to the laboratory tests alone, with `"lfp_lab_low"` and `"lfp_lab_high"` for the '
             'slowest and the fastest cell type and `"lfp_lab_xu"` for another equation. '
             '`"naumann_lam_field_calibrated_v2"` was the default in 0.9 and 0.10, and '
