@@ -40,16 +40,24 @@ conditions.
 
 ## Checking a result with a second model
 
-The default native model, `naumann_lam_field_calibrated_v2`, is fitted to five
-LFP home storage systems observed for 3 to 8 years. On those years it loses
-capacity faster than the field average, and laboratory and BLAST cell models
-lose it more slowly. Whether a battery needs a replacement within a 20-year
-horizon often depends on the model, and a replacement can change the net
+The default native model, `naumann_lam_field_calibrated_v3`, is fitted to
+laboratory storage tests of three LFP cell types and to the capacity tests of five
+German home storage systems, together. All models in BREOS cover the loss of
+capacity only. A battery can also fail because of its electronics or a bad cell, or
+lose the support of its maker, so "no replacement" below is not a promise
+about its life.
+
+Whether a battery needs a replacement within a 20-year horizon depends on the
+model and on the end-of-life threshold, and one replacement can change the net
 present value by thousands of euros. Run the study again with one of these
-models and report both results:
+settings and report both results:
 
 ```toml
-calendar_model = "lfp_lab"                 # native, fitted to laboratory storage tests
+battery_eol_percentage = 0.80              # replaced at 80 % of the capacity instead of 70 %
+```
+
+```toml
+calendar_model = "lfp_lab"                 # native, fitted to the laboratory tests alone
 ```
 
 ```toml
@@ -57,12 +65,25 @@ degradation_engine = "blast"
 blast_model = "lfp_gr_sonymurata_3ah"      # or "lfp_gr_250ah_prismatic"
 ```
 
-For one Porto household with a 10 kWh battery, the default reached end of life
-after 14.4 years and needed one replacement; `naumann` and both LFP BLAST
-models needed none. The
+For the Porto quickstart home, with a 5 kWh battery over 20 years:
+
+| Model | State of health, year 20, no replacement | Replacements | NPV of savings |
+| --- | ---: | ---: | ---: |
+| `naumann_lam_field_calibrated_v3` (default) | 74.9 % | 0 | 3553 EUR |
+| The default, replaced at 80 % of the capacity | 74.9 % | 1, after 14.0 years | 1530 EUR |
+| `lfp_lab` | 78.8 % | 0 | 3636 EUR |
+| `lfp_lab_low` | 79.9 % | 0 | 3659 EUR |
+| `lfp_lab_high` | 76.1 % | 0 | 3582 EUR |
+| `naumann` | 77.2 % | 0 | 3555 EUR |
+| `naumann_lam_field_calibrated_v2`, the default in 0.9 and 0.10 | 65.3 % | 1 | 1383 EUR |
+| `naumann_lam_field_calibrated_v1`, the default before 0.9 | 51.2 % | 1 | 1214 EUR |
+| BLAST `lfp_gr_sonymurata_3ah` | 83.3 % | 0 | 3725 EUR |
+| BLAST `lfp_gr_250ah_prismatic` | 83.6 % | 0 | 3754 EUR |
+
+The
 [degradation policy](https://github.com/Str4vinci/breos/blob/main/design/architecture/battery-degradation-policy.md)
-gives the full comparison. No model in BREOS has a late-life knee or failures
-other than capacity fade.
+gives the evidence for the default. No model in BREOS has a sudden loss of
+capacity late in life.
 
 ### The laboratory storage models
 
@@ -91,20 +112,11 @@ Naumann's cycle law. Without that estimate, the state of health after 20 years i
 These cells ([Yagci et al. 2025](https://doi.org/10.1016/j.est.2025.116774),
 [data](https://doi.org/10.5281/zenodo.22010995)) were not used in the fit, and
 their capacities were read only after the model was fixed. 50 °C is outside the
-fitted range, and the model overstates the loss there. On the five home
-storage systems of the field data, `lfp_lab` predicts about 2 percentage points
-less loss than the capacity tests show, the default about 3 points more, and
-`naumann` about as much. After 20 years the quickstart home, without
-replacement, keeps:
-
-| Calendar model | State of health |
-| --- | ---: |
-| `naumann_lam_field_calibrated_v2` (default) | 66.5 % |
-| `naumann` | 77.9 % |
-| `lfp_lab_high` | 76.8 % |
-| `lfp_lab` | 79.4 % |
-| `lfp_lab_low` | 80.5 % |
-| `naumann_lam` | 82.2 % |
+fitted range, and the model overstates the loss there. On the five German home
+storage systems of the field data, observed until 2020 to 2022, `lfp_lab`
+predicts about 2 percentage points less loss than the capacity tests show and
+`naumann_lam_field_calibrated_v2` about 3 points more. The default and `naumann` are
+within half a point; the default was fitted to these systems.
 
 The older `naumann_lam` takes its rate from one figure of Lam et al. and assumes
 its SOC response. It predicts less loss than the same laboratory cells show: by
@@ -160,19 +172,29 @@ The tests: [Sandia, A123 cells](https://doi.org/10.5281/zenodo.21149533),
 ### Comparing charging targets and SOC windows
 
 Do not choose a charging target, a reserve or an SOC window with a native
-model alone. The default calendar model, `naumann` and `naumann_lam` assume
-that ageing grows with SOC^0.75. In the `lfp_lab` models it grows with about SOC^0.5
-(`lfp_lab_xu`: SOC^0.72), above a share of about 5 % that remains in an empty battery.
+model alone. The default assumes that ageing grows with about SOC^0.6 and the `lfp_lab`
+models with about SOC^0.5 (`lfp_lab_xu`: SOC^0.72), all above a share of 4 to 5 % that
+remains in an empty battery. `naumann`, `naumann_lam` and the v2 field fit assume
+SOC^0.75.
 Laboratory tests of one LFP cell type at 40 °C (Naumann et al. 2018) found it
 almost flat at medium SOC, so these models may overstate the ageing from
 holding more charge there. The v1 fit hardly responds to SOC.
 
-In the bundled Portuguese smart-charging example with replacement off, an
-overnight target of 50 % instead of no grid charging lowers the state of
-health after 20 years from 64.4 % to 56.7 % with the default model. With the
-LFP BLAST models it rises slightly, from 83.0 % to 83.8 % and from 83.3 % to
-85.1 %. The models differ in more than their response to SOC, so this shows
-that they disagree, not which one is right. Run such a comparison with
+State of health after 20 years in the bundled Portuguese smart-charging example,
+with replacement off:
+
+| Model | No grid charging | Overnight target 50 % | Overnight target 100 % |
+| --- | ---: | ---: | ---: |
+| `naumann_lam_field_calibrated_v3` (default) | 74.9 % | 72.0 % | 68.3 % |
+| `lfp_lab` | 78.8 % | 77.5 % | 75.2 % |
+| `lfp_lab_high` | 76.1 % | 74.2 % | 71.4 % |
+| `naumann_lam_field_calibrated_v2` | 65.3 % | 57.3 % | 48.9 % |
+| BLAST `lfp_gr_sonymurata_3ah` | 83.3 % | 83.9 % | 82.2 % |
+| BLAST `lfp_gr_250ah_prismatic` | 83.6 % | 85.1 % | 83.7 % |
+
+A target of 50 % costs 2.9 points with the default and saves up to 1.5 with the
+BLAST models. The models differ in more than their response to SOC, so this
+shows that they disagree, not which one is right. Run such a comparison with
 `degradation_engine = "blast"` and `blast_model = "lfp_gr_sonymurata_3ah"` or
 `"lfp_gr_250ah_prismatic"` as well, and rely on the result only if the models
 agree.

@@ -49,7 +49,7 @@ is a `breos run` option that overrides the config file.
 | `battery_temperature` | `"weather"` | — | Battery temperature used for degradation: `"weather"`, a fixed temperature in °C, or a timestamped CSV path. The indoor model then remaps it unless `battery_indoor_model` disables it |
 | `bifacial_model` | `"none"` | `--bifacial-model` | Rear-irradiance model. `"none"` is front-only production; `"infinite_sheds"` needs sourced module bifaciality plus `gcr`, `pvrow_height` and `pvrow_pitch`. One of `"none"`, `"infinite_sheds"` |
 | `blast_model` | `None` | `--blast-model` | Stable BLAST model key; required with `degradation_engine = "blast"` and invalid with the native engine |
-| `calendar_model` | `"naumann_lam_field_calibrated_v2"` | `--calendar-model` | Battery calendar aging model. The default is the v2 field calibration, with Lam `Ea`/`n` fixed and `k0`/`b` fitted; `"naumann_lam_field_calibrated_v1"` and the unversioned `"naumann_lam_field_calibrated"` select v1, the default before 0.9.0. `"lfp_lab"`, `"lfp_lab_low"` and `"lfp_lab_high"` are fitted to laboratory storage tests; see [Checking a result with a second model](../api/degradation-models.md#checking-a-result-with-a-second-model) |
+| `calendar_model` | `"naumann_lam_field_calibrated_v3"` | `--calendar-model` | Battery calendar aging model. The default, the v3 field calibration, is fitted to laboratory storage tests and to five home systems together. `"lfp_lab"` is fitted to the laboratory tests alone, with `"lfp_lab_low"` and `"lfp_lab_high"` for the slowest and the fastest cell type and `"lfp_lab_xu"` for another equation. `"naumann_lam_field_calibrated_v2"` was the default in 0.9 and 0.10, and `"naumann_lam_field_calibrated_v1"`, also without its version, before 0.9; see [Checking a result with a second model](../api/degradation-models.md#checking-a-result-with-a-second-model) |
 | `cost_preset` | `None` | `--cost-preset` | Cost preset key from the packaged defaults; see [Packaged options](options.md#cost-presets). `None` uses the {py:class}`~breos.economics.CostParams` defaults |
 | `costs` | *unset* | — | Cost overrides layered over the selected preset and the built-in defaults; see [`[costs]`](#costs) |
 | `cross_axis_tilt` | `0.0` | — | Cross-axis terrain slope for single-axis tracking (degrees) |
@@ -470,7 +470,7 @@ App and Monte Carlo simulate the no-system, reference and study households (ADR 
 | `battery_replacement_cost` |  | Optional price of one swap, including installation; terminal credit remains pack-only |
 | `battery_temperature` |  | "weather" (default), fixed °C or timestamped CSV; no indoor model |
 | `blast_model` |  | Enabled BLAST cell-model key; required with blast, refused with native |
-| `calendar_model` |  | Native calendar model; default "naumann_lam_field_calibrated_v2" |
+| `calendar_model` |  | Native calendar model; default "naumann_lam_field_calibrated_v3" |
 | `charge_efficiency` |  | Battery DC-in to stored efficiency; default 0.974679 |
 | `charge_periods` |  | Disjoint tariff periods for grid charging; needs tariff; refused with uncontrolled |
 | `cycle_model` |  | Native cycle model; default "naumann" |

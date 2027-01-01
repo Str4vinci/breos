@@ -150,7 +150,7 @@ def test_a_non_eur_ac_run_refuses_a_eur_default_pv_inverter_price():
 
 def test_revalue_changes_the_replacement_price_and_refuses_it_across_currencies():
     with offline_weather():
-        battery = {"battery_kwh": 5, "battery_eol_percentage": 0.97, "battery_replacement_min_remaining_years": 1.0}
+        battery = {"battery_kwh": 5, "battery_eol_percentage": 0.98, "battery_replacement_min_remaining_years": 1.0}
         app = App({**BASE, **battery, "battery_replacement_cost": 4321.0})
         app.simulate()
         result = app.result()

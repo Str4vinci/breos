@@ -235,6 +235,7 @@ def test_q3_single_site_no_sharing_is_exactly_alone(offline_deps):
         "battery_replacement_soh": 0.8,
         "battery_replacement_cost": 600.0,
         "battery_replacement_min_remaining_years": 1.0,
+        "calendar_model": "naumann_lam_field_calibrated_v2",
     }
     raw = {
         "community": {

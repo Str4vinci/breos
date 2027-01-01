@@ -46,6 +46,7 @@ TARIFF = {
 # Starts used and is replaced by a used battery within the shorter study.
 USED = {
     **BASE,
+    "calendar_model": "naumann_lam_field_calibrated_v2",
     "battery_replacement_min_remaining_years": 1.0,
     "battery_initial_soh": 0.71,
     "battery_replacement_soh": 0.8,

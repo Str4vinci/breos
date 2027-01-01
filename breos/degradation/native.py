@@ -104,7 +104,7 @@ CALENDAR_PARAMETERS: Mapping[str, CalendarParameters] = {
     # The v1 field-calibrated fit, under its own name and the unversioned one.
     "naumann_lam_field_calibrated": _FIELD_CALIBRATED_V1,
     "naumann_lam_field_calibrated_v1": _FIELD_CALIBRATED_V1,
-    # The v2 field-calibrated fit, the default: Lam's Ea and n fixed, k0 and b fitted.
+    # The v2 field-calibrated fit, the default in 0.9 and 0.10: Lam's Ea and n fixed, k0 and b fitted.
     "naumann_lam_field_calibrated_v2": (
         NAUMANN_LAM_FIELD_CALIBRATED_V2_K0_FRAC,
         NAUMANN_LAM_FIELD_CALIBRATED_V2_EA_J_MOL,
@@ -114,7 +114,7 @@ CALENDAR_PARAMETERS: Mapping[str, CalendarParameters] = {
         0.0,
         0.0,
     ),
-    # The v3 fit: laboratory storage tests and the home systems of v2 together.
+    # The v3 fit, the default: laboratory storage tests and the home systems of v2 together.
     "naumann_lam_field_calibrated_v3": (
         NAUMANN_LAM_FIELD_CALIBRATED_V3_K0_FRAC,
         NAUMANN_LAM_FIELD_CALIBRATED_V3_EA_J_MOL,

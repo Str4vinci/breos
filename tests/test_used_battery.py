@@ -19,7 +19,7 @@ from tests.offline_app import SCENARIOS, simulate_offline
 
 REFERENCE_DAY = BatteryHistory()
 MODEL = "naumann_lam_field_calibrated_v2"
-HOME = {**SCENARIOS["native_h_battery"], "battery_kwh": 10.0, "projection_years": 2}
+HOME = {**SCENARIOS["native_h_battery"], "battery_kwh": 10.0, "projection_years": 2, "calendar_model": MODEL}
 
 
 def _pack(soh, history=REFERENCE_DAY, **engine):

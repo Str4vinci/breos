@@ -3,12 +3,13 @@
 Configuration, indoor temperature modelling, and the calendar and cycle
 degradation primitives used by the energy balance.
 
-The default calendar model, `naumann_lam_field_calibrated_v2`, is the v2
-field-calibrated fit, with Lam `Ea`/`n` fixed and `k0`/`b` fitted to field
-data. `naumann_lam_field_calibrated_v1` and the unversioned
-`naumann_lam_field_calibrated` select the v1 fit, the default before 0.9.0.
-`lfp_lab`, `lfp_lab_low` and `lfp_lab_high` are fitted to laboratory storage
-tests of three LFP cell types.
+The default calendar model, `naumann_lam_field_calibrated_v3`, is fitted to
+laboratory storage tests and to five home storage systems together. `lfp_lab` is
+fitted to the laboratory tests alone; `lfp_lab_low` and `lfp_lab_high` are the slowest
+and the fastest of its three cell types, and `lfp_lab_xu` is another equation on
+the same tests. `cycle_model` chooses the law for the wear of use; see
+[cycle ageing](degradation-models.md#cycle-ageing). `naumann_lam_field_calibrated_v2` was the default in 0.9 and
+0.10, and `naumann_lam_field_calibrated_v1`, also without its version, before 0.9.
 
 ## Configuration
 

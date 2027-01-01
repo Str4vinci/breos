@@ -258,7 +258,11 @@ def test_a_daily_controller_cannot_dispatch_a_retired_battery():
 
 # A native pack at 0.2 % health on the test series crosses its threshold at
 # the first close (step 23) and reaches zero health at the third (step 71).
-ZERO_AT_THIRD_CLOSE = {"initial_soh": 0.2, "eol_percentage": 0.70}
+ZERO_AT_THIRD_CLOSE = {
+    "initial_soh": 0.2,
+    "eol_percentage": 0.70,
+    "calendar_model": "naumann_lam_field_calibrated_v2",
+}
 
 
 @pytest.mark.parametrize(

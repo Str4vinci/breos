@@ -67,6 +67,7 @@ site_export_limit_kva = 1.0
 """
 # Starts used and is replaced by a used battery within the shorter sweep.
 USED = """battery_kwh = 5.0
+calendar_model = "naumann_lam_field_calibrated_v2"
 battery_replacement_min_remaining_years = 1.0
 battery_replacement_soh = 0.8
 battery_replacement_cost = 900.0

@@ -39,6 +39,10 @@ CROSSES_TWICE = {
     "calendar_model": "naumann_lam_field_calibrated_v1",
 }
 # A replacement nobody would buy, and one that costs nothing.
+DESIGN_BATTERY = {
+    "replacement_min_remaining_years": 1.0,
+    "calendar_model": "naumann_lam_field_calibrated_v2",
+}
 DEAR = {"battery_replacement_cost": 50_000.0}
 FREE = {"battery_replacement_cost": 0.0}
 
@@ -141,16 +145,13 @@ def test_the_decision_needs_one_buildings_lifetime(extra, message):
 
 
 def _design(decision):
-    battery = {"eol_percentage": DESIGN_EOL, "replacement_min_remaining_years": 1.0, "replacement_decision": decision}
-    return _optimizer_design(3, **battery)
+    return _optimizer_design(3, eol_percentage=DESIGN_EOL, **DESIGN_BATTERY, replacement_decision=decision)
 
 
 def test_app_and_the_optimizer_decide_alike(monkeypatch):
     weather, load = _design_inputs()
     serve_app_inputs(monkeypatch, weather, load)
-    app = _optimizer_app(
-        load, 3, eol_percentage=DESIGN_EOL, replacement_min_remaining_years=1.0, replacement_decision="economic"
-    )
+    app = _optimizer_app(load, 3, eol_percentage=DESIGN_EOL, **DESIGN_BATTERY, replacement_decision="economic")
     design = _design("economic")
     result = app.result()
     assert result["npv_savings"] == round(design.metrics["Projected_NPV"], 2)
@@ -167,7 +168,11 @@ def test_monte_carlo_decides_on_the_years_it_drew(tmp_path, write_multiyear_weat
     weather = write_multiyear_weather(tmp_path / "multi.csv")
     settings = MonteCarloSettings(weather_file=str(weather), n_runs=3, years_per_run=3, seed=11, collect_yearly=True)
     config = _mc_config(
-        projection_years=3, battery_eol_percentage=0.93, battery_replacement_min_remaining_years=1.0, **DEAR
+        projection_years=3,
+        battery_eol_percentage=0.93,
+        battery_replacement_min_remaining_years=1.0,
+        calendar_model="naumann_lam_field_calibrated_v2",
+        **DEAR,
     )
     threshold = run_montecarlo(config, settings)
     economic = run_montecarlo({**config, "battery_replacement_decision": "economic"}, settings)

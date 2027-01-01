@@ -95,18 +95,18 @@ NAUMANN_LAM_FIELD_CALIBRATED_EA_J_MOL = 11876.09
 NAUMANN_LAM_FIELD_CALIBRATED_EXPONENT_B = 0.7701374
 NAUMANN_LAM_FIELD_CALIBRATED_SOC_EXPONENT_N = 0.1010299
 
-# === Naumann + Lam field-calibrated parameters v2 (default, 15-min) ===
+# === Naumann + Lam field-calibrated parameters v2 (15-min) ===
 # Revalidation on 2026-06-12, Variant C2: Ea and n fixed to Lam lab defaults,
 # fitting only k0_frac and cal_b against the Zenodo LFP field set.
 # Full-fit RMSE = 4.65pp; LOO mean CV RMSE = 5.49pp; pooled LOO RMSE = 5.61pp.
-# The default from 0.9.0: v1's fitted Ea and n made ageing almost insensitive
+# The default in 0.9 and 0.10: v1's fitted Ea and n made ageing almost insensitive
 # to temperature and state of charge.
 NAUMANN_LAM_FIELD_CALIBRATED_V2_K0_FRAC = 3.6244128958919006e-07
 NAUMANN_LAM_FIELD_CALIBRATED_V2_EA_J_MOL = LAM_EA_J_MOL
 NAUMANN_LAM_FIELD_CALIBRATED_V2_EXPONENT_B = 0.7108636007561147
 NAUMANN_LAM_FIELD_CALIBRATED_V2_SOC_EXPONENT_N = LAM_SOC_EXPONENT_N
 
-# === Naumann + Lam field-calibrated parameters v3 ===
+# === Naumann + Lam field-calibrated parameters v3 (default) ===
 # The laboratory storage tests of the lfp_lab models and the capacity tests of the
 # same five home systems as v2, fitted together with equal weight. The homes set
 # the rate. Corrected against v2: the batteries' ages count from the installation,

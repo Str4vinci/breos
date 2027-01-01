@@ -951,14 +951,16 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
     ),
     "calendar_model": AppConfigField(
         affects_inputs=False,
-        default="naumann_lam_field_calibrated_v2",
+        default="naumann_lam_field_calibrated_v3",
         cli_help="Battery calendar aging model.",
         normalizer=_model_key,
         doc=(
-            "Battery calendar aging model. The default is the v2 field calibration, with Lam `Ea`/`n` fixed "
-            'and `k0`/`b` fitted; `"naumann_lam_field_calibrated_v1"` and the unversioned '
-            '`"naumann_lam_field_calibrated"` select v1, the default before 0.9.0. '
-            '`"lfp_lab"`, `"lfp_lab_low"` and `"lfp_lab_high"` are fitted to laboratory storage tests; see '
+            "Battery calendar aging model. The default, the v3 field calibration, is fitted to laboratory storage "
+            "tests and to five home systems together. "
+            '`"lfp_lab"` is fitted to the laboratory tests alone, with `"lfp_lab_low"` and `"lfp_lab_high"` for the '
+            'slowest and the fastest cell type and `"lfp_lab_xu"` for another equation. '
+            '`"naumann_lam_field_calibrated_v2"` was the default in 0.9 and 0.10, and '
+            '`"naumann_lam_field_calibrated_v1"`, also without its version, before 0.9; see '
             "[Checking a result with a second model]"
             "(../api/degradation-models.md#checking-a-result-with-a-second-model)"
         ),

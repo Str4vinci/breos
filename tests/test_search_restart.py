@@ -30,7 +30,11 @@ CONFIG = {
     "optimization": {"pareto_front": "all_evaluated", "polish": "battery"},
 }
 # Years 2 and 3 run again for the first: a swap in year 2 would leave less than 1.5 years.
-NATIVE = {"eol_percentage": 0.96, "replacement_min_remaining_years": 1.5}
+NATIVE = {
+    "eol_percentage": 0.96,
+    "replacement_min_remaining_years": 1.5,
+    "calendar_model": "naumann_lam_field_calibrated_v2",
+}
 USED = {
     "replacement_min_remaining_years": 1.0,
     "initial_soh": 0.71,

@@ -8,7 +8,7 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 
 - `calendar_model` accepts `lfp_lab`, `lfp_lab_low` and `lfp_lab_high`: one
   calendar ageing law fitted to laboratory storage tests of three LFP cell types,
-  with the middle, the slowest and the fastest rate. The default does not change.
+  with the middle, the slowest and the fastest rate.
 - `calendar_model = "lfp_lab_xu"` fits the storage equation of Xu et al. (2018) to
   the same laboratory tests. It cannot be combined with `enable_resistance_fade`.
 - `cycle_model` chooses the cycle ageing law of the native engine, for the home
@@ -85,6 +85,18 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 
 ### Changed
 
+- **Migration:** the default `calendar_model` is `naumann_lam_field_calibrated_v3`, for
+  the home battery and the vehicle. It is fitted to laboratory storage tests and to the
+  same five home systems as v2, with their corrected ages. The 0.10 default,
+  `naumann_lam_field_calibrated_v2`, lost capacity too fast. In the Porto quickstart
+  home the battery keeps 75 % of its capacity after 20 years without a replacement,
+  instead of 65 %. At the end-of-life threshold of 70 % it is no longer replaced, and
+  the savings are 3553 EUR instead of 1383 EUR. This covers the loss of capacity
+  only; with `battery_eol_percentage = 0.80` it is replaced after 14 years and
+  the savings are 1530 EUR. To keep the 0.10 results, set
+  `calendar_model = "naumann_lam_field_calibrated_v2"`, also under `[vehicle]` and the
+  optimizer's `[battery]`. A saved battery state names its model, so continuing one
+  needs that setting too.
 - A setup that names no solar panel now gets a 460 W home panel of 1762 × 1134 mm,
   `Trina_TSM_460NEG9R28`, instead of the 550 W `Suntech_STP550S_STC`, a large
   commercial format. The same number of panels gives about 16 % less power: ten

@@ -18,7 +18,12 @@ _CONFIG = {
     "constraints": {"budget": 100000.0, "max_area_m2": 100.0},
     "simulation": {"resolution": "h", "years_projection": 3},
     "mode": {"fixed_azimuth": 180},
-    "battery": {"eol_percentage": 0.93, "temperature": "weather", "replacement_min_remaining_years": 0},
+    "battery": {
+        "eol_percentage": 0.93,
+        "temperature": "weather",
+        "replacement_min_remaining_years": 0,
+        "calendar_model": "naumann_lam_field_calibrated_v2",
+    },
 }
 # (modules, battery kWh, tilt): PV only, a pack that is replaced, and a large pack.
 _DESIGNS = [(6, 0.0, 30.0), (8, 5.0, 35.0), (12, 10.0, 25.0)]

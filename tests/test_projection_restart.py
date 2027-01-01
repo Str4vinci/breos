@@ -35,7 +35,9 @@ def _project(years, *, battery, summary=False, backend="python", engine=None, **
     return project_years(
         years,
         year_inputs,
-        battery_config=lambda soh: BatteryConfig(nominal_energy_wh=5000.0, initial_soh=soh, **battery),
+        battery_config=lambda soh: BatteryConfig(
+            nominal_energy_wh=5000.0, initial_soh=soh, calendar_model="naumann_lam_field_calibrated_v2", **battery
+        ),
         freq="h",
         has_battery=True,
         execution_backend=backend,

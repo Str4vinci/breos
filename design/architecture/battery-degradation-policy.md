@@ -22,7 +22,9 @@ behavior require focused `App` tests and an explicit changelog migration note.
 
 ## Default-change evidence
 
-From 0.9.0 the residential-LFP default is `naumann_lam_field_calibrated_v2`.
+From 0.11.0 the residential-LFP default is `naumann_lam_field_calibrated_v3`; its
+evidence is under [Default from 0.11.0](#default-from-0110). This section records the
+change before it: in 0.9 and 0.10 the default was `naumann_lam_field_calibrated_v2`.
 `naumann_lam_field_calibrated_v1` and the unversioned
 `naumann_lam_field_calibrated` select v1, the default before 0.9.0, so a
 config that names a model gives the same results as before. The recorded
@@ -31,7 +33,7 @@ calibration evidence is:
 | Native calibration | Full-fit RMSE | Leave-one-system-out result | Policy |
 | --- | ---: | ---: | --- |
 | v1 | 4.40 percentage points | mean RMSE 6.00 pp | Default before 0.9.0 |
-| v2 | 4.65 percentage points | mean RMSE 5.49 pp; pooled RMSE 5.61 pp | Default from 0.9.0 |
+| v2 | 4.65 percentage points | mean RMSE 5.49 pp; pooled RMSE 5.61 pp | Default in 0.9 and 0.10 |
 
 The change does not meet the evidence bar below, and was made on these grounds:
 
@@ -96,8 +98,8 @@ fade, and the field data stop at 8 years.
 
 ## Laboratory storage models
 
-`lfp_lab`, `lfp_lab_low` and `lfp_lab_high` were added in 0.11 beside the
-default. The model form, the data and three pass conditions were fixed before the
+`lfp_lab`, `lfp_lab_low` and `lfp_lab_high` were added in 0.11 as
+options. The model form, the data and three pass conditions were fixed before the
 fit:
 
 1. On data left out of the fit, at least 0.2 points better than `naumann` with a
@@ -122,11 +124,93 @@ Traps for a later fit:
 - Lam's data have no stated licence. Only the fitted numbers are in this
   repository.
 
-The laboratory cells lose less than the default predicts, and the five field
-systems lose more than `lfp_lab` predicts, by 2.2 points on average (RMSE 4.6
-points; the default 5.3, `naumann` 3.8; with corrected battery ages, so not
-comparable with the first table). These systems are the default's own
-fitting data, so they cannot decide between the two.
+### Default from 0.11.0
+
+`naumann_lam_field_calibrated_v3` (v3) fits one law to the laboratory storage tests
+above and to the capacity tests of the five German home systems of v1 and v2
+(Figgener et al. 2024), with equal weight. The homes set the rate. Corrected against
+v2:
+
+- The age of a battery counts from its installation, not from its first data.
+- The last test of system 14 is read again (141.2 Ah).
+- The last tests of systems 20 and 21 are lower limits. Both systems delivered more
+  in normal use than in those tests. With the tests taken as measured the rate is
+  higher, and the quickstart home keeps 72 % after 20 years instead of 75 %.
+
+With one home left out of the fit, the mean RMSE on it is 4.9 points (pooled 5.5),
+and 4.1 with the two tests taken as measured. Without system 15 the rate falls by more than
+half, so five homes do not fix it well. v2 had 5.5 points, on uncorrected ages.
+
+Mean error over each cell test, predicted minus measured loss in percentage
+points, and for the stored cells the RMSE. v3 was not fitted to these cells. Their
+results were known when it was chosen over `lfp_lab` and over the stricter reading.
+
+| Test | v3 | `lfp_lab` | v2 |
+| --- | ---: | ---: | ---: |
+| 180 Ah cells, 1500 cycles in 2.2 years at 35 °C | +3.1 | +1.3 | +7.0 |
+| 280 Ah cell, 700 cycles in 114 days at 33 °C, at the end | +0.4 | -0.1 | +1.6 |
+| 100 Ah cells of another manufacturer, stored 309 days at 25 and 45 °C: RMSE | 0.7 | 1.2 | 2.4 |
+| 180 Ah cells stored 2.2 years at 35 °C, at the end | +4.6 | +1.2 | +13.6 |
+
+On home batteries tested in Canberra, in no fit, the mean error is 3.5 points for v3,
+4.1 for `lfp_lab` and 5.2 for v2. 102 Ah cells of a further manufacturer lost 18 to
+19 % within 600 cycles at 39 °C; every model predicts 6 to 12 points less.
+
+RMSE in percentage points on the home systems, all tests taken as measured, so not
+comparable with the first table. In brackets the mean error with the opposite sign
+of the table above: positive means that the model loses too little.
+
+| System | v3 | `lfp_lab` | v2 | `naumann` |
+| --- | ---: | ---: | ---: | ---: |
+| 14 | 1.4 (+1.4) | 2.8 (+2.8) | 2.1 (-2.0) | 0.4 (-0.3) |
+| 15 | 3.7 (+2.8) | 5.5 (+5.1) | 5.0 (-2.8) | 2.8 (+1.9) |
+| 17 | 4.1 (-0.2) | 4.0 (+1.1) | 5.9 (-3.4) | 4.4 (-1.7) |
+| 20 | 3.6 (-2.0) | 3.3 (-0.3) | 6.4 (-6.0) | 4.1 (-2.2) |
+| 21 | 6.9 (+0.5) | 7.5 (+2.1) | 7.1 (-3.3) | 7.2 (-0.2) |
+| Mean | 3.9 (+0.5) | 4.6 (+2.2) | 5.3 (-3.5) | 3.8 (-0.5) |
+| Pooled | 4.3 | 4.9 | 5.6 | 4.3 |
+
+`naumann` is as close here, but it misses the later ages of the laboratory storage
+tests by three times as much as the laboratory fit.
+
+The change does not meet the evidence bar below: the homes are in the fit, and
+the choice was made with the other tests known. It was made because v2 was fitted with
+wrong ages and is further from every test here, and because `lfp_lab`, fitted to
+cells alone, loses less than the homes.
+
+Effect on three Porto homes over 20 years; the first two have a 5 kWh battery,
+the third 10 kWh, the last two a two-period tariff:
+
+| | v2 | v3 | v3, threshold 80 % | `lfp_lab` |
+| --- | ---: | ---: | ---: | ---: |
+| State of health, year 20, no replacement | 65.3, 65.3, 63.7 % | 74.9, 74.9, 74.4 % | as v3 | 78.8, 78.8, 78.6 % |
+| First end of life | 15.9, 15.9, 14.8 years | not reached | 14.0, 14.0, 13.6 years | not reached |
+| Replacements | 1, 1, 1 | 0, 0, 0 | 1, 1, 1 | 0, 0, 0 |
+| NPV of savings | 1383, 2419, 1322 EUR | 3553, 4575, 5655 EUR | 1530, 2488, 1380 EUR | 3636, 4624, 5712 EUR |
+
+A battery pays back better under the new default because the replacement leaves the
+horizon. That is a statement about capacity only, and the documentation says so.
+
+The cycle law was compared on 62 cells of seven data sets, up to 3700 full cycles.
+Errors are RMSE per cell, averaged by manufacturer. Refitting the law makes later ages and
+left-out data sets worse, and a free exponent gives 0.50. On newer 40 and
+280 Ah cells shallow cycles cost about as much per kWh as full ones.
+`naumann_throughput`, without the depth factor, has an error of 1.06 points against 1.20
+for `naumann`. In the Porto homes it costs 1.8 points of
+health in year 20 and 25 to 42 EUR with `lfp_lab`. It stays an option: the charge window of the shallow
+tests is not published, and it was not checked on the home systems. `naumann_linear` is
+the fit to two of the data sets without three cells tested in the cold; with them the
+linear part is smaller.
+
+Traps for a later cycle test:
+
+- Up to half of the throughput of a shallow test is full check cycles.
+- The raw files of the 40 and 280 Ah cells overlap. Drop repeated records before
+  counting cycles.
+
+Limits: no storage test is longer than 7.8 years; Naumann's cycle law has no
+temperature term; there is no sudden loss of capacity late in life. Some makers'
+cells store 1.4 to 1.8 times as badly as `lfp_lab`.
 
 Further default changes still need the full evidence. Do not change the
 generic default based only on synthetic trajectories, in-sample fit, or

@@ -255,7 +255,8 @@ def test_a_wear_cost_stops_grid_charging_the_spread_barely_pays_for():
         results, _cost = _priced_run(problem, instructions, initial_energy_wh=1200.0)
         grid[name] = results["Grid_AC_To_Battery"].sum()
     assert grid["free"] > 0.0
-    assert grid["worn"] == 0.0
+    # A target at the energy already stored can leave a rounding error, in Wh.
+    assert grid["worn"] == pytest.approx(0.0, abs=1e-9)
     # The wear cost is a weight on the plan, kept apart from its money.
     assert worn.stage_cost > free.stage_cost
     assert worn.wear_cost == pytest.approx(0.05 * _planned_discharge_kwh(problem, worn, 1200.0), rel=1e-12)

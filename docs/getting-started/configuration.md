@@ -222,24 +222,25 @@ capacity, and its CAPEX includes the battery inverter.
 
 ## Battery degradation calibration
 
-`calendar_model = "naumann_lam_field_calibrated_v2"` is the default: the v2
-field-calibrated fit, with Lam `Ea`/`n` fixed and `k0`/`b` fitted to field
-data. `"naumann_lam_field_calibrated_v1"` and the unversioned
-`"naumann_lam_field_calibrated"` select the v1 fit, the default before 0.9.0.
-`"lfp_lab"` is fitted to laboratory storage tests of three LFP cell types;
-`"lfp_lab_low"` and `"lfp_lab_high"` are its slowest and fastest cell type.
+`calendar_model = "naumann_lam_field_calibrated_v3"` is the default. It is fitted
+to laboratory storage tests and to five home storage systems together. `"lfp_lab"`
+is fitted to the laboratory tests alone; `"lfp_lab_low"` and `"lfp_lab_high"` are
+the slowest and the fastest of its three cell types.
+`"naumann_lam_field_calibrated_v2"` was the default in 0.9 and 0.10;
+`"naumann_lam_field_calibrated_v1"`, also without its version, was the default
+before 0.9.
 
-In the residential cases the degradation policy compares, the field fits lose
-capacity faster than laboratory and BLAST cell models, and the models often
-disagree on whether a battery needs a replacement within the
-horizon. Run the study a second time with a laboratory or BLAST model, for
-example `calendar_model = "lfp_lab"` or `degradation_engine = "blast"` with
-`blast_model = "lfp_gr_sonymurata_3ah"`, and report both results. See
+These models cover the loss of capacity only. A battery can also fail because of
+its electronics or a bad cell, so "no replacement" is not a promise about its
+life. Whether it needs one can also depend on the model. Run the study a second time
+with `battery_eol_percentage = 0.80`, with `calendar_model = "lfp_lab"` or with
+`degradation_engine = "blast"` and `blast_model = "lfp_gr_sonymurata_3ah"`, and
+report both results. See
 [checking a result with a second model](../api/degradation-models.md#checking-a-result-with-a-second-model).
 
 `cycle_model` chooses the law for the wear of use: `"naumann"` (the default),
 `"naumann_throughput"`, where shallow cycles cost as much per kWh as full ones, or
-`"naumann_linear"`, a pessimistic check. See
+`"naumann_linear"`, which takes more after about 1400 full cycles. See
 [cycle ageing](../api/degradation-models.md#cycle-ageing).
 
 The native BREOS degradation path is calibrated for LFP cells only. Omit
@@ -2202,7 +2203,7 @@ it, unserved driving is reported and can make a comparison non-comparable.
 
 The vehicle has its own degradation lifecycle on real on-board SOC, at home
 and away. `vehicle.degradation_engine` defaults to `"native"`, with
-`vehicle.calendar_model = "naumann_lam_field_calibrated_v2"`. App also accepts
+`vehicle.calendar_model = "naumann_lam_field_calibrated_v3"`. App also accepts
 `degradation_engine = "blast"` with an enabled `vehicle.blast_model` key.
 `vehicle.battery_temperature` accepts `"weather"` (the default),
 a fixed °C value or the same timestamped CSV format as

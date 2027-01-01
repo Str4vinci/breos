@@ -82,12 +82,20 @@ _COMMON = {
 SCENARIOS: dict[str, dict[str, Any]] = {
     "native_h_pv_only": {**_COMMON, "battery_kwh": 0, "resolution": "h"},
     "native_h_battery": {**_COMMON, "battery_kwh": 5, "resolution": "h"},
-    "native_h_replacement": {**_COMMON, "battery_kwh": 5, "resolution": "h", "battery_eol_percentage": 0.93},
+    # The replacement scenarios name the model whose pack wears out within them.
+    "native_h_replacement": {
+        **_COMMON,
+        "battery_kwh": 5,
+        "resolution": "h",
+        "battery_eol_percentage": 0.93,
+        "calendar_model": "naumann_lam_field_calibrated_v2",
+    },
     "native_15min_replacement": {
         **_COMMON,
         "battery_kwh": 5,
         "resolution": "15min",
         "battery_eol_percentage": 0.93,
+        "calendar_model": "naumann_lam_field_calibrated_v2",
     },
     "blast_h_battery": {
         **_COMMON,
@@ -261,6 +269,7 @@ SCENARIOS |= {
             "battery_cost_per_kwh": 120,
             "battery_temperature": "weather",
             "eol_percentage": 0.97,
+            "calendar_model": "naumann_lam_field_calibrated_v2",
             "enable_replacement": True,
             "replacement_min_remaining_years": 1,
         },
@@ -331,6 +340,7 @@ SCENARIOS |= {
         "resolution": "h",
         "start_date": "2028-01-01",
         "battery_eol_percentage": 0.93,
+        "calendar_model": "naumann_lam_field_calibrated_v2",
         "enable_resistance_fade": True,
     },
     # The daily planner in Berlin, where the simulated UTC year ends inside a
@@ -343,6 +353,7 @@ SCENARIOS |= {
         "battery_kwh": 5,
         "resolution": "h",
         "battery_eol_percentage": 0.94,
+        "calendar_model": "naumann_lam_field_calibrated_v2",
         "tariff": {
             **{key: value for key, value in _TOU.items() if key != "schedule"},
             "custom_schedule": _BERLIN_DAY_NIGHT,
@@ -365,6 +376,7 @@ SCENARIOS |= {
         "battery_eol_percentage": 0.95,
         "battery_replacement_min_remaining_years": 1,
         "battery_skipped_replacement_action": "retire",
+        "calendar_model": "naumann_lam_field_calibrated_v2",
     },
     # An older inverter whose PV does not charge the AC-coupled battery, beside
     # one that does. The battery discharges in every period, but off-peak only
@@ -437,6 +449,7 @@ SCENARIOS |= {
         "battery_kwh": 5,
         "resolution": "h",
         "battery_eol_percentage": 0.93,
+        "calendar_model": "naumann_lam_field_calibrated_v2",
         "tariff_option": [
             {"name": "new customers", "until_year": 2, **_FLAT},
             {"name": "flat", **_FLAT, "import_prices": {"all": 0.18}},

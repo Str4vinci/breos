@@ -429,7 +429,7 @@
   "provenance.resolved_config.battery_temperature": "weather",
   "provenance.resolved_config.bifacial_model": "none",
   "provenance.resolved_config.blast_model": "nmc_gr_50ah_b1",
-  "provenance.resolved_config.calendar_model": "naumann_lam_field_calibrated_v2",
+  "provenance.resolved_config.calendar_model": "naumann_lam_field_calibrated_v3",
   "provenance.resolved_config.cost_preset": "residential_pt",
   "provenance.resolved_config.cross_axis_tilt": 0.0,
   "provenance.resolved_config.currency": null,
@@ -672,7 +672,7 @@
   "yearly[2].year": 3
  },
  "generated_with": {
-  "breos_commit": "966147f9ca7970c5694b2a5d620a3776d3b1bcc1",
+  "breos_commit": "765028996c43775c5f43874887f54fdbf99b6caa",
   "numpy": "2.4.6",
   "pandas": "3.0.5",
   "pvlib": "0.15.2",

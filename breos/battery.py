@@ -232,7 +232,7 @@ class BatteryConfig:
     replacement_min_remaining_years: float = 0.0
     replacement_years_after_span: int = 0
     skipped_replacement_action: str = "keep"
-    calendar_model: str = "naumann_lam_field_calibrated_v2"
+    calendar_model: str = "naumann_lam_field_calibrated_v3"
     # Resistance fade (opt-in): grows internal resistance daily and derates
     # the charge/discharge efficiencies in the energy loop so the effective
     # round-trip efficiency declines as the battery ages.

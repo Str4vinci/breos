@@ -784,7 +784,7 @@ def test_a_fixed_ac_design_records_its_settings_and_prices_no_inverter_below_one
             {},
             {
                 "degradation_engine": "native",
-                "calendar_model": "naumann_lam_field_calibrated_v2",
+                "calendar_model": "naumann_lam_field_calibrated_v3",
                 "cycle_model": "naumann",
                 "blast_model": None,
             },

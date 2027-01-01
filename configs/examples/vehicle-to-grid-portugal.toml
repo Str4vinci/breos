@@ -12,7 +12,7 @@ annual_consumption_kwh = 4000
 battery_kwh = 5
 transposition_model = "perez"
 diffuse_iam = "marion"
-calendar_model = "naumann_lam_field_calibrated_v2"
+calendar_model = "naumann_lam_field_calibrated_v3"
 cost_preset = "residential_pt"
 emissions_country = "PT"
 
@@ -43,7 +43,7 @@ discharge_periods = ["peak"]
 export_periods = ["peak"]
 v2g_min_soc = 0.50
 v2g_cost = 400                     # illustrative V2G premium over V2H, EUR
-calendar_model = "naumann_lam_field_calibrated_v2"
+calendar_model = "naumann_lam_field_calibrated_v3"
 charger_cost = 2500                 # example installed premium, EUR
 battery_cost_per_kwh = 120          # example pack-only price, EUR/kWh
 battery_temperature = "weather"    # ambient proxy, no vehicle thermal model

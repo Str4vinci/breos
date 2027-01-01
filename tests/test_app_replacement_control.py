@@ -188,7 +188,7 @@ def _optimizer_app(load, years, **battery):
             "battery_indoor_model": {"enabled": False},
             "execution_backend": "python",
             "battery_eol_percentage": EVERY_PERIOD_EOL,
-            **{f"battery_{key}": value for key, value in battery.items()},
+            **{key if key == "calendar_model" else f"battery_{key}": value for key, value in battery.items()},
         }
     )
     app.simulate()
