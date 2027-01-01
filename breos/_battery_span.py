@@ -303,7 +303,7 @@ class SpanBattery:
         self.health[:], self.pack[:] = state[:HEALTH_SIZE], state[HEALTH_SIZE:]
         within_limit = config.replacement_limit is None or aging.n_replacements < config.replacement_limit
         rules = PackRules(
-            eol_fraction=float(config.eol_percentage),
+            eol_fraction=float(config.end_of_life_health(aging.n_replacements)),
             can_replace=bool(config.enable_replacement and within_limit and not aging.retired),
             allow_terminal_replacement=bool(config.allow_terminal_replacement),
             steps_after_span=int(config.replacement_years_after_span) * self._n_steps,

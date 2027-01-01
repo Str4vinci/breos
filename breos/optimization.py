@@ -88,13 +88,16 @@ from breos.projection import (
     ProjectionRun,
     ProjectionYear,
     RestartRecord,
+    SwapPlan,
     YearBoundary,
     age_limit,
+    decide_delayed_replacements,
     decide_replacements,
     first_end_of_life_metrics,
     project_years,
     restart_year,
     site_demand_kwh,
+    swap_healths,
     used_pack_carry,
 )
 from breos.pv.decomposition import decompose_ghi, needs_decomposition, weather_step
@@ -648,7 +651,7 @@ def _evaluate_projected_design_metrics(
         )
         restart = (saved, year)
 
-    def run(replacement_limit: tuple[int, str] | None) -> ProjectionRun:
+    def run(replacement_limit: tuple[int, str] | None, swap_plan: SwapPlan | None = None) -> ProjectionRun:
         return project_years(
             years_projection,
             year_inputs,
@@ -666,7 +669,8 @@ def _evaluate_projected_design_metrics(
             # A one-design evaluation reports its compile cost, as an App run does.
             observe_jit_per_year=return_tables,
             replacement_limit=replacement_limit,
-            boundaries=boundaries,
+            swap_plan=swap_plan,
+            boundaries=boundaries if swap_plan is None else None,
             storage_export=storage_export,
             battery_export=battery_export,
             site_limited=site_limited,
@@ -703,7 +707,16 @@ def _evaluate_projected_design_metrics(
 
     if economic:
         # Each swap is decided on the Projected_NPV the search optimises (ADR 0003 E14).
-        projection = decide_replacements(run, lambda branch: float(money_of(branch).savings_npv[-1]))
+        delay_to = batt_spec.get("replacement_delay_to")
+
+        def npv(branch: ProjectionRun) -> float:
+            return float(money_of(branch).savings_npv[-1])
+
+        if delay_to is None:
+            projection = decide_replacements(run, npv)
+        else:
+            healths = swap_healths(battery_config(100.0).eol_percentage, delay_to)
+            projection = decide_delayed_replacements(run, npv, healths)
     else:
         projection = run(None)
     if return_tables:

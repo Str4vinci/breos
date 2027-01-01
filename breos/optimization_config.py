@@ -40,6 +40,7 @@ from breos.app_config import (
     check_calendar_model,
     check_cost_currency,
     check_cycle_model,
+    check_replacement_delay,
     default_module_key,
     smart_charging_table,
 )
@@ -312,6 +313,7 @@ BATTERY_TABLE = TableSpec(
         # "economic" decides each swap on the candidate's projected NPV
         # (ADR 0003 E14); unset is "threshold".
         "replacement_decision": choice(REPLACEMENT_DECISIONS),
+        "replacement_delay_to": _app_check("battery_replacement_delay_to"),
         "initial_soh": _soh_fraction,
         "replacement_soh": _soh_fraction,
         "history": optional(table(BATTERY_HISTORY_TABLE)),
@@ -552,6 +554,13 @@ def _check_used_batteries(battery: Mapping[str, Any]) -> None:
 
 def _check_replacement_decision(battery: Mapping[str, Any]) -> None:
     """An economic decision needs a threshold a fresh pack is above, and no age limit (ADR 0003 E14, E16)."""
+    eol = battery.get("eol_percentage")
+    check_replacement_delay(
+        battery.get("replacement_delay_to"),
+        economic=battery.get("replacement_decision") == "economic",
+        eol_percentage=DEFAULT_EOL_PERCENTAGE if eol is None else float(eol),
+        where="battery.replacement_delay_to",
+    )
     if battery.get("replacement_decision", "threshold") != "economic":
         return
     if battery.get("lifetime_years", NEVER_REPLACED) != NEVER_REPLACED:
@@ -559,7 +568,6 @@ def _check_replacement_decision(battery: Mapping[str, Any]) -> None:
             "battery.lifetime_years cannot be combined with battery.replacement_decision = 'economic': the ageing "
             "model covers capacity only, so keeping a battery past its age limit would look free"
         )
-    eol = battery.get("eol_percentage")
     if eol is not None and float(eol) >= 1.0:
         raise ValueError("battery.replacement_decision = 'economic' needs battery.eol_percentage below 1")
 

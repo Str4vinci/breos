@@ -70,6 +70,7 @@ CHANGES = {
     "battery_replacement_min_remaining_years": {"battery_replacement_min_remaining_years": 2.0},
     "battery_skipped_replacement_action": {"battery_skipped_replacement_action": "retire"},
     "battery_replacement_decision": {"battery_replacement_decision": "economic"},
+    "battery_replacement_delay_to": {"battery_replacement_decision": "economic", "battery_replacement_delay_to": 0.3},
     "battery_initial_soh": {"battery_initial_soh": 0.8},
     "battery_replacement_soh": {"battery_replacement_soh": 0.8},
     "battery_history": {"battery_initial_soh": 0.8, "battery_history": {"temperature": 30.0}},

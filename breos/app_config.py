@@ -1461,6 +1461,18 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         ),
         summary="battery.replacement_min_remaining_years",
     ),
+    "battery_replacement_delay_to": AppConfigField(
+        affects_inputs=False,
+        check=number(minimum=0, maximum=1, min_exclusive=True, max_exclusive=True, allow_none=True),
+        default=None,
+        doc=(
+            'Lowest health, as a fraction, to which `battery_replacement_decision = "economic"` may delay a '
+            "replacement. It then also tries a replacement at every 0.05 of health from `battery_eol_percentage` "
+            "down to this value, which can take twice as long. `None` replaces at the threshold or not at all. See "
+            "[Delaying a replacement](configuration.md#delaying-a-replacement)"
+        ),
+        summary="battery.replacement_delay_to",
+    ),
     "battery_skipped_replacement_action": AppConfigField(
         affects_inputs=False,
         check=choice(SKIPPED_REPLACEMENT_ACTIONS, case_insensitive=False),
@@ -2526,8 +2538,24 @@ def validate_config(cfg: dict[str, Any]) -> ValidatedSpecs:
     return ValidatedSpecs(tariff_spec, reference_spec, smart_charging, currency, vehicle, export, options)
 
 
+def check_replacement_delay(delay_to: float | None, *, economic: bool, eol_percentage: float, where: str) -> None:
+    """A delay needs the economic decision, and a health below the threshold (ADR 0003 E18)."""
+    if delay_to is None:
+        return
+    if not economic:
+        raise ValueError(f"{where} needs the replacement decision 'economic', which decides whether a delay pays")
+    if not delay_to < eol_percentage:
+        raise ValueError(f"{where} must be below the end-of-life threshold, {eol_percentage:g}; got {delay_to:g}")
+
+
 def _validate_replacement_decision(cfg: dict[str, Any]) -> None:
     """The economic replacement decision prices one building's whole lifetime (ADR 0003 E14)."""
+    check_replacement_delay(
+        cfg["battery_replacement_delay_to"],
+        economic=cfg["battery_replacement_decision"] == "economic",
+        eol_percentage=cfg["battery_eol_percentage"],
+        where="'battery_replacement_delay_to'",
+    )
     if cfg["battery_replacement_decision"] != "economic":
         return
     if cfg["battery_lifetime_years"] != NEVER_REPLACED:

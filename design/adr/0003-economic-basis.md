@@ -773,6 +773,26 @@ price per kWh fits one segment, and is 24 % and 50 % too high at 50 kWh and 5 MW
   works that have no such value, so the guide for business quotes keeps them apart.
 - **No preset.** The bands are a synthesis, uncertain from 50 to 500 kWh.
 
+### E18. Let the economic decision delay a replacement (#549) — Proposed 2027-01-01
+
+E14 decides at the crossing only. Study 18b found a later swap, at 55 to 60 % health, up
+to 134 EUR better (median 42 EUR) in the 84 cases where replacing pays.
+
+- **Opt-in.** `battery_replacement_delay_to` is the lowest health a swap may wait for.
+  With the 0.11 ageing default and prices it gained 49 and 3 EUR in 2 of 28 cases of the
+  quickstart home, so it is no default.
+- **Every sequence.** Each pack is kept, retired, or swapped at the threshold or a health
+  0.05, 0.10, … below it, and its successor again. The sequences form a tree, all of it
+  simulated, since a later pack's best health depends on when the earlier one went. A
+  swap the horizon or a guard rules out ends its branch, which keeps the tree small.
+- **Shared years (#548).** A branch starts in the year its pack reaches the new health,
+  from the state of the run that kept the pack. Tests hold it equal to a whole run.
+- **Retire at the crossing only.** Keeping the pack for a while and then
+  retiring it is not tried.
+- **In the dispatch** a swap's health is `BatteryConfig.replacement_healths`, one for each
+  swap of the span. Without it the threshold holds and results are bit-identical.
+- **Reporting.** The crossing stays the first end of life, with the action `"deferred"`.
+
 ## Consequences
 
 - With no new keys, flat App results match the golden baseline except for

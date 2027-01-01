@@ -621,12 +621,10 @@ battery_replacement_decision = "economic"  # "threshold" is the default
 - With `"economic"`, `battery_eol_percentage` sets when a replacement is
   considered, not whether it happens. It decides only at the crossings of
   that threshold: a kept pack is not reconsidered later, and a pack is never
-  replaced before its threshold. In our tests the decision matched the best
-  fixed rule in every case and fell at most about 1.5 % of NPV short of the
-  best replacement timing. What it missed was a replacement that pays off
-  later, around 55–60 % health. A lower threshold lets the decision consider
-  a later replacement, but no single threshold found the best timing in
-  every case. A kept pack ages below the threshold, often far below it,
+  replaced before its threshold, nor later unless you
+  [allow a delay](#delaying-a-replacement). In our tests the decision matched the
+  best fixed rule in every case and fell at most about 1.5 % of NPV short of the
+  best replacement timing. A kept pack ages below the threshold, often far below it,
   outside the ageing data the models were fitted to (see
   [Running without replacement](#running-without-replacement)).
 - The other replacement keys still apply first. A crossing that
@@ -652,6 +650,39 @@ to its columns. It is not available with `[period]`, with `[vehicle]` or in
 a community yet. A direct {py:class}`~breos.battery.BatteryConfig` call caps
 its swaps with `replacement_limit` and `replacement_limit_action`, which is
 how each branch is run.
+
+### Delaying a replacement
+
+A worn battery can be worth a few more years before its successor pays.
+`battery_replacement_delay_to` lets the decision wait:
+
+```toml
+battery_eol_percentage = 0.80
+battery_replacement_decision = "economic"
+battery_replacement_delay_to = 0.55     # never wait below 55 % health
+```
+
+- At each crossing of `battery_eol_percentage`, BREOS also tries a replacement at
+  every 0.05 of health below it, down to this value: here at 80, 75, 70, 65, 60 and
+  55 %. The battery that follows is decided in the same way, and the sequence with the
+  highest NPV wins.
+- It seldom changes the result. In 28 cases of the [quickstart](quickstart.md) home,
+  over 20 and 30 years, with battery prices of 150 and 500 EUR/kWh and with flat and
+  two-rate tariffs, it gained 49 EUR and 3 EUR in two cases and nothing in the
+  others, where keeping the worn battery was already best. Use it where a battery
+  earns much: cheap replacements, high import prices, heavy use.
+- It took at most about twice as long there, 1.9 s and not 1.0 s. Fast ageing, a long
+  horizon and a low limit add sequences.
+- A delayed replacement gives two entries in `battery_end_of_life_events`: the crossing,
+  with the action `"deferred"` and the `decision`, and the replacement. `decision.npv`
+  then has a value for `defer`, and `replace_at_health` names the health chosen. In
+  `battery_replacement_decision`, `replaced_at_health` gives the healths of each
+  sequence.
+- Retiring a battery is still decided at the threshold only.
+- The ageing models are less certain at low health; see
+  [Running without replacement](#running-without-replacement).
+
+The optimizer takes it as `[battery] replacement_delay_to`.
 
 ## Discovering available options
 
@@ -1475,8 +1506,21 @@ as labour, is `battery_replacement_cost_fixed`, 0 by default:
 
 `battery_replacement_cost` replaces the whole last column.
 
-(prices-that-depend-on-the-size)=
-#### Prices that depend on the size
+Part of an inverter's price does not depend on its size. `inverter_cost_fixed`
+adds an amount for each PV or hybrid inverter, and `battery_inverter_cost_fixed`
+for an AC-coupled battery's own inverter. Both are 0 by default:
+
+```toml
+[costs]
+inverter_cost_per_kw_simple = 48.37
+inverter_cost_fixed = 250.0
+inverter_replacement_labour = 180.0  # see Inverter replacement
+```
+
+A system has one inverter, or one for each entry of `[[inverters]]`. Each
+microinverter is an entry, so give the price of one unit.
+
+### Prices that depend on the size
 
 A large battery costs less per kWh than a small one. Five prices per unit also take
 a list of `[size, price]` pairs:
@@ -1507,20 +1551,6 @@ storage_cost_per_kwh = [[50, 500], [200, 375], [1000, 300]]
 No preset has such a list: BREOS has no public source that is good enough for
 prices between 50 and 500 kWh. [Enter a quote for a business](../how-to/business-quote.md)
 shows how to use your own offers.
-
-Part of an inverter's price does not depend on its size. `inverter_cost_fixed`
-adds an amount for each PV or hybrid inverter, and `battery_inverter_cost_fixed`
-for an AC-coupled battery's own inverter. Both are 0 by default:
-
-```toml
-[costs]
-inverter_cost_per_kw_simple = 48.37
-inverter_cost_fixed = 250.0
-inverter_replacement_labour = 180.0  # see Inverter replacement
-```
-
-A system has one inverter, or one for each entry of `[[inverters]]`. Each
-microinverter is an entry, so give the price of one unit.
 
 ### Inverter replacement
 

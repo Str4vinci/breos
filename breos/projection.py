@@ -15,7 +15,7 @@ import math
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from datetime import date
-from typing import Any, Callable, Mapping, Sequence, TypeAlias
+from typing import Any, Callable, Mapping, Sequence, TypeAlias, cast
 
 import numpy as np
 import pandas as pd
@@ -1433,6 +1433,29 @@ class YearBoundary:
     records: tuple[list[Any], ...]
 
 
+@dataclass
+class SwapPlan:
+    """When a projection swaps its packs, and the years it can share (ADR 0003 E18).
+
+    ``healths`` gives the health of each swap in order. ``start`` is the
+    boundary of an earlier plan's run to go on from, None for year 1.
+    :func:`project_years` fills ``boundaries`` and ``lowest_soh_pct``, one
+    entry for each year it simulates, so that later plans can start there.
+    """
+
+    healths: tuple[float, ...] = ()
+    start: YearBoundary | None = None
+    boundaries: list[YearBoundary] = field(default_factory=list)
+    lowest_soh_pct: list[float | None] = field(default_factory=list)
+
+    def start_at(self, health: float, from_year: int) -> YearBoundary | None:
+        """The start of the first year, counted from 1, in which the health falls to ``health``."""
+        for boundary, lowest in zip(self.boundaries, self.lowest_soh_pct, strict=True):
+            if boundary.year_idx + 1 >= from_year and lowest is not None and lowest <= health * 100.0:
+                return boundary
+        return None
+
+
 @share_year_memory()
 def project_years(
     years: int,
@@ -1456,6 +1479,7 @@ def project_years(
     vehicle_config: VehicleConfig | None = None,
     grid_import_limit_w: float = math.inf,
     replacement_limit: tuple[int, str] | None = None,
+    swap_plan: SwapPlan | None = None,
     storage_export: ExportSpec | None = None,
     battery_export: bool = False,
     site_limited: bool = False,
@@ -1492,6 +1516,9 @@ def project_years(
     those runs share. The run without a limit fills it, and a run with one
     starts at the year of the crossing it decides, since until then it is the
     run without a limit. Both runs need the same other arguments.
+
+    ``swap_plan`` delays swaps to a health below the threshold and shares
+    years between plans; see :class:`SwapPlan`.
 
     ``record_restart`` keeps a :class:`RestartRecord` on the run.
     ``restart_from``, a record and a project year counted from 1, takes the
@@ -1644,10 +1671,12 @@ def project_years(
         vehicle_events,
     )
     first_year = 0
+    start: YearBoundary | None = None if swap_plan is None else swap_plan.start
     if boundaries and replacement_limit is not None:
         # The last year that starts with no more swaps than the limit is the
         # one whose crossing the limit decides.
         start = [boundary for boundary in boundaries if boundary.total_replacements <= replacement_limit[0]][-1]
+    if start is not None:
         first_year, carry = start.year_idx, deepcopy(start.carry)
         total_replacements, first_year_results_df = start.total_replacements, start.first_year_results_df
         for record, saved in zip(records, start.records, strict=True):
@@ -1683,10 +1712,11 @@ def project_years(
         if record_restart:
             # Copied, in case a year changes the state it starts from.
             states.append(deepcopy(carry))
-        if boundaries is not None and replacement_limit is None:
+        recorded = swap_plan.boundaries if swap_plan is not None else boundaries if replacement_limit is None else None
+        if recorded is not None:
             # Copied, in case a year changes the state it starts from.
             saved_records = tuple(list(record) for record in records)
-            boundaries.append(
+            recorded.append(
                 YearBoundary(year_idx, deepcopy(carry), total_replacements, first_year_results_df, saved_records)
             )
         year = year_inputs(year_idx)
@@ -1703,6 +1733,8 @@ def project_years(
                 replacement_limit=max(limit - total_replacements, 0),
                 replacement_limit_action=limit_action,
             )
+        if swap_plan is not None:
+            batt_cfg = replace(batt_cfg, replacement_healths=swap_plan.healths[total_replacements:])
         year_set = instructions_for_year(year_idx)
         planner = None if year_set is None or isinstance(year_set, DispatchInstructions) else year_set
         static = year_set if isinstance(year_set, DispatchInstructions) else None
@@ -1832,6 +1864,8 @@ def project_years(
 
         total_replacements += outcome.n_replacements
         lowest_soh_pct.append(outcome.lowest_soh_pct)
+        if swap_plan is not None:
+            swap_plan.lowest_soh_pct.append(outcome.lowest_soh_pct)
         span_events = outcome.span_events
         end_of_life_events.extend(end_of_life_record(event, year_idx, outcome.n_steps) for event in span_events)
         # The battery serves through the step that retires it, and not at all
@@ -2015,7 +2049,7 @@ def run_projection(
     inputs = functools.cache(year_inputs) if economic else year_inputs
     boundaries: list[YearBoundary] | None = [] if economic else None
 
-    def run(replacement_limit: tuple[int, str] | None) -> ProjectionRun:
+    def run(replacement_limit: tuple[int, str] | None, swap_plan: SwapPlan | None = None) -> ProjectionRun:
         return project_years(
             years,
             inputs,
@@ -2036,7 +2070,8 @@ def run_projection(
             vehicle_config=vehicle_config,
             grid_import_limit_w=grid_import_limit_w,
             replacement_limit=replacement_limit,
-            boundaries=boundaries,
+            swap_plan=swap_plan,
+            boundaries=boundaries if swap_plan is None else None,
             record_restart=record_restart,
             restart_from=restart,
             only_first_year=only_first_year,
@@ -2052,8 +2087,15 @@ def run_projection(
         )
 
     if economic:
+        objective = npv_objective(cfg, resolved)
+        delay_to = cfg.get("battery_replacement_delay_to")
+        if delay_to is not None:
+            healths = swap_healths(cfg["battery_eol_percentage"], delay_to)
+            return decide_delayed_replacements(
+                run, lambda projection: projection_npv(cfg, resolved, projection), healths, objective=objective
+            )
         return decide_replacements(
-            run, lambda projection: projection_npv(cfg, resolved, projection), objective=npv_objective(cfg, resolved)
+            run, lambda projection: projection_npv(cfg, resolved, projection), objective=objective
         )
     return run(None)
 
@@ -2168,6 +2210,150 @@ def decide_replacements(
 
 
 _ACTION_ALTERNATIVE = {"kept": "keep", "retired": "retire"}
+
+# The step in health between the swaps that a delayed replacement compares (ADR 0003 E18).
+SWAP_HEALTH_STEP = 0.05
+
+
+def swap_healths(eol_percentage: float, delay_to: float) -> tuple[float, ...]:
+    """The healths a swap is tried at: the threshold, every 0.05 below it, and ``delay_to``."""
+    steps = math.ceil(round((eol_percentage - delay_to) / SWAP_HEALTH_STEP, 9))
+    return (
+        *(round(eol_percentage - i * SWAP_HEALTH_STEP, 10) if i else eol_percentage for i in range(steps)),
+        delay_to,
+    )
+
+
+def decide_delayed_replacements(
+    run: Callable[[tuple[int, str] | None, SwapPlan], ProjectionRun],
+    npv: Callable[[ProjectionRun], float],
+    healths: Sequence[float],
+    *,
+    objective: str = "npv",
+) -> ProjectionRun:
+    """:func:`decide_replacements` with swaps that may also wait for a lower health (ADR 0003 E18).
+
+    ``healths`` is :func:`swap_healths`. At each crossing of the first of
+    them the pack is kept, retired, or swapped at one of ``healths``, and the
+    next pack is decided in the same way. Every sequence of these decisions
+    is simulated, each from the year in which it leaves the run before it.
+    A swap that the horizon or a guard does not allow is no alternative. A
+    tie keeps the threshold run, then the plan with more swaps, then the
+    earlier swaps, then keep before retire.
+
+    A delayed swap has two events: the crossing, with the action
+    ``"deferred"`` and the decision, and the swap itself.
+    """
+    threshold = healths[0]
+    values: dict[tuple[tuple[float, ...], str | None], float] = {}
+    crossings: dict[tuple[float, ...], dict[str, Any]] = {}
+    jit_cache_states: list[str] = []
+    best: tuple[tuple[Any, ...], tuple[tuple[float, ...], str | None], ProjectionRun] | None = None
+
+    def price(plan: tuple[float, ...], then: str | None, projection: ProjectionRun) -> None:
+        nonlocal best
+        value = values[plan, then] = float(npv(projection))
+        at_threshold = then is None and all(health == threshold for health in plan)
+        rank = (value, at_threshold, len(plan), plan, then != "retire")
+        if best is None or rank > best[0]:
+            best = (rank, (plan, then), projection)
+
+    def explore(plan: tuple[float, ...], start: YearBoundary | None) -> bool:
+        """Price every sequence that begins with the swaps of ``plan``; False if it cannot make them."""
+        years = SwapPlan(plan, start)
+        kept = run((len(plan), "keep"), years)
+        jit_cache_states.extend(kept.jit_cache_states)
+        if kept.total_replacements < len(plan):
+            return False
+        last = _after_last_swap(kept.end_of_life_events)
+        crossing = next((event for event in last if event["reason"] == "economic"), None)
+        price(plan, None if crossing is None else "keep", kept)
+        if crossing is None:
+            return True
+        crossings[plan] = dict(crossing)
+        at_crossing = next(year for year in years.boundaries if year.year_idx + 1 == crossing["year"])
+        retired = run((len(plan), "retire"), SwapPlan(plan, at_crossing))
+        jit_cache_states.extend(retired.jit_cache_states)
+        price(plan, "retire", retired)
+        for health in healths:
+            year = years.start_at(health, crossing["year"])
+            if year is None or not explore((*plan, health), year):
+                # A lower health comes later still.
+                break
+        return True
+
+    explore((), None)
+    assert best is not None
+    _, (plan, then), chosen = best
+    threshold_plan = max(
+        (key for key in values if key[1] is None and all(health == threshold for health in key[0])),
+        key=lambda key: len(key[0]),
+    )
+
+    def best_of(prefix: tuple[float, ...], delayed: bool) -> float | None:
+        found = [
+            value
+            for (swaps, _), value in values.items()
+            if len(swaps) > len(prefix)
+            and swaps[: len(prefix)] == prefix
+            and (swaps[len(prefix)] < threshold) == delayed
+        ]
+        return max(found) if found else None
+
+    def decision(number: int, choice: str) -> dict[str, Any]:
+        prefix = plan[:number]
+        npvs = {
+            "replace": best_of(prefix, False),
+            "defer": best_of(prefix, True),
+            "keep": values[prefix, "keep"],
+            "retire": values[prefix, "retire"],
+        }
+        return {
+            "basis": "economic",
+            "crossing": number + 1,
+            "chosen": choice,
+            **({"replace_at_health": plan[number]} if choice == "defer" else {}),
+            "npv": {name: value for name, value in npvs.items() if value is not None},
+        }
+
+    swaps = [dict(event) for event in chosen.end_of_life_events if event["action"] == "replaced"]
+    events: list[dict[str, Any]] = []
+    for number, (health, swap) in enumerate(zip(plan, swaps, strict=True)):
+        if health < threshold:
+            deferred = {**crossings[plan[:number]], "action": "deferred"}
+            events += [{**deferred, "decision": decision(number, "defer")}, swap]
+        else:
+            events.append({**swap, "decision": decision(number, "replace")})
+    for event in _after_last_swap(chosen.end_of_life_events):
+        decided = event["reason"] == "economic"
+        events.append({**event, "decision": decision(len(plan), cast(str, then))} if decided else dict(event))
+
+    def branch(key: tuple[tuple[float, ...], str | None]) -> dict[str, Any]:
+        return {"replacements": len(key[0]), "replaced_at_health": list(key[0]), "then": key[1], "npv": values[key]}
+
+    record = {
+        "mode": "economic",
+        "objective": objective,
+        "look_ahead": "perfect_information",
+        "healths": list(healths),
+        "threshold_replacements": len(threshold_plan[0]),
+        "chosen": branch((plan, then)),
+        "threshold_npv": values[threshold_plan],
+        "branches": [branch(key) for key in values],
+        "extra_projections": len(values) - 1,
+    }
+    return replace(
+        chosen,
+        end_of_life_events=tuple(events),
+        jit_cache_states=jit_cache_states,
+        replacement_decision=record,
+    )
+
+
+def _after_last_swap(events: Sequence[dict[str, Any]]) -> Sequence[dict[str, Any]]:
+    """The events of the last pack installed."""
+    swaps = [position for position, event in enumerate(events) if event["action"] == "replaced"]
+    return events[swaps[-1] + 1 :] if swaps else events
 
 
 def npv_objective(cfg: dict[str, Any], resolved: ResolvedAppConfig) -> str:

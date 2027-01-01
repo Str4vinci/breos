@@ -217,7 +217,9 @@ class BatteryConfig:
     says, with the reason ``"economic"``. The guards above still skip first.
     A projection runs one span per year with what is left of a project-wide
     limit; the economic replacement decision (ADR 0003 E14) runs one
-    projection per limit.
+    projection per limit. ``replacement_healths`` gives the health at which
+    each swap of the span is due, in order, in place of ``eol_percentage``,
+    which holds again after them (ADR 0003 E18).
 
     ``thermal_resistance_k_per_w`` is the whole pack's resistance to ambient,
     in K per W of heat loss. ``None`` (the default) scales it with the pack:
@@ -277,6 +279,7 @@ class BatteryConfig:
     battery_inverter_efficiency: Optional[float] = None
     replacement_limit: Optional[int] = None
     replacement_limit_action: str = "keep"
+    replacement_healths: Tuple[float, ...] = ()
     site_import_limit_w: float = field(default=math.inf, kw_only=True)
     site_export_limit_w: float = field(default=math.inf, kw_only=True)
     # Whether each PV inverter's AC may charge an AC-coupled battery, in the
@@ -335,6 +338,9 @@ class BatteryConfig:
             self.replacement_limit = int(self.replacement_limit)
         if self.replacement_limit_action not in SKIPPED_REPLACEMENT_ACTIONS:
             raise ValueError(f"replacement_limit_action must be one of: {', '.join(SKIPPED_REPLACEMENT_ACTIONS)}")
+        self.replacement_healths = tuple(float(health) for health in self.replacement_healths)
+        if not all(0.0 < health < 1.0 for health in self.replacement_healths):
+            raise ValueError("replacement_healths must be between 0 and 1")
 
         if self.lifetime_years is not None:
             if (
@@ -450,6 +456,10 @@ class BatteryConfig:
                 "nameplate and more AC than the DC entering the inverter. Scale the DC series "
                 "instead to correct an under-predicting model"
             )
+
+    def end_of_life_health(self, swaps: int) -> float:
+        """The health at which the pack after ``swaps`` swaps of this span reaches its end of life."""
+        return self.replacement_healths[swaps] if swaps < len(self.replacement_healths) else self.eol_percentage
 
     @property
     def conversion(self) -> InverterConversion:
@@ -2004,7 +2014,7 @@ def _apply_daily_degradation(
         ),
     )
 
-    capacity_reached = aging.soh_fraction <= battery_config.eol_percentage
+    capacity_reached = aging.soh_fraction <= battery_config.end_of_life_health(aging.n_replacements)
     age_reached = aging.at_lifetime(battery_config, step_index + 1)
     reached_end_of_life = capacity_reached or age_reached
     trigger = "both" if capacity_reached and age_reached else "age" if age_reached else "capacity"
@@ -2839,7 +2849,7 @@ def _simulate_core(
         # span, which recorded the crossing. A fresh pack that starts there
         # crosses at its first period close.
         past_end_of_life=battery_retired
-        or (initial_degradation_state is not None and battery_soh_decimal <= battery_config.eol_percentage),
+        or (initial_degradation_state is not None and battery_soh_decimal <= battery_config.end_of_life_health(0)),
         retired=battery_retired,
     )
     if initial_degradation_state is not None:
