@@ -1123,6 +1123,21 @@ class PriceFactors(NamedTuple):
     exports: np.ndarray
 
 
+class CostFactors(NamedTuple):
+    """Factors on the investment of day one and on the yearly operation cost."""
+
+    investment: float = 1.0
+    operation: float = 1.0
+
+    def apply(self, costs: Mapping[str, Any]) -> Dict[str, Any]:
+        """``costs``, as :func:`calculate_costs` returns them, with both factors."""
+        return {
+            **costs,
+            "total_initial_cost": costs["total_initial_cost"] * self.investment,
+            "annual_operation_cost": costs["annual_operation_cost"] * self.operation,
+        }
+
+
 def value_year_rows(
     year_rows: pd.DataFrame,
     costs: Dict[str, float],

@@ -73,9 +73,11 @@ if _typing.TYPE_CHECKING:
         MonteCarloResult,
         MonteCarloSettings,
         MonteCarloYearCache,
+        PricePath,
         build_year_cache,
         run_montecarlo,
     )
+    from breos.montecarlo_statistics import RunComparison, compare_runs, sampling_limits
     from breos.nasa_power import fetch_nasa_power_weather
     from breos.optimization import (
         OptimizationResult,
@@ -142,8 +144,12 @@ _EXPORTS = {
     "MonteCarloResult": "breos.montecarlo",
     "MonteCarloSettings": "breos.montecarlo",
     "MonteCarloYearCache": "breos.montecarlo",
+    "PricePath": "breos.montecarlo",
     "build_year_cache": "breos.montecarlo",
     "run_montecarlo": "breos.montecarlo",
+    "RunComparison": "breos.montecarlo_statistics",
+    "compare_runs": "breos.montecarlo_statistics",
+    "sampling_limits": "breos.montecarlo_statistics",
     "OptimizationResult": "breos.optimization",
     "ProjectedDesignResult": "breos.optimization",
     "battery_steps": "breos.optimization",
@@ -202,6 +208,7 @@ _SUBMODULES = frozenset(
         "io",
         "load_profiles",
         "montecarlo",
+        "montecarlo_statistics",
         "nasa_power",
         "optimization",
         "optimization_config",
@@ -294,6 +301,10 @@ __all__ = [
     "MonteCarloSettings",
     "MonteCarloResult",
     "MonteCarloYearCache",
+    "PricePath",
+    "sampling_limits",
+    "compare_runs",
+    "RunComparison",
     # I/O
     "load_results",
     # Input repair

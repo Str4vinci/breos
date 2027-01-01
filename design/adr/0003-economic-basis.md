@@ -812,6 +812,27 @@ Some countries tax what a household earns with its export, mostly above a yearly
   no home reaches), the cost of operation as a deduction, a vehicle, communities and a
   `[period]`.
 
+### E20. Price projections and uncertain costs in Monte Carlo — Proposed 2027-01-01
+
+- **A projection** (`[[montecarlo.price_path]]`) gives multiples of the configured price,
+  without inflation, at project years. Linear between them, constant after the last, 1 in
+  year 1. It replaces the growth of that price, so a growth set by hand is refused.
+- **One place in the range for each run.** A run draws one normal value and keeps it:
+  0 is `central`, ±1.28 are `high` and `low`. A scenario lasts, and the range then holds
+  in every year by itself. The alternative, a random walk scaled to the range, needs a
+  rule for the spread between two checkpoints. Keeping the place gives the widest range of
+  savings. Import is geometric on each side and stays above 0, export is linear and
+  stops at 0.
+- **Monte Carlo only.** App and the optimizer keep the configured growth. The median of the
+  prices is not the median of the savings, so a path in App would not give the middle of
+  the study either.
+- **Costs.** `investment_uncertainty` and `om_uncertainty` draw one log-normal factor with
+  mean 1 for each run. They multiply the investment of day one and the operation cost after
+  any replacement was decided, and leave later purchases alone.
+- **Sampling limits and comparisons** (`breos.montecarlo_statistics`) read a finished
+  study and add nothing to its outputs. `compare_runs` takes the keys that may differ from
+  the groups of the config registry, so a new key must be equal until someone decides otherwise.
+
 ## Consequences
 
 - With no new keys, flat App results match the golden baseline except for

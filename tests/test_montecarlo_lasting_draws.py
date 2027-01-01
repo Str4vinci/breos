@@ -136,7 +136,7 @@ def test_wrong_settings_are_refused(settings, message):
     "extra", [{"battery_replacement_decision": "economic"}, {"vehicle": VEHICLE, "tariff": TARIFF["tariff"]}]
 )
 def test_price_growth_is_refused_where_price_paths_are(study, extra):
-    with pytest.raises(ValueError, match="import_price_growth_uncertainty are not supported"):
+    with pytest.raises(ValueError, match="import_price_growth_uncertainty and price_path are not supported"):
         study({**CONFIG, **extra}, import_price_growth_uncertainty=0.01)
 
 

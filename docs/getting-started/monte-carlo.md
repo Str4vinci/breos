@@ -312,6 +312,112 @@ import_price_growth_uncertainty = 0.01  # one point a year, kept for the whole r
   `--import-price-growth-uncertainty`. Each has a random stream of its own, so the
   weather years and the yearly draws of the other runs do not change.
 
+## Prices that follow a projection
+
+If you expect a price to follow a projection, for example an export price that falls
+while more solar is built, give it as a path. A range is optional:
+
+```toml
+[[montecarlo.price_path]]
+price = "export"            # or "import"; one path for each
+years = [6, 11]             # project years
+central = [0.60, 0.45]      # times today's price, before inflation
+low = [0.35, 0.15]          # one run in ten is at or below it
+high = [0.90, 0.80]         # one run in ten is at or above it
+source = "where the projection comes from"
+```
+
+- Year 1 has the configured price. Between two years the multiples lie on a straight
+  line, and after the last year they stay. Inflation is then added with
+  `inflation_rate`. The path replaces the growth of that price, so leave
+  `sell_price_inflation` (export) or `import_price_escalation` (import) out.
+- Without `low` and `high` every run follows `central`.
+- With them, each run draws one place in the range and keeps it for all years. Half of
+  the runs are below `central`. An export price falls to 0 at most.
+- Keeping the place is an assumption: a run with a low price early has a low price
+  later. This gives a wider range of savings than a price that moves up and down.
+- An import path also moves the fixed charge, the network credit and the bill without
+  the system.
+- Set `price_correlation` when both paths have a range, and only then. Above 0, a run
+  with a high import price tends to have a high export price too.
+- The numbers above are an example, not a forecast. BREOS ships no projection. The low
+  and high scenarios of a report are usually not meant as one in ten: you decide that.
+- A single `breos run` keeps the configured price, so its savings can differ from the
+  middle of such a study.
+- A path cannot be combined with an uncertainty for the same price, a `[vehicle]` or
+  `battery_replacement_decision = "economic"`.
+- The runs CSV has `final_import_price_factor` and `final_export_price_factor`, and the
+  yearly table a factor for each year. They multiply the price with its configured
+  growth: an export factor includes the inflation, an import factor does not.
+
+## Uncertain investment and operation cost
+
+Before you have a quote, the price of the system is uncertain too:
+
+```toml
+[montecarlo]
+investment_uncertainty = 0.10   # 10 %
+om_uncertainty = 0.20
+```
+
+Each run draws one factor for the investment of day one and one for the yearly
+operation cost, and keeps them. Their mean is 1, and they are never negative. The
+factors are in the runs CSV as `investment_factor` and `om_factor`. They reach the
+savings, the payback, the yearly return and the LCOE. Replacements that are bought later
+keep their price.
+
+Leave `investment_uncertainty` out once you have a signed quote. It does not work with
+`[[support]]` or `[loan]`, and neither setting works with a `[vehicle]`. On the command
+line they are `--investment-uncertainty` and `--om-uncertainty`.
+
+## Are there enough runs?
+
+A study of 100 runs gives a rough P10. {py:func}`~breos.montecarlo_statistics.sampling_limits`
+shows how rough:
+
+```python
+print(breos.sampling_limits(result))
+```
+
+It gives the mean, P10, P50, P90 and the share of runs with a loss
+(`negative_probability`), each with a `low` and a `high`: in 19 of 20 studies like yours,
+the result of endless runs lies between them. `breos montecarlo --sampling-error` prints
+the same table. If no run of 100 ends with a loss, the chance of one can still be up to
+3.7 %. P10 and P90 need at least 36 runs for both limits.
+
+Four times as many runs halve the distance. 1000 to 2000 runs are enough for most
+decisions. The limits cover the number of runs only. They say nothing about whether your
+assumptions are right.
+
+## Compare two systems
+
+Two studies with the same `seed` draw the same weather years, use and prices for each run.
+Compare them run by run, not by their P10 and P90: most of their spread is shared.
+
+```python
+settings = breos.MonteCarloSettings(weather_file="weather.csv", n_runs=1000, seed=42)
+without = breos.run_montecarlo({**config, "battery_kwh": 0}, settings)
+with_battery = breos.run_montecarlo({**config, "battery_kwh": 5}, settings)
+
+compared = breos.compare_runs(without, with_battery)
+print(compared.statistics)
+```
+
+`statistics` has the mean, P10, P50 and P90 of the difference, second study minus first,
+and the share of runs in which the second is higher (`second_higher`) or `equal`, all with
+their sampling limits. `difference` has the value of each run.
+
+- The studies may differ in the PV system, the battery, the inverters, smart charging,
+  the equipment costs, support and a loan. If anything else differs, such as the use, the
+  location, an interest rate or the prices, `compare_runs` refuses and names it.
+- To compare tariffs, give both studies the same
+  [`[reference_tariff]`](configuration.md#no-system-reference-tariff), so that the home
+  without the system pays the same in both.
+- The default metric is `npv_savings`. Every run must have a value, so the payback works
+  only if every run pays back.
+- With `investment_uncertainty`, both systems turn out dearer or cheaper by the same
+  percentage in a run.
+
 ## Show progress and stop a study
 
 `breos montecarlo --progress` counts the finished runs on standard error. In Python,

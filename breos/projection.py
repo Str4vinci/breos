@@ -51,6 +51,7 @@ from breos.degradation.history import BatteryHistory
 from breos.dispatch_instructions import DispatchInstructions
 from breos.economics import (
     NEVER_REPLACED,
+    CostFactors,
     PriceFactors,
     TerminalHealthCredit,
     cost_analysis_projection,
@@ -2519,10 +2520,16 @@ class RowValue:
 
 
 def value_year_rows_only(
-    cfg: dict[str, Any], resolved: ResolvedAppConfig, run: ProjectionRun, price_factors: PriceFactors | None = None
+    cfg: dict[str, Any],
+    resolved: ResolvedAppConfig,
+    run: ProjectionRun,
+    price_factors: PriceFactors | None = None,
+    cost_factors: CostFactors | None = None,
 ) -> RowValue | None:
     """The figures :func:`value_projection` gives for a ``rows_only`` run, or None when only the frames can."""
     costs = build_costs_dict(cfg, resolved)
+    if cost_factors is not None:
+        costs = cost_factors.apply(costs)
     money = projected_money(run.year_rows, costs, **_valuation_arguments(cfg, resolved), price_factors=price_factors)
     if money is None:
         return None
@@ -2531,7 +2538,11 @@ def value_year_rows_only(
 
 
 def value_projection(
-    cfg: dict[str, Any], resolved: ResolvedAppConfig, run: ProjectionRun, price_factors: PriceFactors | None = None
+    cfg: dict[str, Any],
+    resolved: ResolvedAppConfig,
+    run: ProjectionRun,
+    price_factors: PriceFactors | None = None,
+    cost_factors: CostFactors | None = None,
 ) -> ProjectionValue:
     """Price a projection from its year rows; App and Monte Carlo value their runs the same way.
 
@@ -2539,6 +2550,8 @@ def value_projection(
     projection escalates and discounts them.
     """
     costs = build_costs_dict(cfg, resolved)
+    if cost_factors is not None:
+        costs = cost_factors.apply(costs)
     yearly_df = price_year_rows(run.yearly_df, costs)
     cost_projection = cost_analysis_projection(
         yearly_summary_df=yearly_df,

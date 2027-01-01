@@ -98,6 +98,13 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 - Monte Carlo can keep a draw for a whole run. `load_level_uncertainty` is the
   standard deviation of the household's use, and `import_price_growth_uncertainty`
   that of the yearly growth of the import price. Both are off by default.
+- Monte Carlo takes `[[montecarlo.price_path]]`, a projection of the import or the export
+  price, with an optional low and high case. Each run keeps its place between them.
+- `investment_uncertainty` and `om_uncertainty` give each Monte Carlo run its own
+  investment and operation cost.
+- `breos.sampling_limits` and `breos montecarlo --sampling-error` show how far the
+  statistics of a study can be off because it has few runs. `breos.compare_runs` compares
+  two systems run by run.
 - `run_montecarlo(progress=...)` is called after each run, and can stop the study.
   `breos montecarlo --progress` shows the count.
 - `breos montecarlo --output runs.parquet` writes the tables of a study as Parquet

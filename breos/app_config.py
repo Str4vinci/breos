@@ -1888,6 +1888,29 @@ def _path(value: Any, where: str) -> str:
     return os.fspath(value) if isinstance(value, os.PathLike) else text(value, where)
 
 
+def _price_paths(value: Any, where: str) -> tuple[Any, ...]:
+    """The [[montecarlo.price_path]] tables as PricePath objects."""
+    from breos.montecarlo import PricePath
+
+    if isinstance(value, Mapping):
+        raise TypeError(f"'{where}' must be a list of tables: write [[montecarlo.price_path]]")
+    return tuple(PricePath(**table) for table in list_of(PRICE_PATH_TABLE.validate)(value, where))
+
+
+PRICE_PATH_TABLE = TableSpec(
+    "price_path",
+    keys={
+        "price": choice(("import", "export")),
+        "years": list_of(integer(minimum=2), min_length=1),
+        "central": list_of(number(minimum=0), min_length=1),
+        "low": list_of(number(minimum=0), min_length=1),
+        "high": list_of(number(minimum=0), min_length=1),
+        "source": text,
+    },
+    required=frozenset({"price", "years", "central"}),
+)
+
+
 # The [montecarlo] table: the MonteCarloSettings fields, checked for type
 # and range before the settings are made. MonteCarloSettings makes the
 # range checks again for Python callers, with those that span settings
@@ -1916,6 +1939,9 @@ MONTECARLO_TABLE = TableSpec(
         "price_correlation": number(minimum=-1, maximum=1, allow_none=True),
         "load_level_uncertainty": number(minimum=0, allow_none=True),
         "import_price_growth_uncertainty": number(minimum=0, allow_none=True),
+        "investment_uncertainty": number(minimum=0, maximum=1, allow_none=True),
+        "om_uncertainty": number(minimum=0, maximum=1, allow_none=True),
+        "price_path": _price_paths,
     },
 )
 

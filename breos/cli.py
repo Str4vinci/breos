@@ -23,6 +23,7 @@ import tomllib
 import warnings
 from collections.abc import Callable, Iterator
 from contextlib import nullcontext, suppress
+from dataclasses import asdict
 from multiprocessing.connection import wait
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple, Sequence
@@ -1058,6 +1059,8 @@ def _montecarlo(args: argparse.Namespace) -> int:
         "price_correlation": args.price_correlation,
         "load_level_uncertainty": args.load_level_uncertainty,
         "import_price_growth_uncertainty": args.import_price_growth_uncertainty,
+        "investment_uncertainty": args.investment_uncertainty,
+        "om_uncertainty": args.om_uncertainty,
     }
     chosen = {name: value for name, value in mc_cfg.items() if name != "weather_file"}
     chosen.update({name: value for name, value in flags.items() if value is not None})
@@ -1157,11 +1160,16 @@ def _montecarlo(args: argparse.Namespace) -> int:
         if not args.json:
             print(f"Monte Carlo plots saved to: {plots_dir}")
 
+    limits = None
+    if args.sampling_error:
+        from breos.montecarlo_statistics import sampling_limits
+
+        limits = sampling_limits(result)
     if args.json:
         payload = {
             "result_schema_version": result.provenance["result_schema_version"],
             "currency": result.provenance["currency"],
-            "settings": settings.__dict__,
+            "settings": asdict(settings),
             "summary": nonfinite_to_none(result.summary),
             "yield_exceedance": result.yield_exceedance,
             "solver": result.solver,
@@ -1170,6 +1178,8 @@ def _montecarlo(args: argparse.Namespace) -> int:
             "yearly_csv": str(yearly_path) if yearly_path is not None else None,
             "provenance_json": str(provenance_path),
         }
+        if limits is not None:
+            payload["sampling_error"] = nonfinite_to_none({"npv_savings": limits.to_dict(orient="index")})
         if args.restart_file is not None:
             payload["restart"] = result.provenance["restart"]
         if plots_dir is not None:
@@ -1223,6 +1233,17 @@ def _montecarlo(args: argparse.Namespace) -> int:
             f"({100.0 * payback['payback_probability']:.1f}%). "
             "Payback statistics cover those runs only."
         )
+    if limits is not None:
+        names = {"mean": "mean", "p10": "P10", "p50": "P50", "p90": "P90"}
+        print(f"Sampling error of npv_savings ({settings.n_runs} runs, 95 % limits):")
+        print(f"{'':<12}{'value':>12}{'low':>12}{'high':>12}")
+        for name, label in names.items():
+            value, low, high = limits.loc[name]
+            print(
+                f"{label:<12}{value:>12.0f}" + "".join(f"{x:>12.0f}" if x == x else f"{'-':>12}" for x in (low, high))
+            )
+        value, low, high = 100.0 * limits.loc["negative_probability"]
+        print(f"{'runs < 0':<12}{value:>10.1f} %{low:>10.1f} %{high:>10.1f} %")
     return 0
 
 
@@ -1430,6 +1451,16 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     mc.add_argument(
+        "--investment-uncertainty",
+        type=float,
+        help="Standard deviation, as a fraction, of one factor on the investment that each run draws once.",
+    )
+    mc.add_argument(
+        "--om-uncertainty",
+        type=float,
+        help="Standard deviation, as a fraction, of one factor on the yearly operation cost that each run draws once.",
+    )
+    mc.add_argument(
         "--load-distribution",
         choices=("normal", "uniform"),
         help="Demand multiplier distribution; uncertainty is sigma for normal or half-width for uniform.",
@@ -1478,6 +1509,11 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="FILE",
         help="Start from the saved runs of the same study over fewer years, or with another end-of-life rule for "
         "the battery. This file is only read; --restart-file must name another one for the new study.",
+    )
+    mc.add_argument(
+        "--sampling-error",
+        action="store_true",
+        help="Report how far the statistics of npv_savings can be off because the study has few runs (95%% limits).",
     )
     mc.add_argument("--progress", action="store_true", help="Count the finished runs on standard error.")
     mc.add_argument("--plots", action="store_true", help="Generate Monte Carlo distribution plots next to the CSV.")

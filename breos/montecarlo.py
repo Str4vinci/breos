@@ -28,9 +28,11 @@ import signal
 from contextlib import nullcontext
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field, replace
+from itertools import pairwise
 from multiprocessing import Pool
 from pathlib import Path
-from typing import Any, Callable, Sequence, cast
+from statistics import NormalDist
+from typing import Any, Callable, Mapping, Sequence, cast
 
 import numpy as np
 import pandas as pd
@@ -62,7 +64,7 @@ from breos.battery import (
 )
 from breos.degradation.results import used_battery_provenance
 from breos.dispatch_instructions import DispatchInstructions
-from breos.economics import PriceFactors, projection_rates_record, resolve_escalation_rates
+from breos.economics import CostFactors, PriceFactors, projection_rates_record, resolve_escalation_rates
 from breos.exceedance import yield_exceedance
 from breos.execution import (
     aggregate_jit_cache_states,
@@ -130,7 +132,12 @@ _OPTIONAL_UNCERTAINTIES = (
     "export_price_uncertainty",
     "load_level_uncertainty",
     "import_price_growth_uncertainty",
+    "investment_uncertainty",
+    "om_uncertainty",
 )
+# Standard deviations from the middle to the 10 % and 90 % points of a normal distribution.
+_P90_SIGMAS = NormalDist().inv_cdf(0.9)
+PATH_PRICES = ("import", "export")
 # A larger setting is most likely meant in percent.
 MAX_PRICE_GROWTH_UNCERTAINTY = 0.1
 # Keeps the price above 0 in every year.
@@ -164,6 +171,71 @@ _VEHICLE_COMPARISON_METRICS = (
     "vehicle_benefit_npv",
     "vehicle_benefit_comparable",
 )
+
+
+@dataclass(frozen=True)
+class PricePath:
+    """A projection of the import or the export price that a study follows.
+
+    ``central``, ``low`` and ``high`` are multiples of the configured price,
+    without inflation, at the ends of the project ``years`` listed. Year 1 has
+    the configured price, the years between are interpolated, and the last
+    multiple stays. ``low`` and ``high``, given together or not at all, are
+    the 10 % and the 90 % point of the runs in each of these years. Without
+    them every run follows ``central``. ``source`` is kept in the provenance.
+    """
+
+    price: str
+    years: Sequence[int]
+    central: Sequence[float]
+    low: Sequence[float] | None = None
+    high: Sequence[float] | None = None
+    source: str | None = None
+
+    def __post_init__(self) -> None:
+        for name in ("years", "central", "low", "high"):
+            if getattr(self, name) is not None:
+                object.__setattr__(self, name, tuple(getattr(self, name)))
+        where = f"montecarlo.price_path for {self.price!r}"
+        if self.price not in PATH_PRICES:
+            raise ValueError(f"montecarlo.price_path: price must be 'import' or 'export', got {self.price!r}")
+        if (self.low is None) != (self.high is None):
+            raise ValueError(f"{where}: give low and high together, or neither")
+        if not self.years or any(int(year) != year or year < 2 for year in self.years):
+            raise ValueError(f"{where}: years must be whole project years from 2; year 1 has the configured price")
+        if any(later <= earlier for earlier, later in pairwise(self.years)):
+            raise ValueError(f"{where}: years must rise")
+        bands = [band for band in (self.low, self.central, self.high) if band is not None]
+        if any(len(band) != len(self.years) for band in bands):
+            raise ValueError(f"{where}: central, low and high need one number for each of the {len(self.years)} years")
+        for point in zip(*bands, strict=True):
+            if not all(math.isfinite(value) and value >= 0.0 for value in point) or sorted(point) != list(point):
+                raise ValueError(f"{where}: needs finite numbers with 0 <= low <= central <= high, got {point}")
+            if self.price == "import" and not min(point) > 0.0:
+                raise ValueError(f"{where}: an import price must stay above 0")
+
+    @property
+    def has_range(self) -> bool:
+        return self.low is not None
+
+    def ratios(self, place: float, years: int) -> np.ndarray:
+        """The multiple of the configured price in project years 1 to ``years``, without inflation.
+
+        ``place`` is where the run stands in the range, in standard
+        deviations: 0 is ``central``, and ±1.28 are ``high`` and ``low``.
+        """
+
+        def every_year(band: Sequence[float]) -> np.ndarray:
+            return np.interp(np.arange(1, years + 1), (1, *self.years), (1.0, *band))
+
+        central = every_year(self.central)
+        edge = self.low if place < 0.0 else self.high
+        if edge is None or place == 0.0:
+            return central
+        share = abs(place) / _P90_SIGMAS
+        if self.price == "import":
+            return central * (every_year(edge) / central) ** share
+        return np.maximum(central + share * (every_year(edge) - central), 0.0)
 
 
 @dataclass(frozen=True)
@@ -211,12 +283,30 @@ class MonteCarloSettings:
     # price that a trajectory draws once and keeps: 0.01 is one point a year.
     # None or 0 leaves it out. Not with ``import_price_uncertainty``.
     import_price_growth_uncertainty: float | None = None
+    # Standard deviations of the logarithm of one factor on the investment of
+    # day one, and of one on the yearly operation cost. Each has the mean 1,
+    # is drawn once for a trajectory and kept. None or 0 leaves it out.
+    investment_uncertainty: float | None = None
+    om_uncertainty: float | None = None
+    # Projections of the import and the export price, one of each at most, as
+    # PricePath objects or tables with its fields.
+    price_path: Sequence[PricePath] = ()
+
+    @property
+    def draws_for_a_run(self) -> bool:
+        """Whether a trajectory draws something of its own that it keeps, apart from the PV model factor."""
+        return any(getattr(self, name) for name in _OPTIONAL_UNCERTAINTIES) or any(
+            path.has_range for path in self.price_path
+        )
 
     @property
     def uncertain_prices(self) -> bool:
         """Whether each trajectory has prices of its own."""
         return bool(
-            self.import_price_uncertainty or self.export_price_uncertainty or self.import_price_growth_uncertainty
+            self.import_price_uncertainty
+            or self.export_price_uncertainty
+            or self.import_price_growth_uncertainty
+            or self.price_path
         )
 
     def __post_init__(self) -> None:
@@ -236,14 +326,32 @@ class MonteCarloSettings:
             value = getattr(self, name)
             if value is not None and not (math.isfinite(value) and value >= 0.0):
                 raise ValueError(f"{name} must be a finite, non-negative number or None")
+        for name in ("investment_uncertainty", "om_uncertainty"):
+            if (getattr(self, name) or 0.0) > 1.0:
+                raise ValueError(f"{name} is a fraction, at most 1; 0.1 is 10 %")
+        paths = tuple(PricePath(**path) if isinstance(path, Mapping) else path for path in self.price_path)
+        object.__setattr__(self, "price_path", paths)
+        if len({path.price for path in paths}) < len(paths):
+            raise ValueError("montecarlo.price_path: give one path for 'import' and one for 'export' at most")
+        for price, names in (
+            ("import", ("import_price_uncertainty", "import_price_growth_uncertainty")),
+            ("export", ("export_price_uncertainty",)),
+        ):
+            for name in names:
+                if getattr(self, name) and any(path.price == price for path in paths):
+                    raise ValueError(
+                        f"{name} and a price_path for {price!r} both say how the price can move; set one. "
+                        "A path has its range in low and high"
+                    )
         if self.price_correlation is not None and not -1.0 <= self.price_correlation <= 1.0:
             raise ValueError("price_correlation must be from -1 to 1")
-        if bool(self.import_price_uncertainty and self.export_price_uncertainty) != (
+        two_ranges = sum(path.has_range for path in paths) == 2
+        if (bool(self.import_price_uncertainty and self.export_price_uncertainty) or two_ranges) != (
             self.price_correlation is not None
         ):
             raise ValueError(
                 "price_correlation, from -1 to 1, is needed with both import_price_uncertainty and "
-                "export_price_uncertainty, and only then"
+                "export_price_uncertainty, or with low and high in both price paths, and only then"
             )
         if self.import_price_growth_uncertainty and self.import_price_uncertainty:
             raise ValueError(
@@ -365,6 +473,45 @@ def _sample_import_price_growth(settings: MonteCarloSettings, run_idx: int, entr
     rng = np.random.default_rng(np.random.SeedSequence(entropy, spawn_key=(run_idx, 4)))
     drawn = growth + float(rng.normal(0.0, settings.import_price_growth_uncertainty or 0.0))
     return max(drawn, _LOWEST_PRICE_GROWTH)
+
+
+def _follow_price_paths(
+    factors: PriceFactors, settings: MonteCarloSettings, run_idx: int, entropy: int | None, cfg: Mapping[str, Any]
+) -> PriceFactors:
+    """``factors`` with those of the prices that follow a projection.
+
+    A run draws one place in the range of each and keeps it, from its own
+    stream, ``SeedSequence(entropy, spawn_key=(run_idx, 5))``.
+    """
+    places = {"import": 0.0, "export": 0.0}
+    if entropy is not None:
+        rng = np.random.default_rng(np.random.SeedSequence(entropy, spawn_key=(run_idx, 5)))
+        first, own = rng.standard_normal(2)
+        correlation = settings.price_correlation or 0.0
+        places = {"import": first, "export": correlation * first + math.sqrt(1.0 - correlation**2) * own}
+    years = len(factors.imports)
+    for path in settings.price_path:
+        ratios = path.ratios(float(places[path.price]), years)
+        if path.price == "import":
+            # The valuation raises the import price by inflation.
+            factors = factors._replace(imports=ratios)
+        else:
+            factors = factors._replace(exports=ratios * (1.0 + cfg["inflation_rate"]) ** np.arange(years, dtype=float))
+    return factors
+
+
+def _sample_cost_factors(settings: MonteCarloSettings, run_idx: int, entropy: int) -> CostFactors:
+    """One trajectory's lasting factors on the investment and the operation cost, each with the mean 1."""
+    rng = np.random.default_rng(np.random.SeedSequence(entropy, spawn_key=(run_idx, 3)))
+    investment, operation = (
+        math.exp(sigma * draw - sigma**2 / 2.0)
+        for sigma, draw in zip(
+            (settings.investment_uncertainty or 0.0, settings.om_uncertainty or 0.0),
+            rng.standard_normal(2),
+            strict=True,
+        )
+    )
+    return CostFactors(investment, operation)
 
 
 def _sample_load_level(settings: MonteCarloSettings, run_idx: int, entropy: int) -> float:
@@ -730,19 +877,42 @@ def _reject_several_tariffs(cfg: dict[str, Any]) -> None:
             )
 
 
+def _reject_uncertain_costs(resolved: ResolvedAppConfig, settings: MonteCarloSettings) -> None:
+    """Refuse what would read a trajectory's investment or operation cost elsewhere than in its valuation."""
+    for name in ("investment_uncertainty", "om_uncertainty"):
+        if getattr(settings, name) and resolved.vehicle is not None:
+            raise ValueError(f"{name} is not supported with [vehicle] yet")
+    if settings.investment_uncertainty and (resolved.cfg["support"] or resolved.cfg["loan"]):
+        raise ValueError(
+            "investment_uncertainty is not supported with [[support]] or [loan], whose amounts are those of one "
+            "investment"
+        )
+
+
 def _reject_uncertain_prices(resolved: ResolvedAppConfig, settings: MonteCarloSettings) -> None:
     """Refuse what would read a trajectory's prices elsewhere than in its valuation."""
+    _reject_uncertain_costs(resolved, settings)
     if not settings.uncertain_prices:
         return
+    reference = resolved.reference_tariff
+    for path in settings.price_path:
+        if path.price == "export":
+            own = "sell_price_inflation" if resolved.cfg["sell_price_inflation"] else None
+        elif reference is not None and reference.import_price_escalation is not None:
+            own = "reference_tariff.import_price_escalation"
+        else:
+            own = None if resolved.cfg["import_price_escalation"] is None else "import_price_escalation"
+        if own is not None:
+            raise ValueError(f"a price_path for {path.price!r} gives the growth of that price; remove {own}")
     if resolved.cfg["battery_replacement_decision"] == "economic":
         raise ValueError(
-            "import_price_uncertainty, export_price_uncertainty and import_price_growth_uncertainty are not supported with "
-            "battery_replacement_decision = 'economic': the decision would know the prices of later years"
+            "import_price_uncertainty, export_price_uncertainty, import_price_growth_uncertainty and price_path are not "
+            "supported with battery_replacement_decision = 'economic': the decision would know the prices of later years"
         )
     if resolved.vehicle is not None:
         raise ValueError(
-            "import_price_uncertainty, export_price_uncertainty and import_price_growth_uncertainty are not supported "
-            "with [vehicle] yet"
+            "import_price_uncertainty, export_price_uncertainty, import_price_growth_uncertainty and price_path are not "
+            "supported with [vehicle] yet"
         )
 
 
@@ -1115,6 +1285,7 @@ def _simulate_trajectory(
     entropy: int | None = None,
     load_level: float | None = None,
     import_price_growth: float | None = None,
+    cost_factors: CostFactors | None = None,
     *,
     record_restart: bool = False,
     saved: RestartRecord | None = None,
@@ -1125,8 +1296,9 @@ def _simulate_trajectory(
     ``pv_model_factor`` scales the trajectory's PV in every year: a model
     bias persists, unlike the weather. ``price_factors`` multiplies the
     escalated prices of each year, ``import_price_growth`` is the growth they
-    follow, for the metrics, and ``load_level`` multiplies the load of every
-    year; None leaves each out. ``entropy``, what these were drawn from, goes
+    follow, for the metrics, ``load_level`` multiplies the load of every
+    year, and ``cost_factors`` the investment and the operation cost; None
+    leaves each out. ``entropy``, what these were drawn from, goes
     into the restart record. ``record_restart`` adds the packed
     restart record to the metrics. With ``saved``, the record of the run over
     as many years or fewer, only the years that the horizon, or the
@@ -1238,14 +1410,16 @@ def _simulate_trajectory(
 
     # From the rows alone unless the study keeps the years or the frames have
     # to value them; both give the same figures.
-    rows_value = value_year_rows_only(cfg, resolved, projection, price_factors) if projection.year_rows else None
+    rows_value = (
+        value_year_rows_only(cfg, resolved, projection, price_factors, cost_factors) if projection.year_rows else None
+    )
     trajectory = None
     if rows_value is not None:
         money, terminal = rows_value.money, rows_value.terminal_health
     else:
         if vehicle_result is None:
             projection = projection.with_frame()
-            value = value_projection(cfg, resolved, projection, price_factors)
+            value = value_projection(cfg, resolved, projection, price_factors, cost_factors)
         money, terminal = money_from_frames(value.yearly_df, value.cost_projection), value.terminal_health
         if settings.collect_yearly:
             trajectory = value.yearly_df.merge(
@@ -1314,6 +1488,10 @@ def _simulate_trajectory(
         metrics["load_level"] = load_level
     if import_price_growth is not None:
         metrics["import_price_growth"] = import_price_growth
+    if settings.investment_uncertainty and cost_factors is not None:
+        metrics["investment_factor"] = cost_factors.investment
+    if settings.om_uncertainty and cost_factors is not None:
+        metrics["om_factor"] = cost_factors.operation
     metrics.update(_owner_metrics(cfg, money))
     if terminal is not None:
         metrics["_terminal_value_provenance"] = terminal.provenance
@@ -1363,6 +1541,8 @@ def _summarize(runs: pd.DataFrame) -> dict[str, dict[str, float]]:
         "final_export_price_factor",
         "load_level",
         "import_price_growth",
+        "investment_factor",
+        "om_factor",
     ):
         if col not in runs.columns:
             continue
@@ -1492,7 +1672,7 @@ def _run_trajectory_index(
     rng = np.random.default_rng(np.random.SeedSequence(settings.seed, spawn_key=(run_idx,)))
     if saved_record is None:
         saved, pv_model_factor = None, _sample_pv_model_factor(settings, run_idx)
-        entropy = _run_entropy(settings) if settings.uncertain_prices or settings.load_level_uncertainty else None
+        entropy = _run_entropy(settings) if settings.draws_for_a_run else None
     else:
         # From the record and not drawn again, so a study without a seed keeps its draws too.
         saved = unpack_record(saved_record)
@@ -1500,17 +1680,24 @@ def _run_trajectory_index(
         pv_model_factor, rng.bit_generator.state = saved.sampling["pv_model_factor"], saved.sampling["generator"]
         entropy = saved.sampling.get("price_entropy")
     price_factors = load_level = import_price_growth = None
-    if entropy is not None and settings.uncertain_prices:
-        price_factors = _sample_price_factors(settings, run_idx, entropy, study.years_per_run)
-        if settings.import_price_growth_uncertainty:
+    if settings.uncertain_prices:
+        ones = np.ones(study.years_per_run)
+        price_factors = PriceFactors(ones, ones)
+        if entropy is not None:
+            price_factors = _sample_price_factors(settings, run_idx, entropy, study.years_per_run)
+        if entropy is not None and settings.import_price_growth_uncertainty:
             growth = resolve_escalation_rates(study.cfg["inflation_rate"], study.cfg["import_price_escalation"])[
                 "import_price_escalation"
             ]
             import_price_growth = _sample_import_price_growth(settings, run_idx, entropy, growth)
             ratio = (1.0 + import_price_growth) / (1.0 + growth)
             price_factors = price_factors._replace(imports=ratio ** np.arange(study.years_per_run, dtype=float))
+        price_factors = _follow_price_paths(price_factors, settings, run_idx, entropy, study.cfg)
     if entropy is not None and settings.load_level_uncertainty:
         load_level = _sample_load_level(settings, run_idx, entropy)
+    cost_factors = None
+    if entropy is not None and (settings.investment_uncertainty or settings.om_uncertainty):
+        cost_factors = _sample_cost_factors(settings, run_idx, entropy)
     metrics, trajectory = _simulate_trajectory(
         study,
         rng,
@@ -1519,6 +1706,7 @@ def _run_trajectory_index(
         entropy=entropy,
         load_level=load_level,
         import_price_growth=import_price_growth,
+        cost_factors=cost_factors,
         record_restart=record_restart,
         saved=saved,
         new_end_of_life_rule=new_end_of_life_rule,
@@ -1567,11 +1755,15 @@ def _restart_header(
     left_out += [name for name in _OPTIONAL_UNCERTAINTIES if not getattr(settings, name)]
     if settings.price_correlation is None:
         left_out.append("price_correlation")
+    if not settings.price_path:
+        left_out.append("price_path")
+    # Where a projection comes from changes no number.
+    compared = asdict(replace(settings, price_path=tuple(replace(path, source=None) for path in settings.price_path)))
     config = {
         **{key: value for key, value in cfg.items() if key != "projection_years"},
         "study": "Monte Carlo",
         "montecarlo": {
-            **{key: value for key, value in asdict(settings).items() if key not in left_out},
+            **{key: value for key, value in compared.items() if key not in left_out},
             "years_per_run": years_per_run,
         },
         # A module can be registered under any name, so its values are compared too.
@@ -1986,6 +2178,27 @@ def run_montecarlo(
                     ),
                 }
                 if settings.load_level_uncertainty
+                else {}
+            ),
+            **(
+                {
+                    "price_path_model": (
+                        "multiples of the configured price, without inflation; one normal draw for each run and price, "
+                        "kept for all years, is the run's place between low (10 % of the runs) and high (90 %)"
+                    ),
+                    "price_path_random_stream": (
+                        "numpy.random.SeedSequence(base_seed, spawn_key=(zero_based_run_index, 5))"
+                    ),
+                }
+                if settings.price_path
+                else {}
+            ),
+            **(
+                {
+                    "cost_model": "one log-normal draw with mean 1 for each run and cost, kept for all years",
+                    "cost_random_stream": "numpy.random.SeedSequence(base_seed, spawn_key=(zero_based_run_index, 3))",
+                }
+                if settings.investment_uncertainty or settings.om_uncertainty
                 else {}
             ),
             "execution": execution,

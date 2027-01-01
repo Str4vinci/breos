@@ -16,9 +16,13 @@ settings, the outputs and the reuse of one weather file across designs.
 
    breos.montecarlo.run_montecarlo
    breos.montecarlo.MonteCarloSettings
+   breos.montecarlo.PricePath
    breos.montecarlo.MonteCarloResult
    breos.montecarlo.build_year_cache
    breos.montecarlo.MonteCarloYearCache
+   breos.montecarlo_statistics.sampling_limits
+   breos.montecarlo_statistics.compare_runs
+   breos.montecarlo_statistics.RunComparison
    breos.exceedance.yield_exceedance
    breos.exceedance.YieldExceedance
 ```
