@@ -1453,12 +1453,12 @@ def build_parser() -> argparse.ArgumentParser:
     mc.add_argument(
         "--investment-uncertainty",
         type=float,
-        help="Standard deviation, as a fraction, of one factor on the investment that each run draws once.",
+        help="Standard deviation of the logarithm of one factor on the investment that each run draws once; 0.1 is about 10 %%.",
     )
     mc.add_argument(
         "--om-uncertainty",
         type=float,
-        help="Standard deviation, as a fraction, of one factor on the yearly operation cost that each run draws once.",
+        help="Standard deviation of the logarithm of one factor on the yearly operation cost that each run draws once; 0.1 is about 10 %%.",
     )
     mc.add_argument(
         "--load-distribution",

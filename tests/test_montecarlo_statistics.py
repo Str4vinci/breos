@@ -91,6 +91,31 @@ def test_a_system_equals_itself(study):
     assert compared.statistics.loc["second_higher", "value"] == 0.0
 
 
+def test_the_same_settings_written_in_another_way(study):
+    paths = [{"price": "import", "years": [3], "central": [1.1]}, {"price": "export", "years": [3], "central": [0.5]}]
+    tax = {"rate": 0.2}
+    first = study(
+        {**CONFIG, "export_tax": tax, "montecarlo": {"n_procs": 1}}, import_price_uncertainty=None, price_path=paths
+    )
+    second = study(
+        {**CONFIG, "export_tax": {**tax, "free_income": 0}, "montecarlo": {"n_procs": 2}},
+        import_price_uncertainty=0,
+        om_uncertainty=0,
+        price_path=[{**path, "source": "a report"} for path in reversed(paths)],
+    )
+    assert (breos.compare_runs(first, second).difference == 0.0).all()
+
+
+def test_the_price_of_battery_export_is_no_part_of_the_system(study):
+    def sells(price, **extra):
+        return study({**TARIFF, "export": {"prices": {"all": price}}, **extra})
+
+    with pytest.raises(ValueError, match="export.prices"):
+        breos.compare_runs(sells(0.15), sells(0.30))
+    shared = {"reference_tariff": REFERENCE}
+    assert breos.compare_runs(sells(0.15, **shared), sells(0.30, **shared)).difference.gt(0.0).all()
+
+
 def test_what_belongs_to_the_system_may_differ(study):
     first = study({**CONFIG, "reference_tariff": REFERENCE})
     others = [

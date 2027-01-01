@@ -885,6 +885,8 @@ def resolve_optimization_config(config: Mapping[str, Any], *, battery_kwh: float
         )
     for key in ("emissions", "tariff", "reference_tariff", "smart_charging", "export", "support", "loan", "export_tax"):
         resolved.setdefault(key, None)
+    if resolved["export_tax"]:
+        resolved["export_tax"].setdefault("free_income", 0.0)
     _check_financing(resolved)
     return resolved
 

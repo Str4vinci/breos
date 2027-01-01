@@ -65,6 +65,7 @@ def test_a_path_passes_through_its_points():
     assert path.ratios(-5.0, 7).min() == 0.0
     ratios = PricePath(**IMPORT).ratios(-5.0, 5)
     assert 0.0 < ratios[-1] == pytest.approx(1.1 * (0.8 / 1.1) ** (5.0 / 1.2815515655446004))
+    assert repr(PricePath("import", [3.0], [1])) == repr(PricePath("import", (3,), (1.0,)))
     np.testing.assert_allclose(PricePath("import", (3,), (1.2,)).ratios(2.0, 4), [1.0, 1.1, 1.2, 1.2])
 
 

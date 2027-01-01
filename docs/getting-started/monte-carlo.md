@@ -356,12 +356,13 @@ Before you have a quote, the price of the system is uncertain too:
 
 ```toml
 [montecarlo]
-investment_uncertainty = 0.10   # 10 %
+investment_uncertainty = 0.10   # about 10 %
 om_uncertainty = 0.20
 ```
 
 Each run draws one factor for the investment of day one and one for the yearly
-operation cost, and keeps them. Their mean is 1, and they are never negative. The
+operation cost, and keeps them. The settings are the standard deviations of their
+logarithms. The mean of each factor is 1, and it is never negative. The
 factors are in the runs CSV as `investment_factor` and `om_factor`. They reach the
 savings, the payback, the yearly return and the LCOE. Replacements that are bought later
 keep their price.
@@ -380,12 +381,12 @@ print(breos.sampling_limits(result))
 ```
 
 It gives the mean, P10, P50, P90 and the share of runs with a loss
-(`negative_probability`), each with a `low` and a `high`: in 19 of 20 studies like yours,
-the result of endless runs lies between them. `breos montecarlo --sampling-error` prints
+(`negative_probability`), each with a `low` and a `high`: in about 19 of 20 studies like
+yours, the result of endless runs lies between them. `breos montecarlo --sampling-error` prints
 the same table. If no run of 100 ends with a loss, the chance of one can still be up to
 3.7 %. P10 and P90 need at least 36 runs for both limits.
 
-Four times as many runs halve the distance. 1000 to 2000 runs are enough for most
+Four times as many runs about halve the distance. 1000 to 2000 runs are enough for most
 decisions. The limits cover the number of runs only. They say nothing about whether your
 assumptions are right.
 
@@ -407,9 +408,10 @@ print(compared.statistics)
 and the share of runs in which the second is higher (`second_higher`) or `equal`, all with
 their sampling limits. `difference` has the value of each run.
 
-- The studies may differ in the PV system, the battery, the inverters, smart charging,
+- The studies may differ in the PV system and its model settings, the battery, the inverters, smart charging,
   the equipment costs, support and a loan. If anything else differs, such as the use, the
-  location, an interest rate or the prices, `compare_runs` refuses and names it.
+  location, an interest rate or the prices, `compare_runs` refuses and names it. Two
+  systems that both sell from their battery need the same `[export].prices`.
 - To compare tariffs, give both studies the same
   [`[reference_tariff]`](configuration.md#no-system-reference-tariff), so that the home
   without the system pays the same in both.

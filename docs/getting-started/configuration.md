@@ -1897,8 +1897,8 @@ free_income = 400    # a year, in the currency of the run; 0 by default
 
 Each year the tax is `rate` times the export income above `free_income`. It raises the
 yearly cost of the system, so it is in the savings, the payback and the yearly return,
-and the financial rows show it as `export_tax`. The LCOE does not change, since it
-does not count the export income either.
+and the financial rows show it as `export_tax`. The LCOE does not count it, as it does
+not count the export income.
 
 - `rate` depends on your other income. Where only a part of the export income is
   taxable, multiply by that part: 22 % on 85 % of the income is `0.187`.

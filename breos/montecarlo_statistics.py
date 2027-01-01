@@ -31,13 +31,16 @@ _KEYS_COMPARED_ELSEWHERE = frozenset(
         "execution_backend",
         "export",
         "export_emissions_factor_gco2_kwh",
+        "export_tax",
         "import_price_escalation",
         "load_profile_file",
         "loan",
+        "montecarlo",
         "om_escalation",
         "projection_years",
         "start_date",
         "support",
+        "sweep",
         "tariff",
         "timeseries_pv_stages",
     }
@@ -141,7 +144,12 @@ def _conditions(result: MonteCarloResult) -> dict[str, Any]:
     settings = record["settings"]
     weather = record["runtime_weather"]
     conditions: dict[str, Any] = {
-        **{f"montecarlo.{key}": value for key, value in settings.items() if key not in _SETTINGS_WITHOUT_EFFECT},
+        **{
+            # None and 0 both leave an uncertainty out.
+            f"montecarlo.{key}": None if key.endswith(("_uncertainty", "_uncertainty_pct")) and not value else value
+            for key, value in settings.items()
+            if key not in _SETTINGS_WITHOUT_EFFECT
+        },
         "years_per_run": settings["years_per_run"] or config["projection_years"],
         **{
             key: value
@@ -149,8 +157,8 @@ def _conditions(result: MonteCarloResult) -> dict[str, Any]:
             if key not in _SYSTEM_KEYS and key not in _KEYS_COMPARED_ELSEWHERE
         },
         **{
-            key: record["economics"][key]
-            for key in ("import_price_escalation", "export_price_escalation", "om_escalation")
+            key: record["economics"].get(key)
+            for key in ("import_price_escalation", "export_price_escalation", "om_escalation", "export_tax")
         },
         "the weather file": {
             **weather,
@@ -172,7 +180,8 @@ def _conditions(result: MonteCarloResult) -> dict[str, Any]:
                 getattr(costs, name) for name in ("electricity_cost", "electricity_sold_cost", "daily_power_cost")
             ]
     conditions["montecarlo.price_path"] = [
-        {key: value for key, value in path.items() if key != "source"} for path in settings["price_path"]
+        {key: value for key, value in path.items() if key != "source"}
+        for path in sorted(settings["price_path"], key=lambda path: path["price"])
     ]
     return {name: _plain(value) for name, value in conditions.items()}
 
@@ -204,6 +213,11 @@ def compare_runs(first: MonteCarloResult, second: MonteCarloResult, metric: str 
         raise ValueError("compare_runs does not support [vehicle] yet")
     left, right = _conditions(first), _conditions(second)
     different = sorted(name for name in left.keys() | right.keys() if left.get(name) != right.get(name))
+    if first.provenance["resolved_config"].get("reference_tariff") is None:
+        # A system that sells nothing from its battery needs no price for it.
+        sold = [(result.provenance["resolved_config"].get("export") or {}).get("prices") for result in (first, second)]
+        if None not in sold and _plain(sold[0]) != _plain(sold[1]):
+            different.append("export.prices")
     if different:
         raise ValueError(f"the studies must differ in the system alone, and they also differ in {', '.join(different)}")
     before, after = _finite_values(first, metric), _finite_values(second, metric)

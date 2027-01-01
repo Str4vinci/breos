@@ -3988,7 +3988,7 @@ def _validate_economics(cfg: dict[str, Any]) -> None:
     if cfg["loan"] is not None:
         cfg["loan"] = LOAN_TABLE.validate(cfg["loan"])
     if cfg.get("export_tax") is not None:
-        cfg["export_tax"] = EXPORT_TAX_TABLE.validate(cfg["export_tax"])
+        cfg["export_tax"] = {"free_income": 0.0, **EXPORT_TAX_TABLE.validate(cfg["export_tax"])}
         for key in ("vehicle", "period"):
             if cfg.get(key) is not None:
                 raise ValueError(f"'export_tax' is not supported with [{key}] yet")

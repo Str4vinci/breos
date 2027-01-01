@@ -213,6 +213,11 @@ class PricePath:
                 raise ValueError(f"{where}: needs finite numbers with 0 <= low <= central <= high, got {point}")
             if self.price == "import" and not min(point) > 0.0:
                 raise ValueError(f"{where}: an import price must stay above 0")
+        # A restart file compares them as text, where 1 and 1.0 differ.
+        object.__setattr__(self, "years", tuple(int(year) for year in self.years))
+        for name in ("central", "low", "high"):
+            if getattr(self, name) is not None:
+                object.__setattr__(self, name, tuple(float(value) for value in getattr(self, name)))
 
     @property
     def has_range(self) -> bool:
