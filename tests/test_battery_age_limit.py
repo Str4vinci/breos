@@ -18,6 +18,7 @@ from breos.battery import BatteryConfig, simulate_energy_balance
 from breos.degradation.history import BatteryHistory
 from breos.montecarlo import MonteCarloSettings, run_montecarlo
 from breos.optimization_config import resolve_optimization_config
+from tests.backend_parity import needs_numba
 from tests.test_app_replacement_control import _design_inputs, _optimizer_app, _optimizer_design, serve_app_inputs
 from tests.test_compiled_battery_span import _assert_identical, _inputs, _run
 from tests.test_replacement_settings import APP, OPTIMIZER
@@ -205,3 +206,71 @@ def test_years_of_any_length_add_up_to_the_age():
             initial_degradation_state=state,
         )
     assert isinstance(load, pd.DataFrame) and state["pack_age_years"] == 1.0
+
+
+def _aged(years: float) -> dict:
+    """The state of a pack that is ``years`` old, whatever it did."""
+    state = _run(BatteryConfig(nominal_energy_wh=5000), 3, "h", "python", finalize_degradation=False)[-1]
+    return {**state, "pack_age_years": years}
+
+
+def _first_crossing(config, state, steps):
+    pv, load, temperature = _inputs(367, "h")
+    run = simulate_energy_balance(
+        pv[:steps],
+        load[:steps],
+        config,
+        freq="h",
+        temperature_series=temperature[:steps],
+        return_degradation_state=True,
+        initial_degradation_state=state,
+    )
+    events = run[4].attrs["end_of_life_events"]
+    return (events[0]["step"] + 1 if events else None), run[-1]
+
+
+def test_a_used_pack_is_never_replaced_before_its_limit():
+    # In a leap year, 1/365 of a year is a little more than a day: the first close at or past the limit is the second.
+    config = BatteryConfig(nominal_energy_wh=5000, eol_percentage=GOOD_HEALTH, lifetime_years=1)
+    assert _first_crossing(config, _aged(364 / 365), 8784)[0] == 48
+    assert _first_crossing(config, _aged(364 / 365), 8760)[0] == 24
+
+
+@pytest.mark.parametrize("steps", [8759, 8760, 8761, 8784])
+def test_a_year_of_local_time_is_one_year(steps):
+    config = BatteryConfig(nominal_energy_wh=5000, eol_percentage=GOOD_HEALTH, lifetime_years=2)
+    first, state = _first_crossing(config, None, steps)
+    assert first is None and state["pack_age_years"] == 1.0
+    assert _first_crossing(config, state, steps)[0] == steps
+
+
+def test_a_limit_just_ahead_is_still_reported():
+    config = BatteryConfig(
+        nominal_energy_wh=5000, eol_percentage=GOOD_HEALTH, lifetime_years=1, enable_replacement=False
+    )
+    assert _first_crossing(config, _aged(1 - 0.4 / 8760), 72)[0] == 24
+    assert _first_crossing(config, _aged(1.0), 72)[0] is None
+
+
+@needs_numba
+@pytest.mark.parametrize("rule", [{}, {"enable_replacement": False, "skipped_replacement_action": "retire"}])
+def test_the_compiled_vehicle_and_planner_days_stop_at_the_age_limit(rule):
+    from tests import test_planner_span, test_vehicle_span
+
+    battery = {"lifetime_years": 1, **rule}
+    state = _aged(1 - 10 / 365)
+    scenario = test_planner_span._busy("2024-06-01T00:00Z", 24, "h", "UTC")
+    runs = {
+        backend: (
+            test_vehicle_span._run(battery, {}, freq="h", backend=backend, initial_degradation_state=state),
+            test_planner_span._run(scenario, backend, battery=battery, initial_degradation_state=state),
+        )
+        for backend in ("python", "numba")
+    }
+    for python, compiled in zip(*runs.values(), strict=True):
+        (event,) = compiled.aging.end_of_life_events
+        assert (event.step, event.trigger) == (239, "age")
+        assert repr(compiled.aging) == repr(python.aging)
+        pd.testing.assert_frame_equal(
+            compiled.buffers.to_frame(compiled.rng), python.buffers.to_frame(python.rng), check_exact=True
+        )

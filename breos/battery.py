@@ -163,6 +163,8 @@ class BatteryConfig:
     applies to both. Age counts from installation, plus a used pack's past: a
     span of 365 or 366 days is one year, so a limit falls on the same date
     of a later project year, and any other span counts 365 days to a year.
+    A span continued from a pack past the limit takes the crossing as recorded
+    by the span before, so keep one limit for all spans of a horizon.
     It is no result of the ageing model, which covers capacity only.
 
     ``allow_terminal_replacement`` decides whether the end-of-life check at
@@ -1360,8 +1362,8 @@ class _AgingState:
     day_start_t_cell: float
     # The step the installed pack entered service before, counted from the
     # span's first; negative by the age it brings, None when that is unknown.
-    # And the steps of one year.
-    pack_start_step: Optional[int] = 0
+    # A used pack's need not be a whole step. And the steps of one year.
+    pack_start_step: Optional[float] = 0.0
     year_steps: int = 1
     # True once the installed pack is in service past its end of life
     # without a replacement, so the crossing is recorded once.
@@ -1374,7 +1376,7 @@ class _AgingState:
 
     def install(self, step: int, age_years: Optional[float]) -> None:
         """Date a pack that enters service before ``step`` at ``age_years``, None when unknown."""
-        self.pack_start_step = None if age_years is None else step - round(age_years * self.year_steps)
+        self.pack_start_step = None if age_years is None else step - age_years * self.year_steps
 
     def pack_age_years(self, steps: int) -> Optional[float]:
         """The installed pack's age after the span's first ``steps``, None when unknown."""
@@ -1386,7 +1388,8 @@ class _AgingState:
             return NO_LIFETIME_STEP
         # A span with a limit starts from a pack of known age.
         assert self.pack_start_step is not None
-        return self.pack_start_step + battery_config.lifetime_years * self.year_steps
+        # The first step not before the limit. The tolerance takes up the rounding of an age carried in years.
+        return math.ceil(self.pack_start_step + battery_config.lifetime_years * self.year_steps - 1e-6)
 
     def at_lifetime(self, battery_config: BatteryConfig, steps: int) -> bool:
         """Whether the installed pack is at or past its age limit after the span's first ``steps``."""
@@ -2830,7 +2833,8 @@ def _simulate_core(
         replaced_capacity_wh=0.0,
         day_start_soc=0.0 if battery_retired else degradation_day_start_soc,
         day_start_t_cell=degradation_day_start_t_cell,
-        year_steps=n_steps if 365 <= n_steps / steps_per_day <= 366 else 365 * steps_per_day,
+        # A project year can miss or gain an hour of local time and is still one year.
+        year_steps=n_steps if round(n_steps / steps_per_day) in (365, 366) else 365 * steps_per_day,
         # A pack continued at or below its threshold crossed it in an earlier
         # span, which recorded the crossing. A fresh pack that starts there
         # crosses at its first period close.

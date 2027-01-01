@@ -224,6 +224,22 @@ def test_q2_standalone_identity_closure_and_asset_physics(community_case, offlin
         assert_bits(rows["Supplier_Import"], roof.meters[year_idx - 1].import_wh)
 
 
+def test_a_participants_battery_has_its_own_age_limit(offline_deps):
+    participant = {
+        "id": "home",
+        "annual_consumption_kwh": 3500,
+        "tariff": deepcopy(TOU),
+        "n_modules": 8,
+        "battery_kwh": 3,
+        "battery_replacement_min_remaining_years": 1.0,
+        "battery_lifetime_years": 1,
+    }
+    community = {**FREE, "projection_years": 3, "pool_participant_export": False}
+    parsed = parse_community_config({"community": community, "participants": [participant]})
+    run = run_community(parsed, deps=offline_deps)
+    assert run.sites["home"].projection.yearly_df["Replacements"].tolist() == [1, 1, 0]
+
+
 def test_q3_single_site_no_sharing_is_exactly_alone(offline_deps):
     participant = {
         "id": "alone",
