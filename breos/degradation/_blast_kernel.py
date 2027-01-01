@@ -109,6 +109,9 @@ class _UFuncObject(ctypes.Structure):
 
 def _loop_pointers(ufunc: np.ufunc) -> tuple[int, int]:
     """Function and data pointer of a ufunc's float64 loop."""
+    if not isinstance(ufunc, np.ufunc):
+        # Another object's memory must not be read as a ufunc's.
+        raise RuntimeError(f"{ufunc!r} is no numpy.ufunc")
     # The object header is 16 bytes, or more in a free-threaded build.
     struct = _UFuncObject.from_address(id(ufunc) + object.__basicsize__)
     if (struct.nin, struct.nout, struct.nargs, struct.ntypes) != (ufunc.nin, ufunc.nout, ufunc.nargs, ufunc.ntypes):
@@ -123,8 +126,10 @@ def loop_table() -> np.ndarray:
     The addresses change from one process to the next, so they are an
     argument of the kernels and never part of the compiled code on disk.
     """
-    from scipy.special import ndtr
+    from scipy import special
 
+    # SciPy 2.0 wraps the public function; this module has the ufunc itself in every version.
+    ndtr = getattr(special._ufuncs, "ndtr", special.ndtr)
     table = np.empty(_ONE + 1, dtype=np.int64)
     for row, ufunc in ((_EXP, np.exp), (_LOG, np.log), (_TANH, np.tanh), (_POWER, np.power), (_NDTR, ndtr)):
         function, data = _loop_pointers(ufunc)

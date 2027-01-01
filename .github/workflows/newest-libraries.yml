@@ -1,0 +1,39 @@
+name: Newest libraries
+
+# The tests use the versions in uv.lock and the oldest ones supported. This run
+# uses the newest numpy, pandas, SciPy and pvlib, pre-releases included, so that
+# a change in them is seen before a user meets it. It blocks no pull request.
+on:
+  schedule:
+    # The first day of each month.
+    - cron: "23 5 1 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  newest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
+
+      - name: Install the newest libraries
+        # ".dev0" lets uv choose a pre-release. The override lifts the upper
+        # limit that BREOS sets on pvlib. Numba's limit on numpy must stay:
+        # Numba does not load with a newer one.
+        run: |
+          echo 'pvlib>=0.14.0.dev0' > "$RUNNER_TEMP/newest.txt"
+          uv venv --python 3.14
+          uv pip install --override "$RUNNER_TEMP/newest.txt" -e ".[dev]" 'numpy>=2.0.dev0' 'pandas>=2.3.3.dev0' 'scipy>=1.14.dev0'
+
+      - name: Show the versions
+        run: uv pip list
+
+      - name: Run tests
+        run: uv run --no-sync pytest tests/ -q -n auto --dist loadgroup --durations=20

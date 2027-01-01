@@ -65,6 +65,8 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   limit binds. `breos.plotting.plot_load_duration` draws the load duration
   curves. `CommunityResult.peak_power` has the peaks of each site of a community
   and of all sites as one (#618).
+- BLAST ageing runs compiled with SciPy 2.0 too. Before, it fell back to the slower
+  Python code, with the same results.
 - Load files with UTC offsets are placed on the local clock about eight times
   faster when no reading lies across two local steps (#639).
 - `smart_charging.target_usable_fraction` also takes a list of twelve targets,

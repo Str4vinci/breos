@@ -226,3 +226,10 @@ def test_kernels_run_from_the_cache_on_disk(tmp_path):
         for _ in range(2)
     ]
     assert outputs[0] == outputs[1]
+
+
+def test_what_is_no_ufunc_is_never_read_as_one():
+    from breos.degradation import _blast_kernel as kernel
+
+    with pytest.raises(RuntimeError, match="is no numpy.ufunc"):
+        kernel._loop_pointers(len)

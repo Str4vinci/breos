@@ -116,6 +116,9 @@ every job in its PR is not tested again), together with a `floors` job on the lo
 dependency versions and a `no-numba` job without the optional Numba backend,
 the only job on an ordinary PR that runs the Python-backend cases
 (`-m python_backend`). The coverage job of a release PR also runs them.
+The `Newest libraries` workflow runs the suite on the first day of each month
+with the newest numpy, pandas, SciPy and pvlib, pre-releases included; start it
+by hand before a release too. It blocks nothing.
 Draft PRs run nothing until they are marked ready for review. A PR that
 changes only documentation (`docs/`, `design/`, `maintainers/`, the top-level
 Markdown files and `CITATION.cff`) runs the suite on Python 3.12, with lint,
