@@ -233,3 +233,13 @@ def test_what_is_no_ufunc_is_never_read_as_one():
 
     with pytest.raises(RuntimeError, match="is no numpy.ufunc"):
         kernel._loop_pointers(len)
+
+
+def test_a_scipy_without_the_plain_ufunc_leaves_the_days_to_the_vendored_model(monkeypatch):
+    from scipy import special
+
+    monkeypatch.delattr(special, "_ufuncs")
+    monkeypatch.setattr(special, "ndtr", lambda x: x)
+    engine = BlastEngine("lfp_gr_250ah_prismatic")
+    engine.compile_days()
+    assert engine._compiled is None

@@ -193,9 +193,10 @@ horizon. That is a statement about capacity only, and the documentation says so.
 
 `..._v3_low` and `..._v3_high` are v3 with 0.80 and 1.27 times its rate: the slowest and
 the fastest home when the rate is fitted to one home alone. With the tests as measured
-the five rates are 0.80, 0.81, 1.25, 1.27 and 1.27 times v3. Where the last tests of systems 20
-and 21 are lower limits, those two homes give no upper bound on health, so no rate of their
-own; the other three still span 0.80 to 1.27. Call it a model sensitivity range, never a
+the five rates are 0.80, 0.81, 1.25, 1.27 and 1.27 times v3. The fit of v3 itself reads the last
+tests of systems 20 and 21 as lower limits. Read that way, these two homes alone give 0.26 and
+0.19 times v3, from their earlier tests; the other three keep 0.80 to 1.27. The range uses the
+tests as measured, so a battery can also age more slowly than the slow model. Call it a model sensitivity range, never a
 confidence interval. Do not widen it with a hotter room: the homes' rates already hold
 unexplained differences in temperature.
 

@@ -793,6 +793,14 @@ def test_whole_readings_land_where_their_minutes_do(monkeypatch, timezone, freq,
     np.testing.assert_allclose(placed.iloc[:, 0], _by_minutes(stamps, values, timezone, freq), rtol=1e-12)
 
 
+def test_a_zone_offset_in_seconds_keeps_the_readings_in_their_hour():
+    # Liberia was 44 minutes and 30 seconds behind UTC until 1972. The first reading starts at local midnight.
+    stamps = pd.date_range("1970-01-01 00:44:30", periods=8760, freq="h", tz="UTC")
+    frame = pd.DataFrame({load_profiles.LOAD_COLUMN: np.r_[1000.0, np.zeros(8759)]})
+    placed = load_profiles._instants_to_wall_clock(frame, stamps, "Africa/Monrovia", "h", "file").iloc[:, 0]
+    assert placed.iloc[0] > 990 and placed.iloc[-1] < 10
+
+
 @pytest.mark.parametrize(
     ("freq", "periods", "offset", "expected"),
     [

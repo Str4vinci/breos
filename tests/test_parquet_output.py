@@ -16,7 +16,7 @@ def study(tmp_path, write_multiyear_weather):
     config = tmp_path / "config.toml"
     config.write_text(
         "".join(f"{key} = {value!r}\n" for key, value in BASE.items())
-        + f'[montecarlo]\nweather_file = "{weather}"\nn_runs = 2\nyears_per_run = 2\nseed = 1\ncollect_yearly = true\n'
+        + f'[montecarlo]\nweather_file = "{weather.as_posix()}"\nn_runs = 2\nyears_per_run = 2\nseed = 1\ncollect_yearly = true\n'
     )
     return lambda *arguments: cli.main(["montecarlo", "--config", str(config), *map(str, arguments)])
 

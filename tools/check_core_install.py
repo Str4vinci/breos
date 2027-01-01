@@ -26,6 +26,7 @@ OPTIONAL = (
     "requests_cache",
     "openmeteo_requests",
     "openpyxl",
+    "pyarrow",
 )
 # Modules that exist for one extra and say so when it is missing.
 EXTRA_ONLY = {

@@ -13,7 +13,7 @@ import numpy as np
 import pandas as pd
 
 from breos.app_config import ResolvedAppConfig, resolve_location
-from breos.app_results import _infinity_as_text
+from breos.app_results import _POWER_TOLERANCE_W, _infinity_as_text
 from breos.battery import LEDGER_SCHEMA_VERSION
 from breos.community.config import _thaw
 from breos.community.money import MONEY_SCHEMA_VERSION, AssetAccount, CommunityMoney, ParticipantAccount
@@ -135,7 +135,9 @@ def _peak_power(run: CommunityRun, accounts: Mapping[str, ParticipantAccount | A
             "Load_Peak_kW": float(load_w.max()) / 1000,
             "Import_Peak_kW": float(imported.max()) / 1000,
             "Export_Peak_kW": float(np.maximum(-exchange_w, 0.0).max()) / 1000,
-            "Import_Load_Factor": float(imported.mean() / imported.max()) if imported.max() > 0 else float("nan"),
+            "Import_Load_Factor": float(imported.mean() / imported.max())
+            if imported.max() > _POWER_TOLERANCE_W
+            else float("nan"),
         }
 
     loads, exchanges = {}, {}

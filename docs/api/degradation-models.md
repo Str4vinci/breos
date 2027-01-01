@@ -65,7 +65,8 @@ degradation_engine = "blast"
 blast_model = "lfp_gr_sonymurata_3ah"      # or "lfp_gr_250ah_prismatic"
 ```
 
-For the Porto quickstart home, with a 5 kWh battery over 20 years:
+For the Porto quickstart home, with a 5 kWh battery over 20 years and the PVGIS
+weather downloaded in July 2026:
 
 | Model | State of health, year 20, no replacement | Replacements | NPV of savings |
 | --- | ---: | ---: | ---: |
@@ -89,8 +90,9 @@ capacity late in life.
 
 `naumann_lam_field_calibrated_v3_low` and `naumann_lam_field_calibrated_v3_high`
 are the default law with the calendar rate of the slowest and of the fastest of the
-five home systems it was fitted to, each home taken alone: 0.80 and 1.27 times the
-default rate. Run all three to see how much a result depends on how well your
+five home systems it was fitted to, each home taken alone and its capacity tests
+taken as measured: 0.80 and 1.27 times the default rate. Two of the homes may have
+aged more slowly, because their last tests read low. Run all three to see how much a result depends on how well your
 battery ages. This is a model sensitivity range. It is not a confidence interval,
 because five homes cannot show how far batteries differ, and it says nothing about
 failures other than capacity loss. Cycle ageing, temperature and the replacement
@@ -108,7 +110,8 @@ calendar_model = [
 battery_eol_percentage = [0.70, 0.80]
 ```
 
-For the [quickstart](../getting-started/quickstart.md) home over 20 years:
+For the [quickstart](../getting-started/quickstart.md) home over 20 years, with the PVGIS weather
+downloaded in December 2026:
 
 | Ageing | State of health, year 20, no replacement | Replaced at 70 % | NPV of savings | Replaced at 80 % | NPV of savings |
 | --- | ---: | ---: | ---: | ---: | ---: |

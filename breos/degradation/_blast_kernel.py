@@ -129,7 +129,7 @@ def loop_table() -> np.ndarray:
     from scipy import special
 
     # SciPy 2.0 wraps the public function; this module has the ufunc itself in every version.
-    ndtr = getattr(special._ufuncs, "ndtr", special.ndtr)
+    ndtr = getattr(getattr(special, "_ufuncs", None), "ndtr", special.ndtr)
     table = np.empty(_ONE + 1, dtype=np.int64)
     for row, ufunc in ((_EXP, np.exp), (_LOG, np.log), (_TANH, np.tanh), (_POWER, np.power), (_NDTR, ndtr)):
         function, data = _loop_pointers(ufunc)
