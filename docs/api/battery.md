@@ -78,7 +78,7 @@ big = replace(cfg, nominal_energy_wh=200_000, thermal_resistance_k_per_w=None)
 
 Low-level update functions for the degradation model. The energy balance
 ages the pack once per daily degradation window, not each timestep. With the
-native engine, it calls `update_battery_soh_calendar` once per window, with that window's mean cell
+native engine, it takes one calendar step per window, with that window's mean cell
 temperature and mean absolute SOC. When resistance fade is enabled, it also
 calls the two resistance functions once per window. Its cycle step takes the
 window's cycles from an incremental rainflow counter. Use these functions directly only when reproducing or

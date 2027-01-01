@@ -48,6 +48,9 @@ CASES = {
     ),
     "resistance fade": (dict(enable_resistance_fade=True), dict(calendar_model="naumann")),
     "a calendar model with an SOC floor": (dict(), dict(calendar_model="lfp_lab_high")),
+    "Xu's equation": (dict(), dict(calendar_model="lfp_lab_xu")),
+    "no credit for shallow cycles": (dict(), dict(cycle_model="naumann_throughput")),
+    "a linear part": (dict(cycle_model="naumann_linear"), dict(cycle_model="naumann_linear")),
 }
 
 

@@ -64,6 +64,7 @@ from breos.constants import (
     RESOLUTIONS,
     SKIPPED_REPLACEMENT_ACTIONS,
 )
+from breos.degradation.native import check_resistance_fade_model
 from breos.economics import DEFAULT_DISCOUNT_RATE, DEFAULT_INFLATION_RATE, PANEL_WP_REMOVED, _is_calculated_price
 from breos.emissions import EmissionsParams
 from breos.pv.decomposition import DECOMPOSITION_MODELS
@@ -508,6 +509,8 @@ def _check_blast_model(battery: Mapping[str, Any]) -> None:
             )
     elif blast_model is not None:
         raise ValueError("battery.blast_model requires battery.degradation_engine = 'blast'")
+    elif "calendar_model" in battery:
+        check_resistance_fade_model(battery["calendar_model"], bool(battery.get("enable_resistance_fade")))
 
 
 def _check_used_batteries(battery: Mapping[str, Any]) -> None:

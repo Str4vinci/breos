@@ -45,8 +45,9 @@ def _build_vehicle_lifecycle(
             initial_calendar_seconds=float(state.get("cumulative_calendar_seconds", 0.0)),
             compiled=rainflow_kernel is not None,
         )
-    check_carried_calendar_model(state, config.calendar_model, "vehicle")
-    check_carried_cycle_model(state, config.cycle_model, "vehicle")
+    if state:
+        check_carried_calendar_model(state, config.calendar_model, "vehicle")
+        check_carried_cycle_model(state, config.cycle_model, "vehicle")
     if (
         carry is not None
         and "soh_fraction" in state

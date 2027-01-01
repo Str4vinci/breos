@@ -135,16 +135,19 @@ current, and none has a temperature term.
 `lfp_lab` with each law was compared with cycle tests of 62 cells in seven
 data sets, at 10 to 40 °C, at most 1C and up to 3700 full cycles:
 
-- A free exponent fitted to all of them comes out at 0.50, so the square
-  root holds. `naumann_linear` was fitted to two of the data sets only; use it as a
-  pessimistic check. After 5000 full cycles it takes about 4 percentage points more.
+- A free exponent fitted to all of them comes out at 0.50, the square root.
+  `naumann_linear` was fitted to two of the data sets only, without three cells
+  tested in the cold. It takes less than `naumann` up to about 1400 full cycles and
+  about 4 percentage points more after 5000: use it as a check for heavy use.
 - `naumann` underestimates the shallow cycles of the newer 40 and 280 Ah
-  cells (20 to 60 % depth, about 24 °C): it predicts 0.9 to 2.1 points less than the 4.5
-  to 8.7 points measured. `naumann_throughput` predicts 0.1 to 1.2 points less.
+  cells (20 to 60 % depth, about 24 °C): it predicts 0.9 to 2.5 points less than the 4.5
+  to 8.7 points measured. `naumann_throughput` predicts up to 1.6 points less. The
+  average state of charge of these tests is not published, so part of the
+  difference can be storage loss.
 - Small 1.1 Ah cells lost 7 to 10 % after about 3000 cycles at 25 °C and 15 to
   16 % at 35 °C. Both laws predict 12 to 14 % and 14 to 15 %: the missing
   temperature term.
-- 102 Ah cells of one manufacturer lost 18 to 19 % within 600 cycles at 39 °C, about 10
+- 102 Ah cells of one manufacturer lost 18 to 19 % within 600 cycles at 39 °C, 6 to 12
   points more than any law here predicts.
 
 The tests: [Sandia, A123 cells](https://doi.org/10.5281/zenodo.21149533),
@@ -158,8 +161,8 @@ The tests: [Sandia, A123 cells](https://doi.org/10.5281/zenodo.21149533),
 
 Do not choose a charging target, a reserve or an SOC window with a native
 model alone. The default calendar model, `naumann` and `naumann_lam` assume
-that ageing grows with SOC^0.75, and the `lfp_lab` models with about SOC^0.5
-above a small share, 4.7 %, that remains in an empty battery.
+that ageing grows with SOC^0.75. In the `lfp_lab` models it grows with about SOC^0.5
+(`lfp_lab_xu`: SOC^0.72), above a share of about 5 % that remains in an empty battery.
 Laboratory tests of one LFP cell type at 40 °C (Naumann et al. 2018) found it
 almost flat at medium SOC, so these models may overstate the ageing from
 holding more charge there. The v1 fit hardly responds to SOC.

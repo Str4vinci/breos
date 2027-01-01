@@ -25,6 +25,7 @@ from breos.degradation.native import (
     _calendar_fade,
     _get_degradation_params,
     _one_cycle_fade,
+    check_carried_calendar_model,
     check_carried_cycle_model,
     cycle_coefficients,
     update_battery_soh_calendar,
@@ -181,6 +182,18 @@ class TestBatteryConfig:
         with pytest.raises(ValueError, match="enable_resistance_fade"):
             _resolve_degradation_engine("native", None, None, config)
         assert _RESISTANCE_CALENDAR_PARAMETERS[4] == 0.0
+
+    def test_xu_equation_gives_the_fitted_loss_after_ten_years(self):
+        fade, _ = _calendar_fade(_get_degradation_params("lfp_lab_xu"), 25.0, 0.0, 10 * 365.25 * 86400, 1.0)
+        exposure = 3.8171e-10 * 10 * 365.25 * 86400
+        expected = 1 - 0.04499 * np.exp(-30.97 * exposure) - (1 - 0.04499) * np.exp(-exposure)
+        assert fade == pytest.approx(expected, rel=1e-9)
+
+    def test_xu_equation_refuses_a_state_that_does_not_name_its_model(self):
+        aged = {"cumulative_calendar_seconds": 3.0e7}
+        with pytest.raises(ValueError, match="does not name its calendar model"):
+            check_carried_calendar_model(aged, "lfp_lab_xu", "battery")
+        check_carried_calendar_model(aged, "lfp_lab", "battery")
 
 
 class TestResistanceToEfficiency:

@@ -168,9 +168,14 @@ def check_carried_calendar_model(state: Mapping[str, Any], calendar_model: str, 
     """Refuse a carried native state whose calendar model has other parameters than ``calendar_model``.
 
     Names are compared by parameters, so the unversioned field-calibrated name
-    and ``_v1`` match. A state without the key (saved before 0.9.0) is accepted.
+    and ``_v1`` match. A state without the key (saved before 0.9.0) is accepted,
+    except by a model that counts reference seconds: its seconds are the pack's age.
     """
     carried = state.get("calendar_model")
+    if carried is None and counts_reference_seconds(calendar_model) and state.get("cumulative_calendar_seconds"):
+        raise ValueError(
+            f"{owner} calendar model {calendar_model!r} cannot continue a state that does not name its calendar model"
+        )
     if carried is not None and _get_degradation_params(str(carried)) != _get_degradation_params(calendar_model):
         raise ValueError(
             f"{owner} calendar model {calendar_model!r} differs from the carried state's {carried!r}; "
@@ -181,6 +186,12 @@ def check_carried_calendar_model(state: Mapping[str, Any], calendar_model: str, 
 def counts_reference_seconds(model: str) -> bool:
     """Whether the calendar model counts seconds at 25 °C and full charge instead of the pack's age."""
     return _get_degradation_params(model)[-1] > 0.0
+
+
+def check_resistance_fade_model(calendar_model: str, enable_resistance_fade: bool) -> None:
+    """Refuse resistance fade with a calendar model that does not count the pack's age, which it needs."""
+    if enable_resistance_fade and counts_reference_seconds(calendar_model):
+        raise ValueError(f"calendar_model={calendar_model!r} cannot be combined with enable_resistance_fade")
 
 
 def cycle_coefficients(model: str) -> CycleCoefficients:

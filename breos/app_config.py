@@ -57,7 +57,7 @@ from breos.constants import (
     default_power_limit_c_rate,
 )
 from breos.degradation.history import MAX_CYCLES_PER_DAY, BatteryHistory
-from breos.degradation.native import CALENDAR_PARAMETERS, CYCLE_PARAMETERS
+from breos.degradation.native import CALENDAR_PARAMETERS, CYCLE_PARAMETERS, check_resistance_fade_model
 from breos.degradation.profiles import ENABLED_BLAST_MODEL_KEYS, SECOND_LIFE_BLAST_MODEL
 from breos.economics import (
     COST_CONFIG_KEY_TO_PARAM,
@@ -972,7 +972,7 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         doc=(
             'Battery cycle aging model of the native engine. `"naumann"` grows with the square root of the full '
             'cycles and less for shallow ones; `"naumann_throughput"` has no credit for shallow cycles and '
-            '`"naumann_linear"` is a pessimistic check with a part in proportion to the cycles; see '
+            '`"naumann_linear"` takes more after about 1400 full cycles, and less before; see '
             "[Cycle ageing](../api/degradation-models.md#cycle-ageing)"
         ),
         summary="battery.cycle_model",
@@ -1481,7 +1481,7 @@ APP_CONFIG_FIELDS: dict[str, AppConfigField] = {
         doc=(
             "Grow the battery's internal resistance as it ages (Naumann). The charge and discharge losses grow "
             "in proportion to the resistance, treating the whole loss as ohmic. Native engine only: it cannot "
-            'be combined with `degradation_engine = "blast"`'
+            'be combined with `degradation_engine = "blast"` or `calendar_model = "lfp_lab_xu"`'
         ),
         summary="battery.enable_resistance_fade",
     ),
@@ -3910,6 +3910,8 @@ def _validate_battery_and_degradation(cfg: dict[str, Any]) -> None:
         raise ValueError(f"'degradation_engine' must be one of: {', '.join(DEGRADATION_ENGINES)}")
     cfg["degradation_engine"] = degradation_engine
 
+    if degradation_engine == "native":
+        check_resistance_fade_model(cfg["calendar_model"], bool(cfg["enable_resistance_fade"]))
     if degradation_engine == "blast":
         if cfg["battery_kwh"] <= 0:
             raise ValueError("'degradation_engine=blast' requires 'battery_kwh' > 0")

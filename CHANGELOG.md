@@ -14,7 +14,7 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 - `cycle_model` chooses the cycle ageing law of the native engine, for the home
   battery and the vehicle: `naumann` (the default, as before),
   `naumann_throughput`, without a credit for shallow cycles, and `naumann_linear`,
-  a pessimistic check.
+  a check for heavy use. The optimizer takes both settings under `[battery]`.
 - `breos.pick_designs` names a few designs of a sizing search: the one with the
   best NPV, and the one with the best NPV at each level of grid independence you
   give, with the NPV each gives up. It simulates nothing.

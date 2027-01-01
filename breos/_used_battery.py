@@ -21,6 +21,7 @@ from breos.battery import (
     _build_final_degradation_state,
 )
 from breos.degradation.history import BatteryHistory
+from breos.degradation.native import check_resistance_fade_model
 from breos.degradation.protocol import DegradationLifecycle
 from breos.degradation.validation import WARNING_CLASSES
 
@@ -74,6 +75,8 @@ def used_pack(
 
     Each distinct pack is computed once and shared, so a caller must not change it.
     """
+    if degradation_engine == "native":
+        check_resistance_fade_model(calendar_model, enable_resistance_fade)
     # Capacity does not enter the ageing models, which see the state of charge.
     battery = BatteryConfig(
         nominal_energy_wh=1000.0,

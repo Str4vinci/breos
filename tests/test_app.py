@@ -838,3 +838,20 @@ class TestAppBifacialConfig:
         )
         assert rear_stage["delta_kwh"] == pytest.approx(summary["rear_gain_effective_dc_kwh"], abs=0.01)
         assert result["provenance"]["pv_model"]["bifacial"] == summary
+
+
+@pytest.mark.parametrize("used", [{}, {"battery_initial_soh": 0.9}])
+def test_the_cycle_model_reaches_the_battery(_patch_weather, used):
+    def health(model):
+        app = App({**_SIX_MODULE_BASE, "battery_kwh": 5.0, "projection_years": 3, "cycle_model": model, **used})
+        app.simulate()
+        result = app.result()
+        assert result["provenance"]["resolved_config"]["cycle_model"] == model
+        return result["degradation"]["final_soh_pct"]
+
+    assert health("naumann_throughput") < health("naumann")
+
+
+def test_xu_equation_with_resistance_fade_is_refused_before_the_run():
+    with pytest.raises(ValueError, match="cannot be combined with enable_resistance_fade"):
+        App({**_SIX_MODULE_BASE, "battery_kwh": 5.0, "calendar_model": "lfp_lab_xu", "enable_resistance_fade": True})

@@ -52,7 +52,7 @@ from breos.constants import (
 from breos.degradation.native import (  # noqa: F401  -- the documented primitives stay importable here
     check_carried_calendar_model,
     check_carried_cycle_model,
-    counts_reference_seconds,
+    check_resistance_fade_model,
     resistance_to_efficiency,
     update_battery_resistance_calendar,
     update_battery_resistance_cyclewise,
@@ -821,15 +821,8 @@ def _resolve_degradation_engine(
         raise ValueError("blast_model is required when degradation_engine='blast'")
     if engine_key == "blast" and battery_config.enable_resistance_fade:
         raise ValueError("degradation_engine='blast' cannot be combined with enable_resistance_fade")
-    if (
-        engine_key == "native"
-        and battery_config.enable_resistance_fade
-        and counts_reference_seconds(battery_config.calendar_model)
-    ):
-        # Resistance growth needs the pack's age, which this model does not count.
-        raise ValueError(
-            f"calendar_model={battery_config.calendar_model!r} cannot be combined with enable_resistance_fade"
-        )
+    if engine_key == "native":
+        check_resistance_fade_model(battery_config.calendar_model, battery_config.enable_resistance_fade)
     if battery_config.replacement_state is not None:
         _check_replacement_state(battery_config.replacement_state, engine_key, blast_model, battery_config)
     return engine_key
