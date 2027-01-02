@@ -715,6 +715,30 @@ _CO2_COLUMNS = (
 )
 
 
+def _with_columns(frame: pd.DataFrame, columns: Mapping[str, Any]) -> pd.DataFrame:
+    """``frame`` with ``columns`` set as by one assignment after the other, the new ones in one step.
+
+    Each column pandas adds alone rebuilds the column index, which costs more
+    than all the arithmetic on a few year rows. ``frame`` may be changed. A
+    Series must have its index.
+    """
+    added = {}
+    for name, values in columns.items():
+        if name in frame.columns:
+            frame[name] = values
+        else:
+            added[name] = values
+    if not added:
+        return frame
+    block = pd.DataFrame(added, index=frame.index)
+    block.columns.name = frame.columns.name
+    out = pd.concat([frame, block], axis=1)
+    if frame.columns.dtype == object:  # pandas 3 makes it a string index
+        out.columns = out.columns.astype(object)
+    out.attrs = frame.attrs
+    return out
+
+
 def price_year_rows(yearly_summary_df: pd.DataFrame, costs: Dict[str, float]) -> pd.DataFrame:
     """Add the year-1-price money columns to flat-priced year rows.
 
@@ -756,12 +780,13 @@ def price_year_rows(yearly_summary_df: pd.DataFrame, costs: Dict[str, float]) ->
         ),
         # After Fixed_Charge: without a reference tariff the household pays
         # the same fixed charge with or without the system.
-        "Baseline_Fixed_Charge": lambda: priced["Fixed_Charge"],
+        "Baseline_Fixed_Charge": lambda: added["Fixed_Charge"] if "Fixed_Charge" in added else priced["Fixed_Charge"],
     }
+    added: Dict[str, Any] = {}
     for column, value in computed.items():
         if column not in priced.columns:
-            priced[column] = value()
-    return priced
+            added[column] = value()
+    return _with_columns(priced, added)
 
 
 def _grid_shift_kwh(yearly: pd.DataFrame) -> Optional[np.ndarray]:
@@ -1571,10 +1596,8 @@ def cost_analysis_projection(
         flows, total_investment=costs["total_initial_cost"], discount_rate=discount_rate, currency=currency
     )
     if emissions_params is not None:
-        # As add_co2_projection, in one step: one column at a time takes ten times as long.
-        co2, attrs = _co2_columns(proj, year_rows, emissions_params), proj.attrs
-        proj = pd.concat([proj, co2[list(_CO2_COLUMNS)]], axis=1)
-        proj.attrs = attrs
+        co2 = _co2_columns(proj, year_rows, emissions_params)
+        proj = _with_columns(proj, {column: co2[column].values for column in _CO2_COLUMNS})
         proj.attrs.update(_lifetime_co2(co2))
     if results_directory:
         write_cost_projection(proj, results_directory, scenario_name)

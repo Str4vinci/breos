@@ -260,6 +260,26 @@ def test_project_years_carries_absence_across_the_year_end(tmp_path, backend, fr
         assert first.first_year_results_df["Vehicle_Departure_Energy"].iloc[0] == 0.0
 
 
+@pytest.mark.parametrize(
+    "column",
+    [
+        "Vehicle_Departure_Energy",
+        "Vehicle_Arrival_Energy",
+        "Vehicle_Drive_Unserved",
+        "Vehicle_Away_Charge_Purchased",
+        "PV_Origin_Vehicle_Drive_Energy",
+    ],
+)
+def test_closure_helper_catches_away_or_boundary_corruption(column):
+    index = pd.date_range("2025-06-01", periods=3, freq="h", tz="UTC")
+    resolved = timeline(index, [True, False, True], [0.0, 5000.0, 0.0], [0.0, 0.5, 0.0])
+    cfg, carry = vehicle(away_charging=AWAY), VehicleCarry(32000.0, 16000.0, 8000.0)
+    _, frame = run(resolved, cfg, "python", carry=carry)
+    frame.loc[1, column] += 1.0
+    with pytest.raises(AssertionError):
+        assert_vehicle_conservation(frame, cfg, 1.0, schedule=resolved, initial_carry=carry)
+
+
 def test_vehicle_carry_validation():
     index = pd.date_range("2025-06-01", periods=1, freq="h", tz="UTC")
     resolved = timeline(index, [False])

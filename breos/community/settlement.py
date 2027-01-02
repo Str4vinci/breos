@@ -50,6 +50,7 @@ SETTLEMENT_COLUMNS = (
     "Attributed_Surplus_Battery_Grid_Origin",
     "Attributed_Surplus_Battery_Unattributed",
 )
+COMMUNITY_COLUMNS = ("Energy_For_Sharing", "Shared_Used_Total", "Community_Surplus")
 _COLUMN = {name: position for position, name in enumerate(SETTLEMENT_COLUMNS)}
 
 # Site ledgers can leave float residue of 1e-14 to 1e-11 Wh of export or import
@@ -120,7 +121,7 @@ def _meter_arrays(balances: MeterBalances, n: int, site_id: str) -> tuple[NDArra
 
 def _export_sources(
     total: NDArray[np.float64], battery: NDArray[np.float64], pv: NDArray[np.float64], grid: NDArray[np.float64]
-) -> NDArray[np.float64]:
+) -> tuple[NDArray[np.float64], ...]:
     """Direct PV, PV-origin, grid-origin and unattributed parts of ``total``.
 
     Grid origin is kept as given; PV origin is capped at what remains, and the
@@ -128,7 +129,7 @@ def _export_sources(
     """
     tracked_pv = np.minimum(pv, np.maximum(battery - grid, 0.0))
     unattributed = np.maximum(battery - grid - tracked_pv, 0.0)
-    return np.stack((np.maximum(total - battery, 0.0), tracked_pv, grid, unattributed), axis=-1)
+    return np.maximum(total - battery, 0.0), tracked_pv, grid, unattributed
 
 
 def _sum_in_id_order(values: NDArray[np.float64]) -> NDArray[np.float64]:
@@ -184,6 +185,72 @@ def settle_meter_balances(
     Closure therefore holds to floating-point precision, as ADR 0006 K6
     specifies for the settlement ledger.
     """
+    types, ids, columns = settled_columns(
+        participants,
+        assets,
+        index,
+        allocation=allocation,
+        coefficients=coefficients,
+        pool_participant_export=pool_participant_export,
+        pool_battery_export=pool_battery_export,
+    )
+    return settlement_frame(
+        index,
+        types,
+        ids,
+        columns,
+        {
+            "allocation": allocation,
+            "pool_participant_export": pool_participant_export,
+            "pool_battery_export": pool_battery_export,
+        },
+    )
+
+
+def settlement_frame(
+    index: pd.DatetimeIndex,
+    types: list[str],
+    ids: list[str],
+    columns: Mapping[str, NDArray[np.float64]],
+    options: Mapping[str, Any],
+) -> pd.DataFrame:
+    """The settlement frame of :func:`settled_columns`' columns, labelled with the ``options`` they were settled with."""
+    # Build one interval-major block. The numeric columns are all float64,
+    # including zeros in fields that do not apply to a particular row type.
+    values = np.zeros((len(index), len(ids), len(SETTLEMENT_COLUMNS)), dtype=np.float64)
+    for name, column in columns.items():
+        rows = slice(-1, None) if name in COMMUNITY_COLUMNS else slice(-1)
+        values[:, rows, _COLUMN[name]] = column.T
+    frame = pd.DataFrame(
+        values.reshape(-1, len(SETTLEMENT_COLUMNS)),
+        index=_settlement_index(index, types, ids),
+        columns=SETTLEMENT_COLUMNS,
+    )
+    frame.attrs.update(
+        settlement_schema_version=SETTLEMENT_SCHEMA_VERSION,
+        energy_unit="Wh",
+        interval_minutes=15,
+        **{name: options[name] for name in ("allocation", "pool_participant_export", "pool_battery_export")},
+    )
+    return frame
+
+
+def settled_columns(
+    participants: Mapping[str, MeterBalances],
+    assets: Mapping[str, MeterBalances],
+    index: pd.DatetimeIndex,
+    *,
+    allocation: Literal["fixed", "proportional"],
+    coefficients: Mapping[str, float] | None,
+    pool_participant_export: bool,
+    pool_battery_export: bool,
+) -> tuple[list[str], list[str], dict[str, NDArray[np.float64]]]:
+    """What :func:`settle_meter_balances` packages, by column, with the type and id of each row of an interval.
+
+    Same arguments and checks. Site columns have a row per site, in id order,
+    and :data:`COMMUNITY_COLUMNS` one row. A column without energy may be left
+    out, and columns may share their memory: do not write to them.
+    """
     if not isinstance(index, pd.DatetimeIndex) or index.hasnans or len(index) == 0:
         raise ValueError("index must be a nonempty DatetimeIndex without NaT")
     if not np.all(index[1:] - index[:-1] == pd.Timedelta(minutes=15)):
@@ -206,10 +273,10 @@ def settle_meter_balances(
     if pool_battery_export and not pool_participant_export:
         raise ValueError("pool_battery_export requires pool_participant_export = true")
 
+    n = len(index)
     site_ids = sorted((*participants, *assets))
     participant_ids = sorted(participants)
     participant_positions = np.array([site_ids.index(key) for key in participant_ids])
-    n = len(index)
     meters = [_meter_arrays(participants[key] if key in participants else assets[key], n, key) for key in site_ids]
     imports, exports, battery_exports, pv_origin, grid_origin = (
         np.stack(columns) for columns in zip(*meters, strict=True)
@@ -222,7 +289,7 @@ def settle_meter_balances(
     pooled = np.where(unpooled_pv, 0.0, exports if pool_battery_export else pv_exports)
     own_pv = np.where(unpooled_pv, pv_exports, 0.0)
     own_battery = np.zeros_like(battery_exports) if pool_battery_export else battery_exports
-    own_export = own_pv + own_battery if np.any(own_battery) else own_pv
+    own_export = own_pv + own_battery
     energy = _sum_in_id_order(pooled)
     consumption = imports[participant_positions]
     receivers = exports[participant_positions] <= _RESIDUE_WH
@@ -250,57 +317,52 @@ def settle_meter_balances(
     surplus = np.maximum(energy - used_total, 0.0)
     injection_fraction = np.divide(pooled, energy, out=np.zeros_like(pooled), where=energy > 0)
 
-    # Build one interval-major block. The numeric columns are all float64,
-    # including zeros in fields that do not apply to a particular row type.
-    values = np.zeros((n, len(site_ids) + 1, len(SETTLEMENT_COLUMNS)), dtype=np.float64)
-    sites = values[:, :-1, :]
-    sites[:, :, 0] = imports.T
-    sites[:, :, 1] = exports.T
-    sites[:, :, 2] = pooled.T
-    sites[:, participant_positions, 3] = effective.T
-    sites[:, participant_positions, 4] = allocated.T
-    sites[:, participant_positions, 5] = used.T
-    sites[:, participant_positions, 6] = (allocated - used).T
-    sites[:, :, 7] = imports.T
-    sites[:, participant_positions, 7] = (consumption - used).T
-    sites[:, :, 8] = own_export.T
-    sites[:, :, 9] = (injection_fraction * used_total).T
-    sites[:, :, 10] = (injection_fraction * surplus).T
-    values[:, -1, 11:14] = np.stack((energy, used_total, surplus), axis=1)
-    sites[:, :, 14] = own_pv.T
-    sites[:, :, 15] = own_battery.T
-    sources = _COLUMN["Pooled_PV"], _COLUMN["Attributed_Shared_Used_PV"], _COLUMN["Attributed_Surplus_PV"]
-    if pool_battery_export:
-        sites[:, :, sources[0] : sources[0] + 4] = _export_sources(
-            pooled.T, battery_exports.T, pv_origin.T, grid_origin.T
-        )
-        shares = [
-            np.divide(part, pooled, out=np.zeros_like(pooled), where=pooled > 0).T
-            for part in (battery_exports, pv_origin, grid_origin)
-        ]
-        for total_name, start in (("Attributed_Shared_Used", sources[1]), ("Attributed_Surplus", sources[2])):
-            total = sites[:, :, _COLUMN[total_name]]
-            sites[:, :, start : start + 4] = _export_sources(total, *(total * share for share in shares))
-    else:
-        own = _COLUMN["Own_Battery_PV_Origin"]
-        sites[:, :, own : own + 3] = _export_sources(own_battery.T, own_battery.T, pv_origin.T, grid_origin.T)[..., 1:]
-        for start, total_name in zip(
-            sources, ("Pooled_Injection", "Attributed_Shared_Used", "Attributed_Surplus"), strict=True
-        ):
-            sites[:, :, start] = sites[:, :, _COLUMN[total_name]]
+    def of_all_sites(values: NDArray[np.float64]) -> NDArray[np.float64]:
+        out = np.zeros_like(imports)
+        out[participant_positions] = values
+        return out
 
-    types = ["participant" if key in participants else "asset" for key in site_ids] + ["community"]
-    frame_index = _settlement_index(index, types, [*site_ids, ""])
-    frame = pd.DataFrame(values.reshape(-1, len(SETTLEMENT_COLUMNS)), index=frame_index, columns=SETTLEMENT_COLUMNS)
-    frame.attrs.update(
-        settlement_schema_version=SETTLEMENT_SCHEMA_VERSION,
-        energy_unit="Wh",
-        interval_minutes=15,
-        allocation=allocation,
-        pool_participant_export=pool_participant_export,
-        pool_battery_export=pool_battery_export,
+    supplier = imports.copy()
+    supplier[participant_positions] = consumption - used
+    columns = {
+        "Metered_Import": imports,
+        "Metered_Export": exports,
+        "Pooled_Injection": pooled,
+        "Coefficient": of_all_sites(effective),
+        "Shared_Allocated": of_all_sites(allocated),
+        "Shared_Used": of_all_sites(used),
+        "Participant_Surplus": of_all_sites(allocated - used),
+        "Supplier_Import": supplier,
+        "Own_Export": own_export,
+        "Attributed_Shared_Used": injection_fraction * used_total,
+        "Attributed_Surplus": injection_fraction * surplus,
+        "Energy_For_Sharing": energy[None],
+        "Shared_Used_Total": used_total[None],
+        "Community_Surplus": surplus[None],
+        "Own_PV_Export": own_pv,
+        "Own_Battery_Export": own_battery,
+    }
+    totals = (
+        ("Pooled_Injection", "Pooled"),
+        *((name, name) for name in ("Attributed_Shared_Used", "Attributed_Surplus")),
     )
-    return frame
+    sources = ("PV", "Battery_PV_Origin", "Battery_Grid_Origin", "Battery_Unattributed")
+    if pool_battery_export:
+        batteries = (battery_exports, pv_origin, grid_origin)
+        shares = [np.divide(part, pooled, out=np.zeros_like(pooled), where=pooled > 0) for part in batteries]
+        for name, prefix in totals:
+            total = columns[name]
+            parts = batteries if name == "Pooled_Injection" else [total * share for share in shares]
+            for source, values in zip(sources, _export_sources(total, *parts), strict=True):
+                columns[f"{prefix}_{source}"] = values
+    else:
+        own = _export_sources(own_battery, own_battery, pv_origin, grid_origin)
+        for source, values in zip(sources[1:], own[1:], strict=True):
+            columns[f"Own_{source}"] = values
+        for name, prefix in totals:
+            columns[f"{prefix}_PV"] = columns[name]
+    types = ["participant" if key in participants else "asset" for key in site_ids]
+    return [*types, "community"], [*site_ids, ""], columns
 
 
 def _settlement_index(index: pd.DatetimeIndex, types: list[str], ids: list[str]) -> pd.MultiIndex:

@@ -97,6 +97,39 @@ def test_the_stages_compose_to_the_projection(tmp_path):
     assert path.endswith("cost_projection.csv")
 
 
+def test_pricing_keeps_the_rows_labels_and_attributes():
+    rows = _rows()
+    # As pd.concat leaves the rows of two runs.
+    rows.index = pd.Index([0, 1, 0], name="row")
+    rows.columns.name = "field"
+    rows.attrs["source"] = {"run": 1}
+    before = rows.copy()
+    priced = price_year_rows(rows, COSTS)
+    pd.testing.assert_index_equal(priced.index, rows.index)
+    assert priced.columns.name == "field" and priced.attrs == {"source": {"run": 1}}
+    priced.attrs["more"] = 1
+    pd.testing.assert_frame_equal(rows, before, check_exact=True)
+    assert rows.attrs == {"source": {"run": 1}}
+    plain = price_year_rows(_rows(), COSTS)
+    for name in plain:
+        pd.testing.assert_series_equal(
+            priced[name].reset_index(drop=True), plain[name], check_exact=True, check_names=False
+        )
+    assert list(priced.columns[-5:]) == [
+        "Import_Cost",
+        "Export_Revenue",
+        "Fixed_Charge",
+        "Baseline_Import_Cost",
+        "Baseline_Fixed_Charge",
+    ]
+
+
+def test_pricing_keeps_the_type_of_the_column_index():
+    rows = _rows()
+    rows.columns = rows.columns.astype(object)
+    assert price_year_rows(rows, COSTS).columns.dtype == object
+
+
 def test_valuation_does_not_discount():
     flows = value_year_rows(price_year_rows(_rows(), COSTS), COSTS, **RATES)
     assert not any(column.endswith("_NPV") for column in flows.columns)

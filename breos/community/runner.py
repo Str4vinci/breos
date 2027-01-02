@@ -33,7 +33,7 @@ from breos.app_inputs import (
 )
 from breos.battery import _METER_EXPORT_FLOWS, _net_billing_columns, align_simulation_inputs
 from breos.community.config import CommunityConfig, HouseholdConfig, _thaw
-from breos.community.settlement import SETTLEMENT_SCHEMA_VERSION, MeterBalances, settle_meter_balances
+from breos.community.settlement import SETTLEMENT_SCHEMA_VERSION, MeterBalances, settle_meter_balances, settlement_frame
 from breos.degradation.results import DegradationEngineName, build_degradation_summary_from_state
 from breos.execution import aggregate_jit_cache_states, backend_provenance, config_has_battery
 from breos.load_profiles import LOAD_PROFILE_METADATA_KEY, load_meter_readings
@@ -92,30 +92,61 @@ def settlement_totals_of(frame: pd.DataFrame) -> pd.DataFrame:
     return frame.drop(columns="Coefficient").groupby(level=["site_type", "site_id"], sort=True).sum()
 
 
+def year_settlement(
+    run: CommunityRun, year: int
+) -> tuple[tuple[dict[str, MeterBalances], dict[str, MeterBalances]], dict[str, Any]]:
+    """What :func:`settle_meter_balances` takes for one project year, without the calendar."""
+    config = run.config
+    meters = (
+        {site.id: run.sites[site.id].meters[year - 1] for site in config.participants},
+        {asset.id: run.sites[asset.id].meters[year - 1] for asset in config.assets},
+    )
+    return meters, {
+        "allocation": config.community.allocation,
+        "coefficients": config.community.coefficients,
+        "pool_participant_export": config.community.pool_participant_export,
+        "pool_battery_export": config.community.pool_battery_export,
+    }
+
+
+def totals_of_columns(
+    index: pd.DatetimeIndex,
+    types: list[str],
+    ids: list[str],
+    columns: Mapping[str, np.ndarray],
+    options: Mapping[str, Any],
+) -> pd.DataFrame:
+    """:func:`settlement_totals_of` of the frame that ``settlement_frame`` would build from the same arguments.
+
+    pandas adds a group up with a compensated sum. Each column goes through it
+    alone, and a settlement of one interval holding the totals gives the table.
+    """
+    one_group = np.zeros(len(index), dtype=np.int64)
+    totals = {
+        name: pd.DataFrame(column.T).groupby(one_group).sum().to_numpy().T
+        for name, column in columns.items()
+        if name != "Coefficient"
+    }
+    return settlement_totals_of(settlement_frame(index[:1], types, ids, totals, options))
+
+
+def settle_year(run: CommunityRun, year: int) -> pd.DataFrame:
+    """One project year's settlement frame, rebuilt from the meter arrays."""
+    meters, options = year_settlement(run, year)
+    index = pd.DatetimeIndex(run.settlements[1].index.get_level_values("interval").unique())
+    frame = settle_meter_balances(*meters, index=index, **options)
+    frame.attrs["project_year"] = year
+    return frame
+
+
 def iter_settlements(run: CommunityRun) -> Iterator[tuple[int, pd.DataFrame]]:
     """Yield each project year's settlement, rebuilding unretained frames.
 
     Later frames are temporary unless the caller retains them. Meter arrays
     and full-horizon projection carry remain unchanged.
     """
-    config = run.config
-    index = pd.DatetimeIndex(run.settlements[1].index.get_level_values("interval").unique())
-    for year in range(1, config.community.shared.projection_years + 1):
-        if year in run.settlements:
-            yield year, run.settlements[year]
-            continue
-        frame = settle_meter_balances(
-            {site.id: run.sites[site.id].meters[year - 1] for site in config.participants},
-            {asset.id: run.sites[asset.id].meters[year - 1] for asset in config.assets},
-            index=index,
-            allocation=config.community.allocation,
-            coefficients=config.community.coefficients,
-            pool_participant_export=config.community.pool_participant_export,
-            pool_battery_export=config.community.pool_battery_export,
-        )
-        frame.attrs["project_year"] = year
-        yield year, frame
-        del frame
+    for year in range(1, run.config.community.shared.projection_years + 1):
+        yield year, run.settlements[year] if year in run.settlements else settle_year(run, year)
 
 
 def _calendar(cfg: Mapping[str, Any], timezone: str) -> pd.DatetimeIndex:

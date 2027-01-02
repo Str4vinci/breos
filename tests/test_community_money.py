@@ -1,5 +1,6 @@
 """ADR 0006 S4, account closure and App's exact pricing conventions."""
 
+import dataclasses
 from copy import deepcopy
 from dataclasses import replace
 
@@ -145,6 +146,16 @@ def assert_closure(result, *, atol=1e-9):
         assert abs(participant.benefit_residual) <= atol
         np.testing.assert_allclose(participant.cashflows["Benefit_Residual"], 0, rtol=0, atol=atol)
         assert participant.community_benefit == participant.npv_savings - participant.npv_alone
+
+
+def test_a_constant_community_price_covers_every_interval():
+    run = tiny_run()
+    frame = run.settlements[1]
+    n = len(frame.index.get_level_values("interval").unique())
+    constant = price_settlement(run, 1, frame, prices=(np.array([0.1]),) * 3)
+    full = price_settlement(run, 1, frame, prices=(np.full(n, 0.1),) * 3)
+    pd.testing.assert_frame_equal(constant.ledger, full.ledger, check_exact=True)
+    pd.testing.assert_frame_equal(constant.closure, full.closure, check_exact=True)
 
 
 def test_s4_exact_bills_and_transfers():
@@ -516,6 +527,76 @@ def test_site_limits_preserve_settlement_closure(limited_case, allocation, pool,
     assert_closure(result)
 
 
+# A home that sells from its battery.
+EXPORTER = {
+    "id": "exporter",
+    "n_modules": 12,
+    "annual_consumption_kwh": 1000,
+    "battery_kwh": 5,
+    "tariff": {**TOU, "export_prices": {"off_peak": 0.06, "peak": 0.08}},
+    "export": {"prices": {"peak": 0.31}},
+    "smart_charging": {
+        "mode": "fixed_target",
+        "charge_periods": ["off_peak"],
+        "discharge_periods": ["peak"],
+        "export_periods": ["peak"],
+        "target_usable_fraction": 0.6,
+        "grid_charge_efficiency": 0.9,
+    },
+}
+
+
+def _assert_same_accounts(one, other):
+    """Both results' accounts, totals and yearly tables, to the last bit."""
+    assert one.totals == other.totals
+    pd.testing.assert_frame_equal(one.yearly, other.yearly, check_exact=True)
+    assert one.yearly.attrs == other.yearly.attrs
+    assert list(one.settlement_totals) == list(other.settlement_totals)
+    for year, totals in one.settlement_totals.items():
+        pd.testing.assert_frame_equal(totals, other.settlement_totals[year], check_exact=True)
+        assert totals.attrs == other.settlement_totals[year].attrs
+    for group in ("participants", "assets"):
+        accounts, others = getattr(one, group), getattr(other, group)
+        assert list(accounts) == list(others)
+        for key, account in accounts.items():
+            for field in dataclasses.fields(account):
+                left, right = getattr(account, field.name), getattr(others[key], field.name)
+                if isinstance(left, pd.DataFrame):
+                    pd.testing.assert_frame_equal(left, right, check_exact=True)
+                    assert repr(left.attrs) == repr(right.attrs)
+                else:
+                    assert repr(left) == repr(right), (key, field.name)
+
+
+@pytest.mark.parametrize("allocation", ["fixed", "proportional"])
+@pytest.mark.parametrize("pooled", ["all", "pv", "none"])
+def test_years_in_arrays_give_the_accounts_of_years_in_frames(limited_case, allocation, pooled, offline_deps, trina):
+    """The years whose frames nobody keeps never become a frame: with ten sites their sums add in another order."""
+    raw = deepcopy(limited_case)
+    raw["community"].update(
+        projection_years=3,
+        allocation=allocation,
+        pool_participant_export=pooled != "none",
+        pool_battery_export=pooled == "all",
+    )
+    homes = [{"id": f"home-{n}", "annual_consumption_kwh": 1500 + 210 * n} for n in range(9)]
+    raw["participants"] += [deepcopy(EXPORTER), *homes]
+    raw["assets"] = [
+        {"id": "roof", "n_modules": 9, "ownership": {"home-1": 0.4, "home-2": 0.6}, "costs": deepcopy(ZERO_PV_COSTS)},
+        {"id": "field", "n_modules": 5, "ownership": "external", "costs": deepcopy(ZERO_PV_COSTS)},
+    ]
+    for participant in raw["participants"]:
+        participant.pop("coefficient", None)
+        if allocation == "fixed":
+            participant["coefficient"] = 1.0 / len(raw["participants"])
+    run = run_community(parse_community_config(raw), deps=offline_deps, settle_later_years=False)
+    arrays, frames = price_community(run), price_community(run, retain_year_frames=True)
+    assert list(arrays.ledgers) == [1] and list(frames.ledgers) == [1, 2, 3]
+    _assert_same_accounts(arrays, frames)
+    column = "Pooled_Battery_PV_Origin" if pooled == "all" else "Own_Battery_PV_Origin"
+    assert (arrays.participants["exporter"].energy[column] > 0).all()
+
+
 def test_retention_reordering_and_battery_pooling_without_battery_export_are_bit_identical(offline_deps, trina):
     raw = {
         "community": {
@@ -627,22 +708,7 @@ def test_community_battery_export_is_priced_once(pool_pv, pool_battery, limited_
     limited_case["community"].update(pool_participant_export=pool_pv, sell_price_inflation=0.03)
     if pool_battery:
         limited_case["community"]["pool_battery_export"] = True
-    exporter = {
-        "id": "exporter",
-        "n_modules": 12,
-        "annual_consumption_kwh": 1000,
-        "battery_kwh": 5,
-        "tariff": {**deepcopy(TOU), "export_prices": {"off_peak": 0.06, "peak": 0.08}},
-        "export": {"prices": {"peak": 0.31}},
-        "smart_charging": {
-            "mode": "fixed_target",
-            "charge_periods": ["off_peak"],
-            "discharge_periods": ["peak"],
-            "export_periods": ["peak"],
-            "target_usable_fraction": 0.6,
-            "grid_charge_efficiency": 0.9,
-        },
-    }
+    exporter = deepcopy(EXPORTER)
     limited_case["participants"].append(exporter)
     parsed = parse_community_config(limited_case)
     run = run_community(parsed, deps=offline_deps)

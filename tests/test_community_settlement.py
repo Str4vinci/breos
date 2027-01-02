@@ -229,6 +229,15 @@ def test_battery_export_split_and_energy_closure(allocation, pool_pv, pool_batte
         np.testing.assert_array_equal(exporter.filter(regex=r"^(Pooled|Attributed).*Battery"), 0.0)
 
 
+def test_a_negative_zero_of_an_origin_stays_one():
+    zero, minus = np.zeros(1), np.full(1, -0.0)
+    meter = MeterBalances(zero, zero, zero, zero, minus)
+    index = pd.date_range("2025-01-01", periods=1, freq="15min", tz="UTC")
+    frame = settle_meter_balances({"home": meter}, {}, index=index, allocation="proportional")
+    assert np.signbit(frame["Own_Battery_Grid_Origin"].iloc[0])
+    assert np.signbit(frame.to_numpy()).sum() == 1
+
+
 def test_battery_export_without_origins_is_unattributed():
     frame = settle_meter_balances(
         {"a": MeterBalances([0], [50], [30])}, {}, index=INDEX, allocation="proportional", pool_battery_export=True
@@ -412,6 +421,19 @@ def test_invalid_inputs(changes, match):
     kwargs = dict(participants={"a": MeterBalances([1], [0])}, assets={}, index=INDEX, allocation="proportional")
     with pytest.raises(ValueError, match=match):
         settle_meter_balances(**(kwargs | changes))
+
+
+@pytest.mark.parametrize(
+    "column", ["Shared_Allocated", "Shared_Used", "Community_Surplus", "Attributed_Surplus", "Own_Battery_Export"]
+)
+def test_closure_helper_detects_corrupted_ledger(column):
+    frame = settle_meter_balances(
+        {"a": MeterBalances([10], [0])}, {"roof": MeterBalances([0], [20])}, index=INDEX, allocation="proportional"
+    )
+    row = (INDEX[0], "community", "") if column == "Community_Surplus" else (INDEX[0], "participant", "a")
+    frame.loc[row, column] += 1
+    with pytest.raises(AssertionError):
+        assert_settlement_closure(frame)
 
 
 @pytest.mark.parametrize("timezone", ["Europe/Lisbon", None])
