@@ -163,6 +163,14 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   take 1.7 s instead of 2.6 s. With one worker they take about a quarter less time.
   The daily planner takes about a third less. The first run after an installation
   compiles about half a second longer.
+- Battery runs in 15-minute steps take about a fifth less time: 20 years in 0.11 s
+  instead of 0.14 s. Results stay the same.
+- `breos sweep` loads the weather once for designs that differ only in the PV system.
+  A sweep takes about a tenth less time, and weather that is not kept on disk is
+  downloaded once. `Community` sites share it too; the `retrieval` record of each is
+  then that of the one download.
+- Pricing an energy community takes less than half the time and needs less memory:
+  1.6 s instead of 3.7 s for 21 sites over 10 years, with the same accounts.
 - `smart_charging.target_interval = "hour"` runs about three times as fast on the
   Numba backend, with the same results to the last digit: 20 hourly years take 1.1 s
   instead of 3.7 s. The first run after an installation compiles about 5 s longer,
