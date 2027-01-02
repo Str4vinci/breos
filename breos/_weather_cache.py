@@ -15,7 +15,6 @@ import logging
 import os
 import sys
 import tempfile
-import warnings
 from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -23,6 +22,8 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
+
+from breos.utils import warn_caller
 
 logger = logging.getLogger(__name__)
 
@@ -104,11 +105,9 @@ def cached_weather(
     except requests.RequestException as exc:
         if stored is None:
             raise
-        warnings.warn(
+        warn_caller(
             f"The {provider} download failed ({type(exc).__name__}), so this run uses the weather downloaded on "
-            f"{stored[2].date()}, which is older than {MAX_AGE.days} days",
-            UserWarning,
-            stacklevel=3,
+            f"{stored[2].date()}, which is older than {MAX_AGE.days} days"
         )
         return stored[0], stored[1], _record("cache", stored[2])
     retrieved = datetime.now(timezone.utc).replace(microsecond=0)

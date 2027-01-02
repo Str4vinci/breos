@@ -23,6 +23,7 @@ from breos.app_inputs import (
     reuse_prepared_inputs,
 )
 from breos.economics import default_amount_cost_keys
+from breos.weather import WEATHER_METADATA_KEY, read_weather_csv
 from tests.offline_app import FIXED_TARGET, offline_weather
 from tests.test_vehicle_config import VEHICLE
 from tools.generate_app_golden import _fake_fetch
@@ -221,7 +222,8 @@ def test_a_sweep_writes_the_same_csv_bytes_with_and_without_the_cache(monkeypatc
     assert len({row["grid_import_cost_year1_prices"] for row in rows}) > 8
 
 
-# In order: each change to BASE, and whether its run must load weather again.
+# In order: each change to BASE, and whether its run must load weather again. A run that must
+# differs from the one before in a single setting of the weather.
 WEATHER_RUNS = [
     ({}, True),
     ({"n_modules": 10}, False),
@@ -229,11 +231,16 @@ WEATHER_RUNS = [
     ({"pv_loss_overrides": {"soiling": 4.0}}, False),
     ({"annual_consumption_kwh": 5000}, False),
     ({"location": "lisbon"}, True),
+    ({}, True),
     ({"solar_position": "interval-start"}, True),
+    ({}, True),
     ({"resolution": "15min"}, True),
     ({"resolution": "15min", "irradiance_resampling": "quadrature"}, True),
+    ({}, True),
     ({"start_date": "2026-01-01"}, True),
+    ({}, True),
     ({"horizon_profile": [[90.0, 20.0], [180.0, 5.0], [270.0, 15.0]]}, True),
+    ({}, True),
     ({"period": {"start": "2025-03-01", "end": "2025-04-01"}, "projection_years": 1}, True),
     ({"period": {"start": "2025-03-01", "end": "2025-05-01"}, "projection_years": 1}, True),
 ]
@@ -336,3 +343,41 @@ def test_weather_is_fetched_again_for_another_download_folder_and_needs_no_home(
             monkeypatch.delenv(name, raising=False)
         monkeypatch.setattr(Path, "home", no_home)
         prepare()
+
+
+def test_every_design_gives_the_warnings_of_its_weather(tmp_path, synthetic_weather, monkeypatch):
+    path = tmp_path / "far.csv"
+    synthetic_weather.to_csv(path)
+
+    def read(name):
+        weather = read_weather_csv(name)
+        weather.attrs[WEATHER_METADATA_KEY] = {"latitude": 0.0, "longitude": 0.0}
+        return weather
+
+    monkeypatch.setattr("breos.app_inputs.read_weather_csv", read)
+    with reuse_prepared_inputs():
+        for n_modules in (8, 10, 12):
+            app = App({**BASE, "weather_file": str(path), "n_modules": n_modules})
+            with pytest.warns(UserWarning, match="km from the configured"):
+                prepare_simulation_inputs_cached(app._resolved.cfg, app._resolved, app._runtime_dependencies())
+
+
+def test_a_renamed_link_to_the_same_weather_is_read_again(tmp_path, synthetic_weather, monkeypatch):
+    (tmp_path / "weather").mkdir()
+    target = tmp_path / "data.csv"
+    synthetic_weather.to_csv(target)
+    monkeypatch.chdir(tmp_path)
+    names = ["porto_tmy_2025_first.csv", "porto_tmy_2025_second.csv"]
+    found = []
+    with reuse_prepared_inputs():
+        for n_modules, name in zip((8, 10), names, strict=True):
+            for other in (tmp_path / "weather").iterdir():
+                other.unlink()
+            try:
+                (tmp_path / "weather" / name).symlink_to(target)
+            except OSError:
+                pytest.skip("this system makes no links")
+            app = App({**BASE, "n_modules": n_modules})
+            inputs = prepare_simulation_inputs_cached(app._resolved.cfg, app._resolved, app._runtime_dependencies())
+            found.append(repr(inputs.weather.attrs))
+    assert all(name in record for name, record in zip(names, found, strict=True))

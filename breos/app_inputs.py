@@ -48,6 +48,7 @@ from breos.utils import (
     _has_fixed_utc_offset,
     dominant_year,
     get_hours_per_step,
+    keep_warnings,
     remap_datetime_index_years,
     warn_caller,
 )
@@ -905,8 +906,12 @@ def _site_weather(cfg: dict[str, Any], resolved: ResolvedAppConfig, deps: AppRun
         (deps.load_weather, deps.fetch_tmy_weather_data, deps.resample_to_15min),
         (load_weather_for_simulation, read_weather_csv, fetch_nasa_power_weather),
     )
-    if not cache or cache[0][0] != key:
-        cache[:] = [(key, deepcopy(load()))]
+    if cache and cache[0][0] == key:
+        for message in cache[0][2]:
+            warn_caller(message)
+    else:
+        with keep_warnings() as messages:
+            cache[:] = [(key, deepcopy(load()), messages)]
     return deepcopy(cache[0][1])
 
 
@@ -1198,7 +1203,8 @@ _PREPARED_INPUTS_CACHE: ContextVar[dict[tuple[Any, ...], PreparedSimulationInput
     "breos_prepared_inputs_cache", default=None
 )
 # The block's last loaded weather, after its key; the list is empty before the first one.
-_WEATHER_CACHE: ContextVar[list[tuple[tuple[Any, ...], pd.DataFrame]] | None] = ContextVar(
+# The key, the weather and the warnings its loading gave.
+_WEATHER_CACHE: ContextVar[list[tuple[tuple[Any, ...], pd.DataFrame, list[str]]] | None] = ContextVar(
     "breos_weather_cache", default=None
 )
 
@@ -1219,9 +1225,10 @@ def reuse_prepared_inputs() -> Iterator[None]:
     weather file, or its metadata sidecar, changed between two runs is read
     again; other files are read once per preparation, so a load profile
     changed meanwhile is not re-read. Fetched weather is fetched once too, and
-    its ``retrieval`` record is then that of the one fetch. A warning the
-    input stage raises appears only for the run that loaded that weather or
-    prepared those inputs, except the
+    its ``retrieval`` record is then that of the one fetch. Runs that
+    share only their weather each give the warnings of its loading. Another
+    warning of the input stage appears only for the run that prepared the
+    inputs, except the
     ``solar_position = "auto"`` fallback warning, which every run gives.
     """
     token, weather_token = _PREPARED_INPUTS_CACHE.set({}), _WEATHER_CACHE.set([])
@@ -1316,6 +1323,8 @@ def _weather_files_fingerprint(cfg: dict[str, Any], resolved: ResolvedAppConfig)
         sidecar = _weather_metadata_sidecar_path(path)
         fingerprint.append(
             (
+                # The metadata name the file as it was chosen, which may be a link.
+                str(path),
                 str(path.resolve()),
                 _file_sha256(path) if path.is_file() else "",
                 _file_sha256(sidecar) if sidecar.is_file() else "",
