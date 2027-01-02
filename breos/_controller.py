@@ -654,19 +654,29 @@ class _ControllerSession:
         if position == begin:
             return
         starts = self.day_starts
+
+        def seen(which: int, stop: int, which_ordinal: int) -> PendingObservedCivilDay:
+            lo, pending = starts[which], self._pending if which == self._day else None
+            if pending is None:
+                pending = PendingObservedCivilDay.empty(which_ordinal, self._expected_slot_keys(which))
+            else:
+                lo = begin
+            keys = self._slot_keys(lo, stop)
+            return pending.with_segment(
+                _locate(keys, pending.slot_keys),
+                keys,
+                *(values[lo:stop].tolist() for values in (pv_dc_w, load_w, temperature_c)),
+            )
+
         # The day that holds ``position``, or that begins there and is not decided yet.
         day = bisect.bisect_right(starts, position) - 1
+        if day == self._n_days and not seen(day - 1, position, self._next_day_ordinal - 1).complete:
+            # The run ends inside its last civil day, which then stays open.
+            day -= 1
         completed = day - (bisect.bisect_right(starts, begin) - 1)
         inside = position > starts[day]
         decided = day if inside else day - 1
         ordinal = self._next_day_ordinal - 1 + (day - self._day)
-
-        def seen(which: int, stop: int, which_ordinal: int) -> PendingObservedCivilDay:
-            lo, hi = starts[which], starts[which + 1]
-            blank = PendingObservedCivilDay.empty(which_ordinal, self._slot_keys(lo, hi))
-            return blank.with_segment(
-                0, self._slot_keys(lo, stop), *(values[lo:stop].tolist() for values in (pv_dc_w, load_w, temperature_c))
-            )
 
         if completed:
             self._last_complete = seen(day - 1, starts[day], ordinal - 1).promote()
@@ -697,7 +707,7 @@ class _ControllerSession:
                     0,
                 )
             assert active is not None
-            active.cursor = position - starts[day]
+            active.cursor += position - max(begin, starts[day])
             self._pending, self._active = pending, active
         else:
             # The day is done, so none of it is carried into another run.

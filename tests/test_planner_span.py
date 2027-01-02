@@ -260,6 +260,21 @@ def test_equal_runs_tie_on_the_lower_target_without_the_python_planner(decisions
 
 
 @needs_numba
+@pytest.mark.parametrize("settings", [{}, HOURLY], ids=["day", "hour"])
+@pytest.mark.parametrize("finalize", [False, True])
+def test_a_run_that_ends_inside_a_long_civil_day_leaves_it_open(settings, finalize):
+    # The last block of 24 hours lies inside 27 October, which has 25.
+    scenario = _busy("2024-10-25T22:15Z", 2, "15min", "Europe/Berlin")
+    runs = [
+        _run(scenario, backend, settings=settings, finalize_degradation=finalize) for backend in ("python", "numba")
+    ]
+    _assert_same(*runs)
+    carry = runs[1].controller_carry
+    assert carry.complete_days_observed == 0 and carry.last_complete_observed_day is None
+    assert carry.pending_day.captured_slots == 97 and len(carry.pending_day.slot_keys) == 100
+
+
+@needs_numba
 @pytest.mark.parametrize("settings", [{}, HOURLY], ids=["target per day", "plan per hour"])
 def test_a_run_that_ends_with_a_civil_day_carries_no_decision(settings):
     # 26 days from a midnight in Berlin. The last ageing day starts an hour into the long day the run ends with.
