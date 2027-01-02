@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
+import weakref
 from dataclasses import fields
 
 import numpy as np
 import pandas as pd
 import pytest
 
-from breos import _battery_span, _dispatch, _row_totals
+from breos import _battery_span, _dispatch, _row_totals, battery
 from breos.battery import BatteryConfig, simulate_energy_balance, simulate_energy_balance_summary
 from breos.dispatch_instructions import DispatchInstructions
 from breos.inverter import InverterConversion, InverterUnits
+from tests.offline_app import BASE, TOU, simulate_offline
+from tests.test_vehicle_config import VEHICLE
 
 pytest.importorskip("numba")
 
@@ -346,3 +349,65 @@ def test_totals_add_in_numpys_orders(order, n_steps, day):
     expected = [float(np.add.reduce(row)) if order == "installed" else _blocked_sum(row, block) for row in values]
     assert totals.pieces[0, :3].tolist() == expected
     assert not np.signbit(totals.pieces[0, 2])
+
+
+_SELLS = {"mode": "discharge_only", "discharge_periods": ["peak"], "export_periods": ["peak"]}
+PROJECTIONS = {
+    "greedy": {},
+    "battery export": {"export": {"prices": {"all": 0.2}}, "smart_charging": _SELLS},
+    "site limits": {
+        "export": {"prices": {"all": 0.2}, "site_export_limit_kva": 1.0, "site_import_limit_kva": 2.0},
+        "smart_charging": _SELLS,
+    },
+}
+
+
+def _assert_same_projection(left, right):
+    pd.testing.assert_frame_equal(left.yearly_df, right.yearly_df, check_exact=True)
+    pd.testing.assert_frame_equal(left.period_energy, right.period_energy, check_exact=True)
+    for one, other in zip(left.priced_flows, right.priced_flows, strict=True):
+        assert one.keys() == other.keys()
+        for name in one:
+            np.testing.assert_array_equal(one[name], other[name], err_msg=name)
+
+
+@pytest.mark.parametrize("case", PROJECTIONS)
+def test_a_projections_later_years_are_summed(case, summarized, monkeypatch):
+    config = {**BASE, "tariff": TOU, "projection_years": 4, "execution_backend": "numba", "pv_degradation_rate": 0.01}
+    config.update(PROJECTIONS[case])
+    summed = simulate_offline(config)._artifacts.projection
+    # Year 1 keeps its frame, year 3 replaces a battery that sells nothing, and year 4 closes the last cycles.
+    assert summarized == [True, case != "greedy", False]
+    monkeypatch.setattr(_battery_span.BatterySpan, "summarize", lambda *_: None)
+    _assert_same_projection(summed, simulate_offline(config)._artifacts.projection)
+
+
+@pytest.mark.parametrize("retire", [False, True], ids=["replaced", "retired"])
+def test_years_with_a_vehicle_write_over_the_last_ones_memory(retire, monkeypatch):
+    config = {**BASE, "tariff": TOU, "projection_years": 5, "execution_backend": "numba", "vehicle": VEHICLE}
+    if retire:
+        config.update(battery_enable_replacement=False, battery_skipped_replacement_action="retire")
+    reused = []
+    take = battery._YearMemory.take
+
+    def recording(self, n_steps, *, vehicle):
+        assert vehicle
+        # A weak reference, as a matrix that something refers to is not handed out.
+        last = None if self.matrix is None else weakref.ref(self.matrix)
+        matrix = take(self, n_steps, vehicle=vehicle)
+        reused.append(last is not None and last() is matrix)
+        return matrix
+
+    monkeypatch.setattr(battery._YearMemory, "take", recording)
+    shared = simulate_offline(config)._artifacts.projection
+    assert any(reused)
+    monkeypatch.setattr(battery._YearMemory, "take", lambda *args, **kwargs: None)
+    _assert_same_projection(shared, simulate_offline(config)._artifacts.projection)
+
+
+def test_memory_of_a_year_with_a_vehicle_does_not_go_to_one_without():
+    memory = battery._YearMemory()
+    memory.depth = 1
+    memory.take(48, vehicle=True)[:] = 1.0
+    assert memory.take(48, vehicle=True).all()
+    assert not memory.take(48, vehicle=False).any()

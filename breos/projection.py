@@ -41,6 +41,7 @@ from breos.battery import (
     _ResultBuffers,
     _simulate_core,
     _values_on_index,
+    _weighted_columns,
     align_simulation_inputs,
     retiring_step,
     share_year_memory,
@@ -1342,13 +1343,15 @@ def _run_frame_year(
     tariff: ResolvedTariff | None,
     replay_seam: bool,
     keep_frame: bool = True,
+    flow_columns: tuple[str, ...] = (),
     shared: _SharedAlignment | None = None,
 ) -> _YearOutcome:
     """Run one year step by step: greedy or on static instructions, from a year planner, or day by day.
 
     The year is reduced from the core's arrays, as a summary year is. Only
     ``keep_frame`` builds its per-step frame, which costs about a fifth of a
-    15-minute battery year. ``shared`` keeps what the years align once.
+    15-minute battery year. Without it, ``step_columns`` may hold only
+    ``flow_columns`` and the weighted ones. ``shared`` keeps what the years align once.
     """
     assert year.pv_dc is not None and year.houseload is not None
     step_inputs: dict[str, Any] = {
@@ -1383,6 +1386,8 @@ def _run_frame_year(
     aligned = (shared or _SharedAlignment()).align(year, step_inputs["temperature_series"], common["freq"])
     if "vehicle_temperature_series" in step_inputs:
         run_kwargs["vehicle_temperature_series"] = step_inputs["vehicle_temperature_series"]
+    if not keep_frame:
+        run_kwargs["summary_columns"] = {*_weighted_columns(weights), *flow_columns}
     core = _simulate_core(aligned=aligned, **run_kwargs, **core_kwargs, summary_only=not keep_frame)
     summary = _build_simulation_summary(core, return_degradation_state=True, weights=weights)
     outcome = _summary_outcome(core, summary, common, carry, has_battery=has_battery)
@@ -1393,27 +1398,29 @@ def _run_frame_year(
         # Only a summary run uses the reduced buffers, which have no frame.
         assert isinstance(core.buffers, _ResultBuffers)
         results_df = core.buffers.to_frame(core.rng)
-    return replace(outcome, results_df=results_df, step_columns=core.buffers.columns, planned=tuple(planned))
+    return replace(outcome, results_df=results_df, step_columns=core.columns, planned=tuple(planned))
+
+
+def _flow_columns(
+    *, vehicle: VehicleConfig | None, storage_columns: tuple[str, ...], site_limited: bool
+) -> tuple[str, ...]:
+    """The columns :func:`_step_flows` keeps of each year."""
+    names = (*_PRICED_FLOW_COLUMNS, *storage_columns)
+    if "Battery_AC_Export" in storage_columns:
+        names = (*names, *_BATTERY_EXPORT_ORIGIN_FLOWS)
+    if site_limited:
+        names = (*names, "Site_Baseline_Grid_Import")
+    if vehicle is not None:
+        names = (*names, "Vehicle_Drive_Unserved")
+    return names
 
 
 def _step_flows(
-    columns: pd.DataFrame | Mapping[str, np.ndarray],
-    previous: Mapping[str, np.ndarray],
-    *,
-    vehicle: VehicleConfig | None = None,
-    storage_columns: tuple[str, ...] = (),
-    site_limited: bool = False,
+    columns: pd.DataFrame | Mapping[str, np.ndarray], previous: Mapping[str, np.ndarray], names: tuple[str, ...]
 ) -> dict[str, np.ndarray]:
     """A year's per-step priced flows; a flow equal to the year before's is that array, kept once."""
     flows: dict[str, np.ndarray] = {}
-    retained_columns = (*_PRICED_FLOW_COLUMNS, *storage_columns)
-    if "Battery_AC_Export" in storage_columns:
-        retained_columns = (*retained_columns, *_BATTERY_EXPORT_ORIGIN_FLOWS)
-    if site_limited:
-        retained_columns = (*retained_columns, "Site_Baseline_Grid_Import")
-    if vehicle is not None:
-        retained_columns = (*retained_columns, "Vehicle_Drive_Unserved")
-    for column in retained_columns:
+    for column in names:
         # A copy, so neither the year's frame nor its buffers are kept alive
         # by a view.
         values = np.array(columns[column], dtype=float, copy=True)
@@ -1711,6 +1718,11 @@ def project_years(
         earlier_sets = (instructions_for_year(year_idx) for year_idx in range(first_year))
         dispatched.extend(item for item in earlier_sets if isinstance(item, DispatchInstructions))
 
+    flow_columns = (
+        _flow_columns(vehicle=vehicle_config, storage_columns=storage_columns, site_limited=site_limited)
+        if record_priced_flows
+        else ()
+    )
     for year_idx in range(first_year, 1 if only_first_year else years):
         _, year_tariff, year_reference, weights = [item for item in pricing if item[0] <= year_idx + 1][-1]
         if record_restart:
@@ -1828,6 +1840,7 @@ def project_years(
                 # one a restarted run simulates; later years are reduced from
                 # the core's arrays.
                 keep_frame=year_idx == 0,
+                flow_columns=flow_columns,
                 shared=shared_alignment,
             )
             if first_year_results_df is None:
@@ -1844,13 +1857,7 @@ def project_years(
             if record_priced_flows:
                 assert outcome.step_columns is not None
                 priced_flows.append(
-                    _step_flows(
-                        outcome.step_columns,
-                        priced_flows[-1] if priced_flows else {},
-                        vehicle=vehicle_config,
-                        storage_columns=storage_columns,
-                        site_limited=site_limited,
-                    )
+                    _step_flows(outcome.step_columns, priced_flows[-1] if priced_flows else {}, flow_columns)
                 )
         # The per-step columns are done with: the next year may write over their memory.
         outcome = replace(outcome, step_columns=None)
