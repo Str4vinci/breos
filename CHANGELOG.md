@@ -163,6 +163,10 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   take 1.7 s instead of 2.6 s. With one worker they take about a quarter less time.
   The daily planner takes about a third less. The first run after an installation
   compiles about half a second longer.
+- `smart_charging.target_interval = "hour"` runs about three times as fast on the
+  Numba backend, with the same results to the last digit: 20 hourly years take 1.1 s
+  instead of 3.7 s. The first run after an installation compiles about 5 s longer,
+  as with one target per day.
 - The result format, `result_schema_version`, is `"2"`: some result fields are gone
   (see Removed). No field has a new name or meaning.
 

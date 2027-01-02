@@ -92,10 +92,15 @@ for _helper in (
 _dispatch_day_kernel = njit(cache=True, nogil=True, **_OPTIONS)(_dispatch._dispatch_day)
 # This one allocates its work arrays.
 _dispatch_day_candidates_kernel = njit(cache=True, fastmath=False, nogil=True)(_dispatch._dispatch_day_candidates)
-for _plan_helper in (_hourly_plan.stage_flows, _hourly_plan.cost_at):
+for _plan_helper in (
+    _hourly_plan.stage_opening,
+    _hourly_plan.stage_flows,
+    _hourly_plan.cost_at,
+    _hourly_plan.sum_steps,
+):
     register_jitable(**_OPTIONS)(_plan_helper)
 
-_hourly_plan_kernel = njit(cache=True, nogil=True, **_OPTIONS)(_hourly_plan.plan_stages)
+_hourly_plan_kernel = njit(cache=True, nogil=True, **_OPTIONS)(_hourly_plan.plan_steps)
 _dc_ac_steps_kernel = njit(cache=True, nogil=True, **_OPTIONS)(_dispatch._dc_ac_steps)
 
 for _rainflow_helper in (_rainflow_kernel._emit_cycle, _rainflow_kernel._push_reversal):

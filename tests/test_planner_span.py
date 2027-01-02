@@ -7,10 +7,12 @@ import pytest
 
 from breos import _daily_targets, _planner_span
 from breos._controller import _ControllerSession
+from breos._daily_persistence import PastDays
 from breos._planner_span import PlannerSpan
 from breos.utils import get_hours_per_step
 from tests.backend_parity import needs_numba
 from tests.controller_cases import FREQS, _battery, _core, _scenario, _steps_per_day
+from tests.offline_app import BASE, TOU, simulate_offline
 from tests.test_daily_persistence import SPEC
 
 DAYS = 24
@@ -44,6 +46,13 @@ def _hourly_prices(scenario):
     return dataclasses.replace(scenario, tariff=tariff)
 
 
+def _split_hours(scenario):
+    """The scenario with periods that change within the hour, at other steps each day."""
+    labels = np.random.default_rng(4).choice(["off_peak", "mid", "peak"], scenario.n_steps, p=[0.4, 0.3, 0.3])
+    tariff = dataclasses.replace(scenario.tariff, period_labels=tuple(labels.tolist()))
+    return dataclasses.replace(scenario, tariff=tariff)
+
+
 def _run(scenario, backend, *, settings=None, battery=None, **kwargs):
     return _core(
         scenario,
@@ -55,11 +64,23 @@ def _run(scenario, backend, *, settings=None, battery=None, **kwargs):
     )
 
 
+def _carried(run):
+    """The session's carry, with the days an hourly plan remembers as values that compare."""
+    carry = run.controller_carry
+    if not isinstance(carry.policy_state, PastDays):
+        return carry
+    days = [
+        (day.logical_day_ordinal, day.slot_keys, day.pv_dc_w.tolist(), day.load_w.tolist(), day.forecast_pv_dc_w)
+        for day in carry.policy_state.days
+    ]
+    return dataclasses.replace(carry, policy_state=(days, carry.policy_state.forecast))
+
+
 def _assert_same(expected, actual):
     assert expected.buffers.matrix.tobytes() == actual.buffers.matrix.tobytes()
     assert expected.controller_instructions == actual.controller_instructions
     assert expected.controller_instructions.instruction_hash() == actual.controller_instructions.instruction_hash()
-    assert expected.controller_carry == actual.controller_carry
+    assert _carried(expected) == _carried(actual)
     assert repr(expected.aging) == repr(actual.aging)
     assert repr(expected.degradation_tracking) == repr(actual.degradation_tracking)
     assert expected.degradation_periods == actual.degradation_periods
@@ -79,6 +100,15 @@ def decisions(monkeypatch):
 
 
 AC = dict(coupling="ac", battery_inverter_ac_capacity_w=2500.0, battery_inverter_efficiency=0.96)
+# A plan for each hour, free to charge and discharge in any.
+HOURLY = dict(
+    target_interval="hour",
+    soc_states=None,
+    overlap_policy="hold_target",
+    charge_periods=("off_peak", "mid", "peak"),
+    discharge_periods=("off_peak", "mid", "peak"),
+    target_levels=11,
+)
 CASES = {
     # Berlin across its spring change and New York across its fall change; midnights fall inside the ageing days.
     "spring": (("2024-03-20T10:00Z", "Europe/Berlin"), {}, {}),
@@ -106,6 +136,24 @@ CASES = {
         {},
     ),
     "hourly prices, three days": (("2024-04-10T00:00Z", "UTC"), dict(target_levels=21, forecast_horizon_days=3), {}),
+    "hourly plan, spring": (("2024-03-12T10:00Z", "Europe/Berlin"), HOURLY, {}),
+    "hourly plan, utc": (("2024-06-01T00:00Z", "UTC"), {**HOURLY, "wear_cost_per_kwh": 0.01}, {}),
+    "hourly plan, one day": (
+        ("2024-01-10T00:00Z", "America/New_York"),
+        {**HOURLY, "forecast_horizon_days": 1, "target_levels": 21},
+        {},
+    ),
+    "hourly plan, ac coupled": (
+        ("2024-02-10T00:00Z", "Europe/Berlin"),
+        {**HOURLY, "grid_charge_efficiency": None, "battery_coupling": "ac"},
+        AC,
+    ),
+    "hourly plan, split hours": (
+        ("2024-06-01T00:00Z", "Europe/Berlin"),
+        {**HOURLY, "charge_periods": ("off_peak", "mid"), "discharge_periods": ("peak", "mid")},
+        {},
+    ),
+    "hourly plan, replaced": (("2024-06-01T00:00Z", "Europe/Berlin"), HOURLY, dict(initial_soh=70.1)),
     "small steps": (("2024-01-10T00:00Z", "Europe/Berlin"), dict(target_levels=21, soc_states=9), {}),
 }
 
@@ -118,6 +166,8 @@ def test_compiled_days_match_the_day_by_day_planner(case, freq, decisions, monke
     scenario = _busy(start, DAYS, freq, zone)
     if case.startswith("hourly prices"):
         scenario = _hourly_prices(scenario)
+    if case.endswith("split hours"):
+        scenario = _split_hours(_hourly_prices(scenario))
     compiled = _run(scenario, "numba", settings=settings, battery=battery)
     in_python = len(decisions)
     decisions.clear()
@@ -141,22 +191,43 @@ def test_compiled_days_match_the_python_backend():
 
 @needs_numba
 @pytest.mark.parametrize("finalize", [True, False])
-def test_the_session_resumes_from_any_day(finalize, monkeypatch):
+@pytest.mark.parametrize("settings", [{}, HOURLY], ids=["target per day", "plan per hour"])
+def test_the_session_resumes_from_any_day(settings, finalize, monkeypatch):
     # Every third day is left to Python, so the compiled pass stops and starts
     # with a civil day half done, a day's record pending and a carry to rebuild.
     plain_days = _ControllerSession._plain_days
 
-    def fewer(self):
-        plain = plain_days(self)
+    def fewer(self, days_before):
+        plain = plain_days(self, days_before)
         plain[::3] = False
         return plain
 
     scenario = _busy("2024-01-10T00:00Z", DAYS, "h", "America/New_York")
     with monkeypatch.context() as patch:
         patch.setattr(PlannerSpan, "supports", staticmethod(lambda *args: False))
-        expected = _run(scenario, "numba", finalize_degradation=finalize)
+        expected = _run(scenario, "numba", settings=settings, finalize_degradation=finalize)
     monkeypatch.setattr(_ControllerSession, "_plain_days", fewer)
-    _assert_same(expected, _run(scenario, "numba", finalize_degradation=finalize))
+    _assert_same(expected, _run(scenario, "numba", settings=settings, finalize_degradation=finalize))
+
+
+@needs_numba
+def test_an_hourly_plan_starts_a_year_on_the_days_of_the_year_before(monkeypatch):
+    """Those days had that year's PV output; the compiled pass reads only its own year's."""
+    smart = {
+        **{name: HOURLY[name] for name in ("target_interval", "overlap_policy", "target_levels")},
+        "mode": "daily_persistence",
+        "charge_periods": ["off_peak", "peak"],
+        "discharge_periods": ["off_peak", "peak"],
+        "grid_charge_efficiency": 0.95,
+    }
+    config = {**BASE, "tariff": TOU, "smart_charging": smart, "pv_degradation_rate": 0.1, "execution_backend": "numba"}
+    compiled = simulate_offline({**config, "projection_years": 3})
+    monkeypatch.setattr(PlannerSpan, "supports", staticmethod(lambda *args: False))
+    day_by_day = simulate_offline({**config, "projection_years": 3})
+    runs = [app._artifacts.projection for app in (day_by_day, compiled)]
+    hashes = [run.controller_instructions.instruction_hash() for run in runs]
+    assert hashes[0] == hashes[1]
+    assert runs[0].yearly_df.equals(runs[1].yearly_df)
 
 
 @needs_numba

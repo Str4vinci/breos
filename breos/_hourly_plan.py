@@ -9,7 +9,7 @@ standby loss, minimum power, export limit or cold capacity. It only chooses
 the orders. The canonical dispatch step decides every flow and applies every
 limit when the day runs.
 
-:func:`plan_stages` and what it calls run compiled under the ``numba``
+:func:`plan_steps` and what it calls run compiled under the ``numba``
 backend and as written under ``python``, with the same results.
 """
 
@@ -20,7 +20,6 @@ from typing import Any, NamedTuple, Sequence
 
 import numpy as np
 
-from breos._controller import SlotKey
 from breos.battery import BatteryConfig
 from breos.execution import validate_execution_backend
 
@@ -83,42 +82,54 @@ def plan_battery(
     )
 
 
-def stage_flows(
-    energy: float, pv_dc: float, load: float, reserve: float, target: float, hours: float, battery: PlanBattery
-) -> tuple[float, float, float, float]:
-    """One stage in Wh: ``(end energy, grid import, export, stored energy taken from the battery)``.
+class StageOpening(NamedTuple):
+    """What a stage does whatever the orders are, in Wh, from one stored energy and on one possible day."""
 
-    Energies count from the bottom of the usable window. The order is the
-    dispatch's: PV serves the load, its surplus charges the battery and the
-    rest is exported; the battery serves what is missing down to ``reserve``;
-    the grid then charges up to ``target`` (NaN for none), in a stage that
-    neither exports nor discharges, within what PV left of the limits.
+    # Stored energy from PV, before losses and as it reaches the cells.
+    drawn: float
+    stored: float
+    export: float
+    # Load that PV leaves, and what one stored Wh serves of it.
+    missing: float
+    served_share: float
+    inverter_share: float
+    # The most the battery may give and the grid may send towards it.
+    most: float
+    grid_room: float
+    grid_cap: float
+    # Whether the grid may charge: not in a stage that exports.
+    grid_may_charge: bool
+
+
+def stage_opening(energy: float, pv_dc: float, load: float, hours: float, battery: PlanBattery) -> StageOpening:
+    """The part of a stage that comes before its orders; energies count from the bottom of the usable window.
+
+    The order is the dispatch's: PV serves the load, its surplus charges the
+    battery and the rest is exported.
     """
     charged = battery.charge_efficiency
     room = max(0.0, battery.usable_wh - energy)
     cap_stored = battery.max_stored_w * hours
     cap_in = min(battery.max_charge_w * hours, cap_stored / charged)
     cap_out = battery.max_discharge_w * hours
-    available = max(0.0, energy - reserve)
     rating = battery.pv_inverter_w * hours
     to_ac = battery.pv_inverter_efficiency * battery.ac_output_scale
     pv_ac = min(pv_dc * battery.pv_inverter_efficiency, rating) * battery.ac_output_scale
     drawn = 0.0  # DC into the battery from PV
-    taken = 0.0
+    most = 0.0
     export = 0.0
     missing = max(0.0, load - pv_ac)
     if battery.ac_coupled:
-        own = battery.battery_inverter_efficiency
+        share = own = battery.battery_inverter_efficiency
         own_rating = battery.battery_inverter_w * hours
         surplus = max(0.0, pv_ac - load)
         drawn = min(surplus, own_rating, min(cap_in, room / charged) / own) * own
         export = surplus - drawn / own
         if missing > 0.0:
-            out = min(missing, cap_out, own_rating)
-            taken = min(available, out / own / battery.discharge_efficiency, cap_stored)
-            missing -= taken * battery.discharge_efficiency * own
+            most = min(min(missing, cap_out, own_rating) / own / battery.discharge_efficiency, cap_stored)
         grid_room = own_rating - drawn / own
     else:
+        share = to_ac
         if pv_ac >= load:
             drawn = min(max(0.0, pv_dc - load / to_ac), cap_in, room / charged)
             left = min((pv_dc - drawn) * battery.pv_inverter_efficiency, rating) * battery.ac_output_scale
@@ -130,20 +141,42 @@ def stage_flows(
                 drawn = min(clipped, cap_in, room / charged)
             else:
                 out = min(missing, cap_out, rating * battery.ac_output_scale - pv_ac)
-                taken = min(available, out / to_ac / battery.discharge_efficiency, cap_stored)
-                missing -= taken * battery.discharge_efficiency * to_ac
+                most = min(out / to_ac / battery.discharge_efficiency, cap_stored)
         grid_room = rating - min(load, pv_ac)
-    end = energy - taken + drawn * charged
-    imported = max(0.0, missing)
-    # The first bound leaves out the rounding residue of a surplus that the battery took whole.
-    if export <= 1e-9 * (load + 1.0) and taken <= 0.0 and end < target:
-        to_dc = battery.grid_charge_efficiency
-        grid = min((target - end) / charged / to_dc, (cap_in - drawn) / to_dc, grid_room)
+    return StageOpening(
+        drawn,
+        drawn * charged,
+        export,
+        missing,
+        battery.discharge_efficiency,
+        share,
+        most,
+        grid_room,
+        (cap_in - drawn) / battery.grid_charge_efficiency,
+        # The bound leaves out the rounding residue of a surplus that the battery took whole.
+        export <= 1e-9 * (load + 1.0),
+    )
+
+
+def stage_flows(
+    energy: float, opening: StageOpening, taken: float, target: float, hours: float, battery: PlanBattery
+) -> tuple[float, float]:
+    """The stored energy a stage ends with and its grid import, in Wh.
+
+    The battery gives ``taken``, at most ``opening.most``. The grid then
+    charges up to ``target`` (NaN for none), in a stage that neither exports
+    nor discharges, within what PV left of the limits.
+    """
+    end = energy - taken + opening.stored
+    imported = max(0.0, opening.missing - taken * opening.served_share * opening.inverter_share)
+    if opening.grid_may_charge and taken <= 0.0 and end < target:
+        to_dc, charged = battery.grid_charge_efficiency, battery.charge_efficiency
+        grid = min((target - end) / charged / to_dc, opening.grid_cap, opening.grid_room)
         grid = min(grid, battery.grid_import_w * hours - imported)
         if grid > 0.0:
             end += grid * to_dc * charged
             imported += grid
-    return end, imported, export, taken
+    return end, imported
 
 
 def cost_at(energy: float, costs: np.ndarray, step: float) -> Any:
@@ -153,63 +186,123 @@ def cost_at(energy: float, costs: np.ndarray, step: float) -> Any:
     return costs[below] * (1.0 - share) + costs[below + 1] * share
 
 
-def plan_stages(
-    pv_dc_wh: np.ndarray,
-    load_wh: np.ndarray,
+class PlanWork(NamedTuple):
+    """Room for one plan: ``D`` possible days, ``S`` stages, ``L`` battery levels."""
+
+    pv_dc_wh: np.ndarray  # D, S
+    load_wh: np.ndarray  # D, S
+    import_per_wh: np.ndarray  # S
+    export_per_wh: np.ndarray  # S
+    to_go: np.ndarray  # L
+    costs: np.ndarray  # L
+    tried: np.ndarray  # L
+
+    @staticmethod
+    def empty(days: int, stages: int, levels: int) -> PlanWork:
+        return PlanWork(
+            np.empty((days, stages)),
+            np.empty((days, stages)),
+            np.empty(stages),
+            np.empty(stages),
+            np.empty(levels),
+            np.empty(levels),
+            np.empty(levels),
+        )
+
+
+def sum_steps(values: np.ndarray, first: int, end: int) -> Any:
+    """The sum of steps ``[first, end)``, added in the order of ``np.add.reduceat`` for up to eight steps."""
+    rest = 0.0
+    for i in range(first + 1, end):
+        rest += values[i]
+    return values[first] + rest
+
+
+def plan_steps(
+    pv_dc_w: np.ndarray,
+    load_w: np.ndarray,
     weights: np.ndarray,
-    import_per_wh: np.ndarray,
-    export_per_wh: np.ndarray,
+    import_per_kwh: np.ndarray,
+    export_per_kwh: np.ndarray,
     wear_per_wh: float,
-    hours: np.ndarray,
     may_charge: np.ndarray,
     may_discharge: np.ndarray,
+    starts: np.ndarray,
+    hours_per_step: float,
     battery: PlanBattery,
-    to_go: np.ndarray,
-    costs: np.ndarray,
+    work: PlanWork,
     reserve: np.ndarray,
     target: np.ndarray,
 ) -> None:
-    """Fill ``reserve`` and ``target``, one fraction of the usable energy per stage; a NaN target buys nothing.
+    """Fill ``reserve`` and ``target`` of every step, as fractions of the usable energy; a NaN target buys nothing.
 
-    ``pv_dc_wh`` and ``load_wh`` hold one possible day per row, ``weights``
-    its probability. ``to_go`` and ``costs`` are work arrays with one entry
-    per battery level. Backwards over the stages, each level ``g`` tries every
-    level ``a``: up to ``g`` the battery serves the load down to ``a``, above
-    it the grid charges up to ``a``. The cheapest mean cost wins, and the
-    lower ``a`` on a tie. Energy left after the last stage has no value.
+    ``pv_dc_w`` and ``load_w`` hold one possible day per row, ``weights`` its
+    probability. ``starts`` has the first step of each stage. A stage has the
+    mean price of its steps.
+
+    Backwards over the stages, each level ``g`` tries every level ``a``: up
+    to ``g`` the battery serves the load down to ``a``, above it the grid
+    charges up to ``a``. The cheapest mean cost wins, and the lower ``a`` on a
+    tie. Energy left after the last stage has no value.
 
     A stage has one reserve and one target for whatever the battery then
     holds: the highest that any level asks for.
     """
+    count, stages, days = len(reserve), len(starts), len(weights)
+    if min(battery.usable_wh, battery.charge_efficiency, battery.discharge_efficiency) <= 0.0:
+        reserve[:] = 0.0
+        target[:] = math.nan
+        return
+    for stage in range(stages):
+        first = starts[stage]
+        end_step = starts[stage + 1] if stage + 1 < stages else count
+        length = end_step - first
+        work.import_per_wh[stage] = sum_steps(import_per_kwh, first, end_step) / length / 1000.0
+        work.export_per_wh[stage] = sum_steps(export_per_kwh, first, end_step) / length / 1000.0
+        for day in range(days):
+            work.pv_dc_wh[day, stage] = sum_steps(pv_dc_w[day], first, end_step) * hours_per_step
+            work.load_wh[day, stage] = sum_steps(load_w[day], first, end_step) * hours_per_step
+
+    to_go, costs, tried = work.to_go, work.costs, work.tried
     levels = len(to_go)
     step = battery.usable_wh / (levels - 1)
     to_go[:] = 0.0
-    for stage in range(len(hours) - 1, -1, -1):
+    for stage in range(stages - 1, -1, -1):
+        first = starts[stage]
+        end_step = starts[stage + 1] if stage + 1 < stages else count
+        hours = (end_step - first) * hours_per_step
+        import_per_wh, export_per_wh = work.import_per_wh[stage], work.export_per_wh[stage]
         keep = 0
         buy = -1
         for g in range(levels):
+            energy = g * step
+            lowest = 0 if may_discharge[first] else g
+            above = levels if may_charge[first] else g + 1
+            for a in range(lowest, above):
+                tried[a] = 0.0
+            for day in range(days):
+                opening = stage_opening(energy, work.pv_dc_wh[day, stage], work.load_wh[day, stage], hours, battery)
+                before, cost = -1.0, 0.0
+                for a in range(lowest, above):
+                    taken = min(max(0.0, energy - a * step), opening.most)
+                    # Two reserves that give the same energy have the same flows.
+                    if a > g or taken != before:
+                        end, imported = stage_flows(
+                            energy, opening, taken, a * step if a > g else math.nan, hours, battery
+                        )
+                        cost = weights[day] * (
+                            imported * import_per_wh
+                            - opening.export * export_per_wh
+                            + taken * wear_per_wh
+                            + cost_at(end, to_go, step)
+                        )
+                        before = taken
+                    tried[a] += cost
             best = math.inf
             choice = g
-            for a in range(0 if may_discharge[stage] else g, levels if may_charge[stage] else g + 1):
-                cost = 0.0
-                for day in range(len(weights)):
-                    end, imported, export, taken = stage_flows(
-                        g * step,
-                        pv_dc_wh[day, stage],
-                        load_wh[day, stage],
-                        a * step,
-                        a * step if a > g else math.nan,
-                        hours[stage],
-                        battery,
-                    )
-                    cost += weights[day] * (
-                        imported * import_per_wh[stage]
-                        - export * export_per_wh[stage]
-                        + taken * wear_per_wh
-                        + cost_at(end, to_go, step)
-                    )
-                if cost < best - _TIE:
-                    best = cost
+            for a in range(lowest, above):
+                if tried[a] < best - _TIE:
+                    best = tried[a]
                     choice = a
             costs[g] = best
             if choice > g:
@@ -218,25 +311,26 @@ def plan_stages(
                 keep = max(keep, choice)
         for g in range(levels):
             to_go[g] = costs[g]
-        target[stage] = buy / (levels - 1) if buy >= 0 else math.nan
-        reserve[stage] = max(keep, buy) / (levels - 1) if may_discharge[stage] else 0.0
+        bought = buy / (levels - 1) if buy >= 0 else math.nan
+        kept = max(keep, buy) / (levels - 1) if may_discharge[first] else 0.0
+        for i in range(first, end_step):
+            target[i] = bought
+            reserve[i] = kept
 
 
 def stage_starts(
-    day_starts: Sequence[int], slot_keys: Sequence[SlotKey], charge: np.ndarray, discharge: np.ndarray
+    day_starts: Sequence[int], wall: np.ndarray, fold: np.ndarray, charge: np.ndarray, discharge: np.ndarray
 ) -> np.ndarray:
-    """The first step of each stage over the days of ``day_starts``.
+    """Whether each step of the days of ``day_starts`` starts a stage.
 
-    A stage is an hour of the local clock, cut where the permission to charge
+    ``wall`` and ``fold`` are its local clock in seconds and its DST fold. A
+    stage is an hour of the local clock, cut where the permission to charge
     or discharge changes. A repeated hour of a clock change is an hour of its own.
     """
-    count = day_starts[-1]
-    hours = np.array([(wall // 3600, fold) for wall, fold in slot_keys[:count]]).reshape(-1, 2)
-    first = np.zeros(count, dtype=bool)
-    first[list(day_starts[:-1])] = True
-    first[1:] |= (hours[1:] != hours[:-1]).any(axis=1)
-    first[1:] |= (charge[1:count] != charge[: count - 1]) | (discharge[1:count] != discharge[: count - 1])
-    return np.flatnonzero(first)
+    first = np.zeros(len(wall), dtype=np.bool_)
+    first[np.asarray(day_starts[:-1])] = True
+    first[1:] |= np.logical_or.reduce([part[1:] != part[:-1] for part in (wall // 3600, fold, charge, discharge)])
+    return first
 
 
 def plan_hours(
@@ -255,38 +349,33 @@ def plan_hours(
     wear_cost_per_kwh: float,
     execution_backend: str,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """The reserve and the grid target of every step, as fractions of the usable energy; NaN targets buy nothing.
+    """The reserve and the grid target of every step, from :func:`plan_steps`.
 
-    ``pv_dc_w`` and ``load_w`` have one possible day per row, ``weights`` in
-    proportion to how probable each is. ``starts`` is :func:`stage_starts`. A
-    stage has the mean price of its steps.
+    ``weights`` are in proportion to how probable each possible day is.
+    ``starts`` has the first step of each stage.
     """
     validate_execution_backend(execution_backend)
-    count = len(charge)
-    if min(battery.usable_wh, battery.charge_efficiency, battery.discharge_efficiency) <= 0.0:
-        return np.zeros(count), np.full(count, np.nan)
-    lengths = np.diff(starts, append=count)
-    reserve, target = np.empty(len(starts)), np.empty(len(starts))
+    reserve, target = np.empty(len(charge)), np.empty(len(charge))
     arguments = (
-        np.add.reduceat(pv_dc_w, starts, axis=1) * hours_per_step,
-        np.add.reduceat(load_w, starts, axis=1) * hours_per_step,
+        pv_dc_w,
+        load_w,
         weights / weights.sum(),
-        np.add.reduceat(import_price_per_kwh, starts) / lengths / 1000.0,
-        np.add.reduceat(export_price_per_kwh, starts) / lengths / 1000.0,
+        import_price_per_kwh,
+        export_price_per_kwh,
         wear_cost_per_kwh / 1000.0,
-        lengths * hours_per_step,
-        charge[starts],
-        discharge[starts],
+        charge,
+        discharge,
+        starts,
+        hours_per_step,
         battery,
-        np.empty(levels),
-        np.empty(levels),
+        PlanWork.empty(len(weights), len(starts), levels),
         reserve,
         target,
     )
     if execution_backend == "python":
-        plan_stages(*arguments)
+        plan_steps(*arguments)
     else:
         from breos._numba_dispatch import _run_hourly_plan_numba
 
         _run_hourly_plan_numba(*arguments)
-    return np.repeat(reserve, lengths), np.repeat(target, lengths)
+    return reserve, target

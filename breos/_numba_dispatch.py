@@ -186,7 +186,7 @@ def _run_planner_span_numba(*arguments: Any) -> int:
 
 
 def _run_hourly_plan_numba(*arguments: Any) -> None:
-    """Run the compiled :func:`breos._hourly_plan.plan_stages`."""
+    """Run the compiled :func:`breos._hourly_plan.plan_steps`."""
     from breos._numba_dispatch_kernels import _hourly_plan_kernel
 
     _run_observed(_hourly_plan_kernel, arguments)

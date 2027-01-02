@@ -22,7 +22,7 @@ Degradation windows stay positional; the session never moves them.
 from __future__ import annotations
 
 import bisect
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from typing import TYPE_CHECKING, Any, Mapping, Protocol, Sequence, TypeAlias, cast
 
@@ -234,6 +234,9 @@ class DailyDispatchController(Protocol):
     decides on every marked step inside a civil day (ADR 0002 A19). A mark on
     the first step treats the step before it as the calendar's last, as the
     next project year's replay continues it.
+
+    One that a compiled pass can repeat (:mod:`breos._planner_span`) defines
+    ``compiled_plan(tariff)``, ``days_remembered`` and ``state_after(days, policy_state)``.
     """
 
     @property
@@ -588,19 +591,20 @@ class _ControllerSession:
     def compiled_plan(self) -> tuple[SmartChargingSpec, DispatchInstructions, np.ndarray] | None:
         """The controller's spec, its layout, and the days a compiled pass can decide; None for no such pass.
 
-        Such a day repeats a whole day before it, and the days of its horizon
-        are whole and have that day's slots. That leaves out the days at the
-        year's ends and those near a clock change.
+        Such a day follows whole days, as many as the controller plans on, and
+        the days of its horizon are whole; all of them have the same slots.
+        That leaves out the days at the year's ends and those near a clock change.
         """
         if self._plan is None:
-            compiled_plan = getattr(self._controller, "compiled_plan", None)
+            controller: Any = self._controller
+            compiled_plan = getattr(controller, "compiled_plan", None)
             # Prices for part of the run only are left to the Python planner, which raises where they end.
             priced = len(self.import_prices) == len(self.export_prices) == self._n_steps
             plan = compiled_plan(self._tariff) if compiled_plan and priced and self._marks is None else None
-            self._plan = (None if plan is None else (*plan, self._plain_days()),)
+            self._plan = (None if plan is None else (*plan, self._plain_days(controller.days_remembered)),)
         return self._plan[0]
 
-    def _plain_days(self) -> np.ndarray:
+    def _plain_days(self, days_before: int) -> np.ndarray:
         starts = np.asarray(self.day_starts, dtype=np.int64)
         widths = np.diff(starts)
         # Whether each day has the slots of the day before it.
@@ -616,11 +620,17 @@ class _ControllerSession:
         plain = np.zeros(self._n_days + 1, dtype=np.bool_)
         if self._horizon_days > self._n_days:
             return plain
-        for ahead in range(self._horizon_days):
-            shifted = np.zeros(self._n_days, dtype=np.bool_)
-            shifted[: self._n_days - ahead] = alike[ahead:]
-            plain[:-1] = shifted if ahead == 0 else plain[:-1] & shifted
+        plain[:-1] = alike
+        for ahead in range(1, self._horizon_days):
+            plain[:-1] &= np.append(alike[ahead:], np.zeros(ahead, dtype=np.bool_))
+        for before in range(1, min(days_before, self._n_days)):
+            plain[:-1] &= np.append(np.zeros(before, dtype=np.bool_), alike[:-before])
         return plain
+
+    @property
+    def local_clock(self) -> tuple[np.ndarray, np.ndarray]:
+        """Each step's wall-clock time in seconds and its DST fold, in the tariff's zone."""
+        return self._wall, self._fold
 
     def hand_over(self, position: int) -> None:
         """Before a compiled pass from ``position``: write the rest of a day decided earlier."""
@@ -632,25 +642,23 @@ class _ControllerSession:
         self,
         begin: int,
         position: int,
-        target: float | None,
         pv_dc_w: np.ndarray,
         load_w: np.ndarray,
         temperature_c: np.ndarray,
     ) -> None:
         """Take over at ``position`` from a compiled pass that began at ``begin``.
 
-        The session is then as if it had driven those steps itself. ``target``
-        is the last level the pass decided, None when it began no civil day.
+        The session is then as if it had driven those steps itself. The pass
+        left the instructions of the days it decided in ``instructions``.
         """
         if position == begin:
             return
-        from breos._daily_targets import daily_target_instructions
-
         starts = self.day_starts
         # The day that holds ``position``, or that begins there and is not decided yet.
         day = bisect.bisect_right(starts, position) - 1
         completed = day - (bisect.bisect_right(starts, begin) - 1)
         inside = position > starts[day]
+        decided = day if inside else day - 1
         ordinal = self._next_day_ordinal - 1 + (day - self._day)
 
         def seen(which: int, stop: int, which_ordinal: int) -> PendingObservedCivilDay:
@@ -663,18 +671,29 @@ class _ControllerSession:
         if completed:
             self._last_complete = seen(day - 1, starts[day], ordinal - 1).promote()
             self._complete_days += completed
+        if decided > self._day:
+            controller: Any = self._controller
+            first = decided - controller.days_remembered
+            self._policy_state = controller.state_after(
+                [seen(which, starts[which + 1], ordinal - day + which).promote() for which in range(first, decided)],
+                self._policy_state,
+            )
         if inside:
             pending = seen(day, position, ordinal)
             active = self._active
             if day != self._day:
                 lo, hi = starts[day], starts[day + 1]
                 plan = self.compiled_plan()
-                assert plan is not None and target is not None
+                assert plan is not None
                 active = _ActiveDecision(
                     ordinal,
                     pending.slot_keys,
                     0,
-                    daily_target_instructions(plan[1].take(slice(lo, hi)), (0, hi - lo), [target]),
+                    replace(
+                        plan[1].take(slice(lo, hi)),
+                        reserve_fraction=self.instructions.reserve_fraction[lo:hi],
+                        grid_target_fraction=self.instructions.grid_target_fraction[lo:hi],
+                    ),
                     0,
                 )
             assert active is not None
