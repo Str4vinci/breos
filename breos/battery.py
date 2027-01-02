@@ -80,7 +80,7 @@ from breos.utils import _datetime_index_ticks, dominant_year, get_hours_per_step
 from breos.vehicle import VehicleCarry, VehicleConfig, VehicleSchedule
 
 if TYPE_CHECKING:
-    from breos._battery_span import BatterySpan
+    from breos._battery_span import BatterySpan, SummedYear
     from breos._planner_span import PlannerSpan
     from breos._vehicle_span import VehicleSpan
     from breos.vehicle.lifecycle import VehicleLifecycle
@@ -2229,7 +2229,7 @@ def _build_summary_row(
     # The home meter also serves a vehicle charger; what the vehicle returns
     # to the house is already in the house load (#503).
     demand = total_load
-    if "PV_AC_To_Vehicle" in buffers.columns:
+    if "PV_AC_To_Vehicle" in (buffers.columns if column_sums is None else column_sums):
         demand = demand + hours_per_step * (
             total("PV_AC_To_Vehicle") + total("Grid_AC_To_Vehicle") - total("Vehicle_AC_To_Load")
         )
@@ -2346,6 +2346,8 @@ class _CoreRun:
     vehicle_carry: Optional[VehicleCarry] = None
     vehicle_end_of_life_events: Tuple[EndOfLifeEvent, ...] = ()
     vehicle_degradation_tracking: Sequence[Dict[str, Any]] = field(default_factory=list)
+    # The year's totals when its rows were not kept; ``buffers`` is then unwritten.
+    summed_year: Optional["SummedYear"] = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -2478,6 +2480,28 @@ def weighted_column_sums(
     return sums
 
 
+def _weighted_columns(weights: Optional[Mapping[str, Tuple[str, np.ndarray]]]) -> AbstractSet[str]:
+    """The columns :func:`weighted_column_sums` reads for ``weights``."""
+    names = {column for column, _ in (weights or {}).values()}
+    billed = {name for name in names if name.startswith(_BILLED_PREFIX)}
+    if not billed:
+        return names
+    return (
+        (names - billed)
+        | {name.removeprefix(_BILLED_PREFIX) for name in billed}
+        | {"Netted_At_Meter", "Import_From_Grid", "Grid_AC_To_Battery"}
+        | set(_METER_EXPORT_FLOWS + _BATTERY_EXPORT_ORIGIN_FLOWS)
+    )
+
+
+_OPENING_COLUMNS = (
+    "Battery_Energy_Beginning",
+    "Battery_PV_Origin_Energy_Beginning",
+    "Battery_Grid_Origin_Energy_Beginning",
+)
+_CLOSING_COLUMNS = ("Battery_Energy", "Battery_PV_Origin_Energy_End", "Battery_Grid_Origin_Energy_End")
+
+
 def _build_simulation_summary(
     core: _CoreRun,
     *,
@@ -2487,9 +2511,22 @@ def _build_simulation_summary(
     """Reduce a completed core run to its annual totals and carry state."""
     buffers = core.buffers
     aging = core.aging
-    columns = buffers.column_arrays()
+    summed = core.summed_year
+    columns = buffers.column_arrays() if summed is None else summed.columns
     # About half of the rows are a vehicle's, and reading them costs most of all: their memory is not touched before.
-    column_sums = _column_sums(columns, _VEHICLE_COLUMNS if core.vehicle_carry is None else frozenset())
+    if summed is not None:
+        # Such a year replaced no pack.
+        specials = {
+            "Battery_Replaced": 0.0,
+            "Battery_Replaced_Capacity_Wh": 0.0,
+            "Battery_Energy_End": summed.sums["Battery_Energy"],
+        }
+        column_sums = {name: specials[name] if name in specials else summed.sums[name] for name in _FRAME_COLUMNS}
+        opening, closing = summed.opening, summed.closing
+    else:
+        column_sums = _column_sums(columns, _VEHICLE_COLUMNS if core.vehicle_carry is None else frozenset())
+        opening = tuple(float(columns[name][0]) for name in _OPENING_COLUMNS)
+        closing = tuple(float(columns[name][-1]) for name in _CLOSING_COLUMNS)
 
     summary_row, total_pv = _build_summary_row(
         buffers,
@@ -2506,7 +2543,7 @@ def _build_simulation_summary(
     retiring = retiring_step(aging.end_of_life_events)
 
     return SimulationSummary(
-        n_steps=len(buffers.columns["Battery_Energy"]),
+        n_steps=len(buffers.replaced),
         hours_per_step=core.hours_per_step,
         column_sums=column_sums,
         total_pv_wh=total_pv,
@@ -2520,12 +2557,12 @@ def _build_simulation_summary(
         # The opening state makes the year-to-year seam checkable from a
         # summary alone: the first step's beginning energy must equal what the
         # previous year carried out.
-        opening_energy_wh=float(buffers.columns["Battery_Energy_Beginning"][0]),
-        opening_pv_origin_energy_wh=float(buffers.columns["Battery_PV_Origin_Energy_Beginning"][0]),
-        opening_grid_origin_energy_wh=float(buffers.columns["Battery_Grid_Origin_Energy_Beginning"][0]),
-        carried_energy_wh=float(buffers.columns["Battery_Energy"][-1]),
-        carried_pv_origin_energy_wh=float(buffers.columns["Battery_PV_Origin_Energy_End"][-1]),
-        carried_grid_origin_energy_wh=float(buffers.columns["Battery_Grid_Origin_Energy_End"][-1]),
+        opening_energy_wh=opening[0],
+        opening_pv_origin_energy_wh=opening[1],
+        opening_grid_origin_energy_wh=opening[2],
+        carried_energy_wh=closing[0],
+        carried_pv_origin_energy_wh=closing[1],
+        carried_grid_origin_energy_wh=closing[2],
         has_degradation_rows=core.degradation_periods > 0,
         fec_cum=aging.fec_cum,
         cumulative_calendar_seconds=aging.cumulative_cal_seconds,
@@ -2603,6 +2640,7 @@ def _simulate_core(
     vehicle_carry: Optional[VehicleCarry] = None,
     vehicle_temperature_series: Optional[pd.Series] = None,
     vehicle_allow_terminal_replacement: Optional[bool] = None,
+    summary_columns: Optional[AbstractSet[str]] = None,
     vehicle_replacement_years_after_span: int = 0,
 ) -> "_CoreRun":
     """
@@ -3458,6 +3496,19 @@ def _simulate_core(
     if planner_span is not None:
         from breos._numba_dispatch import _dispatch_planner_day_numba as dispatch_segment
     window_start = 0
+    if summary_columns is not None and battery_span is not None and not aging.retired:
+        summed_year = battery_span.summarize(pack_span(0), summary_columns)
+        if summed_year is not None:
+            return _CoreRun(
+                buffers=out,
+                rng=rng,
+                aging=aging,
+                lifecycle=degradation_lifecycle,
+                degradation_tracking=degradation_tracking,
+                degradation_periods=-(-n_steps // steps_per_day),
+                hours_per_step=hours_per_step,
+                summed_year=summed_year,
+            )
     while window_start < n_steps:
         if planner_span is not None and not aging.retired and planner_span.ready(window_start):
             assert session is not None
@@ -3913,5 +3964,6 @@ def simulate_energy_balance_summary(
         inverter_ac_derate=inverter_ac_derate,
         inverter_curve_row=inverter_curve_row,
         inverter_units=inverter_units,
+        summary_columns=_weighted_columns(weights),
     )
     return _build_simulation_summary(core, return_degradation_state=return_degradation_state, weights=weights)

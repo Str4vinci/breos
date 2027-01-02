@@ -13,16 +13,26 @@ kernel undoes that day's ageing and returns with the day dispatched but not
 closed. The core then closes it with the code the Python backend runs, and
 calls the kernel again for the days after it. So an event has one
 implementation, and the kernel holds only what an ordinary day does.
+
+The kernel dispatches every day into the same one-day matrix, which fits the
+first cache, and copies out the rows the run keeps. A detailed run keeps them
+all. A summary year needs only the totals, which :mod:`breos._row_totals` adds
+up day by day, and the few rows its tariffs weigh: :meth:`BatterySpan.summarize`.
+Workers running such years side by side then do not wait for memory.
 """
 
 from __future__ import annotations
 
 import sys
-from typing import TYPE_CHECKING, Any, Callable, Optional, Sequence
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, Callable, Iterable, Optional, Sequence
 
 import numpy as np
 
 from breos._dispatch import (
+    _N_ROWS,
+    _ROW,
+    _ROW_COLUMNS,
     R_BATTERY_ENERGY,
     R_GRID_ORIGIN_END,
     R_PV_ORIGIN_END,
@@ -38,6 +48,7 @@ from breos._dispatch import (
     VehicleDay,
     _dispatch_day,
 )
+from breos._row_totals import LANES, NO_ROWS, RowTotals, add_day, finish_totals, matches_numpy, row_totals
 from breos.constants import RESISTANCE_FADE_MIN_EFFICIENCY
 from breos.degradation._native_day_kernel import (
     D_MEAN_SOC,
@@ -62,7 +73,9 @@ from breos.degradation._native_day_kernel import (
     RainflowArrays,
     ResistanceModel,
     age_battery_day,
+    copy_values,
     open_next_day,
+    save_rainflow,
     undo_battery_day,
 )
 from breos.degradation.native import (
@@ -79,6 +92,23 @@ if TYPE_CHECKING:
 
 # Room for turning points beyond a day's, in rows of 24 bytes.
 _SPARE_POINTS = 512
+
+
+def coupling_day(coupling: AcCoupling, lo: int, hi: int) -> Any:
+    """``coupling`` over steps ``[lo, hi)``. The last two arrays are empty when every inverter may charge."""
+    (battery_inverter_wh, battery_inverter_eff, chain_ac, chain_loss, chain_clip, chain_night, charge_ac, charge_dc) = (
+        coupling
+    )
+    return (
+        battery_inverter_wh,
+        battery_inverter_eff,
+        chain_ac[lo:hi],
+        chain_loss[lo:hi],
+        chain_clip[lo:hi],
+        chain_night[lo:hi],
+        charge_ac[lo:hi],
+        charge_dc[lo:hi],
+    )
 
 
 def battery_span(
@@ -106,6 +136,9 @@ def battery_span(
     records: np.ndarray,
     saved: RainflowArrays,
     pack_before: np.ndarray,
+    day: np.ndarray,
+    kept: np.ndarray,
+    totals: RowTotals,
 ) -> int:
     """Dispatch and close the days from step ``lo``; return the first step of the day left open.
 
@@ -113,24 +146,44 @@ def battery_span(
     but not closed: the caller closes it. ``pack`` and ``health`` then hold
     the state that day started from. Day ``d`` from step 0 writes row ``d`` of
     ``records``.
+
+    ``day`` is the one-day matrix. Row ``kept[k, 0]`` of it goes to row
+    ``kept[k, 1]`` of ``matrix``, and the rows of ``totals`` are added up.
     """
+    (discharge_allowed, reserve_fraction, grid_target_fraction, export_soc_floor, grid_eff, grid_import_cap) = (
+        instructions
+    )
+    (pv_dc, load, temperature, curve_rows, ac_derate) = series
     (energy, pv_origin, grid_origin, soh_fraction, eff_charge, eff_discharge) = state
     while lo < n_steps:
         hi = min(lo + steps_per_day, n_steps)
         record = records[lo // steps_per_day]
+        n = hi - lo
+        # Plain tuples, as _day_arguments packs the groups.
+        day_instructions: Any = (
+            discharge_allowed[lo:hi],
+            reserve_fraction[lo:hi],
+            grid_target_fraction[lo:hi],
+            export_soc_floor[lo:hi],
+            grid_eff,
+            grid_import_cap,
+        )
+        day_series: Any = (pv_dc[lo:hi], load[lo:hi], temperature[lo:hi], curve_rows[lo:hi], ac_derate[lo:hi])
         _dispatch_day(
-            matrix,
-            lo,
-            hi,
+            day,
+            0,
+            n,
             (energy, pv_origin, grid_origin, soh_fraction, eff_charge, eff_discharge),
-            instructions,
-            series,
+            day_instructions,
+            day_series,
             battery,
             inverter,
-            coupling,
+            None if coupling is None else coupling_day(coupling, lo, hi),
             site,
             vehicle,
         )
+        for k in range(len(kept)):
+            copy_values(matrix[kept[k, 1], lo:hi], day[kept[k, 0], :n])
         if finalize and hi == n_steps:
             # The last cycles close in Python.
             return lo
@@ -139,8 +192,8 @@ def battery_span(
             rainflow,
             pack_before,
             saved,
-            matrix[R_SOC_ABSOLUTE, lo:hi],
-            matrix[R_T_CELL, lo:hi],
+            day[R_SOC_ABSOLUTE, :n],
+            day[R_T_CELL, :n],
             step_seconds,
             min_doc_fraction,
             fade,
@@ -154,11 +207,13 @@ def battery_span(
         if python_closes:
             undo_battery_day(pack, rainflow, pack_before, saved)
             return lo
-        energy = matrix[R_BATTERY_ENERGY, hi - 1]
-        pv_origin = matrix[R_PV_ORIGIN_END, hi - 1]
-        grid_origin = matrix[R_GRID_ORIGIN_END, hi - 1]
+        energy = day[R_BATTERY_ENERGY, n - 1]
+        pv_origin = day[R_PV_ORIGIN_END, n - 1]
+        grid_origin = day[R_GRID_ORIGIN_END, n - 1]
         soh_fraction, eff_charge, eff_discharge = open_next_day(health, pack, growth, resistance, record)
+        add_day(day, lo, hi, totals)
         lo = hi
+    finish_totals(totals)
     return lo
 
 
@@ -352,6 +407,12 @@ def _closed_days(lo: int, end: int, steps_per_day: int, n_steps: int) -> tuple[i
     return first, last, np.minimum(np.arange(first + 1, last + 1) * steps_per_day, n_steps) - 1
 
 
+# The rows a run without a vehicle writes; the others stay as allocated, zero.
+_BATTERY_COLUMNS = tuple(name for name in _ROW_COLUMNS if "Vehicle" not in name)
+_BATTERY_ROWS = np.array([_ROW[name] for name in _BATTERY_COLUMNS], dtype=np.int64)
+_ALL_ROWS = np.column_stack((_BATTERY_ROWS, _BATTERY_ROWS))
+
+
 class BatterySpan:
     """Runs a span's ordinary battery days compiled, between the days the core closes itself."""
 
@@ -369,6 +430,8 @@ class BatterySpan:
         self._run_kernel, self._battery, self._index = run_kernel, battery, index
         self._steps_per_day, self._step_seconds = steps_per_day, step_seconds
         self._finalize, self._keep_records = bool(finalize), keep_records
+        # The vehicle's rows stay zero.
+        self._day = np.zeros((_N_ROWS, steps_per_day))
 
     def advance(self, lo: int, packed: Sequence[Any], tracking: list[dict[str, Any]]) -> int:
         """Run the days from step ``lo`` on ``packed``, the packing of ``_day_arguments`` for that day.
@@ -377,9 +440,18 @@ class BatterySpan:
         waits for the core to close it. The ageing state is then as the core
         left it after the last closed day.
         """
-        state = self._battery.load()
-        end = self._run_kernel(
-            packed[0],
+        end = self._run(packed[0], lo, packed, self._battery.load(), _ALL_ROWS, row_totals(NO_ROWS, LANES))
+        if end > lo:
+            self._battery.store()
+            if self._keep_records:
+                tracking.extend(self._battery.day_records(self._index, lo, end))
+        return end
+
+    def _run(
+        self, matrix: np.ndarray, lo: int, packed: Sequence[Any], state: Any, kept: np.ndarray, totals: RowTotals
+    ) -> int:
+        return self._run_kernel(
+            matrix,
             lo,
             len(self._index),
             self._steps_per_day,
@@ -390,9 +462,56 @@ class BatterySpan:
             *state,
             _saved_rainflow(state[2]),
             np.empty(PACK_STATE_SIZE),
+            self._day,
+            kept,
+            totals,
         )
-        if end > lo:
-            self._battery.store()
-            if self._keep_records:
-                tracking.extend(self._battery.day_records(self._index, lo, end))
-        return end
+
+    def summarize(self, packed: Sequence[Any], columns: Iterable[str]) -> Optional["SummedYear"]:
+        """The totals of a whole year of ordinary days, with the full rows of ``columns``.
+
+        None, with the ageing state as it was, when a day needs the core to
+        close it: the year then runs on :meth:`advance`. The year that closes
+        the last rainflow cycles always has such a day, so it is not tried.
+        """
+        n_steps = len(self._index)
+        if self._finalize or n_steps < LANES or self._steps_per_day % LANES != 0 or not matches_numpy():
+            return None
+        names = sorted(columns)
+        # A weighted frame column that is no row of the matrix, such as the replacement flag.
+        if not _ROW.keys() >= set(names):
+            return None
+        kept = np.array([(_ROW[name], k) for k, name in enumerate(names)], dtype=np.int64).reshape(-1, 2)
+        rows = np.empty((len(names), n_steps))
+        state = self._battery.load()
+        rainflow = state[2]
+        untouched = _saved_rainflow(rainflow)
+        save_rainflow(rainflow, untouched)
+        totals = row_totals(_BATTERY_ROWS, n_steps)
+        if self._run(rows, 0, packed, state, kept, totals) < n_steps:
+            save_rainflow(untouched, rainflow)
+            return None
+        self._battery.store()
+        sums = dict.fromkeys(_ROW_COLUMNS, 0.0)
+        sums.update(zip(_BATTERY_COLUMNS, totals.pieces[0].tolist(), strict=True))
+        last = (n_steps - 1) % self._steps_per_day
+        return SummedYear(
+            sums=sums,
+            columns=dict(zip(names, rows, strict=True)),
+            opening=tuple(packed[3][:3]),
+            closing=tuple(
+                float(self._day[row, last]) for row in (R_BATTERY_ENERGY, R_PV_ORIGIN_END, R_GRID_ORIGIN_END)
+            ),
+        )
+
+
+@dataclass(frozen=True)
+class SummedYear:
+    """What a summary reads of a battery year whose rows were not kept."""
+
+    sums: dict[str, float]
+    # The rows asked for, by frame name.
+    columns: dict[str, np.ndarray]
+    # Stored energy and its PV and grid origins, Wh, at the first step's start and the last one's end.
+    opening: tuple[float, ...]
+    closing: tuple[float, ...]
