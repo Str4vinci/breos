@@ -12,6 +12,7 @@ from breos import _battery_span, _dispatch, _row_totals
 from breos.battery import BatteryConfig, simulate_energy_balance, simulate_energy_balance_summary
 from breos.dispatch_instructions import DispatchInstructions
 from breos.inverter import InverterConversion, InverterUnits
+from tests.offline_app import BASE, TOU, simulate_offline
 
 pytest.importorskip("numba")
 
@@ -346,3 +347,18 @@ def test_totals_add_in_numpys_orders(order, n_steps, day):
     expected = [float(np.add.reduce(row)) if order == "installed" else _blocked_sum(row, block) for row in values]
     assert totals.pieces[0, :3].tolist() == expected
     assert not np.signbit(totals.pieces[0, 2])
+
+
+def test_a_projections_later_years_are_summed(summarized, monkeypatch):
+    config = {**BASE, "tariff": TOU, "projection_years": 4, "execution_backend": "numba", "pv_degradation_rate": 0.01}
+    summed = simulate_offline(config)
+    # Year 1 keeps its frame, year 3 replaces the battery, and year 4 closes the last cycles.
+    assert summarized == [True, False, False]
+    monkeypatch.setattr(_battery_span.BatterySpan, "summarize", lambda *_: None)
+    rows = simulate_offline(config)
+    left, right = summed._artifacts.projection, rows._artifacts.projection
+    pd.testing.assert_frame_equal(left.yearly_df, right.yearly_df, check_exact=True)
+    for one, other in zip(left.priced_flows, right.priced_flows, strict=True):
+        assert one.keys() == other.keys()
+        for name in one:
+            np.testing.assert_array_equal(one[name], other[name], err_msg=name)

@@ -1089,9 +1089,10 @@ class _YearMemory(threading.local):
 
     A 15-minute year's matrix is 30 MB. Clearing a new one for every year of a
     projection took a quarter of the projection's time. Between
-    :func:`share_year_memory`'s start and end, a battery year without a vehicle
-    gets the last such year's matrix, if nothing else still refers to it or to a
-    view of it. Such a year writes every row but the vehicle's, which stay zero.
+    :func:`share_year_memory`'s start and end, a battery year gets the
+    last one's matrix, if nothing else still refers to it or to a view of it.
+    Such a year writes every row but, without a vehicle, the vehicle's. Those
+    stay zero, as a projection has a vehicle in all of its years or in none.
     """
 
     def __init__(self) -> None:
@@ -2274,6 +2275,11 @@ class _CoreRun:
     # The year's totals when its rows were not kept; ``buffers`` is then unwritten.
     summed_year: Optional["SummedYear"] = None
 
+    @property
+    def columns(self) -> Mapping[str, np.ndarray]:
+        """The steps by column: every one, or those a year without its rows was asked to keep."""
+        return self.buffers.columns if self.summed_year is None else self.summed_year.columns
+
 
 @dataclass(frozen=True, slots=True)
 class SimulationSummary:
@@ -2422,7 +2428,7 @@ def _build_simulation_summary(
     buffers = core.buffers
     aging = core.aging
     summed = core.summed_year
-    columns = buffers.columns if summed is None else summed.columns
+    columns = core.columns
     # About half of the rows are a vehicle's, and reading them costs most of all: their memory is not touched before.
     if summed is not None:
         # Such a year replaced no pack.
@@ -2798,9 +2804,7 @@ def _simulate_core(
     out = (
         _PvOnlySummaryBuffers(n_steps, site_limited=battery_config.has_site_limit)
         if pv_only_summary
-        else _ResultBuffers(
-            n_steps, _year_memory.take(n_steps) if summary_only and has_battery and vehicle_config is None else None
-        )
+        else _ResultBuffers(n_steps, _year_memory.take(n_steps) if summary_only and has_battery else None)
     )
     if has_battery and battery_soh_decimal > 0.0:
         degradation_day_start_soc = min(
