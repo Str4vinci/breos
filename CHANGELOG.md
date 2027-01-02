@@ -2,6 +2,17 @@
 
 All notable changes to BREOS are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased]
+
+### Changed
+
+- Monte Carlo studies with a battery are faster on the Numba backend, with the same
+  results to the last digit. On a laptop with ten workers, a study of 200 runs of 20
+  years in 15-minute steps takes 2.2 s instead of 4.5 s, and 500 hourly runs take
+  1.7 s instead of 2.6 s. With one worker they take about a quarter less time. The
+  daily planner takes about a third less. The first run after an installation
+  compiles about half a second longer.
+
 ## [0.10.0] - 2027-01-01
 
 BREOS 0.10.0 sizes and prepares systems on trackers, models used batteries, has

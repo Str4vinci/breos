@@ -15,7 +15,9 @@ calls the kernel again for the days after it. So an event has one
 implementation, and the kernel holds only what an ordinary day does.
 
 The kernel dispatches every day into the same one-day matrix, which fits the
-first cache, and copies out the rows the run keeps. A detailed run keeps them
+first cache, and copies out the rows the run keeps. That matrix holds a step's
+values side by side, unlike the run's, so a step is written to one place and
+the totals add whole steps at once. A detailed run keeps them
 all. A summary year needs only the totals, which :mod:`breos._row_totals` adds
 up day by day, and the few rows its tariffs weigh: :meth:`BatterySpan.summarize`.
 Workers running such years side by side then do not wait for memory.
@@ -48,7 +50,7 @@ from breos._dispatch import (
     VehicleDay,
     _dispatch_day,
 )
-from breos._row_totals import LANES, NO_ROWS, RowTotals, add_day, finish_totals, matches_numpy, row_totals
+from breos._row_totals import LANES, RowTotals, add_day, aligned_rows, finish_totals, matches_numpy, row_totals
 from breos.constants import RESISTANCE_FADE_MIN_EFFICIENCY
 from breos.degradation._native_day_kernel import (
     D_MEAN_SOC,
@@ -136,7 +138,7 @@ def battery_span(
     records: np.ndarray,
     saved: RainflowArrays,
     pack_before: np.ndarray,
-    day: np.ndarray,
+    steps: np.ndarray,
     kept: np.ndarray,
     totals: RowTotals,
 ) -> int:
@@ -147,9 +149,11 @@ def battery_span(
     the state that day started from. Day ``d`` from step 0 writes row ``d`` of
     ``records``.
 
-    ``day`` is the one-day matrix. Row ``kept[k, 0]`` of it goes to row
-    ``kept[k, 1]`` of ``matrix``, and the rows of ``totals`` are added up.
+    ``steps`` is the one-day matrix, a row per step. Its column ``kept[k, 0]``
+    goes to row ``kept[k, 1]`` of ``matrix``, and ``totals`` adds them all
+    up.
     """
+    day = steps.T
     (discharge_allowed, reserve_fraction, grid_target_fraction, export_soc_floor, grid_eff, grid_import_cap) = (
         instructions
     )
@@ -211,7 +215,7 @@ def battery_span(
         pv_origin = day[R_PV_ORIGIN_END, n - 1]
         grid_origin = day[R_GRID_ORIGIN_END, n - 1]
         soh_fraction, eff_charge, eff_discharge = open_next_day(health, pack, growth, resistance, record)
-        add_day(day, lo, hi, totals)
+        add_day(steps, lo, hi, totals)
         lo = hi
     finish_totals(totals)
     return lo
@@ -408,8 +412,7 @@ def _closed_days(lo: int, end: int, steps_per_day: int, n_steps: int) -> tuple[i
 
 
 # The rows a run without a vehicle writes; the others stay as allocated, zero.
-_BATTERY_COLUMNS = tuple(name for name in _ROW_COLUMNS if "Vehicle" not in name)
-_BATTERY_ROWS = np.array([_ROW[name] for name in _BATTERY_COLUMNS], dtype=np.int64)
+_BATTERY_ROWS = np.array([row for row, name in enumerate(_ROW_COLUMNS) if "Vehicle" not in name], dtype=np.int64)
 _ALL_ROWS = np.column_stack((_BATTERY_ROWS, _BATTERY_ROWS))
 
 
@@ -430,8 +433,8 @@ class BatterySpan:
         self._run_kernel, self._battery, self._index = run_kernel, battery, index
         self._steps_per_day, self._step_seconds = steps_per_day, step_seconds
         self._finalize, self._keep_records = bool(finalize), keep_records
-        # The vehicle's rows stay zero.
-        self._day = np.zeros((_N_ROWS, steps_per_day))
+        # A step's values side by side. The vehicle's stay zero.
+        self._day = aligned_rows(steps_per_day, _N_ROWS)
 
     def advance(self, lo: int, packed: Sequence[Any], tracking: list[dict[str, Any]]) -> int:
         """Run the days from step ``lo`` on ``packed``, the packing of ``_day_arguments`` for that day.
@@ -440,7 +443,7 @@ class BatterySpan:
         waits for the core to close it. The ageing state is then as the core
         left it after the last closed day.
         """
-        end = self._run(packed[0], lo, packed, self._battery.load(), _ALL_ROWS, row_totals(NO_ROWS, LANES))
+        end = self._run(packed[0], lo, packed, self._battery.load(), _ALL_ROWS, row_totals(0, LANES))
         if end > lo:
             self._battery.store()
             if self._keep_records:
@@ -487,20 +490,18 @@ class BatterySpan:
         rainflow = state[2]
         untouched = _saved_rainflow(rainflow)
         save_rainflow(rainflow, untouched)
-        totals = row_totals(_BATTERY_ROWS, n_steps)
+        totals = row_totals(_N_ROWS, n_steps)
         if self._run(rows, 0, packed, state, kept, totals) < n_steps:
             save_rainflow(untouched, rainflow)
             return None
         self._battery.store()
-        sums = dict.fromkeys(_ROW_COLUMNS, 0.0)
-        sums.update(zip(_BATTERY_COLUMNS, totals.pieces[0].tolist(), strict=True))
         last = (n_steps - 1) % self._steps_per_day
         return SummedYear(
-            sums=sums,
+            sums=dict(zip(_ROW_COLUMNS, totals.pieces[0, :_N_ROWS].tolist(), strict=True)),
             columns=dict(zip(names, rows, strict=True)),
             opening=tuple(packed[3][:3]),
             closing=tuple(
-                float(self._day[row, last]) for row in (R_BATTERY_ENERGY, R_PV_ORIGIN_END, R_GRID_ORIGIN_END)
+                float(self._day[last, row]) for row in (R_BATTERY_ENERGY, R_PV_ORIGIN_END, R_GRID_ORIGIN_END)
             ),
         )
 

@@ -127,11 +127,13 @@ def test_totals_add_in_numpys_order(n_steps, day):
     rng = np.random.default_rng(n_steps)
     values = rng.normal(size=(3, n_steps)) * 10.0 ** rng.uniform(-9, 9, (3, n_steps))
     values[2] = -0.0
-    totals = _row_totals.row_totals(np.arange(3), n_steps)
+    steps = _row_totals.aligned_rows(n_steps, 3)
+    steps[:, :3] = values.T
+    totals = _row_totals.row_totals(3, n_steps)
     for lo in range(0, n_steps, day):
-        _row_totals.add_day(values[:, lo : lo + day], lo, min(lo + day, n_steps), totals)
+        _row_totals.add_day(steps[lo : lo + day], lo, min(lo + day, n_steps), totals)
     _row_totals.finish_totals(totals)
-    assert totals.pieces[0].tolist() == [float(np.add.reduce(row)) for row in values]
+    assert totals.pieces[0, :3].tolist() == [float(np.add.reduce(row)) for row in values]
     assert not np.signbit(totals.pieces[0, 2])
 
 
