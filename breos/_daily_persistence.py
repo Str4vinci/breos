@@ -339,20 +339,29 @@ class DailyPersistenceController:
     def compiled_plan(self, tariff: ResolvedTariff) -> tuple[SmartChargingSpec, DispatchInstructions] | None:
         """The spec and the year's instruction layout for :mod:`breos._planner_span`, or None where it plans otherwise.
 
-        It repeats :meth:`decide_day` for a target per civil day, on the persistence forecast.
+        It repeats :meth:`decide_day` for a target per civil day or per hour, on the persistence forecast.
         A subclass may decide otherwise, so it plans in Python.
         """
         if type(self) is not DailyPersistenceController:
             return None
-        if (
-            self.windowed
-            or self.hourly
-            or self.forecast is not None
-            or len(target_grid(self._setting("target_levels"))) < 2
-        ):
+        if self.windowed or self.forecast is not None or len(target_grid(self._setting("target_levels"))) < 2:
             return None
         layout = period_layout(self.spec, tariff.period_labels, _CHARGE_STEP)
         return None if layout.export_soc_floor is not None else (self.spec, layout)
+
+    @property
+    def days_remembered(self) -> int:
+        """How many past days the policy state holds."""
+        return PAST_DAYS["persistence" if self.forecast is None else "weather"][0] if self.hourly else 0
+
+    def state_after(self, days: Sequence[ObservedCivilDay], policy_state: object | None) -> object | None:
+        """The policy state once the day after ``days``, the last :attr:`days_remembered`, is decided on persistence."""
+        if not self.hourly:
+            return policy_state
+        past = PastDays()
+        for day in days:
+            past = past.with_day(day, self.days_remembered)
+        return past
 
     def decision_starts(self, tariff: ResolvedTariff) -> np.ndarray | None:
         """The charge-window starts of ``tariff``'s calendar, or None when deciding civil days.
@@ -400,9 +409,9 @@ class DailyPersistenceController:
         horizon = day.tariff
         count = day.decision_step_count
         layout = period_layout(self.spec, horizon.period_labels, _CHARGE_STEP)
-        kept, day_weight = PAST_DAYS["persistence" if self.forecast is None else "weather"]
+        _, day_weight = PAST_DAYS["persistence" if self.forecast is None else "weather"]
         past = PastDays() if policy_state is None else cast(PastDays, policy_state)
-        past = past.with_day(day.last_complete_observed_day, kept)
+        past = past.with_day(day.last_complete_observed_day, self.days_remembered)
         reserve, target = np.zeros(count), np.full(count, np.nan)
         # Warm start: with no complete day to learn from, the battery serves the load and buys nothing.
         if past.days or self._uses_perfect_forecast:
@@ -410,7 +419,10 @@ class DailyPersistenceController:
             config = BatteryConfig(**cast("dict[str, Any]", dict(day.battery_config)))
             state = day.battery_state
             charge = ~np.isnan(layout.grid_target_fraction)
-            stages = stage_starts(horizon.civil_day_offsets, horizon.slot_keys, charge, layout.discharge_allowed)
+            wall, fold = np.array(horizon.slot_keys, dtype=np.int64).T
+            stages = np.flatnonzero(
+                stage_starts(horizon.civil_day_offsets, wall, fold, charge, layout.discharge_allowed)
+            )
             planned = plan_hours(
                 pv,
                 load,

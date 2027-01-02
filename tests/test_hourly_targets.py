@@ -10,7 +10,7 @@ from breos import App
 from breos._controller import ObservedCivilDay
 from breos._daily_persistence import DailyPersistenceController, PastDays
 from breos._dispatch import _dispatch_ac_step, _dispatch_dc_step
-from breos._hourly_plan import plan_battery, plan_hours, stage_flows, stage_starts
+from breos._hourly_plan import cost_at, plan_battery, plan_hours, stage_flows, stage_opening, stage_starts
 from breos.battery import BatteryConfig
 from breos.smart_charging import SmartChargingSpec
 from tests.controller_cases import _core, _Recording, _scenario
@@ -107,7 +107,9 @@ def test_a_stage_flows_as_the_dispatch_step_does(coupling):
         pv, load = rng.choice([0.0, 1.0], 2, p=[0.3, 0.7]) * rng.uniform(0, 4500, 2) * hours
         energy, order = rng.uniform(0, 5000, 2)
         target = order if rng.random() < 0.5 else math.nan
-        end, imported, export, taken = stage_flows(energy, pv, load, order, target, hours, battery)
+        opening = stage_opening(energy, pv, load, hours, battery)
+        export, taken = opening.export, min(max(0.0, energy - order), opening.most)
+        end, imported = stage_flows(energy, opening, taken, target, hours, battery)
         rating, site = battery.pv_inverter_w * hours, battery.grid_import_w * hours
         limits = [battery.max_charge_w * hours, battery.max_discharge_w * hours, battery.max_stored_w * hours]
         if coupling == "dc":
@@ -149,6 +151,54 @@ def test_both_backends_plan_the_same(battery):
         }
         for python, numba in zip(*(_plan(**case, backend=name) for name in ("python", "numba")), strict=True):
             np.testing.assert_array_equal(python, numba)
+
+
+@pytest.mark.parametrize("battery", [BATTERY, AC_BATTERY], ids=["dc", "ac"])
+def test_a_plan_is_the_one_that_works_every_level_out(battery):
+    """Each level on each day from the start, one by one, with NumPy's sums of the quarter hours."""
+    rng = np.random.default_rng(8)
+    starts, levels, hours = np.arange(0, 48, 4), 6, 1.0
+    limits = battery._replace(max_charge_w=1500.0, max_discharge_w=900.0, max_stored_w=1400.0, grid_import_w=2000.0)
+    for case in range(8):
+        days = int(rng.integers(1, 5))
+        pv, load = rng.uniform(0, 4000, (days, 48)), rng.uniform(0, 2500, (days, 48))
+        buy, sell = rng.uniform(-0.05, 0.4, 48), rng.uniform(0.0, 0.2, 48)
+        charge, discharge = (np.repeat(rng.random(12) < 0.8, 4) for _ in range(2))
+        weights = 0.75 ** np.arange(days)
+        reserve, target = plan_hours(
+            pv, load, weights, buy, sell, charge, discharge, starts,
+            hours_per_step=0.25, battery=limits, levels=levels, wear_cost_per_kwh=0.02, execution_backend="python",
+        )  # fmt: skip
+        pv, load = (np.add.reduceat(values, starts, axis=1) * 0.25 for values in (pv, load))
+        buy, sell = (np.add.reduceat(values, starts) / 4 / 1000.0 for values in (buy, sell))
+        weights = weights / weights.sum()
+        step, to_go = limits.usable_wh / (levels - 1), np.zeros(levels)
+        for stage in reversed(range(12)):
+            orders, best = [], np.empty(levels)
+            for held in range(levels):
+                costs = {}
+                first = 0 if discharge[4 * stage] else held
+                for order in range(first, levels if charge[4 * stage] else held + 1):
+                    costs[order] = 0.0
+                    for day in range(days):
+                        opening = stage_opening(held * step, pv[day, stage], load[day, stage], hours, limits)
+                        taken = min(max(0.0, held * step - order * step), opening.most)
+                        aim = order * step if order > held else math.nan
+                        end, imported = stage_flows(held * step, opening, taken, aim, hours, limits)
+                        money = imported * buy[stage] - opening.export * sell[stage] + taken * (0.02 / 1000.0)
+                        costs[order] += weights[day] * (money + cost_at(end, to_go, step))
+                best[held], order = math.inf, held
+                for tried, cost in costs.items():
+                    if cost < best[held] - 1e-9:
+                        best[held], order = cost, tried
+                orders.append((order, order > held))
+            to_go = best
+            bought = [order for order, buys in orders if buys]
+            kept = max(bought + [order for order, buys in orders if not buys])
+            assert set(reserve[4 * stage : 4 * stage + 4]) == {kept / (levels - 1) if discharge[4 * stage] else 0.0}
+            np.testing.assert_array_equal(
+                target[4 * stage : 4 * stage + 4], max(bought) / (levels - 1) if bought else math.nan
+            )
 
 
 def test_it_keeps_energy_for_a_dearer_hour_without_buying_more():
@@ -210,19 +260,22 @@ def test_an_empty_battery_orders_nothing():
 
 
 def test_stage_starts():
+    def starts(days, keys, charge, discharge):
+        return np.flatnonzero(stage_starts(days, *np.array(keys).T, charge, discharge)).tolist()
+
     allowed = np.ones(8, dtype=bool)
     hourly = [(3600 * hour, 0) for hour in (22, 23, 0, 1)]
-    assert stage_starts((0, 2, 4), hourly, allowed[:4], allowed[:4]).tolist() == [0, 1, 2, 3]
+    assert starts((0, 2, 4), hourly, allowed[:4], allowed[:4]) == [0, 1, 2, 3]
     # A span that starts at 05:30 keeps to the clock's hours.
     quarters = [(19800 + 900 * step, 0) for step in range(8)]
-    assert stage_starts((0, 8), quarters, allowed, allowed).tolist() == [0, 2, 6]
+    assert starts((0, 8), quarters, allowed, allowed) == [0, 2, 6]
     # A permission that changes within an hour cuts it.
     late = np.arange(8) >= 3
-    assert stage_starts((0, 8), quarters, late, allowed).tolist() == [0, 2, 3, 6]
-    assert stage_starts((0, 8), quarters, allowed, late).tolist() == [0, 2, 3, 6]
+    assert starts((0, 8), quarters, late, allowed) == [0, 2, 3, 6]
+    assert starts((0, 8), quarters, allowed, late) == [0, 2, 3, 6]
     # So does a clock that goes back half an hour, from 02:00 to 01:30.
     keys = [(3600 + 900 * step, 0) for step in range(4)] + [(5400, 1), (6300, 1), (7200, 0)]
-    assert stage_starts((0, 7), keys, allowed[:7], allowed[:7]).tolist() == [0, 4, 6]
+    assert starts((0, 7), keys, allowed[:7], allowed[:7]) == [0, 4, 6]
 
 
 def test_a_past_day_keeps_the_forecast_it_was_planned_on():

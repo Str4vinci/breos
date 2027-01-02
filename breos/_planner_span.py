@@ -54,6 +54,7 @@ from breos._dispatch import (
     _dispatch_dc_step,
     lfp_capacity_factor,
 )
+from breos._hourly_plan import PlanBattery, PlanWork, plan_battery, plan_steps, stage_starts
 from breos.degradation._native_day_kernel import (
     H_RESISTANCE,
     PACK_STATE_SIZE,
@@ -107,6 +108,26 @@ class PlannerSettings(NamedTuple):
     curve_row: float
 
 
+class HourlyPlan(NamedTuple):
+    """What a plan for each hour (:mod:`breos._hourly_plan`) reads, and room for one."""
+
+    horizon: int
+    # How probable each of the last days is, the oldest first.
+    weights: np.ndarray
+    # Whether each step of the run starts a stage.
+    stage_start: np.ndarray
+    wear_per_wh: float
+    usable_window: float
+    # Its energy and its two efficiencies are each day's own.
+    battery: PlanBattery
+    work: PlanWork
+    pv_dc_w: np.ndarray  # D, W: the last days on the steps of the horizon
+    load_w: np.ndarray  # D, W
+    starts: np.ndarray  # W
+    reserve: np.ndarray  # W
+    target: np.ndarray  # W
+
+
 class PlannerWork(NamedTuple):
     """Room for one decision. ``S`` states by ``L`` levels, ``C = S L`` runs, ``H`` days, ``W`` steps."""
 
@@ -131,6 +152,13 @@ class PlannerWork(NamedTuple):
     step_cost: np.ndarray  # C
     flows: np.ndarray  # 3, L, W: the first day's import, export and discharge by level
     flow: np.ndarray  # 3, C
+
+
+class DailyPlan(NamedTuple):
+    """A target per day: its settings, and room for one decision."""
+
+    settings: PlannerSettings
+    work: PlannerWork
 
 
 def interpolate(x: float, xs: np.ndarray, ys: np.ndarray) -> Any:
@@ -553,6 +581,70 @@ def plan_target(
     return best_level
 
 
+def plan_day_by_hours(
+    day: int,
+    soh_fraction: float,
+    eff_charge: float,
+    eff_discharge: float,
+    calendar: PlannerCalendar,
+    plan: HourlyPlan,
+    series: StepSeries,
+    nominal_wh: float,
+    hours: float,
+) -> None:
+    """Plan civil day ``day`` into ``plan.reserve`` and ``plan.target``, as ``DailyPersistenceController`` does.
+
+    The day, its horizon and the last days all have the same slots, so each of
+    the last days repeats over the horizon.
+    """
+    pv_dc_vals, load_vals = series[0], series[1]
+    starts, days = calendar.day_starts, len(plan.weights)
+    first = starts[day]
+    width, count = starts[day + 1] - first, starts[day + plan.horizon] - first
+    for k in range(days):
+        observed = starts[day - days + k]
+        for i in range(count):
+            plan.pv_dc_w[k, i] = pv_dc_vals[observed + i % width]
+            plan.load_w[k, i] = load_vals[observed + i % width]
+    stages = 0
+    for i in range(count):
+        if plan.stage_start[first + i]:
+            plan.starts[stages] = i
+            stages += 1
+    fixed = plan.battery
+    plan_steps(
+        plan.pv_dc_w,
+        plan.load_w,
+        plan.weights,
+        calendar.import_price[first : first + count],
+        calendar.export_price[first : first + count],
+        plan.wear_per_wh,
+        calendar.charge[first : first + count],
+        calendar.discharge[first : first + count],
+        plan.starts[:stages],
+        hours,
+        PlanBattery(
+            nominal_wh * soh_fraction * plan.usable_window,
+            fixed.ac_coupled,
+            fixed.pv_inverter_efficiency,
+            fixed.pv_inverter_w,
+            fixed.ac_output_scale,
+            fixed.battery_inverter_efficiency,
+            fixed.battery_inverter_w,
+            fixed.grid_charge_efficiency,
+            eff_charge,
+            eff_discharge,
+            fixed.max_charge_w,
+            fixed.max_discharge_w,
+            fixed.max_stored_w,
+            fixed.grid_import_w,
+        ),
+        plan.work,
+        plan.reserve[:count],
+        plan.target[:count],
+    )
+
+
 def planner_span(
     matrix: np.ndarray,
     lo: int,
@@ -570,9 +662,8 @@ def planner_span(
     reserve_out: np.ndarray,
     target_out: np.ndarray,
     calendar: PlannerCalendar,
-    settings: PlannerSettings,
-    work: PlannerWork,
-    civil_levels: np.ndarray,
+    daily: Optional[DailyPlan],
+    hourly: Optional[HourlyPlan],
     civil: int,
     finalize: bool,
     step_seconds: float,
@@ -590,9 +681,9 @@ def planner_span(
     """Plan, dispatch and close the days from step ``lo``; return the first step not done.
 
     ``civil`` is the first civil day that starts at or after ``lo``. The
-    chosen level of each civil day decided here goes to ``civil_levels``, and
-    its instructions to the three ``_out`` arrays, which ``instructions``
-    views. The day left open is not dispatched: ``pack`` and ``health`` hold
+    instructions of each civil day decided here go to the three ``_out``
+    arrays, which ``instructions`` views. ``daily`` plans a target per
+    day and ``hourly`` orders for each hour; the other is None. The day left open is not dispatched: ``pack`` and ``health`` hold
     the state it starts from.
     """
     (battery_energy, pv_origin, grid_origin, soh_fraction, eff_charge, eff_discharge) = state
@@ -611,31 +702,49 @@ def planner_span(
         begin, following = lo, civil
         while begin < hi:
             if starts[following] == begin:
-                chosen = plan_target(
-                    following,
-                    energy,
-                    soh_fraction,
-                    eff_charge,
-                    eff_discharge,
-                    calendar,
-                    settings,
-                    series,
-                    instructions,
-                    battery,
-                    inverter,
-                    coupling,
-                    hours,
-                    work,
-                )
-                if chosen < 0:
-                    return lo
-                civil_levels[following] = chosen
-                target = settings.levels[chosen]
-                for i in range(starts[following], starts[following + 1]):
-                    charge, discharge = calendar.charge[i], calendar.discharge[i]
-                    discharge_out[i] = discharge
-                    target_out[i] = target if charge else math.nan
-                    reserve_out[i] = target if charge and discharge else 0.0
+                last = starts[following + 1]
+                # Numba leaves out the plan whose arguments are None; it reads no further than such a test.
+                if daily is not None:
+                    chosen = plan_target(
+                        following,
+                        energy,
+                        soh_fraction,
+                        eff_charge,
+                        eff_discharge,
+                        calendar,
+                        daily.settings,
+                        series,
+                        instructions,
+                        battery,
+                        inverter,
+                        coupling,
+                        hours,
+                        daily.work,
+                    )
+                    if chosen < 0:
+                        return lo
+                    target = daily.settings.levels[chosen]
+                    for i in range(begin, last):
+                        charge, discharge = calendar.charge[i], calendar.discharge[i]
+                        discharge_out[i] = discharge
+                        target_out[i] = target if charge else math.nan
+                        reserve_out[i] = target if charge and discharge else 0.0
+                if hourly is not None:
+                    plan_day_by_hours(
+                        following,
+                        soh_fraction,
+                        eff_charge,
+                        eff_discharge,
+                        calendar,
+                        hourly,
+                        series,
+                        battery[1],
+                        hours,
+                    )
+                    for i in range(begin, last):
+                        discharge_out[i] = calendar.discharge[i]
+                        target_out[i] = hourly.target[i - begin]
+                        reserve_out[i] = hourly.reserve[i - begin]
                 following += 1
             end = min(hi, starts[following])
             _dispatch_day(
@@ -683,6 +792,33 @@ def planner_span(
     return lo
 
 
+def _planner_work(horizon: int, n_states: int, n_levels: int, width: int) -> PlannerWork:
+    runs = n_states * n_levels
+    return PlannerWork(
+        grid=np.empty(n_states),
+        costs=np.empty((horizon, n_states, n_levels)),
+        ends=np.empty((horizon, n_states, n_levels)),
+        known=np.zeros((horizon, n_states), dtype=np.bool_),
+        needed=np.zeros((horizon, n_states), dtype=np.bool_),
+        table=np.zeros(horizon, dtype=np.int64),
+        largest=np.zeros(horizon),
+        values=np.empty(n_states),
+        next_values=np.empty(n_states),
+        states=np.empty(n_states, dtype=np.int64),
+        run_cost=np.empty(runs),
+        run_end=np.empty(runs),
+        start=np.empty(n_states),
+        owner=np.empty(runs, dtype=np.int64),
+        energy=np.empty(runs),
+        level=np.empty(runs, dtype=np.int64),
+        merged=np.empty(runs, dtype=np.int64),
+        order=np.empty(runs, dtype=np.int64),
+        step_cost=np.empty(runs),
+        flows=np.empty((3, n_levels, width)),
+        flow=np.empty((3, runs)),
+    )
+
+
 class PlannerSpan:
     """Runs a planner run's plain days compiled, between the days the core's loop runs itself."""
 
@@ -720,33 +856,18 @@ class PlannerSpan:
             steps_per_day=steps_per_day,
             step_seconds=self._step_seconds,
         )
-        empty = np.empty(0)
-        chain = (empty, empty, empty)
-        if battery_config.coupling == "ac":
-            from breos.battery import _pv_inverter_conversion
-
-            conversion = battery_config.conversion
-            planned = battery_config
-            if conversion.night_consumption_w > 0.0:
-                planned = replace(battery_config, inverter_conversion=replace(conversion, night_consumption_w=0.0))
-            ac, loss, clip, _night = _pv_inverter_conversion(
-                np.maximum(0.0, pv_dc_w * hours_per_step),
-                battery_config=planned,
-                hours_per_step=hours_per_step,
-                cap_wh=cap_wh,
-                execution_backend="numba",
-            )
-            chain = (ac, loss, clip)
-            grid_charge_efficiency = battery_config.battery_inverter_efficiency
-        else:
-            grid_charge_efficiency = layout.grid_charge_efficiency
-        assert grid_charge_efficiency is not None
         starts = np.asarray(session.day_starts, dtype=np.int64)
         self._starts = starts
+        charge = ~np.isnan(layout.grid_target_fraction)
+        daily = spec.target_interval != "hour"
+        empty = np.empty(0)
+        chain = (empty, empty, empty)
+        if daily and battery_config.coupling == "ac":
+            chain = self._pv_inverter(battery_config, pv_dc_w, hours_per_step, cap_wh)
         self._calendar = PlannerCalendar(
             day_starts=starts,
             regular=regular,
-            charge=~np.isnan(layout.grid_target_fraction),
+            charge=charge,
             discharge=np.array(layout.discharge_allowed),
             import_price=np.array(session.import_prices),
             export_price=np.array(session.export_prices),
@@ -755,44 +876,74 @@ class PlannerSpan:
             chain_clip=chain[2],
         )
         # A daily_persistence spec sets every planner setting.
-        assert spec.target_levels is not None and spec.soc_states is not None
-        assert spec.forecast_horizon_days is not None and spec.wear_cost_per_kwh is not None
-        self._levels = np.asarray(target_grid(spec.target_levels), dtype=np.float64) + 0.0
-        n_states, n_levels = int(spec.soc_states), len(self._levels)
-        horizon = int(spec.forecast_horizon_days)
-        self._settings = PlannerSettings(
-            horizon=horizon,
-            levels=self._levels,
-            n_states=n_states,
-            wear_per_kwh=float(spec.wear_cost_per_kwh),
-            grid_charge_efficiency=float(grid_charge_efficiency),
-            curve_row=float(battery_config.conversion.kernel_arguments(hours_per_step)[2]),
+        assert spec.target_levels is not None and spec.wear_cost_per_kwh is not None
+        assert spec.forecast_horizon_days is not None
+        levels, horizon, wear = int(spec.target_levels), int(spec.forecast_horizon_days), float(spec.wear_cost_per_kwh)
+        width = int(np.diff(starts).max())
+        self._plan: tuple[Optional[DailyPlan], Optional[HourlyPlan]]
+        if daily:
+            assert spec.soc_states is not None
+            grid_efficiency = (
+                battery_config.battery_inverter_efficiency
+                if battery_config.coupling == "ac"
+                else layout.grid_charge_efficiency
+            )
+            assert grid_efficiency is not None
+            settings = PlannerSettings(
+                horizon=horizon,
+                levels=np.asarray(target_grid(levels), dtype=np.float64) + 0.0,
+                n_states=int(spec.soc_states),
+                wear_per_kwh=wear,
+                grid_charge_efficiency=float(grid_efficiency),
+                curve_row=float(battery_config.conversion.kernel_arguments(hours_per_step)[2]),
+            )
+            work = _planner_work(horizon, settings.n_states, len(settings.levels), width)
+            self._plan = DailyPlan(settings, work), None
+            return
+        from breos._daily_persistence import PAST_DAYS
+
+        days, day_weight = PAST_DAYS["persistence"]
+        weights = day_weight ** np.arange(days)[::-1]
+        steps = horizon * width
+        # A stage of one step each at most.
+        self._plan = (
+            None,
+            HourlyPlan(
+                horizon=horizon,
+                weights=weights / weights.sum(),
+                stage_start=stage_starts(starts.tolist(), *session.local_clock, charge, layout.discharge_allowed),
+                wear_per_wh=wear / 1000.0,
+                usable_window=float(battery_config.max_soc - battery_config.min_soc),
+                battery=plan_battery(
+                    battery_config, 1.0, 1.0, 1.0, layout.grid_charge_efficiency, layout.grid_import_limit_w
+                ),
+                work=PlanWork.empty(days, steps, levels),
+                pv_dc_w=np.empty((days, steps)),
+                load_w=np.empty((days, steps)),
+                starts=np.empty(steps, dtype=np.int64),
+                reserve=np.empty(steps),
+                target=np.empty(steps),
+            ),
         )
-        runs, width = n_states * n_levels, int(np.diff(starts).max())
-        self._work = PlannerWork(
-            grid=np.empty(n_states),
-            costs=np.empty((horizon, n_states, n_levels)),
-            ends=np.empty((horizon, n_states, n_levels)),
-            known=np.zeros((horizon, n_states), dtype=np.bool_),
-            needed=np.zeros((horizon, n_states), dtype=np.bool_),
-            table=np.zeros(horizon, dtype=np.int64),
-            largest=np.zeros(horizon),
-            values=np.empty(n_states),
-            next_values=np.empty(n_states),
-            states=np.empty(n_states, dtype=np.int64),
-            run_cost=np.empty(runs),
-            run_end=np.empty(runs),
-            start=np.empty(n_states),
-            owner=np.empty(runs, dtype=np.int64),
-            energy=np.empty(runs),
-            level=np.empty(runs, dtype=np.int64),
-            merged=np.empty(runs, dtype=np.int64),
-            order=np.empty(runs, dtype=np.int64),
-            step_cost=np.empty(runs),
-            flows=np.empty((3, n_levels, width)),
-            flow=np.empty((3, runs)),
-        )
-        self._civil_levels = np.zeros(len(starts), dtype=np.int64)
+
+    @staticmethod
+    def _pv_inverter(
+        battery_config: "BatteryConfig", pv_dc_w: np.ndarray, hours_per_step: float, cap_wh: float
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """The PV inverter's output, loss and clipping of the whole run, as a planner converts its forecast."""
+        from breos.battery import _pv_inverter_conversion
+
+        conversion = battery_config.conversion
+        planned = battery_config
+        if conversion.night_consumption_w > 0.0:
+            planned = replace(battery_config, inverter_conversion=replace(conversion, night_consumption_w=0.0))
+        return _pv_inverter_conversion(
+            np.maximum(0.0, pv_dc_w * hours_per_step),
+            battery_config=planned,
+            hours_per_step=hours_per_step,
+            cap_wh=cap_wh,
+            execution_backend="numba",
+        )[:3]
 
     @staticmethod
     def supports(
@@ -833,9 +984,7 @@ class PlannerSpan:
             *packed[3:],
             *self._session.instructions.writable(),
             self._calendar,
-            self._settings,
-            self._work,
-            self._civil_levels,
+            *self._plan,
             civil,
             self._finalize,
             self._step_seconds,
@@ -848,7 +997,5 @@ class PlannerSpan:
             self._battery.store()
             if self._keep_records:
                 tracking.extend(self._battery.day_records(self._index, lo, end))
-            decided = int(np.searchsorted(self._starts, end)) - 1
-            target: Optional[float] = float(self._levels[self._civil_levels[decided]]) if decided >= civil else None
-            self._session.resume_at(lo, end, target, *self._observed)
+            self._session.resume_at(lo, end, *self._observed)
         return end
