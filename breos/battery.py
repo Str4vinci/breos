@@ -1092,19 +1092,21 @@ class _YearMemory(threading.local):
     :func:`share_year_memory`'s start and end, a battery year gets the
     last one's matrix, if nothing else still refers to it or to a view of it.
     Such a year writes every row but, without a vehicle, the vehicle's. Those
-    stay zero, as a projection has a vehicle in all of its years or in none.
+    stay zero, as a year only gets the matrix of one that had a vehicle too, or had none too.
     """
 
     def __init__(self) -> None:
         self.depth = 0
         self.matrix: Optional[np.ndarray] = None
+        self.vehicle = False
 
-    def take(self, n_steps: int) -> Optional[np.ndarray]:
+    def take(self, n_steps: int, *, vehicle: bool) -> Optional[np.ndarray]:
         if self.depth == 0:
             return None
         # Two references: this object's and getrefcount's own argument.
-        if self.matrix is None or self.matrix.shape[1] != n_steps or sys.getrefcount(self.matrix) > 2:
-            self.matrix = np.zeros((_N_ROWS, n_steps))
+        fits = self.matrix is not None and self.matrix.shape[1] == n_steps and self.vehicle == vehicle
+        if not fits or sys.getrefcount(self.matrix) > 2:
+            self.matrix, self.vehicle = np.zeros((_N_ROWS, n_steps)), vehicle
         return self.matrix
 
 
@@ -2804,7 +2806,10 @@ def _simulate_core(
     out = (
         _PvOnlySummaryBuffers(n_steps, site_limited=battery_config.has_site_limit)
         if pv_only_summary
-        else _ResultBuffers(n_steps, _year_memory.take(n_steps) if summary_only and has_battery else None)
+        else _ResultBuffers(
+            n_steps,
+            _year_memory.take(n_steps, vehicle=vehicle_config is not None) if summary_only and has_battery else None,
+        )
     )
     if has_battery and battery_soh_decimal > 0.0:
         degradation_day_start_soc = min(

@@ -35,7 +35,7 @@ def _summary(options):
 def test_a_year_writes_over_every_value_of_the_year_before(case):
     expected = _summary(CASES[case])
     with share_year_memory():
-        used = battery._year_memory.take(len(INDEX))
+        used = battery._year_memory.take(len(INDEX), vehicle=False)
         for row, name in enumerate(_ROW_COLUMNS):
             if "Vehicle" not in name:
                 used[row] = np.nan
@@ -46,15 +46,15 @@ def test_a_year_writes_over_every_value_of_the_year_before(case):
 
 def test_a_matrix_still_in_use_is_not_handed_out():
     with share_year_memory():
-        first = battery._year_memory.take(48)
+        first = battery._year_memory.take(48, vehicle=False)
         view = first[3]
         first = None
-        second = battery._year_memory.take(48)
+        second = battery._year_memory.take(48, vehicle=False)
         assert not np.shares_memory(view, second)
         address = second.ctypes.data
         second = None
-        assert battery._year_memory.take(48).ctypes.data == address
-    assert battery._year_memory.take(48) is None
+        assert battery._year_memory.take(48, vehicle=False).ctypes.data == address
+    assert battery._year_memory.take(48, vehicle=False) is None
     assert battery._year_memory.matrix is None
 
 
@@ -70,5 +70,5 @@ def test_a_projection_is_the_same_with_and_without_shared_memory(monkeypatch, sc
         return re.sub(r"'jit_cache': '\w+'", "", repr(app.result()))
 
     shared = rows()
-    monkeypatch.setattr(battery._YearMemory, "take", lambda self, n_steps: None)
+    monkeypatch.setattr(battery._YearMemory, "take", lambda self, n_steps, *, vehicle: None)
     assert rows() == shared
