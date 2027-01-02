@@ -122,6 +122,43 @@ def test_a_numpy_that_adds_in_another_order_keeps_the_rows(summarized, monkeypat
     assert summarized == [False]
 
 
+@pytest.mark.parametrize("buffer_size, n_steps", [(16, 48), (1072, 1079), (16384, 48)])
+def test_a_changed_numpy_buffer_keeps_the_rows(buffer_size, n_steps, summarized, monkeypatch):
+    index = pd.date_range("2025-01-01", periods=n_steps, freq="h")
+    pv, load = pd.Series(0.0, index=index), pd.DataFrame({"load": np.full(n_steps, 333.3)}, index=index)
+
+    def run():
+        return simulate_energy_balance_summary(
+            pv,
+            load,
+            BatteryConfig(nominal_energy_wh=5000),
+            freq="h",
+            execution_backend="numba",
+            finalize_degradation=False,
+            return_degradation_state=True,
+        )
+
+    before = np.setbufsize(buffer_size)
+    try:
+        summed = run()
+        assert summarized == [False]
+        monkeypatch.setattr(_battery_span.BatterySpan, "summarize", lambda *_: None)
+        _assert_same(summed, run())
+    finally:
+        np.setbufsize(before)
+
+
+@pytest.mark.parametrize("piece", [64, 256])
+def test_a_numpy_with_other_pieces_is_noticed(piece, monkeypatch):
+    # As if NumPy's own piece differed from the plan's.
+    monkeypatch.setattr(_row_totals, "_PIECE", piece)
+    _row_totals.totals_plan.cache_clear()
+    try:
+        assert _row_totals._numpy_adds_in_blocks.__wrapped__() is None
+    finally:
+        _row_totals.totals_plan.cache_clear()
+
+
 def test_a_total_that_overflows_is_reported_by_numpy(summarized):
     index = pd.date_range("2025-01-01", periods=48, freq="h")
     pv, load = pd.Series(3e307, index=index), pd.DataFrame({"load": np.zeros(48)}, index=index)

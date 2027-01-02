@@ -16,8 +16,8 @@ group of lanes.
 
 Older NumPy versions, 2.0 among them, first cut the row into blocks of
 ``np.getbufsize()`` values, 8192 by default, and add the blocks up in turn.
-:func:`numpys_block` finds which of the two the installed NumPy does for a
-year's length. If it does neither, the caller keeps the rows.
+:func:`numpys_block` finds which of the two the installed NumPy does. If it
+does neither, or the buffer size is not the default, the caller keeps the rows.
 """
 
 from __future__ import annotations
@@ -30,6 +30,8 @@ import numpy as np
 # NumPy's PW_BLOCKSIZE, and its number of lanes.
 _PIECE = 128
 LANES = 8
+# NumPy's default buffer size, in values.
+_BLOCK = 8192
 # Doubles in a cache line.
 _LINE = 8
 
@@ -125,33 +127,40 @@ def totals_plan(n_steps: int, block: int) -> tuple[np.ndarray, np.ndarray]:
     return plan
 
 
-def _adds_like_numpy(n_steps: int, block: int) -> bool:
-    """Whether the plan gives the bits of ``np.add.reduce`` on rows whose values differ widely in size."""
-    rng = np.random.default_rng(n_steps)
-    rows = rng.uniform(-1.0, 1.0, (8, n_steps)) * 10.0 ** rng.uniform(-8.0, 8.0, (8, n_steps))
-    piece_ends, merges = totals_plan(n_steps, block)
-    for row in rows:
-        # NumPy adds a piece itself; the lanes inside one are the same in every version, and tested.
-        pieces = [float(np.add.reduce(piece)) for piece in np.split(row, piece_ends[:-1])]
-        for into, other in merges.tolist():
-            pieces[into] += pieces[other]
-        if pieces[0] != float(np.add.reduce(row)):
-            return False
-    return True
+@lru_cache(maxsize=1)
+def _numpy_adds_in_blocks() -> Optional[bool]:
+    """Whether the installed NumPy adds a long row in blocks, or None if neither order, or both, give its bits.
 
-
-@lru_cache(maxsize=16)
-def _block_for(n_steps: int, buffer_size: int) -> Optional[int]:
-    for block in (n_steps, buffer_size):
-        if block % LANES == 0 or block >= n_steps:
-            if _adds_like_numpy(n_steps, block):
-                return block
-    return None
+    Asked once per process, of :func:`add_day` and :func:`finish_totals`
+    themselves, on rows longer than a block whose values differ widely in size.
+    """
+    n_steps, width, day = _BLOCK + 1003, 2 * _LINE, 24
+    rng = np.random.default_rng(0)
+    steps = aligned_rows(n_steps, width)
+    steps[:] = rng.uniform(-1.0, 1.0, steps.shape) * 10.0 ** rng.uniform(-8.0, 8.0, steps.shape)
+    expected = [float(np.add.reduce(column)) for column in steps.T.copy()]
+    matches = []
+    for block in (n_steps, _BLOCK):
+        totals = row_totals(width, n_steps, block)
+        for lo in range(0, n_steps, day):
+            add_day(steps[lo : lo + day], lo, min(lo + day, n_steps), totals)
+        finish_totals(totals)
+        matches.append(totals.pieces[0].tolist() == expected)
+    one_tree, blocks = matches
+    return None if one_tree == blocks else blocks
 
 
 def numpys_block(n_steps: int) -> Optional[int]:
-    """The ``block`` with which :func:`totals_plan` adds as the installed NumPy does, or None for neither order."""
-    return _block_for(n_steps, np.getbufsize())
+    """The ``block`` with which :func:`totals_plan` adds as the installed NumPy does, or None to keep the rows.
+
+    None too for a buffer size the user changed: NumPy may then cut inside a piece.
+    """
+    if np.getbufsize() != _BLOCK:
+        return None
+    in_blocks = _numpy_adds_in_blocks()
+    if in_blocks is None:
+        return None
+    return _BLOCK if in_blocks else n_steps
 
 
 def aligned_rows(n_rows: int, width: int) -> np.ndarray:
