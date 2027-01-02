@@ -148,6 +148,16 @@ def assert_closure(result, *, atol=1e-9):
         assert participant.community_benefit == participant.npv_savings - participant.npv_alone
 
 
+def test_a_constant_community_price_covers_every_interval():
+    run = tiny_run()
+    frame = run.settlements[1]
+    n = len(frame.index.get_level_values("interval").unique())
+    constant = price_settlement(run, 1, frame, prices=(np.array([0.1]),) * 3)
+    full = price_settlement(run, 1, frame, prices=(np.full(n, 0.1),) * 3)
+    pd.testing.assert_frame_equal(constant.ledger, full.ledger, check_exact=True)
+    pd.testing.assert_frame_equal(constant.closure, full.closure, check_exact=True)
+
+
 def test_s4_exact_bills_and_transfers():
     run = tiny_run()
     interval = price_settlement(run, 1, run.settlements[1])

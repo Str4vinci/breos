@@ -233,7 +233,7 @@ def _interval_money(
     sites of an interval depend on the layout of the ledger array.
     """
     shared, network, surplus = prices
-    values = np.zeros((len(shared), len(ids), len(INTERVAL_MONEY_COLUMNS)))
+    values = np.zeros((columns["Shared_Used"].shape[1], len(ids), len(INTERVAL_MONEY_COLUMNS)))
     external = {asset.id for asset in run.config.assets if asset.ownership == "external"}
     for position, key in enumerate(ids):
         site = run.sites[key]

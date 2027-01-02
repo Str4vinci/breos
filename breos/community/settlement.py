@@ -289,7 +289,7 @@ def settled_columns(
     pooled = np.where(unpooled_pv, 0.0, exports if pool_battery_export else pv_exports)
     own_pv = np.where(unpooled_pv, pv_exports, 0.0)
     own_battery = np.zeros_like(battery_exports) if pool_battery_export else battery_exports
-    own_export = own_pv + own_battery if np.any(own_battery) else own_pv
+    own_export = own_pv + own_battery
     energy = _sum_in_id_order(pooled)
     consumption = imports[participant_positions]
     receivers = exports[participant_positions] <= _RESIDUE_WH
@@ -356,10 +356,9 @@ def settled_columns(
             for source, values in zip(sources, _export_sources(total, *parts), strict=True):
                 columns[f"{prefix}_{source}"] = values
     else:
-        if np.any(own_battery):
-            own = _export_sources(own_battery, own_battery, pv_origin, grid_origin)
-            for source, values in zip(sources[1:], own[1:], strict=True):
-                columns[f"Own_{source}"] = values
+        own = _export_sources(own_battery, own_battery, pv_origin, grid_origin)
+        for source, values in zip(sources[1:], own[1:], strict=True):
+            columns[f"Own_{source}"] = values
         for name, prefix in totals:
             columns[f"{prefix}_PV"] = columns[name]
     types = ["participant" if key in participants else "asset" for key in site_ids]

@@ -733,6 +733,8 @@ def _with_columns(frame: pd.DataFrame, columns: Mapping[str, Any]) -> pd.DataFra
     block = pd.DataFrame(added, index=frame.index)
     block.columns.name = frame.columns.name
     out = pd.concat([frame, block], axis=1)
+    if frame.columns.dtype == object:  # pandas 3 makes it a string index
+        out.columns = out.columns.astype(object)
     out.attrs = frame.attrs
     return out
 

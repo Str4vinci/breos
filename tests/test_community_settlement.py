@@ -229,6 +229,15 @@ def test_battery_export_split_and_energy_closure(allocation, pool_pv, pool_batte
         np.testing.assert_array_equal(exporter.filter(regex=r"^(Pooled|Attributed).*Battery"), 0.0)
 
 
+def test_a_negative_zero_of_an_origin_stays_one():
+    zero, minus = np.zeros(1), np.full(1, -0.0)
+    meter = MeterBalances(zero, zero, zero, zero, minus)
+    index = pd.date_range("2025-01-01", periods=1, freq="15min", tz="UTC")
+    frame = settle_meter_balances({"home": meter}, {}, index=index, allocation="proportional")
+    assert np.signbit(frame["Own_Battery_Grid_Origin"].iloc[0])
+    assert np.signbit(frame.to_numpy()).sum() == 1
+
+
 def test_battery_export_without_origins_is_unattributed():
     frame = settle_meter_balances(
         {"a": MeterBalances([0], [50], [30])}, {}, index=INDEX, allocation="proportional", pool_battery_export=True

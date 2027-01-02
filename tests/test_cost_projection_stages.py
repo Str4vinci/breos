@@ -124,6 +124,12 @@ def test_pricing_keeps_the_rows_labels_and_attributes():
     ]
 
 
+def test_pricing_keeps_the_type_of_the_column_index():
+    rows = _rows()
+    rows.columns = rows.columns.astype(object)
+    assert price_year_rows(rows, COSTS).columns.dtype == object
+
+
 def test_valuation_does_not_discount():
     flows = value_year_rows(price_year_rows(_rows(), COSTS), COSTS, **RATES)
     assert not any(column.endswith("_NPV") for column in flows.columns)
