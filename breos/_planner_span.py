@@ -198,7 +198,7 @@ def run_candidates(
     if coupling is not None:
         (battery_inverter_wh, battery_inverter_eff) = coupling[:2]
     grid_eff, grid_import_cap_wh = instructions[4], instructions[5]
-    flat_ac, flat_eff = curve_ac[:0], curve_eff[:0]
+    flat_ac = flat_eff = None
     full_cap_wh = _derated_cap(inv_cap_wh, 1.0)
     owner, energy, level, merged = work.owner, work.energy, work.level, work.merged
     order, step_cost, flow, cost = work.order, work.step_cost, work.flow, work.run_cost

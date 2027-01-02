@@ -21,6 +21,7 @@ This module must not import Numba. ``import breos`` reaches it through
 from __future__ import annotations
 
 import math
+import os
 from typing import TYPE_CHECKING, Any, Dict, NamedTuple, Optional, Sequence, Tuple, cast
 
 import numpy as np
@@ -85,6 +86,42 @@ def _product_residual(x: float, y: float, z: float) -> float:
     product = x * y
     error = ((x_hi * y_hi - product) + x_hi * y_lo + x_lo * y_hi) + x_lo * y_lo
     return (product - z) + error
+
+
+def _on_glibc() -> bool:
+    try:
+        return (os.confstr("CS_GNU_LIBC_VERSION") or "").startswith("glibc")
+    except (AttributeError, OSError, ValueError):
+        return False
+
+
+# Whether _square's argument holds for this machine's pow. Other C libraries do not state an error bound.
+_POW_IS_GLIBCS = _on_glibc()
+
+
+def _square(x: float, pow_two: float) -> float:
+    """``math.pow(x, pow_two)`` for a ``pow_two`` of 2.0, on glibc mostly without the library call.
+
+    ``x * x`` is the exact square, rounded. glibc states 0.54 units in the
+    last place as the worst error of its ``pow``, so it can give another float
+    only when the product's own rounding error is over 0.46 units. The library
+    is called from 1/2.2 units on, one square in eleven; measured, the two
+    differ from 0.49 on. The product's error comes from Dekker's splitting,
+    which is exact in the range below.
+    """
+    # A NumPy scalar would calculate in its own precision, and warn; pow takes a double.
+    x = float(x)
+    square = x * x
+    if not _POW_IS_GLIBCS or not 1e-200 < square < 1e200:
+        return math.pow(x, pow_two)
+    split = 134217729.0 * x  # 2**27 + 1 for binary64
+    high = split - (split - x)
+    low = x - high
+    error = ((high * high - square) + 2.0 * high * low) + low * low
+    # Differs from the square exactly when 1.1 times the error passes half a unit.
+    if square + 1.1 * error != square:
+        return math.pow(x, pow_two)
+    return square
 
 
 def _curve_ac(
@@ -165,8 +202,8 @@ def _dc_ac(
     inverter_efficiency: float,
     ac_output_scale: float,
     pow_two: float,
-    curve_ac: np.ndarray,
-    curve_eff: np.ndarray,
+    curve_ac: Optional[np.ndarray],
+    curve_eff: Optional[np.ndarray],
     curve_row: float,
     cable_k: float,
     ac_limit: float = math.inf,
@@ -176,7 +213,10 @@ def _dc_ac(
     Written without dataclasses or ``float()`` coercion so the Numba backend
     compiles this same function.
 
-    An empty ``curve_ac`` selects the PVWatts part-load curve. Otherwise
+    A ``curve_ac`` of None selects the PVWatts part-load curve. Numba then
+    passes nothing for the two curve arguments, which as arrays are sixteen
+    words copied to the stack in every call, and compiles no curve code.
+    Otherwise
     ``curve_ac`` holds output points as fractions of the AC nameplate and
     ``curve_eff`` one row of efficiencies per DC voltage, read at row position
     ``curve_row`` (:func:`_curve_efficiency`). ``cable_k`` is the AC cable's
@@ -226,7 +266,7 @@ def _dc_ac(
         ac_power = pv_dc_power * inverter_efficiency * ac_output_scale
         return ac_power, pv_dc_power - ac_power, 0.0
 
-    if curve_ac.shape[0] > 0:
+    if curve_ac is not None and curve_eff is not None:
         pdc0 = _curve_dc(ac_limit, inverter_ac_power, curve_ac, curve_eff, curve_row)
         dc_used = min(pv_dc_power, pdc0)
         ac_power = max(
@@ -256,9 +296,7 @@ def _dc_ac(
             ac_limit,
             (inverter_efficiency / PVWATTS_REFERENCE_EFFICIENCY)
             * pdc0
-            * (
-                PVWATTS_CURVE_QUADRATIC * math.pow(zeta, pow_two) + PVWATTS_CURVE_LINEAR * zeta + PVWATTS_CURVE_CONSTANT
-            ),
+            * (PVWATTS_CURVE_QUADRATIC * _square(zeta, pow_two) + PVWATTS_CURVE_LINEAR * zeta + PVWATTS_CURVE_CONSTANT),
         ),
     )
     if cable_k > 0.0:
@@ -282,8 +320,8 @@ def _dc_ac_steps(
     inverter_efficiency: float,
     ac_output_scale: float,
     pow_two: float,
-    curve_ac: np.ndarray,
-    curve_eff: np.ndarray,
+    curve_ac: Optional[np.ndarray],
+    curve_eff: Optional[np.ndarray],
     curve_rows: np.ndarray,
     cable_k: float,
     ac_derate: np.ndarray,
@@ -316,8 +354,8 @@ def _dc_for_ac(
     inverter_ac_power: float,
     inverter_efficiency: float,
     ac_output_scale: float,
-    curve_ac: np.ndarray,
-    curve_eff: np.ndarray,
+    curve_ac: Optional[np.ndarray],
+    curve_eff: Optional[np.ndarray],
     curve_row: float,
     cable_k: float,
     ac_limit: float = math.inf,
@@ -343,7 +381,7 @@ def _dc_for_ac(
             ac_target = min(ac_target, 0.5 / cable_k)
         return ac_target / inverter_efficiency
 
-    if curve_ac.shape[0] > 0:
+    if curve_ac is not None and curve_eff is not None:
         upper = _curve_dc(ac_limit, inverter_ac_power, curve_ac, curve_eff, curve_row)
         if ac_target >= ac_limit:
             return upper
@@ -843,8 +881,8 @@ def _combined_conversion(
     inv_eff: float,
     ac_output_scale: float,
     pow_two: float,
-    curve_ac: np.ndarray,
-    curve_eff: np.ndarray,
+    curve_ac: Optional[np.ndarray],
+    curve_eff: Optional[np.ndarray],
     curve_row: float,
     cable_k: float,
     inv_rating_ac_wh: float,
@@ -885,8 +923,8 @@ def _shared_inverter_export_dc(
     inverter_eff: float,
     ac_scale: float,
     pow_two: float,
-    curve_ac: np.ndarray,
-    curve_eff: np.ndarray,
+    curve_ac: Optional[np.ndarray],
+    curve_eff: Optional[np.ndarray],
     curve_row: float,
     cable_k: float,
     total_ac_target: float,
@@ -964,8 +1002,8 @@ def _dispatch_dc_step(
     grid_target_energy: float,
     grid_eff: float,
     grid_import_cap_wh: float,
-    curve_ac: np.ndarray,
-    curve_eff: np.ndarray,
+    curve_ac: Optional[np.ndarray],
+    curve_eff: Optional[np.ndarray],
     curve_row: float,
     cable_k: float,
     inv_rating_ac_wh: float,
@@ -1318,7 +1356,12 @@ def _dispatch_dc_step(
 
 
 def _battery_inverter_charge(
-    ac: float, rating_wh: float, efficiency: float, pow_two: float, flat_ac: np.ndarray, flat_eff: np.ndarray
+    ac: float,
+    rating_wh: float,
+    efficiency: float,
+    pow_two: float,
+    flat_ac: Optional[np.ndarray],
+    flat_eff: Optional[np.ndarray],
 ) -> float:
     """DC an AC-coupled battery inverter delivers for AC input ``ac`` (ADR 0004 C4).
 
@@ -1330,7 +1373,7 @@ def _battery_inverter_charge(
 
 
 def _battery_inverter_charge_input(
-    dc: float, rating_wh: float, efficiency: float, flat_ac: np.ndarray, flat_eff: np.ndarray
+    dc: float, rating_wh: float, efficiency: float, flat_ac: Optional[np.ndarray], flat_eff: Optional[np.ndarray]
 ) -> float:
     """AC input :func:`_battery_inverter_charge` needs for DC output ``dc``, saturating at the rating."""
     return _dc_for_ac(dc, rating_wh * efficiency, efficiency, 1.0, flat_ac, flat_eff, 0.0, 0.0)
@@ -1357,8 +1400,8 @@ def _dispatch_ac_step(
     discharge_floor: float,
     grid_target_energy: float,
     grid_import_cap_wh: float,
-    flat_ac: np.ndarray,
-    flat_eff: np.ndarray,
+    flat_ac: Optional[np.ndarray],
+    flat_eff: Optional[np.ndarray],
     export_floor: float = math.nan,
     site_export_cap: float = math.inf,
     pv_charge_ac: float = math.inf,
@@ -1402,7 +1445,7 @@ def _dispatch_ac_step(
     whatever the battery does. It is part of ``grid_import`` before grid
     charge takes what is left of the site limit.
 
-    ``flat_ac`` and ``flat_eff`` are empty curve arrays, which select the
+    ``flat_ac`` and ``flat_eff`` are None, which selects the
     PVWatts curve for the battery inverter.
 
     ``pv_charge_ac`` is the PV AC of inverters that may charge the battery
@@ -1601,8 +1644,8 @@ def _dispatch_vehicle_step(
     charge_steps: int,
     export_floor: float,
     pow_two: float,
-    flat_ac: np.ndarray,
-    flat_eff: np.ndarray,
+    flat_ac: Optional[np.ndarray],
+    flat_eff: Optional[np.ndarray],
     export_cap: float = math.inf,
     withheld_ac: float = 0.0,
 ) -> tuple[float, float, float, float, float, float, float, float, float, float, float]:
@@ -2027,8 +2070,8 @@ class InverterModel(NamedTuple):
     inv_eff: float
     inv_cap_ac_wh: float
     ac_output_scale: float
-    curve_ac: np.ndarray
-    curve_eff: np.ndarray
+    curve_ac: Optional[np.ndarray]
+    curve_eff: Optional[np.ndarray]
     cable_k: float
     night_wh: float
     pow_two: float
@@ -2219,9 +2262,8 @@ def _dispatch_day(
         matrix[R_VEHICLE_PLUGGED : R_VEHICLE_AWAY_ORIGIN_ENERGY_END + 1, lo:hi] = 0.0
         matrix[L_PV_AC_TO_VEHICLE:L_BATTERY_AC_EXPORT, lo:hi] = 0.0
     soh_percent = soh_fraction * 100.0
-    # Empty curve arrays of the right types: the battery inverter's PVWatts curve.
-    flat_ac = curve_ac[:0]
-    flat_eff = curve_eff[:0]
+    # No curve: the battery inverter's and the charger's PVWatts curve.
+    flat_ac = flat_eff = None
     if vehicle is not None:
         vehicle_s_max = (
             _battery_inverter_charge(

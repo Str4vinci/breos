@@ -94,7 +94,23 @@ safeguard is the PVWatts part-load polynomial: CPython evaluates `zeta ** 2`
 through libm, while LLVM can fold a constant square to `zeta * zeta` and
 change the result by one ULP. The kernel receives the exponent as a runtime
 value to keep the reference libm operation. A focused test pins an input
-where the two forms differ.
+where the two forms differ. On glibc, which states an error bound for its
+`pow`, `_dispatch._square` calls it only for the squares close enough to a
+rounding tie for the two to differ, about one in eleven; the call took a third of
+a step. Other C libraries state no such bound, so there every square is a call.
+
+Four traps, each measured on 0.10.0:
+
+- An array argument costs seven to nine words on the stack in every call that
+  is not inlined. An absent efficiency curve is therefore `None`, never an empty
+  array.
+- One worker hides the cost of memory. With ten, 15-minute years written to a
+  full results matrix ran at a third of the speed of years kept in the caches. Summary years use a one-day matrix and `breos._row_totals`. Time such a
+  change with a worker on every core.
+- That matrix holds a step's values side by side, on whole cache lines.
+  Unaligned, its totals take over twice the time.
+- NumPy 2.0 adds a long row in blocks of 8192 values, newer versions in one tree.
+  A check on a short row does not show it. `floors` runs the old order.
 
 Parity coverage compares:
 
