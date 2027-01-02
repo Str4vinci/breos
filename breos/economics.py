@@ -701,6 +701,20 @@ def _replacement_cost_each(costs: Dict[str, float], n_events: float) -> float:
     return 0.0
 
 
+_CO2_COLUMNS = (
+    "CO2_Avoided_Total_kg",
+    "CO2_Avoided_SelfConsumed_kg",
+    "CO2_Avoided_Total_Cumulative_kg",
+    "CO2_Avoided_SelfConsumed_Cumulative_kg",
+    "CO2_Avoided_CI_gCO2_kWh",
+    "CO2_Avoided_CI_Type",
+    "Average_Grid_CI_gCO2_kWh",
+    "Marginal_Grid_CI_gCO2_kWh",
+    "CO2_Avoided_Export_kg",
+    "CO2_Avoided_Export_Cumulative_kg",
+)
+
+
 def price_year_rows(yearly_summary_df: pd.DataFrame, costs: Dict[str, float]) -> pd.DataFrame:
     """Add the year-1-price money columns to flat-priced year rows.
 
@@ -1344,7 +1358,23 @@ def discount_cashflows(
 
 
 def add_co2_projection(proj: pd.DataFrame, year_rows: pd.DataFrame, emissions_params) -> None:
-    """Add each year's avoided CO2 to a cost projection, in place (the emissions stage).
+    """Add each year's avoided CO2 to a cost projection, in place (the emissions stage)."""
+    co2 = _co2_columns(proj, year_rows, emissions_params)
+    for column in _CO2_COLUMNS:
+        proj[column] = co2[column].values
+    proj.attrs.update(_lifetime_co2(co2))
+
+
+def _lifetime_co2(co2: pd.DataFrame) -> Dict[str, float]:
+    return {
+        "lifetime_co2_avoided_total_kg": float(co2["CO2_Avoided_Total_Cumulative_kg"].iloc[-1]),
+        "lifetime_co2_avoided_self_consumed_kg": float(co2["CO2_Avoided_SelfConsumed_Cumulative_kg"].iloc[-1]),
+        "lifetime_co2_avoided_export_kg": float(co2["CO2_Avoided_Export_Cumulative_kg"].iloc[-1]),
+    }
+
+
+def _co2_columns(proj: pd.DataFrame, year_rows: pd.DataFrame, emissions_params) -> pd.DataFrame:
+    """The :data:`_CO2_COLUMNS` of a cost projection's years.
 
     Use avoided purchases on a full ledger. This includes grid-supplied
     inverter night draw and excludes energy from an unattributed initial
@@ -1394,7 +1424,7 @@ def add_co2_projection(proj: pd.DataFrame, year_rows: pd.DataFrame, emissions_pa
         # Each export source loses its proportional share of the offset, as on the bill.
         export = year_rows["Export_kWh"].to_numpy()
         pv_export = pv_export * np.divide(export - netted, export, out=np.ones(len(export)), where=export > 0.0)
-    co2_proj = calculate_co2_projection(
+    return calculate_co2_projection(
         proj["PV_Production_kWh"].to_numpy(),
         proj["Export_kWh"].to_numpy() - netted,
         emissions_params,
@@ -1402,22 +1432,6 @@ def add_co2_projection(proj: pd.DataFrame, year_rows: pd.DataFrame, emissions_pa
         yearly_pv_export_kwh=pv_export,
         **household,
     )
-    for col in (
-        "CO2_Avoided_Total_kg",
-        "CO2_Avoided_SelfConsumed_kg",
-        "CO2_Avoided_Total_Cumulative_kg",
-        "CO2_Avoided_SelfConsumed_Cumulative_kg",
-        "CO2_Avoided_CI_gCO2_kWh",
-        "CO2_Avoided_CI_Type",
-        "Average_Grid_CI_gCO2_kWh",
-        "Marginal_Grid_CI_gCO2_kWh",
-        "CO2_Avoided_Export_kg",
-        "CO2_Avoided_Export_Cumulative_kg",
-    ):
-        proj[col] = co2_proj[col].values
-    proj.attrs["lifetime_co2_avoided_total_kg"] = float(proj["CO2_Avoided_Total_Cumulative_kg"].iloc[-1])
-    proj.attrs["lifetime_co2_avoided_self_consumed_kg"] = float(proj["CO2_Avoided_SelfConsumed_Cumulative_kg"].iloc[-1])
-    proj.attrs["lifetime_co2_avoided_export_kg"] = float(proj["CO2_Avoided_Export_Cumulative_kg"].iloc[-1])
 
 
 def _recorded_currency(frame: pd.DataFrame) -> Optional[str]:
@@ -1557,7 +1571,11 @@ def cost_analysis_projection(
         flows, total_investment=costs["total_initial_cost"], discount_rate=discount_rate, currency=currency
     )
     if emissions_params is not None:
-        add_co2_projection(proj, year_rows, emissions_params)
+        # As add_co2_projection, in one step: one column at a time takes ten times as long.
+        co2, attrs = _co2_columns(proj, year_rows, emissions_params), proj.attrs
+        proj = pd.concat([proj, co2[list(_CO2_COLUMNS)]], axis=1)
+        proj.attrs = attrs
+        proj.attrs.update(_lifetime_co2(co2))
     if results_directory:
         write_cost_projection(proj, results_directory, scenario_name)
     return proj

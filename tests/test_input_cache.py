@@ -9,6 +9,7 @@ unless it truly leaves the inputs unchanged.
 import csv
 import pickle
 
+import pandas as pd
 import pytest
 
 from breos import App, _sun_cache, cli
@@ -16,7 +17,10 @@ from breos.app_config import APP_CONFIG_FIELDS
 from breos.app_inputs import (
     INPUT_INDEPENDENT_KEYS,
     _input_cache_key,
+    load_weather_for_simulation,
     prepare_simulation_inputs,
+    prepare_simulation_inputs_cached,
+    reuse_prepared_inputs,
 )
 from breos.economics import default_amount_cost_keys
 from tests.offline_app import FIXED_TARGET, offline_weather
@@ -215,3 +219,62 @@ def test_a_sweep_writes_the_same_csv_bytes_with_and_without_the_cache(monkeypatc
     assert [row["param_n_modules"] for row in rows[:4]] == ["8", "10", "8", "10"]
     # The runs differ, so the equality is not between identical rows.
     assert len({row["grid_import_cost_year1_prices"] for row in rows}) > 8
+
+
+# In order: each change to BASE, and whether its run must load weather again.
+WEATHER_RUNS = [
+    ({}, True),
+    ({"n_modules": 10}, False),
+    ({"tilt": 20, "azimuth": 90}, False),
+    ({"pv_loss_overrides": {"soiling": 4.0}}, False),
+    ({"annual_consumption_kwh": 5000}, False),
+    ({"location": "lisbon"}, True),
+    ({"solar_position": "interval-start"}, True),
+    ({"resolution": "15min"}, True),
+    ({"resolution": "15min", "irradiance_resampling": "quadrature"}, True),
+    ({"start_date": "2026-01-01"}, True),
+    ({"horizon_profile": [[90.0, 20.0], [180.0, 5.0], [270.0, 15.0]]}, True),
+    ({"period": {"start": "2025-03-01", "end": "2025-04-01"}, "projection_years": 1}, True),
+    ({"period": {"start": "2025-03-01", "end": "2025-05-01"}, "projection_years": 1}, True),
+]
+
+
+def test_runs_that_differ_in_the_pv_system_share_their_weather(monkeypatch):
+    loads = []
+
+    def counting(*args, **kwargs):
+        loads.append(args)
+        return load_weather_for_simulation(*args, **kwargs)
+
+    monkeypatch.setattr("breos.app_inputs.load_weather_for_simulation", counting)
+    runs = []
+    with reuse_prepared_inputs(), offline_weather():
+        for changes, loaded in WEATHER_RUNS:
+            app = App({**BASE, **changes})
+            before = len(loads)
+            inputs = prepare_simulation_inputs_cached(app._resolved.cfg, app._resolved, app._runtime_dependencies())
+            assert (len(loads) > before) is loaded, changes
+            runs.append(inputs)
+            # Nothing a run does to its weather reaches the next.
+            inputs = prepare_simulation_inputs(app._resolved.cfg, app._resolved, app._runtime_dependencies())
+            inputs.weather.iloc[:] = 0.0
+            inputs.weather.attrs.clear()
+    for inputs, (changes, _) in zip(runs, WEATHER_RUNS, strict=True):
+        fresh = _prepared({**BASE, **changes})
+        for name in ("weather", "load_data"):
+            pd.testing.assert_frame_equal(getattr(inputs, name), getattr(fresh, name), check_exact=True)
+        pd.testing.assert_series_equal(inputs.dc_system_base, fresh.dc_system_base, check_exact=True)
+        assert inputs.weather.attrs == fresh.weather.attrs
+    assert runs[0].dc_system_base.sum() != runs[1].dc_system_base.sum()
+
+
+def test_a_weather_file_that_changes_is_read_again(tmp_path, synthetic_weather):
+    path = tmp_path / "weather.csv"
+    totals = []
+    with reuse_prepared_inputs():
+        for n_modules, scale in ((8, 1.0), (10, 1.0), (12, 0.5)):
+            synthetic_weather.assign(ghi=synthetic_weather["ghi"] * scale).to_csv(path)
+            app = App({**BASE, "weather_file": str(path), "n_modules": n_modules})
+            inputs = prepare_simulation_inputs_cached(app._resolved.cfg, app._resolved, app._runtime_dependencies())
+            totals.append(inputs.weather["ghi"].sum())
+    assert totals[0] == totals[1] == pytest.approx(2 * totals[2])

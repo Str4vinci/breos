@@ -871,6 +871,31 @@ def load_consumption_profile(cfg: dict[str, Any], deps: AppRuntimeDependencies, 
     )
 
 
+def _reused_weather(
+    cfg: dict[str, Any],
+    resolved: ResolvedAppConfig,
+    freq: str,
+    start_year: int,
+    deps: AppRuntimeDependencies,
+    **settings: Any,
+) -> pd.DataFrame:
+    """:func:`load_weather_for_simulation`, or a copy of the weather loaded last inside :func:`reuse_prepared_inputs`."""
+    load = functools.partial(load_weather_for_simulation, resolved, freq, start_year, deps, **settings)
+    cache = _WEATHER_CACHE.get()
+    if cache is None:
+        return load()
+    try:
+        text = json.dumps({**settings, "period": None}, sort_keys=True)
+    except (TypeError, ValueError):
+        return load()
+    site = (resolved.lat, resolved.lon, resolved.timezone, resolved.loc_key)
+    files = _weather_files_fingerprint(cfg, resolved)
+    key = (site, freq, start_year, settings["period"], text, files, Path.cwd(), deps, load_weather_for_simulation)
+    if not cache or cache[0][0] != key:
+        cache[:] = [(key, load())]
+    return deepcopy(cache[0][1])
+
+
 # GHI decomposition, terrain shading and every PV array compute the sun
 # position: one solar_position = "auto" fallback warning for them all.
 @solar_position_warning_scope()
@@ -881,7 +906,8 @@ def prepare_simulation_inputs(
     freq = cfg["resolution"]
     start_year = int(cfg["start_date"][:4])
     period = resolved.period
-    weather = load_weather_for_simulation(
+    weather = _reused_weather(
+        cfg,
         resolved,
         freq,
         start_year,
@@ -1174,6 +1200,10 @@ INPUT_INDEPENDENT_KEYS: frozenset[str] = frozenset(
 _PREPARED_INPUTS_CACHE: ContextVar[dict[tuple[Any, ...], PreparedSimulationInputs] | None] = ContextVar(
     "breos_prepared_inputs_cache", default=None
 )
+# The block's last loaded weather, after its key; the list is empty before the first one.
+_WEATHER_CACHE: ContextVar[list[tuple[tuple[Any, ...], pd.DataFrame]] | None] = ContextVar(
+    "breos_weather_cache", default=None
+)
 
 
 @contextmanager
@@ -1184,7 +1214,8 @@ def reuse_prepared_inputs() -> Iterator[None]:
     stage never reads, such as a tariff or a battery size. Inside this block,
     :func:`prepare_simulation_inputs_cached` prepares weather, PV, load and
     battery temperature once and hands each run with the same input
-    configuration its own deep copy. It holds one preparation, the latest,
+    configuration its own deep copy. Runs that differ in the PV system only
+    share their weather. It holds one preparation and one weather, the latest,
     so memory stays at one run's inputs however many configurations the
     block sees; run the Apps grouped by :func:`input_configuration_key` to
     reuse each preparation fully. The cache lives only for the block. A
@@ -1194,10 +1225,11 @@ def reuse_prepared_inputs() -> Iterator[None]:
     appears only for the run that prepared those inputs, except the
     ``solar_position = "auto"`` fallback warning, which every run gives.
     """
-    token = _PREPARED_INPUTS_CACHE.set({})
+    token, weather_token = _PREPARED_INPUTS_CACHE.set({}), _WEATHER_CACHE.set([])
     try:
         yield
     finally:
+        _WEATHER_CACHE.reset(weather_token)
         _PREPARED_INPUTS_CACHE.reset(token)
 
 
