@@ -10,6 +10,7 @@ import pytest
 import requests
 
 from breos import App, _weather_cache
+from breos.app_inputs import reuse_prepared_inputs
 from breos.cli import main
 from breos.weather import WEATHER_METADATA_KEY, fetch_tmy_weather_data
 
@@ -285,3 +286,16 @@ def test_the_default_folder_is_the_platforms_own(monkeypatch, tmp_path, platform
     monkeypatch.setattr(_weather_cache.sys, "platform", platform)
     monkeypatch.setattr(_weather_cache.Path, "home", lambda: tmp_path)
     assert _weather_cache.cache_directory() == tmp_path / expected
+
+
+def test_every_design_of_a_sweep_gives_the_warning_of_an_old_copy(pvgis, monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    config = {"location": "porto", "annual_consumption_kwh": 3000, "projection_years": 1, "start_date": "2025-01-01"}
+    App({**config, "n_modules": 6}).simulate()
+    _age(monkeypatch, 91)
+    pvgis.error = requests.ConnectionError("down")
+    with reuse_prepared_inputs():
+        for n_modules in (6, 8):
+            with pytest.warns(UserWarning, match="The PVGIS download failed .* older than 90 days"):
+                App({**config, "n_modules": n_modules}).simulate()
+    assert pvgis.calls == 2

@@ -84,7 +84,7 @@ def simulate_saved(app: App, run: int, saved: SavedRun) -> tuple[str, bytes]:
         if _weather_files_fingerprint(app._resolved.cfg, app._resolved) != weather_files:
             raise ValueError(f"a weather file or its metadata changed while run {run} read it; run the sweep again")
         # Not read again: only this fingerprint is known to be of the files that the run read.
-        contents = _input_contents(app._resolved, inputs, [sidecar for _path, _digest, sidecar in weather_files])
+        contents = _input_contents(app._resolved, inputs, [sidecar for *_paths, _digest, sidecar in weather_files])
         name = json.dumps([run, contents])
         if saved.packed is None or saved.contents is None:
             return None

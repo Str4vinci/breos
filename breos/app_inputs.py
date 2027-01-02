@@ -18,6 +18,7 @@ import numpy as np
 import pandas as pd
 from pvlib.location import Location, lookup_altitude
 
+from breos._weather_cache import _download_folder
 from breos.app_config import (
     APP_CONFIG_FIELDS,
     ResolvedAppConfig,
@@ -47,6 +48,7 @@ from breos.utils import (
     _has_fixed_utc_offset,
     dominant_year,
     get_hours_per_step,
+    keep_warnings,
     remap_datetime_index_years,
     warn_caller,
 )
@@ -871,6 +873,48 @@ def load_consumption_profile(cfg: dict[str, Any], deps: AppRuntimeDependencies, 
     )
 
 
+def _site_weather(cfg: dict[str, Any], resolved: ResolvedAppConfig, deps: AppRuntimeDependencies) -> pd.DataFrame:
+    """The run's weather: a copy of the one loaded last, if the same and inside :func:`reuse_prepared_inputs`."""
+    freq, start_year = cfg["resolution"], int(cfg["start_date"][:4])
+    settings = {
+        name: cfg[name]
+        for name in (
+            "horizon_profile",
+            "solar_position",
+            "irradiance_resampling",
+            "irradiance_decomposition",
+            "weather_source",
+            "weather_provider",
+            "weather_year",
+            "weather_file",
+        )
+    }
+    load = functools.partial(
+        load_weather_for_simulation, resolved, freq, start_year, deps, period=resolved.period, **settings
+    )
+    cache = _WEATHER_CACHE.get()
+    if cache is None:
+        return load()
+    try:
+        text = json.dumps(settings, sort_keys=True)
+    except (TypeError, ValueError):
+        return load()
+    key = (
+        (resolved.lat, resolved.lon, resolved.timezone, resolved.loc_key, freq, start_year, resolved.period, text),
+        (_weather_files_fingerprint(cfg, resolved), Path.cwd(), _download_folder("pvgis-tmy")),
+        # Every function that gives or changes weather, but not the load profile's: a community's assets have their own.
+        (deps.load_weather, deps.fetch_tmy_weather_data, deps.resample_to_15min),
+        (load_weather_for_simulation, read_weather_csv, fetch_nasa_power_weather),
+    )
+    if cache and cache[0][0] == key:
+        for message in cache[0][2]:
+            warn_caller(message)
+    else:
+        with keep_warnings() as messages:
+            cache[:] = [(key, deepcopy(load()), messages)]
+    return deepcopy(cache[0][1])
+
+
 # GHI decomposition, terrain shading and every PV array compute the sun
 # position: one solar_position = "auto" fallback warning for them all.
 @solar_position_warning_scope()
@@ -878,24 +922,8 @@ def prepare_simulation_inputs(
     cfg: dict[str, Any], resolved: ResolvedAppConfig, deps: AppRuntimeDependencies
 ) -> PreparedSimulationInputs:
     """Prepare weather, PV, demand, and temperature inputs for the App pipeline."""
-    freq = cfg["resolution"]
-    start_year = int(cfg["start_date"][:4])
     period = resolved.period
-    weather = load_weather_for_simulation(
-        resolved,
-        freq,
-        start_year,
-        deps,
-        horizon_profile=cfg["horizon_profile"],
-        solar_position=cfg["solar_position"],
-        irradiance_resampling=cfg["irradiance_resampling"],
-        irradiance_decomposition=cfg["irradiance_decomposition"],
-        weather_source=cfg["weather_source"],
-        weather_provider=cfg["weather_provider"],
-        weather_year=cfg["weather_year"],
-        period=period,
-        weather_file=cfg["weather_file"],
-    )
+    weather = _site_weather(cfg, resolved, deps)
     pv_breakdown = build_pv_production_breakdown(cfg, resolved, weather)
     dc_system_base = pv_breakdown.dc_after_losses
     # The full-year profile is scaled to annual_consumption_kwh first, so a
@@ -1174,6 +1202,11 @@ INPUT_INDEPENDENT_KEYS: frozenset[str] = frozenset(
 _PREPARED_INPUTS_CACHE: ContextVar[dict[tuple[Any, ...], PreparedSimulationInputs] | None] = ContextVar(
     "breos_prepared_inputs_cache", default=None
 )
+# The block's last loaded weather, after its key; the list is empty before the first one.
+# The key, the weather and the warnings its loading gave.
+_WEATHER_CACHE: ContextVar[list[tuple[tuple[Any, ...], pd.DataFrame, list[str]]] | None] = ContextVar(
+    "breos_weather_cache", default=None
+)
 
 
 @contextmanager
@@ -1184,20 +1217,25 @@ def reuse_prepared_inputs() -> Iterator[None]:
     stage never reads, such as a tariff or a battery size. Inside this block,
     :func:`prepare_simulation_inputs_cached` prepares weather, PV, load and
     battery temperature once and hands each run with the same input
-    configuration its own deep copy. It holds one preparation, the latest,
+    configuration its own deep copy. Runs that differ in the PV system only
+    share their weather. It holds one preparation and one weather, the latest,
     so memory stays at one run's inputs however many configurations the
     block sees; run the Apps grouped by :func:`input_configuration_key` to
     reuse each preparation fully. The cache lives only for the block. A
     weather file, or its metadata sidecar, changed between two runs is read
     again; other files are read once per preparation, so a load profile
-    changed meanwhile is not re-read. A warning the input stage raises
-    appears only for the run that prepared those inputs, except the
+    changed meanwhile is not re-read. Fetched weather is fetched once too, and
+    its ``retrieval`` record is then that of the one fetch. Runs that
+    share only their weather each give the warnings of its loading. Another
+    warning of the input stage appears only for the run that prepared the
+    inputs, except the
     ``solar_position = "auto"`` fallback warning, which every run gives.
     """
-    token = _PREPARED_INPUTS_CACHE.set({})
+    token, weather_token = _PREPARED_INPUTS_CACHE.set({}), _WEATHER_CACHE.set([])
     try:
         yield
     finally:
+        _WEATHER_CACHE.reset(weather_token)
         _PREPARED_INPUTS_CACHE.reset(token)
 
 
@@ -1285,6 +1323,8 @@ def _weather_files_fingerprint(cfg: dict[str, Any], resolved: ResolvedAppConfig)
         sidecar = _weather_metadata_sidecar_path(path)
         fingerprint.append(
             (
+                # The metadata name the file as it was chosen, which may be a link.
+                str(path),
                 str(path.resolve()),
                 _file_sha256(path) if path.is_file() else "",
                 _file_sha256(sidecar) if sidecar.is_file() else "",

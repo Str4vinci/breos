@@ -9,6 +9,7 @@ unless it truly leaves the inputs unchanged.
 import csv
 import pickle
 
+import pandas as pd
 import pytest
 
 from breos import App, _sun_cache, cli
@@ -16,9 +17,13 @@ from breos.app_config import APP_CONFIG_FIELDS
 from breos.app_inputs import (
     INPUT_INDEPENDENT_KEYS,
     _input_cache_key,
+    load_weather_for_simulation,
     prepare_simulation_inputs,
+    prepare_simulation_inputs_cached,
+    reuse_prepared_inputs,
 )
 from breos.economics import default_amount_cost_keys
+from breos.weather import WEATHER_METADATA_KEY, read_weather_csv
 from tests.offline_app import FIXED_TARGET, offline_weather
 from tests.test_vehicle_config import VEHICLE
 from tools.generate_app_golden import _fake_fetch
@@ -215,3 +220,164 @@ def test_a_sweep_writes_the_same_csv_bytes_with_and_without_the_cache(monkeypatc
     assert [row["param_n_modules"] for row in rows[:4]] == ["8", "10", "8", "10"]
     # The runs differ, so the equality is not between identical rows.
     assert len({row["grid_import_cost_year1_prices"] for row in rows}) > 8
+
+
+# In order: each change to BASE, and whether its run must load weather again. A run that must
+# differs from the one before in a single setting of the weather.
+WEATHER_RUNS = [
+    ({}, True),
+    ({"n_modules": 10}, False),
+    ({"tilt": 20, "azimuth": 90}, False),
+    ({"pv_loss_overrides": {"soiling": 4.0}}, False),
+    ({"annual_consumption_kwh": 5000}, False),
+    ({"location": "lisbon"}, True),
+    ({}, True),
+    ({"solar_position": "interval-start"}, True),
+    ({}, True),
+    ({"resolution": "15min"}, True),
+    ({"resolution": "15min", "irradiance_resampling": "quadrature"}, True),
+    ({}, True),
+    ({"start_date": "2026-01-01"}, True),
+    ({}, True),
+    ({"horizon_profile": [[90.0, 20.0], [180.0, 5.0], [270.0, 15.0]]}, True),
+    ({}, True),
+    ({"period": {"start": "2025-03-01", "end": "2025-04-01"}, "projection_years": 1}, True),
+    ({"period": {"start": "2025-03-01", "end": "2025-05-01"}, "projection_years": 1}, True),
+]
+
+
+def test_runs_that_differ_in_the_pv_system_share_their_weather(monkeypatch):
+    loads = []
+
+    def counting(*args, **kwargs):
+        loads.append(args)
+        return load_weather_for_simulation(*args, **kwargs)
+
+    monkeypatch.setattr("breos.app_inputs.load_weather_for_simulation", counting)
+    runs = []
+    with reuse_prepared_inputs(), offline_weather():
+        for changes, loaded in WEATHER_RUNS:
+            app = App({**BASE, **changes})
+            before = len(loads)
+            inputs = prepare_simulation_inputs_cached(app._resolved.cfg, app._resolved, app._runtime_dependencies())
+            assert (len(loads) > before) is loaded, changes
+            runs.append(inputs)
+            # Nothing a run does to its weather reaches the next.
+            inputs = prepare_simulation_inputs(app._resolved.cfg, app._resolved, app._runtime_dependencies())
+            inputs.weather.iloc[:] = 0.0
+            inputs.weather.attrs.clear()
+    for inputs, (changes, _) in zip(runs, WEATHER_RUNS, strict=True):
+        fresh = _prepared({**BASE, **changes})
+        for name in ("weather", "load_data"):
+            pd.testing.assert_frame_equal(getattr(inputs, name), getattr(fresh, name), check_exact=True)
+        pd.testing.assert_series_equal(inputs.dc_system_base, fresh.dc_system_base, check_exact=True)
+        assert inputs.weather.attrs == fresh.weather.attrs
+    assert runs[0].dc_system_base.sum() != runs[1].dc_system_base.sum()
+
+
+def test_a_weather_file_that_changes_is_read_again(tmp_path, synthetic_weather):
+    path = tmp_path / "weather.csv"
+    totals = []
+    with reuse_prepared_inputs():
+        for n_modules, scale in ((8, 1.0), (10, 1.0), (12, 0.5)):
+            synthetic_weather.assign(ghi=synthetic_weather["ghi"] * scale).to_csv(path)
+            app = App({**BASE, "weather_file": str(path), "n_modules": n_modules})
+            inputs = prepare_simulation_inputs_cached(app._resolved.cfg, app._resolved, app._runtime_dependencies())
+            totals.append(inputs.weather["ghi"].sum())
+    assert totals[0] == totals[1] == pytest.approx(2 * totals[2])
+
+
+def test_a_participant_and_an_asset_share_weather_but_another_loader_does_not():
+    from dataclasses import replace
+
+    def prepare(deps, n_modules):
+        app = App({**BASE, "n_modules": n_modules})
+        return prepare_simulation_inputs_cached(app._resolved.cfg, app._resolved, deps).weather
+
+    fetched = []
+
+    def fetch(scale):
+        def fake(**kwargs):
+            fetched.append(scale)
+            frame, metadata = _fake_fetch(**kwargs)
+            return frame * scale, metadata
+
+        return fake
+
+    with reuse_prepared_inputs(), offline_weather():
+        deps = replace(App(BASE)._runtime_dependencies(), fetch_tmy_weather_data=fetch(1.0))
+        household = prepare(deps, 8)
+        # As run_community gives its assets.
+        asset = prepare(replace(deps, load_profile=lambda **kwargs: deps.load_profile(**kwargs)), 10)
+        other = prepare(replace(deps, fetch_tmy_weather_data=fetch(0.5)), 12)
+    assert fetched == [1.0, 0.5]
+    pd.testing.assert_frame_equal(household, asset, check_exact=True)
+    assert other["ghi"].sum() == pytest.approx(household["ghi"].sum() / 2)
+
+
+def test_weather_is_fetched_again_for_another_download_folder_and_needs_no_home(monkeypatch, tmp_path):
+    from pathlib import Path
+
+    fetched = []
+
+    def fetch(**kwargs):
+        fetched.append(1)
+        return _fake_fetch(**kwargs)
+
+    def no_home():
+        raise RuntimeError("Could not determine home directory.")
+
+    def prepare():
+        app = App(BASE)
+        return prepare_simulation_inputs(app._resolved.cfg, app._resolved, app._runtime_dependencies())
+
+    monkeypatch.setattr("breos.app.fetch_tmy_weather_data", fetch)
+    monkeypatch.setattr("breos.app.load_weather", lambda **_kwargs: None)
+    with reuse_prepared_inputs():
+        for folder, count in ((tmp_path / "a", 1), (tmp_path / "a", 1), (tmp_path / "b", 2), ("off", 3)):
+            monkeypatch.setenv("BREOS_CACHE_DIR", str(folder))
+            prepare()
+            assert len(fetched) == count
+        monkeypatch.delenv("BREOS_CACHE_DIR")
+        for name in ("XDG_CACHE_HOME", "LOCALAPPDATA"):
+            monkeypatch.delenv(name, raising=False)
+        monkeypatch.setattr(Path, "home", no_home)
+        prepare()
+
+
+def test_every_design_gives_the_warnings_of_its_weather(tmp_path, synthetic_weather, monkeypatch):
+    path = tmp_path / "far.csv"
+    synthetic_weather.to_csv(path)
+
+    def read(name):
+        weather = read_weather_csv(name)
+        weather.attrs[WEATHER_METADATA_KEY] = {"latitude": 0.0, "longitude": 0.0}
+        return weather
+
+    monkeypatch.setattr("breos.app_inputs.read_weather_csv", read)
+    with reuse_prepared_inputs():
+        for n_modules in (8, 10, 12):
+            app = App({**BASE, "weather_file": str(path), "n_modules": n_modules})
+            with pytest.warns(UserWarning, match="km from the configured"):
+                prepare_simulation_inputs_cached(app._resolved.cfg, app._resolved, app._runtime_dependencies())
+
+
+def test_a_renamed_link_to_the_same_weather_is_read_again(tmp_path, synthetic_weather, monkeypatch):
+    (tmp_path / "weather").mkdir()
+    target = tmp_path / "data.csv"
+    synthetic_weather.to_csv(target)
+    monkeypatch.chdir(tmp_path)
+    names = ["porto_tmy_2025_first.csv", "porto_tmy_2025_second.csv"]
+    found = []
+    with reuse_prepared_inputs():
+        for n_modules, name in zip((8, 10), names, strict=True):
+            for other in (tmp_path / "weather").iterdir():
+                other.unlink()
+            try:
+                (tmp_path / "weather" / name).symlink_to(target)
+            except OSError:
+                pytest.skip("this system makes no links")
+            app = App({**BASE, "n_modules": n_modules})
+            inputs = prepare_simulation_inputs_cached(app._resolved.cfg, app._resolved, app._runtime_dependencies())
+            found.append(repr(inputs.weather.attrs))
+    assert all(name in record for name, record in zip(names, found, strict=True))

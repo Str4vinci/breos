@@ -6,6 +6,9 @@ import calendar
 import re
 import sys
 import warnings
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import cast
 
 import numpy as np
@@ -328,12 +331,29 @@ def find_met_column(columns, quantity: str) -> str | None:
     return next((alias for alias in MET_COLUMN_ALIASES[quantity] if alias in columns), None)
 
 
+_KEPT_WARNINGS: ContextVar[list[str] | None] = ContextVar("breos_kept_warnings", default=None)
+
+
+@contextmanager
+def keep_warnings() -> Iterator[list[str]]:
+    """The messages :func:`warn_caller` gives in the block, for work that is reused to give again."""
+    messages: list[str] = []
+    token = _KEPT_WARNINGS.set(messages)
+    try:
+        yield messages
+    finally:
+        _KEPT_WARNINGS.reset(token)
+
+
 def warn_caller(message: str) -> None:
     """A ``UserWarning`` at the first caller outside BREOS.
 
     One mistake found on several paths of a run then has one origin, and
     Python's default filter shows it once. The command line counts as outside.
     """
+    kept = _KEPT_WARNINGS.get()
+    if kept is not None:
+        kept.append(message)
     level = 1
     frame = sys._getframe(1)
 
