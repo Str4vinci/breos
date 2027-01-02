@@ -14,13 +14,13 @@ closed. The core then closes it with the code the Python backend runs, and
 calls the kernel again for the days after it. So an event has one
 implementation, and the kernel holds only what an ordinary day does.
 
-The kernel dispatches every day into the same one-day matrix, which fits the
-first cache, and copies out the rows the run keeps. That matrix holds a step's
+The kernel dispatches every day into the same one-day matrix, which stays in
+the processor's caches, and copies out the rows the run keeps. That matrix holds a step's
 values side by side, unlike the run's, so a step is written to one place and
 the totals add whole steps at once. A detailed run keeps them
 all. A summary year needs only the totals, which :mod:`breos._row_totals` adds
 up day by day, and the few rows its tariffs weigh: :meth:`BatterySpan.summarize`.
-Workers running such years side by side then do not wait for memory.
+Workers running such years side by side then share far less memory traffic.
 """
 
 from __future__ import annotations
@@ -50,7 +50,7 @@ from breos._dispatch import (
     VehicleDay,
     _dispatch_day,
 )
-from breos._row_totals import LANES, RowTotals, add_day, aligned_rows, finish_totals, matches_numpy, row_totals
+from breos._row_totals import LANES, RowTotals, add_day, aligned_rows, finish_totals, numpys_block, row_totals
 from breos.constants import RESISTANCE_FADE_MIN_EFFICIENCY
 from breos.degradation._native_day_kernel import (
     D_MEAN_SOC,
@@ -443,7 +443,7 @@ class BatterySpan:
         waits for the core to close it. The ageing state is then as the core
         left it after the last closed day.
         """
-        end = self._run(packed[0], lo, packed, self._battery.load(), _ALL_ROWS, row_totals(0, LANES))
+        end = self._run(packed[0], lo, packed, self._battery.load(), _ALL_ROWS, row_totals(0, LANES, LANES))
         if end > lo:
             self._battery.store()
             if self._keep_records:
@@ -478,9 +478,12 @@ class BatterySpan:
         the last rainflow cycles always has such a day, so it is not tried.
         """
         n_steps = len(self._index)
-        if self._finalize or n_steps < LANES or self._steps_per_day % LANES != 0 or not matches_numpy():
+        if self._finalize or n_steps < LANES or self._steps_per_day % LANES != 0:
             return None
-        names = sorted(columns)
+        block = numpys_block(n_steps)
+        if block is None:
+            return None
+        names = sorted(set(columns))
         # A weighted frame column that is no row of the matrix, such as the replacement flag.
         if not _ROW.keys() >= set(names):
             return None
@@ -490,8 +493,9 @@ class BatterySpan:
         rainflow = state[2]
         untouched = _saved_rainflow(rainflow)
         save_rainflow(rainflow, untouched)
-        totals = row_totals(_N_ROWS, n_steps)
-        if self._run(rows, 0, packed, state, kept, totals) < n_steps:
+        totals = row_totals(_N_ROWS, n_steps, block)
+        # NumPy reports a total that overflows, so such a year is added up by NumPy.
+        if self._run(rows, 0, packed, state, kept, totals) < n_steps or not np.isfinite(totals.pieces[0]).all():
             save_rainflow(untouched, rainflow)
             return None
         self._battery.store()

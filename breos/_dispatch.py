@@ -21,6 +21,7 @@ This module must not import Numba. ``import breos`` reaches it through
 from __future__ import annotations
 
 import math
+import os
 from typing import TYPE_CHECKING, Any, Dict, NamedTuple, Optional, Sequence, Tuple, cast
 
 import numpy as np
@@ -87,19 +88,31 @@ def _product_residual(x: float, y: float, z: float) -> float:
     return (product - z) + error
 
 
-def _square(x: float, pow_two: float) -> float:
-    """``math.pow(x, pow_two)`` for a ``pow_two`` of 2.0, mostly without the library call.
+def _on_glibc() -> bool:
+    try:
+        return (os.confstr("CS_GNU_LIBC_VERSION") or "").startswith("glibc")
+    except (AttributeError, OSError, ValueError):
+        return False
 
-    ``x * x`` is the exact square, rounded. libm's ``pow`` can give another
-    float only when the exact square lies almost halfway between two, so only
-    then is the library asked: when the product's rounding error is over 1/2.2
-    of a unit in the last place. That error comes from Dekker's splitting,
-    which is exact in this range. glibc states 0.54 units as the worst error
-    of its ``pow``, which leaves the other squares no second candidate;
-    measured, it departs from ``x * x`` only from 0.49 on.
+
+# Whether _square's argument holds for this machine's pow. Other C libraries do not state an error bound.
+_POW_IS_GLIBCS = _on_glibc()
+
+
+def _square(x: float, pow_two: float) -> float:
+    """``math.pow(x, pow_two)`` for a ``pow_two`` of 2.0, on glibc mostly without the library call.
+
+    ``x * x`` is the exact square, rounded. glibc states 0.54 units in the
+    last place as the worst error of its ``pow``, so it can give another float
+    only when the product's own rounding error is over 0.46 units. The library
+    is called from 1/2.2 units on, one square in eleven; measured, the two
+    differ from 0.49 on. The product's error comes from Dekker's splitting,
+    which is exact in the range below.
     """
+    # A NumPy scalar would calculate in its own precision, and warn; pow takes a double.
+    x = float(x)
     square = x * x
-    if not 1e-200 < square < 1e200:
+    if not _POW_IS_GLIBCS or not 1e-200 < square < 1e200:
         return math.pow(x, pow_two)
     split = 134217729.0 * x  # 2**27 + 1 for binary64
     high = split - (split - x)

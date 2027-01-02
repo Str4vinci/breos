@@ -2,8 +2,8 @@
 
 A summary year needs each row's total, not the row. Writing a year of 15-minute
 rows to memory and reading them back is 30 MB of traffic a year: with a worker
-on every core, a Monte Carlo study waits for memory, not for arithmetic. So the
-compiled battery pass keeps one day of rows, in the processor's first cache,
+on every core, a Monte Carlo study waits for memory more than for arithmetic. So the
+compiled battery pass keeps one day of rows, which the processor's caches hold,
 and adds each day to the totals here.
 
 A float total depends on the order of the additions, and a summary's totals are
@@ -12,14 +12,18 @@ piece has at most 128 values, adds a piece in eight interleaved lanes, and adds
 the pieces up the same tree. :func:`totals_plan` lays out that tree, and
 :func:`add_day` and :func:`finish_totals` walk it. Every piece starts at a
 multiple of eight steps, so a day of a multiple of eight steps never splits a
-group of lanes. :func:`matches_numpy` checks the order against the installed
-NumPy; where it differs, the caller keeps the rows.
+group of lanes.
+
+Older NumPy versions, 2.0 among them, first cut the row into blocks of
+``np.getbufsize()`` values, 8192 by default, and add the blocks up in turn.
+:func:`numpys_block` finds which of the two the installed NumPy does for a
+year's length. If it does neither, the caller keeps the rows.
 """
 
 from __future__ import annotations
 
 from functools import lru_cache
-from typing import NamedTuple
+from typing import NamedTuple, Optional
 
 import numpy as np
 
@@ -94,9 +98,9 @@ def finish_totals(totals: RowTotals) -> None:
         pieces[0, j] += 0.0
 
 
-@lru_cache(maxsize=8)
-def totals_plan(n_steps: int) -> tuple[np.ndarray, np.ndarray]:
-    """``(piece_ends, merges)`` of ``np.add.reduce`` over ``n_steps`` contiguous values, at least eight."""
+@lru_cache(maxsize=16)
+def totals_plan(n_steps: int, block: int) -> tuple[np.ndarray, np.ndarray]:
+    """``(piece_ends, merges)`` of a sum over ``n_steps`` values that adds blocks of ``block`` in turn."""
     ends: list[int] = []
     merges: list[tuple[int, int]] = []
 
@@ -111,8 +115,43 @@ def totals_plan(n_steps: int) -> tuple[np.ndarray, np.ndarray]:
         merges.append((left, right))
         return left
 
-    split(0, n_steps)
-    return np.array(ends, dtype=np.int64), np.array(merges, dtype=np.int64).reshape(-1, 2)
+    for start in range(0, n_steps, block):
+        first = split(start, min(block, n_steps - start))
+        if start > 0:
+            merges.append((0, first))
+    plan = np.array(ends, dtype=np.int64), np.array(merges, dtype=np.int64).reshape(-1, 2)
+    for array in plan:
+        array.flags.writeable = False
+    return plan
+
+
+def _adds_like_numpy(n_steps: int, block: int) -> bool:
+    """Whether the plan gives the bits of ``np.add.reduce`` on rows whose values differ widely in size."""
+    rng = np.random.default_rng(n_steps)
+    rows = rng.uniform(-1.0, 1.0, (8, n_steps)) * 10.0 ** rng.uniform(-8.0, 8.0, (8, n_steps))
+    piece_ends, merges = totals_plan(n_steps, block)
+    for row in rows:
+        # NumPy adds a piece itself; the lanes inside one are the same in every version, and tested.
+        pieces = [float(np.add.reduce(piece)) for piece in np.split(row, piece_ends[:-1])]
+        for into, other in merges.tolist():
+            pieces[into] += pieces[other]
+        if pieces[0] != float(np.add.reduce(row)):
+            return False
+    return True
+
+
+@lru_cache(maxsize=16)
+def _block_for(n_steps: int, buffer_size: int) -> Optional[int]:
+    for block in (n_steps, buffer_size):
+        if block % LANES == 0 or block >= n_steps:
+            if _adds_like_numpy(n_steps, block):
+                return block
+    return None
+
+
+def numpys_block(n_steps: int) -> Optional[int]:
+    """The ``block`` with which :func:`totals_plan` adds as the installed NumPy does, or None for neither order."""
+    return _block_for(n_steps, np.getbufsize())
 
 
 def aligned_rows(n_rows: int, width: int) -> np.ndarray:
@@ -123,9 +162,9 @@ def aligned_rows(n_rows: int, width: int) -> np.ndarray:
     return memory[first : first + n_rows * width].reshape(n_rows, width)
 
 
-def row_totals(width: int, n_steps: int) -> RowTotals:
-    """Totals, at zero, of steps ``width`` columns wide, for a year of ``n_steps``."""
-    piece_ends, merges = totals_plan(n_steps)
+def row_totals(width: int, n_steps: int, block: int) -> RowTotals:
+    """Totals, at zero, of steps ``width`` columns wide, for a year of ``n_steps`` on :func:`totals_plan`."""
+    piece_ends, merges = totals_plan(n_steps, block)
     return RowTotals(
         piece_ends,
         merges,
@@ -133,16 +172,3 @@ def row_totals(width: int, n_steps: int) -> RowTotals:
         aligned_rows(len(piece_ends), width),
         np.zeros(1, dtype=np.int64),
     )
-
-
-@lru_cache(maxsize=1)
-def matches_numpy() -> bool:
-    """Whether the installed NumPy adds in the order above; asked once per process."""
-    n_steps, day = 1003, 24
-    steps = aligned_rows(n_steps, 2)
-    steps[:] = np.random.default_rng(0).uniform(-1.0, 1.0, steps.shape) * 10.0 ** np.arange(-8, 9).repeat(59)[:, None]
-    totals = row_totals(2, n_steps)
-    for lo in range(0, n_steps, day):
-        add_day(steps[lo : lo + day], lo, min(lo + day, n_steps), totals)
-    finish_totals(totals)
-    return totals.pieces[0].tolist() == [float(np.add.reduce(column)) for column in steps.T.copy()]

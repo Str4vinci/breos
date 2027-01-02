@@ -73,7 +73,7 @@ def _compile_battery_span(sources: str) -> Any:
 
 
 battery_span_kernel = _compile_battery_span(
-    _digest(_dispatch, constants, _rainflow_kernel, native, _native_day_kernel, _row_totals, _battery_span)
+    _digest(_registered, _dispatch, constants, _rainflow_kernel, native, _native_day_kernel, _row_totals, _battery_span)
 )
 
 
@@ -87,7 +87,7 @@ def _compile_vehicle_span(sources: str) -> Any:
 
 
 vehicle_span_kernel = _compile_vehicle_span(
-    _digest(_dispatch, constants, _rainflow_kernel, native, _native_day_kernel, _vehicle_span)
+    _digest(_registered, _dispatch, constants, _rainflow_kernel, native, _native_day_kernel, _vehicle_span)
 )
 
 
@@ -101,5 +101,7 @@ def _compile_planner_span(sources: str) -> Any:
 
 
 planner_span_kernel = _compile_planner_span(
-    _digest(_dispatch, _daily_targets, constants, _rainflow_kernel, native, _native_day_kernel, _planner_span)
+    _digest(
+        _registered, _dispatch, _daily_targets, constants, _rainflow_kernel, native, _native_day_kernel, _planner_span
+    )
 )

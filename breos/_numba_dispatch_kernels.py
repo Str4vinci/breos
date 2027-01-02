@@ -51,8 +51,8 @@ _OPTIONS: dict[str, Any] = {"fastmath": False}
 if hasattr(DefaultOptions, "_nrt"):
     _OPTIONS["_nrt"] = False
 
-# Inlined into their callers. The DC step has one call site, in the day loop, and takes 25 arguments, most
-# of them on the stack. The inverter conversions stay calls: inlined, they double the compile time of a
+# Inlined into their callers. The DC step is called in the day loop and by the daily planner, and takes
+# 25 arguments, most of them on the stack. The inverter conversions stay calls: inlined, they double the compile time of a
 # planner run and make no step faster.
 _INLINED = (_dispatch._square, _dispatch._dispatch_dc_step)
 

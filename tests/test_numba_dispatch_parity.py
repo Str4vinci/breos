@@ -457,6 +457,8 @@ def test_zeta_squared_must_use_libm_pow_not_the_folded_square():
     )
     assert out.columns["Battery_Charge_Input"][0] == 0.0, "the pack charged, so the step is not all direct PV"
     reference = calculate_dc_ac_power(dc_power, ac_rating, efficiency)
+    # The helper shares its square with the kernel, so hold it to the library's own first.
+    assert reference.ac_power_w == _pvwatts_ac_power(dc_power, ac_rating, efficiency, _reference_square)
     assert out.matrix[_ROW["PV_Production"], 0] * 0.25 == pytest.approx(
         dc_power - reference.clipping_loss_dc_w - reference.conversion_loss_w, abs=0.0, rel=0.0
     )

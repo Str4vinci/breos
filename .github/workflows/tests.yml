@@ -245,7 +245,7 @@ jobs:
       - name: Check backend bit identity on this platform
         # Bit identity between the Python and Numba backends depends on the
         # platform's libm (see the zeta-pow test), so check it off Linux too.
-        run: uv run --no-sync pytest tests/test_numba_dispatch_parity.py -q
+        run: uv run --no-sync pytest tests/test_numba_dispatch_parity.py tests/test_square.py tests/test_summed_battery_year.py -q
 
   floors:
     # The declared dependency floors (numpy 2.0, pandas 2.3.3, pvlib 0.14,

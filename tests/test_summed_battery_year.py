@@ -11,6 +11,7 @@ import pytest
 from breos import _battery_span, _dispatch, _row_totals
 from breos.battery import BatteryConfig, simulate_energy_balance, simulate_energy_balance_summary
 from breos.dispatch_instructions import DispatchInstructions
+from breos.inverter import InverterConversion, InverterUnits
 
 pytest.importorskip("numba")
 
@@ -116,32 +117,180 @@ def test_the_year_that_closes_the_cycles_keeps_its_rows(summarized):
 
 
 def test_a_numpy_that_adds_in_another_order_keeps_the_rows(summarized, monkeypatch):
-    monkeypatch.setattr(_battery_span, "matches_numpy", lambda: False)
+    monkeypatch.setattr(_battery_span, "numpys_block", lambda n_steps: None)
     _summary(BatteryConfig(nominal_energy_wh=5000), "h", 480)
     assert summarized == [False]
 
 
+def test_a_total_that_overflows_is_reported_by_numpy(summarized):
+    index = pd.date_range("2025-01-01", periods=48, freq="h")
+    pv, load = pd.Series(3e307, index=index), pd.DataFrame({"load": np.zeros(48)}, index=index)
+    config = BatteryConfig(nominal_energy_wh=5000, inverter_ac_capacity_w=5000.0)
+    with np.errstate(over="raise"), pytest.raises(FloatingPointError):
+        simulate_energy_balance_summary(
+            pv,
+            load,
+            config,
+            freq="h",
+            execution_backend="numba",
+            finalize_degradation=False,
+            return_degradation_state=True,
+        )
+    assert summarized == [False]
+
+
+@pytest.mark.parametrize("eol", [0.5, 0.9945])
+def test_a_second_year_continues_open_cycles(eol, summarized, monkeypatch):
+    config = BatteryConfig(nominal_energy_wh=5000, eol_percentage=eol, enable_resistance_fade=True)
+
+    def second():
+        first = _summary(BatteryConfig(nominal_energy_wh=5000, enable_resistance_fade=True), "h", 2400)
+        return _summary(
+            config,
+            "h",
+            4800,
+            initial_degradation_state=first.final_degradation_state,
+            initial_energy_wh=first.carried_energy_wh,
+            initial_pv_origin_energy_wh=first.carried_pv_origin_energy_wh,
+            initial_grid_origin_energy_wh=first.carried_grid_origin_energy_wh,
+        )
+
+    summed = second()
+    # The pack starts above its threshold, and in one case falls below it during the year.
+    assert summarized == [True, eol == 0.5]
+    assert (summed.n_replacements > 0) == (eol != 0.5)
+    monkeypatch.setattr(_battery_span.BatterySpan, "summarize", lambda *_: None)
+    _assert_same(summed, second())
+
+
+@pytest.mark.parametrize("coupling", ["dc", "ac"])
+def test_exported_battery_energy_is_billed_the_same(coupling, summarized, monkeypatch):
+    n_steps = 2400
+    pv, load = _inputs("h", n_steps)
+    evening = np.arange(n_steps) % 24 == 20
+    options = {} if coupling == "dc" else CASES["ac"]
+    config = BatteryConfig(nominal_energy_wh=5000, **options)
+    instructions = DispatchInstructions(
+        discharge_allowed=np.ones(n_steps, dtype=bool),
+        reserve_fraction=np.zeros(n_steps),
+        grid_target_fraction=np.full(n_steps, np.nan),
+        grid_import_limit_w=np.inf,
+        grid_charge_efficiency=None if coupling == "ac" else 0.95,
+        export_soc_floor=np.where(evening, 0.3, np.nan),
+    )
+
+    def run():
+        return simulate_energy_balance_summary(
+            pv,
+            load,
+            config,
+            freq="h",
+            execution_backend="numba",
+            finalize_degradation=False,
+            return_degradation_state=True,
+            dispatch_instructions=instructions,
+            weights={**_weights(n_steps), "out": ("billed:Battery_AC_Export", np.ones(n_steps))},
+        )
+
+    summed = run()
+    assert summarized == [True]
+    assert summed.weighted_sums["out"] > 0.0
+    monkeypatch.setattr(_battery_span.BatterySpan, "summarize", lambda *_: None)
+    _assert_same(summed, run())
+
+
+def test_a_battery_that_only_some_inverters_charge(summarized, monkeypatch):
+    n_steps = 2400
+    pv, load = _inputs("h", n_steps)
+    units = InverterUnits(
+        ac_capacity_w=(3000.0, 2000.0),
+        efficiency=(0.96, 0.95),
+        conversions=(InverterConversion(), InverterConversion()),
+        shares=pd.DataFrame({0: np.full(n_steps, 0.6), 1: np.full(n_steps, 0.4)}, index=pv.index),
+        ac_derate=pd.DataFrame(1.0, index=pv.index, columns=[0, 1]),
+        curve_rows=pd.DataFrame(0.0, index=pv.index, columns=[0, 1]),
+    )
+    config = BatteryConfig(nominal_energy_wh=5000, pv_inverters_charge=(True, False), **CASES["ac"])
+
+    def run():
+        return simulate_energy_balance_summary(
+            pv,
+            load,
+            config,
+            freq="h",
+            execution_backend="numba",
+            finalize_degradation=False,
+            return_degradation_state=True,
+            inverter_units=units,
+        )
+
+    summed = run()
+    assert summarized == [True]
+    assert summed.column_sums["PV_AC_To_Battery"] > 0.0
+    monkeypatch.setattr(_battery_span.BatterySpan, "summarize", lambda *_: None)
+    _assert_same(summed, run())
+
+
+@pytest.mark.parametrize(
+    "n_steps, column, sums", [(7, "Houseload", False), (48, "Battery_Energy_End", False), (48, "Battery_Energy", True)]
+)
+def test_short_years_and_columns_that_are_no_rows(n_steps, column, sums, summarized, monkeypatch):
+    pv, load = _inputs("h", n_steps)
+
+    def run():
+        return simulate_energy_balance_summary(
+            pv,
+            load,
+            BatteryConfig(nominal_energy_wh=5000),
+            freq="h",
+            execution_backend="numba",
+            finalize_degradation=False,
+            return_degradation_state=True,
+            weights={"x": (column, np.ones(n_steps))},
+        )
+
+    summed = run()
+    assert summarized == [sums]
+    monkeypatch.setattr(_battery_span.BatterySpan, "summarize", lambda *_: None)
+    _assert_same(summed, run())
+
+
+def _blocked_sum(row, block):
+    """A sum in blocks of ``block`` values, one after the other, each in one tree."""
+
+    def tree(values):
+        if len(values) <= 128:
+            return float(np.add.reduce(values))
+        half = len(values) // 2
+        half -= half % 8
+        return tree(values[:half]) + tree(values[half:])
+
+    total = 0.0
+    for start in range(0, len(row), block):
+        total += tree(row[start : start + block])
+    return total
+
+
 @pytest.mark.parametrize("day", [24, 96])
-@pytest.mark.parametrize("n_steps", [8, 9, 24, 127, 128, 129, 1003, 8760, 8784, 35040, 35136])
-def test_totals_add_in_numpys_order(n_steps, day):
+@pytest.mark.parametrize("n_steps", [8, 9, 24, 127, 128, 129, 1003, 8192, 8760, 8784, 35040, 35136])
+@pytest.mark.parametrize("order", ["one tree", "blocks", "installed"])
+def test_totals_add_in_numpys_orders(order, n_steps, day):
     rng = np.random.default_rng(n_steps)
     values = rng.normal(size=(3, n_steps)) * 10.0 ** rng.uniform(-9, 9, (3, n_steps))
+    values[1] = 0.0
+    values[1, [0, -1]] = 1.0, 2.0**-53
+    if n_steps > 8192:
+        values[1, 8191] = 2.0**-53
     values[2] = -0.0
     steps = _row_totals.aligned_rows(n_steps, 3)
     steps[:, :3] = values.T
-    totals = _row_totals.row_totals(3, n_steps)
+    block = {"one tree": n_steps, "blocks": 8192, "installed": _row_totals.numpys_block(n_steps)}[order]
+    # If this fails, summary years are right but slower, and breos._row_totals needs the new order.
+    assert block is not None
+    totals = _row_totals.row_totals(3, n_steps, block)
     for lo in range(0, n_steps, day):
         _row_totals.add_day(steps[lo : lo + day], lo, min(lo + day, n_steps), totals)
     _row_totals.finish_totals(totals)
-    assert totals.pieces[0, :3].tolist() == [float(np.add.reduce(row)) for row in values]
+    expected = [float(np.add.reduce(row)) if order == "installed" else _blocked_sum(row, block) for row in values]
+    assert totals.pieces[0, :3].tolist() == expected
     assert not np.signbit(totals.pieces[0, 2])
-
-
-def test_the_installed_numpy_adds_in_that_order():
-    # If this fails, summary years are right but slower, and the order in breos._row_totals needs an update.
-    assert _row_totals.matches_numpy()
-
-
-def test_the_square_is_libms():
-    values = np.random.default_rng(11).random(300_000).tolist() + [0.0, 1.0, 5e-324, 1e-170, 1e150, -0.3]
-    assert [_dispatch._square(x, 2.0) for x in values] == [x**2.0 for x in values]
