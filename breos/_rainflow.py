@@ -38,21 +38,27 @@ Point = tuple[float, int]
 RawCycle = tuple[Point, Point, float]
 
 
-def _scan(scan: np.ndarray, last_delta: float | None) -> tuple[np.ndarray, int, float] | None:
+def _scan(
+    scan: np.ndarray, last_delta: float | None, scale: float, tolerance: float
+) -> tuple[np.ndarray, int, float] | None:
     """Find the reversals among consecutive samples.
 
     ``last_delta`` is the step into ``scan[0]``'s plateau, None if there is
-    none. A sample equal to the one before it extends a plateau, which is
-    labelled at its last sample, and a reversal is a sign change of
-    consecutive non-flat steps. Returns None if no two samples differ, else
+    none. A sample equal to the one before it, or within ``tolerance`` of it in
+    scaled units, extends a plateau, which is labelled at its last sample, and
+    a reversal is a sign change of consecutive non-flat steps. Returns None if
+    no two samples differ, else
     the positions of the reversals in ``scan``, the position of the last
     sample before the last move, and that move's step.
     """
-    moved = np.flatnonzero(scan[1:] != scan[:-1])
-    if not moved.size:
-        return None
     # Python floats never raise; numpy may, under the caller's error settings.
     with np.errstate(all="ignore"):
+        differs = scan[1:] != scan[:-1]
+        if tolerance > 0.0:
+            differs &= ~(np.abs(scan[1:] - scan[:-1]) * scale <= tolerance)
+        moved = np.flatnonzero(differs)
+        if not moved.size:
+            return None
         deltas = scan[moved + 1] - scan[moved]
         previous_deltas = np.empty_like(deltas)
         previous_deltas[0] = np.nan if last_delta is None else last_delta
@@ -69,12 +75,14 @@ class RainflowCounter:
     Sample indices count from 0 across all pieces. The first piece needs at
     least two samples. Ranges are compared on ``value * scale``; a scale of
     1.0 compares the values themselves. A range smaller than the one before it
-    by at most ``tolerance``, in scaled units, counts as equal to it.
+    by at most ``tolerance``, in scaled units, counts as equal to it, and a step
+    of at most ``tolerance`` from one sample to the next is no move, so rounding
+    on a plateau makes no turning point.
 
     The state is the stack of open turning points (``points``) and the
     scanner's position: ``current``, the newest sample; ``previous``, the last
     sample before the newest move; ``last_delta``, the step into
-    ``current``'s plateau; ``moved``, whether any two samples so far differ;
+    ``current``'s plateau; ``moved``, whether the samples so far moved;
     and ``next_index``. Callers read and set these to carry a count.
     """
 
@@ -111,6 +119,8 @@ class RainflowCounter:
             self.previous = first
             self.current = (float(values[1]), 1)
             self.last_delta = self.current[0] - first[0]
+            if abs(self.last_delta) * self.scale <= self.tolerance:
+                self.last_delta = 0.0
             self.moved = self.last_delta != 0.0
             self.next_index = 2
             scan = values[1:]
@@ -127,7 +137,7 @@ class RainflowCounter:
         # scan[0] is the current sample; scan[k] for k >= 1 is sample offset + k.
         offset = self.next_index - 1
         cycles: list[RawCycle] = []
-        found = _scan(scan, self.last_delta)
+        found = _scan(scan, self.last_delta, self.scale, self.tolerance)
         if found is not None:
             turns, last_still, self.last_delta = found
             if turns.size:

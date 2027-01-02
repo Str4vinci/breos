@@ -3,11 +3,16 @@
 import numpy as np
 import pytest
 
+from breos.degradation._rainflow_kernel import SWING_TOLERANCE_PERCENT
 from breos.degradation.protocol import (
     DegradationDay,
     _CompiledRainflowCounter,
     _NativeRainflowCounter,
 )
+
+
+def _is_flat(step):
+    return abs(step) * 100.0 <= SWING_TOLERANCE_PERCENT
 
 
 class _PerSampleRainflowCounter(_NativeRainflowCounter):
@@ -25,7 +30,8 @@ class _PerSampleRainflowCounter(_NativeRainflowCounter):
             counter.points.append(anchor)
             counter.previous = anchor
             counter.current = (float(day.soc[0]), 1)
-            counter.last_delta = counter.current[0] - anchor[0]
+            first_delta = counter.current[0] - anchor[0]
+            counter.last_delta = 0.0 if _is_flat(first_delta) else first_delta
             counter.moved = counter.last_delta != 0.0
             counter.next_index = 2
             samples = day.soc[1:]
@@ -34,10 +40,10 @@ class _PerSampleRainflowCounter(_NativeRainflowCounter):
         for soc in samples:
             next_point = (float(soc), counter.next_index)
             counter.next_index += 1
-            if next_point[0] == counter.current[0]:
+            next_delta = next_point[0] - counter.current[0]
+            if next_point[0] == counter.current[0] or _is_flat(next_delta):
                 counter.current = next_point
                 continue
-            next_delta = next_point[0] - counter.current[0]
             if counter.last_delta is not None and counter.last_delta * next_delta < 0:
                 closed.extend(counter._push((counter.current,)))
             counter.previous = counter.current
@@ -57,6 +63,10 @@ def _edge_trace(rng, kind, n):
         return np.round(np.clip(0.5 + np.cumsum(rng.normal(0, 0.05, n)), 0.1, 0.9), 2)
     if kind == "ties":
         return rng.choice([0.2, 0.5, 0.8, 0.5000000000000001], n)
+    if kind == "rounding":
+        # Long plateaus with noise on either side of the tolerance of 1e-9.
+        levels = np.repeat(rng.choice([0.2, 0.5, 0.8], n // 6 + 1), 6)[:n]
+        return levels + rng.choice([0.0, 1e-16, -1e-16, 4e-10, -4e-10, 3e-9], n)
     if kind == "flat":
         return np.full(n, 0.6)
     if kind == "tiny":
@@ -103,7 +113,9 @@ def _compiled_kernel_counter(state=None):
     ids=["numpy", "kernel-python", "kernel-numba"],
 )
 @pytest.mark.parametrize("raise_on_error", [False, True])
-@pytest.mark.parametrize("kind", ["walk", "plateau", "ties", "flat", "tiny", "nonfinite", "damped", "battery"])
+@pytest.mark.parametrize(
+    "kind", ["walk", "plateau", "ties", "rounding", "flat", "tiny", "nonfinite", "damped", "battery"]
+)
 def test_native_rainflow_scan_matches_the_per_sample_loop_on_edge_cases(kind, raise_on_error, make_counter):
     # Plateaus, exact ties, steps that underflow when multiplied, flat days and
     # one to 96 samples a day, with restores mid-stream: every cycle and every
@@ -141,6 +153,40 @@ def test_native_rainflow_scan_matches_the_per_sample_loop_on_edge_cases(kind, ra
                 counter = make_counter(counter.snapshot())
                 reference = _PerSampleRainflowCounter(reference.snapshot())
             start = float(soc[-1]) if reference._counter.current is not None else start
+
+
+@pytest.mark.parametrize(
+    "make_counter",
+    [_numpy_counter, _interpreted_kernel_counter, _compiled_kernel_counter],
+    ids=["numpy", "kernel-python", "kernel-numba"],
+)
+@pytest.mark.parametrize("rounding", [-1e-16, 1e-16], ids=["down", "up"])
+@pytest.mark.parametrize("where", ["start", "middle"])
+def test_rounding_on_a_plateau_makes_no_turning_point(where, rounding, make_counter):
+    """An idle battery's last digit does not change the length, and so the C-rate, of the next swing."""
+
+    def cycles(nudge):
+        # Idle, then down to 50 %, up to 80 %, idle, and down again.
+        soc = np.array([0.8] * 9 + [0.65, 0.5, 0.65, 0.8, 0.8, 0.8, 0.8, 0.65, 0.5])
+        soc[slice(0, 9) if where == "start" else slice(14, 16)] += nudge
+        return make_counter().step(
+            DegradationDay(
+                soc=soc,
+                temperature_c=np.zeros(len(soc)),
+                step_seconds=3600.0,
+                start_soc=0.8,
+                start_temperature_c=20.0,
+                finalize_cycles=True,
+            )
+        )
+
+    exact, nudged = cycles(0.0), cycles(rounding)
+
+    assert 0.8 + rounding != 0.8
+    assert [(c["start_idx"], c["end_idx"], c["count"]) for c in nudged] == [
+        (c["start_idx"], c["end_idx"], c["count"]) for c in exact
+    ]
+    assert [c["mean_c_rate"] for c in nudged] == pytest.approx([c["mean_c_rate"] for c in exact], rel=1e-12)
 
 
 @pytest.mark.parametrize(

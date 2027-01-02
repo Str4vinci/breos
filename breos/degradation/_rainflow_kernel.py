@@ -37,8 +37,10 @@ import numpy as np
 # Two swings this close, in percent SOC, are equal: 1e-9 of SOC, 5 uWh in a 5 kWh
 # battery. A battery that fills every day repeats the same swing, and "full" is
 # 0.9 or 0.9000000000000001 depending on rounding. Compared exactly, that last
-# digit decides on which day the swing ages the battery. Both native counters
-# use this value.
+# digit decides on which day the swing ages the battery. A step this small
+# between two samples is no move either: an idle battery's state of charge can
+# change in its last digit, and a turning point there would shorten the swing
+# that follows. Both native counters use this value.
 SWING_TOLERANCE_PERCENT = 1e-7
 
 # fstate positions
@@ -174,6 +176,8 @@ def rainflow_day(
         istate[_I_CURRENT_INDEX] = 1
         istate[_I_HAS_CURRENT] = 1
         last_delta = first - start_soc
+        if abs(last_delta) * 100.0 <= SWING_TOLERANCE_PERCENT:
+            last_delta = 0.0
         fstate[_F_LAST_DELTA] = last_delta
         istate[_I_HAS_LAST_DELTA] = 1
         istate[_I_HAS_NONFLAT_PAIR] = 1 if last_delta != 0.0 else 0
@@ -190,13 +194,14 @@ def rainflow_day(
         last_delta = fstate[_F_LAST_DELTA]
         last_moved = -1
         # Position p holds values[p] (p = 0 is the current point); values[p + 1]
-        # is soc[start + p]. A sample equal to the one before it extends a
-        # plateau, and a reversal is a sign change of consecutive non-flat deltas.
+        # is soc[start + p]. A sample equal to the one before it, or within the
+        # tolerance, extends a plateau, and a reversal is a sign change of
+        # consecutive non-flat deltas.
         before = current_soc
         for p in range(n_samples):
             value = soc[start + p]
-            if value != before:
-                delta = value - before
+            delta = value - before
+            if value != before and not abs(delta) * 100.0 <= SWING_TOLERANCE_PERCENT:
                 if has_last_delta and last_delta * delta < 0:
                     if p == 0:
                         point_soc = current_soc

@@ -215,6 +215,14 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
 - The optimizer refuses a grid carbon intensity in `[emissions]` that is negative,
   not finite or not a number. A negative one gave avoided emissions with the wrong
   sign.
+- Rounding on an idle battery no longer changes how fast the next charge or
+  discharge looks to the native ageing model. The last digit of the state of
+  charge could make a false turning point, so a half cycle could start at the end
+  of the idle time and not at its beginning. A step of at most 1e-9 of SOC between
+  two samples is now no move, the limit that already applies to two equal swings.
+  Of the 19 App reference cases only the one with a car battery changes: the
+  car battery's final health goes from 94.382 % to 94.384 %, now the same on the
+  oldest and the newest supported NumPy. BLAST results are unchanged.
 
 ## [0.10.0] - 2027-01-01
 
