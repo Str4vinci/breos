@@ -623,8 +623,8 @@ class _ControllerSession:
         plain[:-1] = alike
         for ahead in range(1, self._horizon_days):
             plain[:-1] &= np.append(alike[ahead:], np.zeros(ahead, dtype=np.bool_))
-        for before in range(1, min(days_before, self._n_days)):
-            plain[:-1] &= np.append(np.zeros(before, dtype=np.bool_), alike[:-before])
+        for back in range(1, min(days_before, self._n_days)):
+            plain[:-1] &= np.append(np.zeros(back, dtype=np.bool_), alike[:-back])
         return plain
 
     @property
@@ -700,8 +700,8 @@ class _ControllerSession:
             active.cursor = position - starts[day]
             self._pending, self._active = pending, active
         else:
-            # As after a day's last segment: the next decision replaces both.
-            self._pending = None
+            # The day is done, so none of it is carried into another run.
+            self._pending = self._active = None
             day, ordinal = day - 1, ordinal - 1
         self._day, self._next_day_ordinal = day, ordinal + 1
 

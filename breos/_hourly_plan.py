@@ -85,13 +85,11 @@ def plan_battery(
 class StageOpening(NamedTuple):
     """What a stage does whatever the orders are, in Wh, from one stored energy and on one possible day."""
 
-    # Stored energy from PV, before losses and as it reaches the cells.
-    drawn: float
+    # PV energy that reaches the cells.
     stored: float
     export: float
-    # Load that PV leaves, and what one stored Wh serves of it.
+    # Load that PV leaves, and the efficiency from the battery's terminals to it.
     missing: float
-    served_share: float
     inverter_share: float
     # The most the battery may give and the grid may send towards it.
     most: float
@@ -144,11 +142,9 @@ def stage_opening(energy: float, pv_dc: float, load: float, hours: float, batter
                 most = min(out / to_ac / battery.discharge_efficiency, cap_stored)
         grid_room = rating - min(load, pv_ac)
     return StageOpening(
-        drawn,
         drawn * charged,
         export,
         missing,
-        battery.discharge_efficiency,
         share,
         most,
         grid_room,
@@ -168,7 +164,7 @@ def stage_flows(
     nor discharges, within what PV left of the limits.
     """
     end = energy - taken + opening.stored
-    imported = max(0.0, opening.missing - taken * opening.served_share * opening.inverter_share)
+    imported = max(0.0, opening.missing - taken * battery.discharge_efficiency * opening.inverter_share)
     if opening.grid_may_charge and taken <= 0.0 and end < target:
         to_dc, charged = battery.grid_charge_efficiency, battery.charge_efficiency
         grid = min((target - end) / charged / to_dc, opening.grid_cap, opening.grid_room)
@@ -328,7 +324,7 @@ def stage_starts(
     or discharge changes. A repeated hour of a clock change is an hour of its own.
     """
     first = np.zeros(len(wall), dtype=np.bool_)
-    first[np.asarray(day_starts[:-1])] = True
+    first[np.asarray(day_starts[:-1], dtype=np.intp)] = True
     first[1:] |= np.logical_or.reduce([part[1:] != part[:-1] for part in (wall // 3600, fold, charge, discharge)])
     return first
 

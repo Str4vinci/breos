@@ -137,6 +137,8 @@ CASES = {
     ),
     "hourly prices, three days": (("2024-04-10T00:00Z", "UTC"), dict(target_levels=21, forecast_horizon_days=3), {}),
     "hourly plan, spring": (("2024-03-12T10:00Z", "Europe/Berlin"), HOURLY, {}),
+    # A day of 25 hours, with days the compiled pass plans again after it.
+    "hourly plan, fall": (("2024-10-10T15:00Z", "Europe/Berlin"), HOURLY, {}),
     "hourly plan, utc": (("2024-06-01T00:00Z", "UTC"), {**HOURLY, "wear_cost_per_kwh": 0.01}, {}),
     "hourly plan, one day": (
         ("2024-01-10T00:00Z", "America/New_York"),
@@ -163,7 +165,7 @@ CASES = {
 @pytest.mark.parametrize("case", CASES)
 def test_compiled_days_match_the_day_by_day_planner(case, freq, decisions, monkeypatch):
     (start, zone), settings, battery = CASES[case]
-    scenario = _busy(start, DAYS, freq, zone)
+    scenario = _busy(start, 34 if case == "hourly plan, fall" else DAYS, freq, zone)
     if case.startswith("hourly prices"):
         scenario = _hourly_prices(scenario)
     if case.endswith("split hours"):
@@ -179,7 +181,7 @@ def test_compiled_days_match_the_day_by_day_planner(case, freq, decisions, monke
     # The case is one where the planner has something to decide.
     targets = compiled.controller_instructions.grid_target_fraction
     assert len(np.unique(targets[~np.isnan(targets)])) > 1
-    if case == "replaced":
+    if case.endswith("replaced"):
         assert compiled.buffers.replaced.any()
 
 
@@ -258,10 +260,20 @@ def test_equal_runs_tie_on_the_lower_target_without_the_python_planner(decisions
 
 
 @needs_numba
-@pytest.mark.parametrize("days", [1, 2, 3, 4])
-def test_a_run_shorter_than_the_horizon(days):
+@pytest.mark.parametrize("settings", [{}, HOURLY], ids=["target per day", "plan per hour"])
+def test_a_run_that_ends_with_a_civil_day_carries_no_decision(settings):
+    # 26 days from a midnight in Berlin. The last ageing day starts an hour into the long day the run ends with.
+    scenario = _busy("2024-10-01T23:00Z", 26, "h", "Europe/Berlin")
+    runs = [_run(scenario, name, settings=settings, finalize_degradation=False) for name in ("python", "numba")]
+    _assert_same(*runs)
+    assert runs[1].controller_carry.active_day_decision is None
+
+
+@needs_numba
+@pytest.mark.parametrize("days", [1, 2, 3, 4, 9, 12])
+@pytest.mark.parametrize("settings", [dict(forecast_horizon_days=4), HOURLY], ids=["target per day", "plan per hour"])
+def test_a_run_shorter_than_the_days_it_needs(settings, days):
     scenario = _busy("2024-06-01T00:00Z", days, "h", "UTC")
-    settings = dict(forecast_horizon_days=4)
     _assert_same(_run(scenario, "python", settings=settings), _run(scenario, "numba", settings=settings))
 
 

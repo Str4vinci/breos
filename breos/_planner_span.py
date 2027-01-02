@@ -913,7 +913,7 @@ class PlannerSpan:
                 weights=weights / weights.sum(),
                 stage_start=stage_starts(starts.tolist(), *session.local_clock, charge, layout.discharge_allowed),
                 wear_per_wh=wear / 1000.0,
-                usable_window=battery_config.max_soc - battery_config.min_soc,
+                usable_window=float(battery_config.max_soc - battery_config.min_soc),
                 battery=plan_battery(
                     battery_config, 1.0, 1.0, 1.0, layout.grid_charge_efficiency, layout.grid_import_limit_w
                 ),

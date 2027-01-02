@@ -195,8 +195,10 @@ def test_a_plan_is_the_one_that_works_every_level_out(battery):
             to_go = best
             bought = [order for order, buys in orders if buys]
             kept = max(bought + [order for order, buys in orders if not buys])
-            assert reserve[4 * stage] == (kept / (levels - 1) if discharge[4 * stage] else 0.0)
-            np.testing.assert_array_equal(target[4 * stage], max(bought) / (levels - 1) if bought else math.nan)
+            assert set(reserve[4 * stage : 4 * stage + 4]) == {kept / (levels - 1) if discharge[4 * stage] else 0.0}
+            np.testing.assert_array_equal(
+                target[4 * stage : 4 * stage + 4], max(bought) / (levels - 1) if bought else math.nan
+            )
 
 
 def test_it_keeps_energy_for_a_dearer_hour_without_buying_more():
