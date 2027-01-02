@@ -414,6 +414,19 @@ def test_invalid_inputs(changes, match):
         settle_meter_balances(**(kwargs | changes))
 
 
+@pytest.mark.parametrize(
+    "column", ["Shared_Allocated", "Shared_Used", "Community_Surplus", "Attributed_Surplus", "Own_Battery_Export"]
+)
+def test_closure_helper_detects_corrupted_ledger(column):
+    frame = settle_meter_balances(
+        {"a": MeterBalances([10], [0])}, {"roof": MeterBalances([0], [20])}, index=INDEX, allocation="proportional"
+    )
+    row = (INDEX[0], "community", "") if column == "Community_Surplus" else (INDEX[0], "participant", "a")
+    frame.loc[row, column] += 1
+    with pytest.raises(AssertionError):
+        assert_settlement_closure(frame)
+
+
 @pytest.mark.parametrize("timezone", ["Europe/Lisbon", None])
 def test_settlement_index_is_the_one_from_arrays_builds(timezone):
     from breos.community.settlement import _settlement_index
