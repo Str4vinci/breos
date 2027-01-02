@@ -355,18 +355,20 @@ def test_simulate_settles_each_year_once_and_resolves_prices_once(config, monkey
 
     config["community"]["projection_years"] = 3
     calls = {"settle": 0, "prices": 0}
-    settle, prices = runner.settle_meter_balances, money._community_prices
 
-    def counted_settle(*args, **kwargs):
-        calls["settle"] += 1
-        return settle(*args, **kwargs)
+    def counting(module, name, kind):
+        function = getattr(module, name)
 
-    def counted_prices(*args, **kwargs):
-        calls["prices"] += 1
-        return prices(*args, **kwargs)
+        def counted(*args, **kwargs):
+            calls[kind] += 1
+            return function(*args, **kwargs)
 
-    monkeypatch.setattr(runner, "settle_meter_balances", counted_settle)
-    monkeypatch.setattr(money, "_community_prices", counted_prices)
+        monkeypatch.setattr(module, name, counted)
+
+    # The first year as a frame, the later ones in arrays.
+    counting(runner, "settle_meter_balances", "settle")
+    counting(money, "settled_columns", "settle")
+    counting(money, "_community_prices", "prices")
     community = simulate(config)
     assert calls == {"settle": 3, "prices": 1}
     assert list(community.result().settlement_totals) == [1, 2, 3]
