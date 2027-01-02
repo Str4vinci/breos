@@ -220,9 +220,11 @@ All notable changes to BREOS are documented here. Format follows [Keep a Changel
   charge could make a false turning point, so a half cycle could start at the end
   of the idle time and not at its beginning. A step of at most 1e-9 of SOC between
   two samples is now no move, the limit that already applies to two equal swings.
-  Of the 19 App reference cases only the one with a car battery changes: the
-  car battery's final health goes from 94.382 % to 94.384 %, now the same on the
-  oldest and the newest supported NumPy. BLAST results are unchanged.
+  For the same reason a cycle of 1 % depth, the smallest that ages the battery,
+  now counts whatever its last digit. Of the 19 App reference cases only the one
+  with a car changes: with a charger that feeds the home only, the car battery's
+  final health goes from 94.382 % to 94.384 %, now the same on the oldest and the
+  newest supported NumPy. BLAST results are unchanged.
 
 ## [0.10.0] - 2027-01-01
 

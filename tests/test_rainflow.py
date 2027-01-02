@@ -51,3 +51,10 @@ def test_matches_rainflow_package_exactly():
         if len(series) == 2:
             continue  # rainflow 3.3 counts a half cycle here, and 3.2 none. A day has more samples.
         assert list(extract_cycles(series)) == list(rainflow.extract_cycles(series))
+
+
+def test_without_a_tolerance_the_last_digit_is_a_move():
+    """BLAST and other callers of ``extract_cycles`` keep the exact rule."""
+    cycles = extract_cycles([0.8, 0.8, 0.8000000000000002, 0.5])
+
+    assert [(start, end) for *_, start, end in cycles] == [(0, 2), (2, 3)]

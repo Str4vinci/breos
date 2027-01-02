@@ -17,6 +17,7 @@ import numpy as np
 from breos._rainflow import Point, RainflowCounter, RawCycle
 from breos.degradation import _rainflow_kernel as _rk
 from breos.degradation.native import (
+    MIN_CYCLE_DOC,
     _calendar_fade,
     _get_degradation_params,
     _update_battery_soh_from_cycles,
@@ -28,8 +29,6 @@ if TYPE_CHECKING:
 
 DegradationEngineName = Literal["native", "blast"]
 _NATIVE_RAINFLOW_STATE_VERSION = 1
-# Cycles shallower than this SOC fraction do not age the native model.
-MIN_CYCLE_DOC = 0.01
 
 
 class _NativeRainflowCounter:
@@ -76,6 +75,9 @@ class _NativeRainflowCounter:
             counter.current = self._point(state.get("current"))
             last_delta = state.get("last_delta")
             counter.last_delta = None if last_delta is None else float(last_delta)
+            if counter.last_delta is not None and abs(counter.last_delta) * counter.scale <= counter.tolerance:
+                # A state saved before 0.11 can hold a step that was only rounding.
+                counter.last_delta = 0.0
             counter.moved = bool(state.get("has_nonflat_pair", False))
             counter.next_index = int(state.get("next_index", 0))
             step_seconds = state.get("step_seconds")

@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from breos.degradation._rainflow_kernel import SWING_TOLERANCE_PERCENT
+from breos.degradation.native import _update_battery_soh_from_cycles
 from breos.degradation.protocol import (
     DegradationDay,
     _CompiledRainflowCounter,
@@ -180,13 +181,59 @@ def test_rounding_on_a_plateau_makes_no_turning_point(where, rounding, make_coun
             )
         )
 
-    exact, nudged = cycles(0.0), cycles(rounding)
+    nudged = cycles(rounding)
 
     assert 0.8 + rounding != 0.8
-    assert [(c["start_idx"], c["end_idx"], c["count"]) for c in nudged] == [
-        (c["start_idx"], c["end_idx"], c["count"]) for c in exact
-    ]
-    assert [c["mean_c_rate"] for c in nudged] == pytest.approx([c["mean_c_rate"] for c in exact], rel=1e-12)
+    assert [(c["start_idx"], c["end_idx"], c["count"]) for c in nudged] == [(0, 11, 0.5), (11, 16, 0.5), (16, 18, 0.5)]
+    assert [c["mean_c_rate"] for c in nudged] == pytest.approx([0.3 / 11, 0.3 / 5, 0.3 / 2], rel=1e-12)
+
+
+@pytest.mark.parametrize(
+    "make_counter",
+    [_numpy_counter, _interpreted_kernel_counter, _compiled_kernel_counter],
+    ids=["numpy", "kernel-python", "kernel-numba"],
+)
+@pytest.mark.parametrize("low", [0.79, 0.7900000000000001])
+def test_rounding_does_not_decide_whether_a_cycle_of_one_percent_counts(low, make_counter):
+    day = DegradationDay(
+        soc=np.array([0.79, low, 0.8]),
+        temperature_c=np.zeros(3),
+        step_seconds=3600.0,
+        start_soc=0.8,
+        start_temperature_c=20.0,
+        finalize_cycles=True,
+    )
+
+    cycles = make_counter().step(day)
+
+    assert [(c["start_idx"], c["end_idx"], c["count"]) for c in cycles] == [(0, 2, 0.5), (2, 3, 0.5)]
+    assert _update_battery_soh_from_cycles(1.0, cycles)[1] > 0.0
+
+
+@pytest.mark.parametrize(
+    "make_counter",
+    [_numpy_counter, _interpreted_kernel_counter, _compiled_kernel_counter],
+    ids=["numpy", "kernel-python", "kernel-numba"],
+)
+def test_a_saved_step_that_was_only_rounding_makes_no_turning_point(make_counter):
+    def day(soc, start):
+        return DegradationDay(
+            soc=np.array(soc),
+            temperature_c=np.zeros(len(soc)),
+            step_seconds=3600.0,
+            start_soc=start,
+            start_temperature_c=20.0,
+            finalize_cycles=len(soc) == 2,
+        )
+
+    counter = make_counter()
+    counter.step(day([0.8000000000000002] * 3, 0.8))
+    # As BREOS 0.10 saved it: the last digit was a move upwards.
+    state = {**counter.snapshot(), "last_delta": 0.8000000000000002 - 0.8, "has_nonflat_pair": True}
+
+    cycles = make_counter(state).step(day([0.65, 0.5], 0.8000000000000002))
+
+    assert [(c["start_idx"], c["end_idx"]) for c in cycles] == [(0, 5)]
 
 
 @pytest.mark.parametrize(

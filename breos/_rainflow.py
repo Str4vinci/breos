@@ -47,7 +47,7 @@ def _scan(
     none. A sample equal to the one before it, or within ``tolerance`` of it in
     scaled units, extends a plateau, which is labelled at its last sample, and
     a reversal is a sign change of consecutive non-flat steps. Returns None if
-    no two samples differ, else
+    no sample moves, else
     the positions of the reversals in ``scan``, the position of the last
     sample before the last move, and that move's step.
     """
@@ -119,7 +119,7 @@ class RainflowCounter:
             self.previous = first
             self.current = (float(values[1]), 1)
             self.last_delta = self.current[0] - first[0]
-            if abs(self.last_delta) * self.scale <= self.tolerance:
+            if self.tolerance > 0.0 and abs(self.last_delta) * self.scale <= self.tolerance:
                 self.last_delta = 0.0
             self.moved = self.last_delta != 0.0
             self.next_index = 2

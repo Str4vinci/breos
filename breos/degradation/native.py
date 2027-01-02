@@ -146,6 +146,10 @@ CALENDAR_PARAMETERS: Mapping[str, CalendarParameters] = {
     ),
 }
 
+# Cycles shallower than 1 % of SOC do not age the native model. The limit sits
+# 1e-9 lower, so that rounding does not decide whether a cycle of 1 % counts.
+MIN_CYCLE_DOC = 0.01 - 1e-9
+
 _CAPACITY_CYCLE_COEFFICIENTS = (A_Q, B_Q, C_DOC_Q, D_DOC_Q, Z_Q, 3.0, 0.0)
 # Each cycle model's capacity coefficients; the keys are the configurable names.
 CYCLE_PARAMETERS: Mapping[str, CycleCoefficients] = {
@@ -314,7 +318,10 @@ def _calendar_fade(
 
 
 def update_battery_resistance_cyclewise(
-    resistance_growth: float, cycles: Sequence[Mapping[str, Any]], fec_cum: float, min_DoD_fraction: float = 0.01
+    resistance_growth: float,
+    cycles: Sequence[Mapping[str, Any]],
+    fec_cum: float,
+    min_DoD_fraction: float = MIN_CYCLE_DOC,
 ) -> Tuple[float, float]:
     """
     Calculate cycle-induced resistance growth using Naumann's model.
@@ -410,7 +417,7 @@ def _update_battery_soh_from_cycles(
     cycles: List[Dict],
     *,
     fec_cum: float = 0.0,
-    min_DoD_fraction: float = 0.01,
+    min_DoD_fraction: float = MIN_CYCLE_DOC,
     coefficients: CycleCoefficients = _CAPACITY_CYCLE_COEFFICIENTS,
 ) -> Tuple[float, float, float]:
     qloss_cycle_fraction, fec_cum = _cycle_fade(cycles, fec_cum, min_DoD_fraction, coefficients)
