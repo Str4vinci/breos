@@ -110,9 +110,13 @@ class InverterConversion:
         """A hashable identity of the DC-to-AC conversion, for memo keys; the night draw is not part of it."""
         return (tuple(self.curve_ac), tuple(map(tuple, self.curve_eff)), self.curve_row, self.ac_cable_k_per_w)
 
-    def kernel_arguments(self, hours_per_step: float) -> tuple[np.ndarray, np.ndarray, float, float]:
-        """``(curve_ac, curve_eff, curve_row, cable_k)`` as the kernels take them, with the cable per Wh."""
+    def kernel_arguments(
+        self, hours_per_step: float
+    ) -> tuple[Optional[np.ndarray], Optional[np.ndarray], float, float]:
+        """``(curve_ac, curve_eff, curve_row, cable_k)`` for the kernels: None for no curve, the cable per Wh."""
         cable_k = self.ac_cable_k_per_w / hours_per_step if self.ac_cable_k_per_w > 0.0 else 0.0
+        if self.curve_ac.size == 0:
+            return None, None, self.curve_row, cable_k
         return self.curve_ac, self.curve_eff, self.curve_row, cable_k
 
 
@@ -244,8 +248,8 @@ def _dc_ac_steps_python(
     inverter_efficiency: float,
     ac_output_scale: float,
     pow_two: float,
-    curve_ac: np.ndarray,
-    curve_eff: np.ndarray,
+    curve_ac: Optional[np.ndarray],
+    curve_eff: Optional[np.ndarray],
     curve_rows: np.ndarray,
     cable_k: float,
     ac_derate: np.ndarray,
@@ -339,7 +343,7 @@ def calculate_dc_ac_power(
     inverter_efficiency = min(1.0, max(0.0, float(inverter_efficiency)))
     ac_output_scale = _clamped_ac_output_scale(ac_output_scale)
     ac_power, conversion_loss, clipping_loss_dc = _dc_ac(
-        pv_dc_power, inverter_ac_power, inverter_efficiency, ac_output_scale, 2.0, _NO_CURVE_AC, _NO_CURVE_EFF, 0.0, 0.0
+        pv_dc_power, inverter_ac_power, inverter_efficiency, ac_output_scale, 2.0, None, None, 0.0, 0.0
     )
     # Only a converter that is really there has an AC side to express the
     # clipped DC on; the core's early returns carry no clipping otherwise.
@@ -638,8 +642,8 @@ def dc_power_for_ac_output(
         float(inverter_ac_power),
         float(inverter_efficiency),
         ac_output_scale,
-        _NO_CURVE_AC,
-        _NO_CURVE_EFF,
+        None,
+        None,
         0.0,
         0.0,
     )

@@ -51,6 +51,14 @@ _OPTIONS: dict[str, Any] = {"fastmath": False}
 if hasattr(DefaultOptions, "_nrt"):
     _OPTIONS["_nrt"] = False
 
+# Inlined into their callers. The DC step has one call site, in the day loop, and takes 25 arguments, most
+# of them on the stack. The inverter conversions stay calls: inlined, they double the compile time of a
+# planner run and make no step faster.
+_INLINED = (_dispatch._square, _dispatch._dispatch_dc_step)
+
+for _inlined in _INLINED:
+    register_jitable(forceinline=True, **_OPTIONS)(_inlined)
+
 for _helper in (
     _dispatch._curve_efficiency,
     _dispatch._product_residual,
@@ -58,16 +66,15 @@ for _helper in (
     _dispatch._curve_dc,
     _dispatch._cable_gross,
     _dispatch._dc_ac,
-    _dispatch._derated_cap,
     _dispatch._dc_for_ac,
-    _dispatch.lfp_capacity_factor,
-    _dispatch.compute_cell_temperature,
-    _dispatch._apply_capacity_window,
     _dispatch._charge,
     _dispatch._grid_charge,
     _dispatch._combined_conversion,
+    _dispatch._derated_cap,
+    _dispatch.lfp_capacity_factor,
+    _dispatch.compute_cell_temperature,
+    _dispatch._apply_capacity_window,
     _dispatch._shared_inverter_export_dc,
-    _dispatch._dispatch_dc_step,
     _dispatch._battery_inverter_charge,
     _dispatch._battery_inverter_charge_input,
     _dispatch._dispatch_ac_step,
