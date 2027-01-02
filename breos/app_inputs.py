@@ -18,6 +18,7 @@ import numpy as np
 import pandas as pd
 from pvlib.location import Location, lookup_altitude
 
+from breos._weather_cache import _download_folder
 from breos.app_config import (
     APP_CONFIG_FIELDS,
     ResolvedAppConfig,
@@ -871,28 +872,41 @@ def load_consumption_profile(cfg: dict[str, Any], deps: AppRuntimeDependencies, 
     )
 
 
-def _reused_weather(
-    cfg: dict[str, Any],
-    resolved: ResolvedAppConfig,
-    freq: str,
-    start_year: int,
-    deps: AppRuntimeDependencies,
-    **settings: Any,
-) -> pd.DataFrame:
-    """:func:`load_weather_for_simulation`, or a copy of the weather loaded last inside :func:`reuse_prepared_inputs`."""
-    load = functools.partial(load_weather_for_simulation, resolved, freq, start_year, deps, **settings)
+def _site_weather(cfg: dict[str, Any], resolved: ResolvedAppConfig, deps: AppRuntimeDependencies) -> pd.DataFrame:
+    """The run's weather: a copy of the one loaded last, if the same and inside :func:`reuse_prepared_inputs`."""
+    freq, start_year = cfg["resolution"], int(cfg["start_date"][:4])
+    settings = {
+        name: cfg[name]
+        for name in (
+            "horizon_profile",
+            "solar_position",
+            "irradiance_resampling",
+            "irradiance_decomposition",
+            "weather_source",
+            "weather_provider",
+            "weather_year",
+            "weather_file",
+        )
+    }
+    load = functools.partial(
+        load_weather_for_simulation, resolved, freq, start_year, deps, period=resolved.period, **settings
+    )
     cache = _WEATHER_CACHE.get()
     if cache is None:
         return load()
     try:
-        text = json.dumps({**settings, "period": None}, sort_keys=True)
+        text = json.dumps(settings, sort_keys=True)
     except (TypeError, ValueError):
         return load()
-    site = (resolved.lat, resolved.lon, resolved.timezone, resolved.loc_key)
-    files = _weather_files_fingerprint(cfg, resolved)
-    key = (site, freq, start_year, settings["period"], text, files, Path.cwd(), deps, load_weather_for_simulation)
+    key = (
+        (resolved.lat, resolved.lon, resolved.timezone, resolved.loc_key, freq, start_year, resolved.period, text),
+        (_weather_files_fingerprint(cfg, resolved), Path.cwd(), _download_folder("pvgis-tmy")),
+        # Every function that gives or changes weather, but not the load profile's: a community's assets have their own.
+        (deps.load_weather, deps.fetch_tmy_weather_data, deps.resample_to_15min),
+        (load_weather_for_simulation, read_weather_csv, fetch_nasa_power_weather),
+    )
     if not cache or cache[0][0] != key:
-        cache[:] = [(key, load())]
+        cache[:] = [(key, deepcopy(load()))]
     return deepcopy(cache[0][1])
 
 
@@ -903,25 +917,8 @@ def prepare_simulation_inputs(
     cfg: dict[str, Any], resolved: ResolvedAppConfig, deps: AppRuntimeDependencies
 ) -> PreparedSimulationInputs:
     """Prepare weather, PV, demand, and temperature inputs for the App pipeline."""
-    freq = cfg["resolution"]
-    start_year = int(cfg["start_date"][:4])
     period = resolved.period
-    weather = _reused_weather(
-        cfg,
-        resolved,
-        freq,
-        start_year,
-        deps,
-        horizon_profile=cfg["horizon_profile"],
-        solar_position=cfg["solar_position"],
-        irradiance_resampling=cfg["irradiance_resampling"],
-        irradiance_decomposition=cfg["irradiance_decomposition"],
-        weather_source=cfg["weather_source"],
-        weather_provider=cfg["weather_provider"],
-        weather_year=cfg["weather_year"],
-        period=period,
-        weather_file=cfg["weather_file"],
-    )
+    weather = _site_weather(cfg, resolved, deps)
     pv_breakdown = build_pv_production_breakdown(cfg, resolved, weather)
     dc_system_base = pv_breakdown.dc_after_losses
     # The full-year profile is scaled to annual_consumption_kwh first, so a
@@ -1221,8 +1218,10 @@ def reuse_prepared_inputs() -> Iterator[None]:
     reuse each preparation fully. The cache lives only for the block. A
     weather file, or its metadata sidecar, changed between two runs is read
     again; other files are read once per preparation, so a load profile
-    changed meanwhile is not re-read. A warning the input stage raises
-    appears only for the run that prepared those inputs, except the
+    changed meanwhile is not re-read. Fetched weather is fetched once too, and
+    its ``retrieval`` record is then that of the one fetch. A warning the
+    input stage raises appears only for the run that loaded that weather or
+    prepared those inputs, except the
     ``solar_position = "auto"`` fallback warning, which every run gives.
     """
     token, weather_token = _PREPARED_INPUTS_CACHE.set({}), _WEATHER_CACHE.set([])

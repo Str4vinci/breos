@@ -278,3 +278,61 @@ def test_a_weather_file_that_changes_is_read_again(tmp_path, synthetic_weather):
             inputs = prepare_simulation_inputs_cached(app._resolved.cfg, app._resolved, app._runtime_dependencies())
             totals.append(inputs.weather["ghi"].sum())
     assert totals[0] == totals[1] == pytest.approx(2 * totals[2])
+
+
+def test_a_participant_and_an_asset_share_weather_but_another_loader_does_not():
+    from dataclasses import replace
+
+    def prepare(deps, n_modules):
+        app = App({**BASE, "n_modules": n_modules})
+        return prepare_simulation_inputs_cached(app._resolved.cfg, app._resolved, deps).weather
+
+    fetched = []
+
+    def fetch(scale):
+        def fake(**kwargs):
+            fetched.append(scale)
+            frame, metadata = _fake_fetch(**kwargs)
+            return frame * scale, metadata
+
+        return fake
+
+    with reuse_prepared_inputs(), offline_weather():
+        deps = replace(App(BASE)._runtime_dependencies(), fetch_tmy_weather_data=fetch(1.0))
+        household = prepare(deps, 8)
+        # As run_community gives its assets.
+        asset = prepare(replace(deps, load_profile=lambda **kwargs: deps.load_profile(**kwargs)), 10)
+        other = prepare(replace(deps, fetch_tmy_weather_data=fetch(0.5)), 12)
+    assert fetched == [1.0, 0.5]
+    pd.testing.assert_frame_equal(household, asset, check_exact=True)
+    assert other["ghi"].sum() == pytest.approx(household["ghi"].sum() / 2)
+
+
+def test_weather_is_fetched_again_for_another_download_folder_and_needs_no_home(monkeypatch, tmp_path):
+    from pathlib import Path
+
+    fetched = []
+
+    def fetch(**kwargs):
+        fetched.append(1)
+        return _fake_fetch(**kwargs)
+
+    def no_home():
+        raise RuntimeError("Could not determine home directory.")
+
+    def prepare():
+        app = App(BASE)
+        return prepare_simulation_inputs(app._resolved.cfg, app._resolved, app._runtime_dependencies())
+
+    monkeypatch.setattr("breos.app.fetch_tmy_weather_data", fetch)
+    monkeypatch.setattr("breos.app.load_weather", lambda **_kwargs: None)
+    with reuse_prepared_inputs():
+        for folder, count in ((tmp_path / "a", 1), (tmp_path / "a", 1), (tmp_path / "b", 2), ("off", 3)):
+            monkeypatch.setenv("BREOS_CACHE_DIR", str(folder))
+            prepare()
+            assert len(fetched) == count
+        monkeypatch.delenv("BREOS_CACHE_DIR")
+        for name in ("XDG_CACHE_HOME", "LOCALAPPDATA"):
+            monkeypatch.delenv(name, raising=False)
+        monkeypatch.setattr(Path, "home", no_home)
+        prepare()
